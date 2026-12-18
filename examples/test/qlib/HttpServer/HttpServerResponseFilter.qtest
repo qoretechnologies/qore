@@ -1,21 +1,80 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
-# test-platform: macos - HttpServer::setResponseFilter() (qore#9253)
+# test-platform: macos - HttpServer::setResponseFilter() on HTTP/1.x, HTTP/2 and HTTP/3 (QUIC) with TLS (qore#9253)
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
+/*  Every response of a handler passes the server's response filter, which fails closed (qore#9253): a case per path
+    that can carry what a handler gives (a plain body, a streamed body, an event source, an event stream that a
+    socket handler starts, a redirect, an error response, the response of handleExpectHeader() and of an
+    authenticator, the error response of a handler's exception, a protocol upgrade, and a handler that answers
+    inline), the socket of the request of a handler of restricted code, which sends no response while a filter is set,
+    and the paths that are not filtered by design (the response that a handler of trusted code sends itself through
+    the socket of its request, a fast route, a protocol error that the server answers before it chooses a handler).
+*/
+
 %modern
+%no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires Mime
 %requires Logger
+%requires HttpServerUtil
 %requires HttpServerAsyncIo
 %requires HttpServer
-%requires HttpServerUtil
 %requires HttpClientIo
+%requires ServerSentEventHandler
+%requires RestHandler
+%requires WebSocketClient
 %requires ../../TestCertificates.qm
 
 %exec-class HttpServerResponseFilterTest
+
+#! the body of the response that a refusing filter gives
+const RefusedBody = "the response could not be sent";
+
+#! the reason that the server gives a socket handler whose protocol upgrade the filter refused
+const RefusedUpgradeReason = "the response filter refused the response";
+
+#! An event source that sends one event and keeps the stream open until release() (qore#9253)
+class FilterHoldSource inherits HttpServerAsyncIo::AbstractSseEventSource {
+    public {
+        #! released when the server started the source: the stream was handed over
+        Counter started(1);
+    }
+
+    private {
+        Mutex m();
+        *HttpServerAsyncIo::AbstractSseConnection conn;
+        bool released;
+    }
+
+    start(HttpServerAsyncIo::AbstractSseConnection conn) {
+        conn.queueRawString("data: held\n\n");
+        {
+            AutoLock al(m);
+            if (released) {
+                conn.close();
+            } else {
+                self.conn = conn;
+            }
+        }
+        started.dec();
+    }
+
+    stop() {
+    }
+
+    #! ends the stream
+    release() {
+        AutoLock al(m);
+        released = True;
+        if (conn) {
+            conn.close();
+            remove conn;
+        }
+    }
+}
 
 #! An event source that records start() and stop()
 class FilterTestSource inherits HttpServerAsyncIo::AbstractSseEventSource {
@@ -62,8 +121,13 @@ class FilterTestSource inherits HttpServerAsyncIo::AbstractSseEventSource {
     }
 }
 
-#! Answers with a plain body, or with an event source, by path
+#! Answers by path: a plain body, an event source, streamed bodies, an exception, and other responses
 class FilterTestHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the results given to the after_send callbacks of the responses
+        Queue after_send();
+    }
+
     private {
         Mutex m();
         *FilterTestSource last_source;
@@ -76,12 +140,59 @@ class FilterTestHandler inherits AbstractHttpRequestHandler {
             AutoLock al(m);
             ++calls;
         }
-        if (path == "/plain") {
-            return <HttpResponseInfo>{"code": 200, "body": "plain", "hdr": {"Content-Type": "text/plain"}};
-        }
-        if (path == "/sse-ct") {
-            # an event stream that the handler starts itself, without an event source
-            return <HttpResponseInfo>{"code": 200, "body": "data: self\n\n", "hdr": {"Content-Type": MimeTypeSse}};
+        code record = sub (hash<auto> acx, bool sent) {
+            after_send.push(sent);
+        };
+        switch (path) {
+            case "/plain":
+                return <HttpResponseInfo>{"code": 200, "body": "plain", "hdr": {"Content-Type": "text/plain"}};
+            case "/chunked":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "chunked_body": new StringInputStream("SECRET-chunked"),
+                    "hdr": {"Content-Type": "text/plain"},
+                };
+            case "/callback": {
+                bool sent;
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "hdr": {"Content-Type": "text/plain"},
+                    "send_callback": *string sub () {
+                        if (sent) {
+                            return;
+                        }
+                        sent = True;
+                        return "SECRET-callback";
+                    },
+                };
+            }
+            case "/raise":
+                throw "LEAK", "SECRET-raise";
+            case "/redirect":
+                return <HttpResponseInfo>{
+                    "code": 302,
+                    "body": "SECRET-redirect",
+                    "hdr": {"Location": "/SECRET-location", "Content-Type": "text/plain"},
+                };
+            case "/notfound":
+                return <HttpResponseInfo>{"code": 404, "body": "SECRET-404"};
+            case "/invalid":
+                return <HttpResponseInfo>{"code": 999, "body": "SECRET-invalid"};
+            case "/after-send":
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "body": "SECRET-after-send",
+                    "hdr": {"Content-Type": "text/plain"},
+                    "after_send": record,
+                };
+            case "/informational":
+                return <HttpResponseInfo>{"code": 102, "after_send": record};
+            case "/upgrade-not-asked":
+                return <HttpResponseInfo>{
+                    "code": 101,
+                    "hdr": {"Upgrade": "websocket", "Connection": "Upgrade"},
+                    "after_send": record,
+                };
         }
         FilterTestSource src(path);
         {
@@ -89,6 +200,13 @@ class FilterTestHandler inherits AbstractHttpRequestHandler {
             last_source = src;
         }
         return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeSse}, "sse_source": src};
+    }
+
+    hash<HttpResponseInfo> handleExpectHeader(hash<auto> cx, hash<auto> hdr) {
+        if (cx.raw_path == "/expect") {
+            return <HttpResponseInfo>{"code": 417, "body": "SECRET-expect", "hdr": {"Content-Type": "text/plain"}};
+        }
+        return AbstractHttpRequestHandler::handleExpectHeader(cx, hdr);
     }
 
     *FilterTestSource getLastSource() {
@@ -102,15 +220,496 @@ class FilterTestHandler inherits AbstractHttpRequestHandler {
     }
 }
 
-#! A socket handler that answers with a 200 and the SSE content type: the server starts the stream itself
-class FilterTestSocketHandler inherits AbstractHttpRequestHandler {
+#! A handler whose authentication refuses every request with a body of its own
+class FilterTestAuthHandler inherits AbstractHttpRequestHandler {
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        return <HttpResponseInfo>{"code": 401, "body": "SECRET-auth", "hdr": {"Content-Type": "text/plain"}};
+    }
+
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
-        return <HttpResponseInfo>{"code": 200, "body": "inline", "hdr": {"Content-Type": "text/plain"}};
+        return <HttpResponseInfo>{"code": 200, "body": "SECRET-authenticated"};
+    }
+}
+
+#! A handler that answers its requests inline
+class FilterTestInlineHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! a request whose path has "latch" decrements it when the handler has it, and waits for release
+        *Counter entered;
+        *Counter release;
+    }
+
+    private {
+        Mutex m();
+        int inline_calls = 0;
+        int full_calls = 0;
+    }
+
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            ++inline_calls;
+        }
+        if (hdr.path =~ /latch/ && release) {
+            entered.dec();
+            release.waitForZero(30s);
+        }
+        # the context of an inline request has the peer information only
+        if (hdr.path =~ /inline-raise/) {
+            throw "INLINE-LEAK", "SECRET-inline-raise";
+        }
+        return <HttpResponseInfo>{"code": 200, "body": "SECRET-inline", "hdr": {"Content-Type": "text/plain"}};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            ++full_calls;
+        }
+        return <HttpResponseInfo>{"code": 200, "body": "SECRET-full", "hdr": {"Content-Type": "text/plain"}};
+    }
+
+    hash<auto> getCalls() {
+        AutoLock al(m);
+        return {"inline": inline_calls, "full": full_calls};
+    }
+}
+
+#! A handler that sends its response itself through the socket of its request (reply_sent)
+class FilterTestSocketReplyHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        s.sendHTTPResponse(200, "OK", "1.1", {"Content-Type": "text/plain", "Connection": "close"}, "SECRET-socket");
+        return <HttpResponseInfo>{"code": 200, "reply_sent": True};
+    }
+}
+
+#! A handler that answers with a protocol upgrade and records why the upgrade was abandoned
+class FilterTestUpgradeHandler inherits AbstractHttpRequestHandler {
+    public {
+        Queue reasons();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 101, "hdr": {"Upgrade": "websocket", "Connection": "Upgrade"}};
+    }
+
+    upgradeAbandoned(hash<auto> cx, string reason) {
+        reasons.push(reason);
+    }
+}
+
+#! A socket handler whose event stream the server starts itself (no event source): records the setups and the
+#! deregistrations of its connections
+class FilterTestSseSocketHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    public {
+        Queue setup_started();
+    }
+
+    private {
+        Mutex rec_m();
+        int setup_calls = 0;
+        int dereg_calls = 0;
+    }
+
+    constructor() : ServerSentEventHandler() {
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "hdr": {"Content-Type": MimeTypeSse}};
+    }
+
+    HttpServerAsyncIo::HttpSseStreamPollOperation setupAsyncSseConnection(Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid) {
+        {
+            AutoLock al(rec_m);
+            ++setup_calls;
+        }
+        setup_started.push(cid);
+        return ServerSentEventHandler::setupAsyncSseConnection(sock, cx, hdr, cid);
+    }
+
+    deregisterConnection(softstring cid) {
+        {
+            AutoLock al(rec_m);
+            ++dereg_calls;
+        }
+        ServerSentEventHandler::deregisterConnection(cid);
+    }
+
+    int getSetupCalls() {
+        AutoLock al(rec_m);
+        return setup_calls;
+    }
+
+    int getDeregCalls() {
+        AutoLock al(rec_m);
+        return dereg_calls;
     }
 }
 
 const TenantSource = "%modern
+%requires HttpServerUtil
 %requires HttpServer
+%requires RestHandler
+%requires WebSocketHandler
+
+#! sends a response through the socket of a request with the method that is named (with the arguments of a response
+#! of the tenant)
+sub tenant_send(Socket s, hash<auto> hi, string method) {
+    int sid = hi.stream_id ?? 0;
+    int qs = hi.session_id ?? 0;
+    hash<auto> h = {'content-type': 'text/plain', 'x-tenant': 'SECRET-hdr'};
+    binary b = binary('TENANT-SECRET-' + method);
+    string m = method;
+    list<auto> args;
+    switch (method) {
+        # HTTP/1.x
+        case 'sendHTTPResponse':
+            args = (299, 'OK', '1.1', h + {'connection': 'close'}, 'TENANT-SECRET-body');
+            break;
+        case 'sendHTTPResponseStream':
+            m = 'sendHTTPResponse';
+            args = (299, 'OK', '1.1', h + {'connection': 'close'}, new BinaryInputStream(b));
+            break;
+        case 'sendHTTPResponseWithCallback': {
+            list<binary> parts = (b,);
+            args = (auto sub () { return shift parts; }, 299, 'OK', '1.1', h + {'connection': 'close'});
+            break;
+        }
+        case 'sendHTTPResponseHeader':
+            args = (299, 'OK', '1.1', h + {'content-length': b.size(), 'connection': 'close'});
+            break;
+        case 'interim':
+            m = 'sendHTTPResponse';
+            args = (103, 'Early Hints', '1.1', {'link': 'SECRET-hint'}, '');
+            break;
+        case 'sendHTTPResponseHeaderChunked':
+            m = 'sendHTTPResponseHeader';
+            args = (299, 'OK', '1.1', h + {'transfer-encoding': 'chunked', 'connection': 'close'});
+            break;
+        case 'send': args = (b,); break;
+        case 'sendHTTPChunkedBodyFromInputStream': args = (new BinaryInputStream(b),); break;
+        case 'sendHTTPChunkedBodyTrailer': args = ({'x-tenant': 'SECRET-trailer'},); break;
+        # HTTP/2
+        case 'submitHttp2Response': args = (sid, 200, h, b); break;
+        case 'submitHttp2StreamingResponseHeaders': args = (sid, 200, h); break;
+        case 'submitHttp2StreamingResponseWithStream': args = (sid, 200, h, new BinaryInputStream(b)); break;
+        case 'submitHttp2ConnectResponse': args = (sid, 200, h); break;
+        case 'submitHttp2PushPromise': args = (sid, '/SECRET-pushed', h); break;
+        case 'sendHttp2StreamData': args = (sid, b, True); break;
+        case 'sendHttp2Trailers': args = (sid, {'x-tenant': 'SECRET-trailer'}); break;
+        case 'sendHttp2StreamWebSocketClose': args = (sid, binary('SECRET'), True); break;
+        case 'startPollSendHttp2Response': args = (sid, 200, h, b); break;
+        case 'startPollSendHttp2StreamingResponse': args = (sid, 200, h, new BinaryInputStream(b)); break;
+        case 'startPollSendHttp2ConnectResponse': args = (sid, 200, h); break;
+        case 'sendErrorResponse': args = (418, h, b); break;
+        # HTTP/3
+        case 'submitQuicResponse': args = (qs, sid, 200, h, b); break;
+        case 'submitQuicResponseStreaming': args = (qs, sid, 200, h); break;
+        case 'submitQuicStreamingResponseWithStream': args = (qs, sid, 200, h, new BinaryInputStream(b)); break;
+        case 'submitQuicConnectResponse': args = (qs, sid, 200, h); break;
+        case 'submitQuicStreamData': args = (qs, sid, b, True); break;
+        case 'submitQuicStreamWebSocketClose': args = (qs, sid, binary('SECRET'), True); break;
+        case 'submitQuicDatagram': args = (qs, sid, b); break;
+        case 'startPollQuicSendResponse': args = (qs, sid, 200, h, b); break;
+        case 'startPollQuicSendStreamingResponse': args = (qs, sid, 200, h, new BinaryInputStream(b)); break;
+        default: throw 'TENANT-TEST-ERROR', 'unknown method ' + method;
+    }
+    call_object_method_args(s, m, args);
+}
+
+#! a handler of the tenant that sends its response through the socket of its request with the method that the last
+#! segment of the path names; for /background, a thread of the handler sends it after the handler returned, once
+#! go is released
+class TenantSocketHandler inherits AbstractHttpRequestHandler {
+    public {
+        *Counter go;
+        *Counter entered;
+        *Queue results;
+        #! the event source of the response for /sse, /race and /after
+        *object sse_source;
+        #! ends the thread of /race
+        bool stop;
+        #! the methods that the thread of /after calls once the stream was handed over
+        list<string> after_methods = ();
+        #! released by the host once the event stream of /pushlate was handed over
+        *Counter go2;
+    }
+
+    #! the body of a request for /bodystream/ is streamed to the handler
+    bool wantsBodyStreaming(hash<auto> cx, hash<auto> hdr) {
+        return (hdr.path ?? '').find('bodystream') >= 0;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        list<string> path = cx.raw_path.split('/');
+        string method = path.last();
+        hash<auto> hi = cx{'header-info'};
+        switch (path[1]) {
+            case 'sse':
+                return <HttpResponseInfo>{'code': 200, 'hdr': {'Content-Type': 'text/event-stream'},
+                    'sse_source': sse_source};
+            # a thread of the handler races the server's hand-over of the event stream
+            case 'race': {
+                Counter running(1);
+                background spin(s, hi, running);
+                running.waitForZero();
+                return <HttpResponseInfo>{'code': 200, 'hdr': {'Content-Type': 'text/event-stream'},
+                    'sse_source': sse_source};
+            }
+            # a thread of the handler sends once the server handed over the event stream (go is released)
+            case 'after':
+                background sendAfter(s, hi);
+                return <HttpResponseInfo>{'code': 200, 'hdr': {'Content-Type': 'text/event-stream'},
+                    'sse_source': sse_source};
+            # the first send before the filter is set, the second after
+            case 'mid':
+                tenant_send(s, hi, path[2]);
+                entered.dec();
+                go.waitForZero(30s);
+                try {
+                    tenant_send(s, hi, path[3]);
+                    results.push('sent');
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex.err + ': ' + ex.desc);
+                }
+                return <HttpResponseInfo>{'code': 200, 'reply_sent': True};
+            # an HTTP/2 push promise and the header of the promised stream's response before the server has a filter;
+            # then an event stream, and once it was handed over (go2), the data of the promised stream
+            case 'pushlate': {
+                int promised;
+                try {
+                    promised = s.submitHttp2PushPromise(hi.stream_id, '/SECRET-pushed', {});
+                    s.submitHttp2StreamingResponseHeaders(promised, 200, {'content-type': 'text/plain'});
+                    results.push('promised');
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push('promise: ' + ex.err + ': ' + ex.desc);
+                }
+                entered.dec();
+                go.waitForZero(30s);
+                background sendPromised(s, hi, promised);
+                return <HttpResponseInfo>{'code': 200, 'hdr': {'Content-Type': 'text/event-stream'},
+                    'sse_source': sse_source};
+            }
+            # reply_sent with streaming after a send that was refused, once go is released (the host removes the
+            # filter before)
+            case 'fakelate':
+                try {
+                    tenant_send(s, hi, method);
+                    results.push('sent');
+                } catch (hash<ExceptionInfo> ex) {
+                    results.push(ex.err + ': ' + ex.desc);
+                }
+                entered.dec();
+                go.waitForZero(30s);
+                return <HttpResponseInfo>{'code': 200, 'reply_sent': True, 'streaming': True};
+            # reply_sent after a send that was refused
+            case 'fake':
+            case 'fakestream':
+            case 'bodystream':
+                try {
+                    tenant_send(s, hi, method);
+                } catch (hash<ExceptionInfo> ex) {
+                }
+                return <HttpResponseInfo>{'code': 200, 'reply_sent': True, 'streaming': path[1] != 'fake'};
+        }
+        if (method == 'background') {
+            background sendLater(s, hi);
+            return <HttpResponseInfo>{'code': 200, 'body': 'tenant-returned', 'hdr': {'Content-Type': 'text/plain'}};
+        }
+        tenant_send(s, hi, method);
+        return <HttpResponseInfo>{'code': 200, 'reply_sent': True};
+    }
+
+    #! sends a response of its own and the data of an event, again and again, until stop is set; reports
+    #! 'response-sent' if a response was sent, 'start-error' for an error that is not a refusal, otherwise 'done' with
+    #! the number of the data sends that were accepted
+    private spin(Socket s, hash<auto> hi, Counter running) {
+        int data_ok = 0;
+        int tries = 0;
+        running.dec();
+        date end = now_us() + 20s;
+        binary ev = binary(\"data: tenant-race\\n\\n\");
+        while (!stop && now_us() < end) {
+            ++tries;
+            try {
+                tenant_send(s, hi, hi.http3 ? 'submitQuicResponse' : 'submitHttp2Response');
+                results.push('response-sent after ' + tries);
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.desc !~ /response filter/) {
+                    results.push('start-error: ' + ex.err + ': ' + ex.desc);
+                    return;
+                }
+            }
+            if (!data_ok) {
+                try {
+                    if (hi.http3) {
+                        s.submitQuicStreamData(hi.session_id, hi.stream_id, ev, False);
+                    } else {
+                        s.sendHttp2StreamData(hi.stream_id, ev, False);
+                    }
+                    ++data_ok;
+                } catch (hash<ExceptionInfo> ex) {
+                }
+            }
+        }
+        results.push(sprintf('done data=%d', data_ok));
+    }
+
+    #! calls the methods of after_methods once go is released, and sends the data of an event
+    private sendAfter(Socket s, hash<auto> hi) {
+        go.waitForZero(30s);
+        foreach string method in (after_methods) {
+            try {
+                tenant_send(s, hi, method);
+                results.push(method + ': sent');
+            } catch (hash<ExceptionInfo> ex) {
+                results.push(method + ': ' + ex.err + ': ' + ex.desc);
+            }
+        }
+        try {
+            binary ev = binary(\"data: tenant-after\\n\\n\");
+            if (hi.http3) {
+                s.submitQuicStreamData(hi.session_id, hi.stream_id, ev, False);
+            } else {
+                s.sendHttp2StreamData(hi.stream_id, ev, False);
+            }
+            results.push('data: sent');
+        } catch (hash<ExceptionInfo> ex) {
+            results.push('data: ' + ex.err + ': ' + ex.desc);
+        }
+    }
+
+    #! sends the data of a promised stream and of the request's own stream once go2 is released
+    private sendPromised(Socket s, hash<auto> hi, int promised) {
+        go2.waitForZero(30s);
+        try {
+            s.sendHttp2StreamData(promised, binary('TENANT-SECRET-pushed'), True);
+            results.push('promised-data: sent');
+        } catch (hash<ExceptionInfo> ex) {
+            results.push('promised-data: ' + ex.err + ': ' + ex.desc);
+        }
+        try {
+            s.sendHttp2StreamData(hi.stream_id, binary(\"data: tenant-own\\n\\n\"), False);
+            results.push('own-data: sent');
+        } catch (hash<ExceptionInfo> ex) {
+            results.push('own-data: ' + ex.err + ': ' + ex.desc);
+        }
+    }
+
+    private sendLater(Socket s, hash<auto> hi) {
+        try {
+            go.waitForZero(30s);
+            tenant_send(s, hi, hi.http3 ? 'submitQuicResponse' : 'submitHttp2Response');
+            results.push('sent');
+        } catch (hash<ExceptionInfo> ex) {
+            results.push(ex.err + ': ' + ex.desc);
+        }
+    }
+}
+
+AbstractHttpRequestHandler sub tenant_socket_handler() {
+    return new TenantSocketHandler();
+}
+
+#! a WebSocket connection of the tenant that echoes its messages
+class TenantWsConnection inherits WebSocketConnection {
+    constructor(WebSocketHandler h) : WebSocketConnection(h) {
+    }
+
+    gotMessage(string msg) {
+        send('tenant:' + msg);
+    }
+}
+
+#! a WebSocket handler of the tenant
+class TenantWsHandler inherits WebSocketHandler {
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new TenantWsConnection(self);
+    }
+}
+
+AbstractHttpRequestHandler sub tenant_ws_handler() {
+    return new TenantWsHandler();
+}
+
+#! a REST class of the tenant that sends its response through the socket of its request (cx.socketobject)
+class TenantSocketRest inherits AbstractRestClass {
+    string name() {
+        return 'sockrest';
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        hash<auto> hi = cx{'header-info'};
+        # the context of a REST class has no stream of the request: the socket's error sender acts on its own stream
+        tenant_send(cx.socketobject, hi, (hi.http2 || hi.http3) ? 'sendErrorResponse' : 'sendHTTPResponse');
+        return <HttpHandlerResponseInfo>{'code': 200, 'reply_sent': True};
+    }
+}
+
+AbstractRestClass sub tenant_socket_rest() {
+    return new TenantSocketRest();
+}
+
+#! a REST class of the tenant that sends its response through the socket of its request once go is released
+class TenantLateRest inherits AbstractRestClass {
+    public {
+        *Counter entered;
+        *Counter go;
+        *Queue results;
+    }
+
+    string name() {
+        return 'laterest';
+    }
+
+    hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
+        hash<auto> hi = cx{'header-info'};
+        entered.dec();
+        go.waitForZero(30s);
+        try {
+            tenant_send(cx.socketobject, hi, (hi.http2 || hi.http3) ? 'sendErrorResponse' : 'sendHTTPResponse');
+            results.push('sent');
+        } catch (hash<ExceptionInfo> ex) {
+            results.push(ex.err + ': ' + ex.desc);
+        }
+        return <HttpHandlerResponseInfo>{'code': 200, 'reply_sent': True};
+    }
+}
+
+AbstractRestClass sub tenant_late_rest() {
+    return new TenantLateRest();
+}
+
+#! a handler of the tenant that answers inline, and raises an error for one path
+class TenantInlineHandler inherits AbstractHttpRequestHandler {
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        return True;
+    }
+
+    hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"TENANT-SECRET-inline\"};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (cx.raw_path == \"/tenant-raise\") {
+            throw \"LEAK\", \"TENANT-SECRET-raise\";
+        }
+        return <HttpResponseInfo>{\"code\": 200, \"body\": \"TENANT-SECRET-full\"};
+    }
+}
+
+object sub tenant_inline_handler() {
+    return new TenantInlineHandler();
+}
 
 string sub tenant_set(object server) {
     try {
@@ -125,6 +724,25 @@ string sub tenant_set(object server) {
 string sub tenant_clear(object server) {
     try {
         server.setResponseFilter();
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub tenant_add_fast_route(object server) {
+    try {
+        server.addFastRoute(\"/fast\", {\"public\": True, \"response\": {\"code\": 200, \"body\": \"tenant\",
+            \"content_type\": \"text/plain\"}});
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub tenant_remove_fast_route(object server) {
+    try {
+        server.removeFastRoute(\"/fast\");
         return \"ok\";
     } catch (hash<ExceptionInfo> ex) {
         return ex.err;
@@ -151,30 +769,106 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         addTestCase("a filter is replaced and removed between requests", \testReplaceRemove());
         addTestCase("the filter sees the response on HTTP/2", \testH2());
         addTestCase("the filter sees the response on HTTP/3", \testH3());
-        addTestCase("the filter is not called for a request that no handler matches", \testNoHandler());
-        addTestCase("getResponseFilter() reports the filter", \testGetter());
+        addTestCase("the filter is called with no handler for a request that no handler matches", \testNoHandler());
+        addTestCase("hasResponseFilter() reports the filter", \testHasFilter());
         addTestCase("a protocol error that the server answers itself is not filtered", \testProtocolError());
-        addTestCase("an event stream a handler starts itself is filtered too", \testSelfStarted());
+        addTestCase("an event stream that a socket handler starts itself is filtered", \testSelfStarted());
         addTestCase("sandboxed code sets or clears the filter only of a server its sandbox created", \testSandbox());
+        addTestCase("a refusal closes an HTTP/1.1 keep-alive connection", \testRefuseKeepAlive());
+        addTestCase("every response path of a handler is refused on HTTP/1.1", \testRefusePathsH1());
+        addTestCase("every response path of a handler is refused on HTTP/2", \testRefusePathsH2());
+        addTestCase("every response path of a handler is refused on HTTP/3", \testRefusePathsH3());
+        addTestCase("the error response of a handler's exception is filtered", \testHandlerException());
+        addTestCase("a handler that answers inline is not answered inline while a filter is set", \testInline());
+        addTestCase("a tenant's inline answer and exception are filtered", \testTenantHandler());
+        addTestCase("the error response of an inline handler's exception", \testInlineException());
+        addTestCase("a refused response's after_send is called with False", \testAfterSend());
+        addTestCase("an event source that the filter drops is stopped by the server", \testDropSource());
+        addTestCase("a refused protocol upgrade gets a fixed reason", \testRefuseUpgrade());
+        addTestCase("a response that the server replaces calls after_send with False", \testReplacedAfterSend());
+        addTestCase("an invalid status code does not send the handler's response", \testInvalidCode());
+        addTestCase("sandboxed code changes the fast routes only of a server its sandbox created",
+            \testFastRouteOwner());
+        addTestCase("the paths that are not filtered by design", \testUnfiltered());
+        addTestCase("a tenant's handler sends no response through its socket on HTTP/1.1", \testTenantSocketH1());
+        addTestCase("a tenant's handler sends no response through its socket on HTTP/2", \testTenantSocketH2());
+        addTestCase("a tenant's handler sends no response through its socket on HTTP/3", \testTenantSocketH3());
+        addTestCase("a tenant's thread sends no response through the socket after its handler returned",
+            \testTenantSocketLater());
+        addTestCase("a tenant's REST class of a host's RestHandler sends no response through its socket",
+            \testTenantRestSocket());
+        addTestCase("without a filter, and for a trusted handler, the socket sends the handler's response",
+            \testSocketSendsAllowed());
+        addTestCase("an inline response is not sent when a filter was set while the handler answered",
+            \testInlineRace());
+        addTestCase("a filter set while a tenant's handler sends its response refuses the rest of it",
+            \testTenantSocketMidResponse());
+        addTestCase("reply_sent of a tenant's handler whose send was refused gets an error response",
+            \testTenantFakeReplySent());
+        addTestCase("a tenant's event stream and WebSocket connection that the filter accepts are sent",
+            \testTenantStreamsAccepted());
+        addTestCase("a tenant's thread that races the hand-over of an event stream sends no response",
+            \testTenantSseRace());
+        addTestCase("after the hand-over of an event stream, a tenant's socket starts no response",
+            \testTenantAfterHandOver());
+        addTestCase("a filter set while a tenant's REST class runs refuses its sends through the socket",
+            \testTenantLateRest());
+        addTestCase("reply_sent of a tenant's handler whose send was refused, after the filter was removed",
+            \testTenantRefusedFilterRemoved());
+        addTestCase("after the hand-over, a tenant's socket sends no data on a stream that it promised before",
+            \testTenantPromisedAfterHandOver());
+        addTestCase("a tenant's event stream handed over without a filter sends nothing once a filter is set",
+            \testTenantUnfilteredStreamThenFilter());
         set_return_value(main());
     }
 
-    private HttpServer newServer(FilterTestHandler handler, *string name) {
+    private HttpServer newServer(AbstractHttpRequestHandler handler, *string name) {
         HttpServer hs(<HttpServerOptionInfo>{
-            "logger": new Logger("filter-" + (name ?? "t"), LoggerLevel::getLevelError()),
+            "logger": new Logger("filter-" + (name ?? "t"), LoggerLevel::getLevelFatal()),
         });
         hs.setDefaultHandler("filter", handler);
         return hs;
     }
 
-    private hash<auto> get(int port, string path) {
+    private static code refuseAll(*Counter calls) {
+        return hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                *HttpServer::AbstractHttpRequestHandler h) {
+            if (calls) {
+                calls.inc();
+            }
+            throw "FILTER-REFUSED", "refused by /internal/host/path";
+        };
+    }
+
+    private static string bodyStr(auto body) {
+        switch (body.typeCode()) {
+            case NT_BINARY: return body.toString("utf8");
+            case NT_STRING: return body;
+        }
+        return "";
+    }
+
+    #! sends a request and returns the response; the connection is closed by the request
+    private hash<auto> get(int port, string path, string method = "GET", *string extra) {
         Socket c();
         c.connect("127.0.0.1:" + port);
         on_exit c.close();
-        c.send(sprintf("GET %s HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: */*\r\nConnection: close\r\n\r\n", path));
+        c.send(sprintf("%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: */*\r\n%sConnection: close\r\n\r\n", method,
+            path, extra ?? ""));
         hash<auto> h = c.readHTTPHeader(Timeout);
+        return {"code": h.status_code, "body": readToEnd(c), "hdr": h};
+    }
+
+    #! reads until the server closes the connection; a hang guard ends a response that is not closed (an event
+    #! stream that a regression lets start)
+    private string readToEnd(Socket c) {
         binary data = binary();
+        date deadline = now_us() + Timeout;
         while (c.isOpen()) {
+            if (now_us() > deadline) {
+                throw "TEST-HANG-GUARD", sprintf("the connection was not closed; received so far: %y",
+                    data.toString("utf8"));
+            }
             try {
                 binary chunk = c.recvBinary(0, Timeout);
                 if (!chunk.size()) {
@@ -188,7 +882,14 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
                 rethrow;
             }
         }
-        return {"code": h.status_code, "body": data.toString("utf8"), "hdr": h};
+        return data.toString("utf8");
+    }
+
+    #! asserts that a response is the one of a refusing filter, without what the handler gave
+    private assertRefused(hash<auto> r, string label) {
+        assertEq(500, r.code, label + ": the refusal is a 500");
+        assertEq(-1, r.body.find("SECRET"), label + ": nothing of the handler's response is sent");
+        assertEq(-1, r.body.find("internal"), label + ": nothing of the filter's error is sent");
     }
 
     testNoFilter() {
@@ -198,7 +899,7 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         hs.waitForAsyncIo();
         on_exit hs.stop();
 
-        assertFalse(hs.getResponseFilter());
+        assertFalse(hs.hasResponseFilter());
         hash<auto> r = get(port, "/plain");
         assertEq(200, r.code);
         assertEq("plain", r.body);
@@ -228,6 +929,10 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         assertEq("data: /sse\n\n", r.body, "an event source passed through is started");
         assertEq(2, calls.getCount());
         assertEq(1, handler.getLastSource().getStarts());
+        # the raw HTTP/1.1 message: its body is chunked
+        assertNeq(-1, get(port, "/chunked").body.find("SECRET-chunked"), "a chunked body passed through");
+        assertNeq(-1, get(port, "/callback").body.find("SECRET-callback"), "a send_callback body passed through");
+        assertEq(4, calls.getCount());
     }
 
     testWrapSource() {
@@ -237,7 +942,7 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                 *HttpServer::AbstractHttpRequestHandler h) {
             if (rv.sse_source) {
-                # the handler's source is not used: it is stopped, and the wrapper is sent in its place
+                # the handler's source is replaced: the filter owns it, and stops it as it does not use it
                 rv.sse_source.stop();
                 rv.sse_source = wrapper;
             }
@@ -251,25 +956,21 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         assertEq(200, r.code);
         assertEq("data: wrapped\n\n", r.body, "the wrapper's event, not the handler's, reaches the client");
         assertEq(0, handler.getLastSource().getStarts(), "the replaced source is never started");
-        assertEq(1, handler.getLastSource().getStops());
+        assertEq(1, handler.getLastSource().getStops(), "a replaced source is not stopped by the server too");
         assertEq(1, wrapper.getStarts());
     }
 
     testRefuse() {
         FilterTestHandler handler();
-        Logger logger("filter-refuse", LoggerLevel::getLevelFatal());
-        HttpServer hs(<HttpServerOptionInfo>{"logger": logger});
-        hs.setDefaultHandler("filter", handler);
-        hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
-                *HttpServer::AbstractHttpRequestHandler h) {
-            throw "FILTER-REFUSED", "not allowed";
-        });
+        HttpServer hs = newServer(handler, "refuse");
+        hs.setResponseFilter(refuseAll());
         int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         hs.waitForAsyncIo();
         on_exit hs.stop();
 
         hash<auto> r = get(port, "/sse");
         assertEq(500, r.code, "a refusing filter is a 500");
+        assertEq(RefusedBody, r.body);
         assertEq(-1, r.body.find("data:"), "no event is sent");
         assertFalse(exists r.hdr."content-type" && r.hdr."content-type" =~ /event-stream/);
         FilterTestSource src = handler.getLastSource();
@@ -280,8 +981,7 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
 
     testRaisePlain() {
         FilterTestHandler handler();
-        HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-raise", LoggerLevel::getLevelFatal())});
-        hs.setDefaultHandler("filter", handler);
+        HttpServer hs = newServer(handler, "raise");
         hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                 *HttpServer::AbstractHttpRequestHandler h) {
             throw "FILTER-ERROR", "boom";
@@ -341,7 +1041,7 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         });
         assertEq("two", get(port, "/plain").body, "a new filter replaces the old");
         hs.setResponseFilter();
-        assertFalse(hs.getResponseFilter());
+        assertFalse(hs.hasResponseFilter());
         assertEq("plain", get(port, "/plain").body, "a removed filter is not called");
     }
 
@@ -370,40 +1070,52 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         assertEq(0, handler.getCalls(), "and no handler ran");
     }
 
-    #! an event stream that a handler starts itself (a response with the event stream content type and no event source)
-    #! passes the filter, which can refuse it
+    #! an event stream that a socket handler starts itself (200, the event stream content type, no body and no event
+    #! source) passes the filter, which can refuse it; a refused stream's connection is deregistered
     testSelfStarted() {
-        FilterTestHandler handler();
+        FilterTestSseSocketHandler handler();
         HttpServer hs = newServer(handler, "self");
-        hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
-                *HttpServer::AbstractHttpRequestHandler h) {
-            if (rv.hdr."Content-Type" == MimeTypeSse) {
-                return <HttpResponseInfo>{"code": 403, "body": "no stream", "hdr": {"Content-Type": "text/plain"}};
-            }
-            return rv;
-        });
+        hs.setResponseFilter(refuseAll());
         int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         hs.waitForAsyncIo();
         on_exit hs.stop();
-        hash<auto> r = get(port, "/sse-ct");
-        assertEq(403, r.code, "the filter refused the self-started stream");
+
+        hash<auto> r = get(port, "/events");
+        assertRefused(r, "refused stream");
+        assertEq(0, handler.getSetupCalls(), "the refused stream is never set up");
+        assertEq(1, handler.getDeregCalls(), "the refused stream's connection is deregistered");
+
+        # a filter that answers the stream with a response of its own: the stream's connection is deregistered too
+        hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                *HttpServer::AbstractHttpRequestHandler h) {
+            return <HttpResponseInfo>{"code": 403, "body": "no stream", "hdr": {"Content-Type": "text/plain"}};
+        });
+        r = get(port, "/events");
+        assertEq(403, r.code, "the filter refused the stream with its own response");
         assertEq("no stream", r.body);
+        assertEq(0, handler.getSetupCalls(), "the replaced stream is never set up");
+        assertEq(2, handler.getDeregCalls(), "the replaced stream's connection is deregistered");
+
+        # without the filter the stream is the handler's
         hs.setResponseFilter();
-        assertEq(200, get(port, "/sse-ct").code, "without the filter the stream is the handler's");
+        Socket c();
+        c.connect("127.0.0.1:" + port);
+        on_exit c.close();
+        c.send("GET /events HTTP/1.1\r\nHost: 127.0.0.1\r\nAccept: text/event-stream\r\n\r\n");
+        hash<auto> h = c.readHTTPHeader(Timeout);
+        assertEq(200, h.status_code, "without the filter the stream is started");
+        assertNeq(NOTHING, handler.setup_started.get(Timeout), "the stream is set up");
     }
 
     #! sandboxed code cannot set, replace or remove the filter of a server it did not create
     testSandbox() {
-        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
-        p.setSandboxManager(new SandboxManager());
-        p.parse(TenantSource, "tenant");
-
+        Program p = newTenant();
         FilterTestHandler handler();
         HttpServer hs = newServer(handler, "sandbox");
         on_exit hs.stop();
         # the host's server, without a filter: the tenant cannot set one
         assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("tenant_set", hs));
-        assertFalse(hs.getResponseFilter(), "the tenant's filter was not set");
+        assertFalse(hs.hasResponseFilter(), "the tenant's filter was not set");
         # the host's filter: the tenant can neither replace nor remove it
         hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                 *HttpServer::AbstractHttpRequestHandler h) {
@@ -412,7 +1124,7 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         });
         assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("tenant_set", hs));
         assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("tenant_clear", hs));
-        assertTrue(hs.getResponseFilter(), "the host's filter is still set");
+        assertTrue(hs.hasResponseFilter(), "the host's filter is still set");
         int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         hs.waitForAsyncIo();
         assertEq("host", get(port, "/plain").body, "the host's filter still runs");
@@ -423,17 +1135,17 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         assertEq("ok", p.callFunction("tenant_clear", ts));
     }
 
-    testGetter() {
+    testHasFilter() {
         FilterTestHandler handler();
         HttpServer hs = newServer(handler);
-        assertFalse(hs.getResponseFilter());
+        assertFalse(hs.hasResponseFilter());
         hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                 *HttpServer::AbstractHttpRequestHandler h) {
             return rv;
         });
-        assertTrue(hs.getResponseFilter());
+        assertTrue(hs.hasResponseFilter());
         hs.setResponseFilter();
-        assertFalse(hs.getResponseFilter());
+        assertFalse(hs.hasResponseFilter());
     }
 
     testNoHandler() {
@@ -456,12 +1168,1026 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         assertEq(0, seen.size(), "once");
     }
 
+    #! a refused response closes a keep-alive connection: a pipelined second request is not answered
+    testRefuseKeepAlive() {
+        FilterTestHandler handler();
+        HttpServer hs = newServer(handler, "keep-alive");
+        hs.setResponseFilter(refuseAll());
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+        on_exit hs.stop();
+
+        Socket c();
+        c.connect("127.0.0.1:" + port);
+        on_exit c.close();
+        c.send("GET /plain HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\nGET /plain HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n");
+        hash<auto> h = c.readHTTPHeader(Timeout);
+        assertEq(500, h.status_code);
+        assertEq("close", h.connection.lwr(), "the refusal announces the close of the connection");
+        string rest = readToEnd(c);
+        assertEq(RefusedBody, rest, "only the refusal is sent: the connection is closed after it");
+    }
+
+    testRefusePathsH1() {
+        FilterTestHandler handler();
+        HttpServer hs = newServer(handler, "paths-h1");
+        Counter calls(0);
+        hs.setResponseFilter(refuseAll(calls));
+        hs.setHandler("auth", "/auth", NOTHING, new FilterTestAuthHandler());
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+        on_exit hs.stop();
+
+        int n = 0;
+        foreach string path in ("/plain", "/chunked", "/callback", "/sse", "/redirect", "/notfound", "/raise",
+                "/auth") {
+            hash<auto> r = get(port, path);
+            assertRefused(r, "HTTP/1.1 " + path);
+            assertEq(++n, calls.getCount(), "HTTP/1.1 " + path + ": the filter saw the response");
+        }
+        # the response of handleExpectHeader() that refuses a request
+        hash<auto> r = get(port, "/expect", "POST", "Expect: 100-continue\r\nContent-Length: 4\r\n");
+        assertRefused(r, "HTTP/1.1 expect");
+        assertEq(++n, calls.getCount(), "HTTP/1.1 expect: the filter saw the response");
+        # a HEAD request
+        r = get(port, "/plain", "HEAD");
+        assertEq(500, r.code, "HTTP/1.1 HEAD: the refusal is a 500");
+        assertEq("", r.body, "HTTP/1.1 HEAD: no body");
+    }
+
+    testRefusePathsH2() {
+        testRefusePathsProto("h2");
+    }
+
+    testRefusePathsH3() {
+        testRefusePathsProto("h3");
+    }
+
+    private testRefusePathsProto(string proto) {
+        FilterTestHandler handler();
+        HttpServer hs = newServer(handler, "paths-" + proto);
+        Counter calls(0);
+        hs.setResponseFilter(refuseAll(calls));
+        hash<auto> t = startTls(hs, proto);
+        on_exit hs.stopImmediate();
+        HttpClientIo::HttpClientConnectionManager mgr = newClient(proto);
+        on_exit mgr.closeAll();
+
+        int n = 0;
+        foreach string path in ("/plain", "/chunked", "/callback", "/sse", "/notfound", "/raise") {
+            hash<auto> r = mgr.request(t.url, "GET", path, {"Accept": "*/*"});
+            string label = proto + " " + path;
+            assertRefused({"code": r.status_code, "body": bodyStr(r.body)}, label);
+            assertEq(RefusedBody, bodyStr(r.body), label + ": the refusal's body");
+            assertFalse(exists r.headers.connection, label + ": no Connection header");
+            assertEq(++n, calls.getCount(), label + ": the filter saw the response");
+        }
+        FilterTestSource src = handler.getLastSource();
+        assertEq(0, src.stopped.waitForZero(Timeout), proto + ": the refused event source is stopped");
+        assertEq(0, src.getStarts(), proto + ": the refused event source is never started");
+    }
+
+    #! the error response that the server makes of a handler's exception is passed to the filter like any other
+    #! response of the handler, on every HTTP version
+    testHandlerException() {
+        FilterTestHandler handler();
+        HttpServer hs = newServer(handler, "exception");
+        Queue seen();
+        bool refuse = True;
+        hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                *HttpServer::AbstractHttpRequestHandler h) {
+            seen.push({"code": rv."code", "body": rv.body, "same": h === handler});
+            if (refuse) {
+                throw "FILTER-REFUSED", "refused";
+            }
+            rv.body = "host: " + rv."code";
+            return rv;
+        });
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+        on_exit hs.stop();
+
+        hash<auto> r = get(port, "/raise");
+        assertRefused(r, "refused exception");
+        hash<auto> s = seen.get(Timeout);
+        assertEq(500, s."code", "the filter gets the error response");
+        assertEq("LEAK: SECRET-raise", s.body, "with the body that would be sent without a filter");
+        assertTrue(s.same, "and the handler");
+        refuse = False;
+        r = get(port, "/raise");
+        assertEq(500, r.code);
+        assertRegex("host: 500", r.body, "the filter's response is sent");
+        assertEq(-1, r.body.find("SECRET"));
+        seen.get(Timeout);
+        assertEq(0, seen.size(), "the filter is called once for the response");
+    }
+
+    #! while a filter is set, a handler that answers inline gets its request on the full path, whose response the
+    #! filter sees
+    testInline() {
+        FilterTestInlineHandler handler();
+        HttpServer hs = newServer(handler, "inline");
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+        on_exit hs.stop();
+
+        hash<auto> r = get(port, "/inline");
+        assertEq(200, r.code);
+        assertEq("SECRET-inline", r.body, "without a filter the request is answered inline");
+        assertEq({"inline": 1, "full": 0}, handler.getCalls());
+
+        hs.setResponseFilter(refuseAll());
+        r = get(port, "/inline");
+        assertRefused(r, "inline handler");
+        assertEq({"inline": 1, "full": 1}, handler.getCalls(), "the request took the full path");
+
+        hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                *HttpServer::AbstractHttpRequestHandler h) {
+            return rv;
+        });
+        r = get(port, "/inline");
+        assertEq("SECRET-full", r.body, "a filter that passes the response sends the full path's response");
+        assertEq({"inline": 1, "full": 2}, handler.getCalls());
+
+        hs.setResponseFilter();
+        assertEq("SECRET-inline", get(port, "/inline").body, "the inline path is used again without the filter");
+        assertEq({"inline": 2, "full": 2}, handler.getCalls());
+    }
+
+    #! a handler of a tenant (a class of sandboxed code) on the host's server: its inline answer and its exception
+    #! are filtered
+    testTenantHandler() {
+        Program p = newTenant();
+        HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-tenant", LoggerLevel::getLevelFatal())});
+        hs.setDefaultHandler("tenant", p.callFunction("tenant_inline_handler"));
+        hs.setResponseFilter(refuseAll());
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+        on_exit hs.stop();
+
+        assertRefused(get(port, "/tenant"), "tenant inline handler");
+        assertRefused(get(port, "/tenant-raise"), "tenant handler exception");
+    }
+
+    #! the error response of an inline handler's exception has the error and its description only, as that of a
+    #! handler on the full path
+    testInlineException() {
+        FilterTestInlineHandler handler();
+        HttpServer hs = newServer(handler, "inline-raise");
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+        on_exit hs.stop();
+
+        hash<auto> r = get(port, "/inline-raise");
+        assertEq(500, r.code);
+        assertEq("INLINE-LEAK: SECRET-inline-raise", r.body, "no class name of the handler");
+        assertEq({"inline": 1, "full": 0}, handler.getCalls());
+    }
+
+    #! the after_send callback of a response that is not sent is called with False: a refused response, and one that
+    #! the filter replaces with a response without it
+    testAfterSend() {
+        FilterTestHandler handler();
+        HttpServer hs = newServer(handler, "after-send");
+        hs.setResponseFilter(refuseAll());
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+        on_exit hs.stop();
+
+        assertRefused(get(port, "/after-send"), "after_send");
+        assertEq(False, handler.after_send.get(Timeout), "a refused response's after_send is called with False");
+
+        hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                *HttpServer::AbstractHttpRequestHandler h) {
+            return <HttpResponseInfo>{"code": 403, "body": "replaced", "hdr": {"Content-Type": "text/plain"}};
+        });
+        hash<auto> r = get(port, "/after-send");
+        assertEq(403, r.code);
+        assertEq(False, handler.after_send.get(Timeout), "a dropped after_send is called with False");
+
+        hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                *HttpServer::AbstractHttpRequestHandler h) {
+            return rv;
+        });
+        r = get(port, "/after-send");
+        assertEq(200, r.code);
+        assertEq(True, handler.after_send.get(Timeout), "an after_send passed through reports the transmission");
+        assertEq(0, handler.after_send.size(), "each callback is called once");
+    }
+
+    #! an event source that the filter's response drops without one in its place is stopped by the server, and never
+    #! started
+    testDropSource() {
+        FilterTestHandler handler();
+        HttpServer hs = newServer(handler, "drop");
+        hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                *HttpServer::AbstractHttpRequestHandler h) {
+            if (rv.sse_source) {
+                return <HttpResponseInfo>{"code": 403, "body": "no stream", "hdr": {"Content-Type": "text/plain"}};
+            }
+            return rv;
+        });
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+        on_exit hs.stop();
+
+        hash<auto> r = get(port, "/sse");
+        assertEq(403, r.code);
+        FilterTestSource src = handler.getLastSource();
+        assertEq(0, src.stopped.waitForZero(Timeout), "the dropped event source is stopped");
+        assertEq(0, src.getStarts(), "and never started");
+        assertEq(1, src.getStops(), "once");
+    }
+
+    #! a protocol upgrade that the filter refuses is abandoned with a fixed reason: the handler gets nothing of the
+    #! filter's error
+    testRefuseUpgrade() {
+        FilterTestUpgradeHandler handler();
+        HttpServer hs = newServer(handler, "upgrade");
+        hs.setResponseFilter(refuseAll());
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+        on_exit hs.stop();
+
+        hash<auto> r = get(port, "/ws", "GET", "Upgrade: websocket\r\nSec-WebSocket-Version: 13\r\n"
+            "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n");
+        assertEq(500, r.code, "the refused upgrade is a 500");
+        assertEq(RefusedUpgradeReason, handler.reasons.get(Timeout), "the handler gets the fixed reason");
+    }
+
+    #! a response that the server replaces with an error of its own (an informational status as the final response, a
+    #! protocol upgrade that the request does not ask for) calls the handler's after_send with False
+    testReplacedAfterSend() {
+        FilterTestHandler handler();
+        HttpServer hs = newServer(handler, "replaced");
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+        on_exit hs.stop();
+
+        assertEq(500, get(port, "/informational").code);
+        assertEq(False, handler.after_send.get(Timeout), "1xx: after_send is called with False");
+        assertEq(500, get(port, "/upgrade-not-asked").code);
+        assertEq(False, handler.after_send.get(Timeout), "101 not asked: after_send is called with False");
+    }
+
+    #! the error response for an invalid status code does not have the handler's response in it
+    testInvalidCode() {
+        FilterTestHandler handler();
+        HttpServer hs = newServer(handler, "invalid");
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+        on_exit hs.stop();
+
+        hash<auto> r = get(port, "/invalid");
+        assertEq(500, r.code);
+        assertEq(-1, r.body.find("SECRET"), "the handler's body is not in the error response");
+        assertEq(-1, r.body.find("999"), "nor is the rest of its response");
+    }
+
+    #! sandboxed code cannot add or remove the fast routes of a server it did not create
+    testFastRouteOwner() {
+        Program p = newTenant();
+        FilterTestHandler handler();
+        HttpServer hs = newServer(handler, "fast-owner");
+        on_exit hs.stop();
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("tenant_add_fast_route", hs));
+        assertFalse(exists hs.getFastRouteInfo().routes{"/fast"}, "the tenant's route was not added");
+        hs.addFastRoute("/fast", {"public": True, "response": {"code": 200, "body": "host",
+            "content_type": "text/plain"}});
+        assertEq("SANDBOX-OBJECT-ACCESS-ERROR", p.callFunction("tenant_remove_fast_route", hs));
+        assertTrue(exists hs.getFastRouteInfo().routes{"/fast"}, "the host's route is still there");
+        # the tenant's own server
+        object ts = p.callFunction("tenant_make_server");
+        on_exit ts.stop();
+        assertEq("ok", p.callFunction("tenant_add_fast_route", ts));
+        assertEq("ok", p.callFunction("tenant_remove_fast_route", ts));
+    }
+
+    #! the paths that the filter does not see, by design: a response that a handler sent itself through the socket of
+    #! its request (reply_sent), and a fast route
+    testUnfiltered() {
+        HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-unfiltered", LoggerLevel::getLevelFatal())});
+        hs.setHandler("sock", "/sock", NOTHING, new FilterTestSocketReplyHandler());
+        hs.setDefaultHandler("filter", new FilterTestHandler());
+        Counter calls(0);
+        hs.setResponseFilter(refuseAll(calls));
+        hs.addFastRoute("/fast", {"public": True, "response": {"code": 200, "body": "fast",
+            "content_type": "text/plain"}});
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+        on_exit hs.stop();
+
+        hash<auto> r = get(port, "/sock");
+        assertEq(200, r.code, "reply_sent: the handler's own response");
+        assertEq("SECRET-socket", r.body);
+        r = get(port, "/fast");
+        assertEq(200, r.code, "fast route");
+        assertEq("fast", r.body);
+        assertEq(0, calls.getCount(), "the filter saw neither");
+    }
+
+    #! the methods of the socket of a request that start or send a response, by protocol
+    private static list<string> socketMethods(string proto) {
+        switch (proto) {
+            case "h1":
+                return ("sendHTTPResponse", "sendHTTPResponseStream", "sendHTTPResponseWithCallback",
+                    "sendHTTPResponseHeader", "interim");
+            case "h2":
+                return ("submitHttp2Response", "submitHttp2StreamingResponseHeaders",
+                    "submitHttp2StreamingResponseWithStream", "submitHttp2ConnectResponse", "submitHttp2PushPromise",
+                    "sendHttp2StreamData", "sendHttp2Trailers", "sendHttp2StreamWebSocketClose",
+                    "startPollSendHttp2Response", "startPollSendHttp2StreamingResponse",
+                    "startPollSendHttp2ConnectResponse", "sendErrorResponse");
+        }
+        return ("submitQuicResponse", "submitQuicResponseStreaming", "submitQuicStreamingResponseWithStream",
+            "submitQuicConnectResponse", "submitQuicStreamData", "submitQuicStreamWebSocketClose",
+            "submitQuicDatagram", "startPollQuicSendResponse", "startPollQuicSendStreamingResponse",
+            "sendErrorResponse");
+    }
+
+    #! the name of the method of the socket that a test method of the tenant calls
+    private static string socketMethodName(string method) {
+        switch (method) {
+            case "sendHTTPResponseStream":
+            case "interim":
+                return "sendHTTPResponse";
+        }
+        return method;
+    }
+
+    #! sends a request on the protocol and returns the response
+    private hash<auto> protoGet(string proto, hash<auto> t, *HttpClientIo::HttpClientConnectionManager mgr,
+            string path) {
+        if (proto == "h1") {
+            return get(t.port, path);
+        }
+        hash<auto> r = mgr.request(t.url, "GET", path, {"Accept": "*/*"});
+        return {"code": r.status_code, "body": bodyStr(r.body), "hdr": r.headers};
+    }
+
+    #! starts a listener for the protocol; returns its port or URL, and a client for HTTP/2 and HTTP/3
+    private hash<auto> protoStart(HttpServer hs, string proto) {
+        if (proto == "h1") {
+            int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+            hs.waitForAsyncIo();
+            return {"port": port};
+        }
+        return startTls(hs, proto) + {"mgr": newClient(proto)};
+    }
+
+    testTenantSocketH1() {
+        testTenantSocket("h1");
+    }
+
+    testTenantSocketH2() {
+        testTenantSocket("h2");
+    }
+
+    testTenantSocketH3() {
+        testTenantSocket("h3");
+    }
+
+    #! every method of the socket of a tenant's request that starts or sends a response raises an exception while
+    #! the server has a filter: the error response of the exception is the one that the filter sees
+    private testTenantSocket(string proto) {
+        Program p = newTenant();
+        HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-tsock-" + proto,
+            LoggerLevel::getLevelFatal())});
+        hs.setDefaultHandler("tenant", p.callFunction("tenant_socket_handler"));
+        Queue seen();
+        hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                *HttpServer::AbstractHttpRequestHandler h) {
+            seen.push(bodyStr(rv.body));
+            throw "FILTER-REFUSED", "refused";
+        });
+        hash<auto> t = protoStart(hs, proto);
+        on_exit hs.stopImmediate();
+        *HttpClientIo::HttpClientConnectionManager mgr = t.mgr;
+        on_exit if (mgr) {
+            mgr.closeAll();
+        }
+
+        foreach string method in (socketMethods(proto)) {
+            string label = proto + " " + method;
+            hash<auto> r = protoGet(proto, t, mgr, "/sock/" + method);
+            assertRefused(r, label);
+            assertEq(RefusedBody, r.body, label + ": the refusal's body");
+            assertFalse(exists r.hdr."x-tenant", label + ": no header of the tenant");
+            string body = seen.get(Timeout);
+            assertRegex("^HTTP[23]?-HANDLER-SOCKET-ERROR: Socket::" + socketMethodName(method)
+                + "\\(\\): the server has a response filter", body, label + ": the socket refused the send");
+            assertEq(0, seen.size(), label + ": the filter saw one response");
+        }
+    }
+
+    #! the socket of a tenant's request stays refused after the handler returned: a thread of the handler that sends
+    #! through it before the server sends the filter's response is refused
+    testTenantSocketLater() {
+        foreach string proto in ("h2", "h3") {
+            Program p = newTenant();
+            HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-tlater-" + proto,
+                LoggerLevel::getLevelFatal())});
+            object handler = p.callFunction("tenant_socket_handler");
+            handler.go = new Counter(1);
+            handler.results = new Queue();
+            hs.setDefaultHandler("tenant", handler);
+            Counter release(1);
+            # the filter holds the server's response until the tenant's thread has tried to send
+            hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                    *HttpServer::AbstractHttpRequestHandler h) {
+                handler.go.dec();
+                release.waitForZero(Timeout);
+                return rv;
+            });
+            hash<auto> t = protoStart(hs, proto);
+            on_exit hs.stopImmediate();
+            HttpClientIo::HttpClientConnectionManager mgr = t.mgr;
+            on_exit mgr.closeAll();
+            on_exit if (release.getCount()) {
+                release.dec();
+            }
+
+            Queue res();
+            background res.push(protoGet(proto, t, mgr, "/sock/background"));
+            string result = handler.results.get(Timeout);
+            assertRegex("^HTTP[23]-HANDLER-SOCKET-ERROR: Socket::submit(Http2|Quic)Response\\(\\): the server has a "
+                "response filter", result, proto + ": the tenant's thread could not send");
+            release.dec();
+            hash<auto> r = res.get(Timeout);
+            assertEq(200, r.code, proto + ": the filter's response");
+            assertEq("tenant-returned", r.body, proto + ": the response that the handler returned");
+        }
+    }
+
+    #! a REST class of a tenant in a RestHandler of the host gets the socket of its request (cx.socketobject), which
+    #! sends no response while the server has a filter
+    testTenantRestSocket() {
+        Program p = newTenant();
+        foreach string proto in ("h1", "h2", "h3") {
+            RestHandler rest();
+            rest.addClass(p.callFunction("tenant_socket_rest"));
+            HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-trest-" + proto,
+                LoggerLevel::getLevelFatal())});
+            hs.setHandler("rest", "^sockrest", NOTHING, rest);
+            Queue seen();
+            hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                    *HttpServer::AbstractHttpRequestHandler h) {
+                seen.push(bodyStr(rv.body));
+                throw "FILTER-REFUSED", "refused";
+            });
+            hash<auto> t = protoStart(hs, proto);
+            on_exit hs.stopImmediate();
+            *HttpClientIo::HttpClientConnectionManager mgr = t.mgr;
+            on_exit if (mgr) {
+                mgr.closeAll();
+            }
+
+            hash<auto> r = protoGet(proto, t, mgr, "/sockrest");
+            assertRefused(r, proto + " REST class");
+            assertRegex("Socket::[A-Za-z0-9]+\\(\\): the server has a response filter",
+                seen.get(Timeout), proto + ": the socket refused the REST class's send");
+        }
+    }
+
+    #! the socket of a tenant's request sends its response when the server has no filter; that of a handler of
+    #! trusted code also when it has one (not filtered by design)
+    testSocketSendsAllowed() {
+        hash<string, string> method = {"h1": "sendHTTPResponse", "h2": "submitHttp2Response",
+            "h3": "submitQuicResponse"};
+        foreach string proto in ("h1", "h2", "h3") {
+            foreach bool sandboxed in (True, False) {
+                string label = sprintf("%s %s", proto, sandboxed ? "tenant without a filter" : "trusted with a filter");
+                Program p = newTenant(sandboxed);
+                HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-allowed-" + proto,
+                    LoggerLevel::getLevelFatal())});
+                hs.setDefaultHandler("handler", p.callFunction("tenant_socket_handler"));
+                Counter calls(0);
+                if (!sandboxed) {
+                    hs.setResponseFilter(refuseAll(calls));
+                }
+                hash<auto> t = protoStart(hs, proto);
+                on_exit hs.stopImmediate();
+                *HttpClientIo::HttpClientConnectionManager mgr = t.mgr;
+                on_exit if (mgr) {
+                    mgr.closeAll();
+                }
+
+                hash<auto> r = protoGet(proto, t, mgr, "/sock/" + method{proto});
+                assertEq(proto == "h1" ? 299 : 200, r.code, label);
+                assertEq(proto == "h1" ? "TENANT-SECRET-body" : "TENANT-SECRET-" + method{proto}, r.body, label);
+                assertEq(0, calls.getCount(), label + ": the filter is not called");
+            }
+        }
+    }
+
+    #! a filter that is set while a handler answers a request inline: the response, which the filter cannot see on
+    #! the inline path, is not sent; also the error response of its exception
+    testInlineRace() {
+        FilterTestInlineHandler handler();
+        HttpServer hs = newServer(handler, "inline-race");
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+        on_exit hs.stop();
+
+        Counter calls(0);
+        foreach string path in ("/latch", "/latch-inline-raise") {
+            handler.entered = new Counter(1);
+            handler.release = new Counter(1);
+            Queue res();
+            background res.push(get(port, path));
+            assertEq(0, handler.entered.waitForZero(Timeout), path + ": the handler answers inline");
+            hs.setResponseFilter(refuseAll(calls));
+            handler.release.dec();
+            hash<auto> r = res.get(Timeout);
+            assertRefused(r, path);
+            assertEq(RefusedBody, r.body, path + ": the refusal's body");
+            assertEq("close", r.hdr.connection, path + ": the connection is closed");
+            hs.setResponseFilter();
+        }
+        assertEq(0, calls.getCount(), "the inline path does not call the filter");
+        assertEq({"inline": 2, "full": 0}, handler.getCalls(), "both requests were answered inline");
+    }
+
+    #! a filter that is set while a tenant's handler sends its HTTP/1.1 response through its socket: the rest of the
+    #! response is refused (the bytes of a body with a Content-Length, a chunked body and its trailer)
+    testTenantSocketMidResponse() {
+        Program p = newTenant();
+        HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-tmid", LoggerLevel::getLevelFatal())});
+        object handler = p.callFunction("tenant_socket_handler");
+        handler.results = new Queue();
+        hs.setDefaultHandler("tenant", handler);
+        int port = hs.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        hs.waitForAsyncIo();
+        on_exit hs.stop();
+
+        foreach list<string> l in (("sendHTTPResponseHeader", "send"),
+                ("sendHTTPResponseHeaderChunked", "sendHTTPChunkedBodyFromInputStream"),
+                ("sendHTTPResponseHeaderChunked", "sendHTTPChunkedBodyTrailer")) {
+            string label = l[1];
+            handler.entered = new Counter(1);
+            handler.go = new Counter(1);
+            on_exit if (handler.go.getCount()) {
+                handler.go.dec();
+            }
+            Queue res();
+            background res.push(get(port, "/mid/" + l[0] + "/" + l[1]));
+            assertEq(0, handler.entered.waitForZero(Timeout), label + ": the header is sent");
+            hs.setResponseFilter(refuseAll());
+            handler.go.dec();
+            assertRegex("^HTTP-HANDLER-SOCKET-ERROR: Socket::" + l[1] + "\\(\\): the server has a response filter",
+                handler.results.get(Timeout), label + ": the send is refused");
+            hash<auto> r = res.get(Timeout);
+            assertEq(299, r.code, label + ": the header that was sent before the filter");
+            assertEq(-1, r.body.find("SECRET"), label + ": no body of the tenant after the filter was set");
+            hs.setResponseFilter();
+        }
+    }
+
+    #! a tenant's handler whose send was refused and that returns reply_sent (with streaming, also with a streamed
+    #! request body on HTTP/2 and HTTP/3) sent nothing: the request gets an error response, the stream is not left
+    #! open
+    testTenantFakeReplySent() {
+        foreach string proto in ("h1", "h2", "h3") {
+            Program p = newTenant();
+            HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-tfake-" + proto,
+                LoggerLevel::getLevelFatal())});
+            hs.setDefaultHandler("tenant", p.callFunction("tenant_socket_handler"));
+            hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                    *HttpServer::AbstractHttpRequestHandler h) {
+                return rv;
+            });
+            hash<auto> t = protoStart(hs, proto);
+            on_exit hs.stopImmediate();
+            *HttpClientIo::HttpClientConnectionManager mgr = t.mgr;
+            on_exit if (mgr) {
+                mgr.closeAll();
+            }
+
+            string method = {"h1": "sendHTTPResponse", "h2": "submitHttp2Response", "h3": "submitQuicResponse"}{proto};
+            list<string> kinds = proto == "h1" ? ("fake",) : ("fake", "fakestream", "bodystream");
+            foreach string kind in (kinds) {
+                string label = proto + " " + kind;
+                hash<auto> r;
+                if (kind == "bodystream") {
+                    hash<auto> cr = mgr.request(t.url, "POST", "/" + kind + "/" + method,
+                        {"Content-Type": "text/plain"}, "a body that the handler does not read");
+                    r = {"code": cr.status_code, "body": bodyStr(cr.body)};
+                } else {
+                    r = protoGet(proto, t, mgr, "/" + kind + "/" + method);
+                }
+                assertEq(500, r.code, label + ": an error response");
+                assertEq(-1, r.body.find("SECRET"), label + ": nothing of the tenant");
+            }
+        }
+    }
+
+    #! the stream of a response of a tenant's handler that the filter accepts is the handler's: its event stream
+    #! and its WebSocket connection (an HTTP/2 or HTTP/3 extended CONNECT) send through the socket of the request
+    testTenantStreamsAccepted() {
+        foreach string proto in ("h2", "h3") {
+            Program p = newTenant();
+            HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-tstreams-" + proto,
+                LoggerLevel::getLevelFatal())});
+            object handler = p.callFunction("tenant_socket_handler");
+            FilterTestSource src("tenant-" + proto);
+            handler.sse_source = src;
+            hs.setHandler("ws", "^tws", NOTHING, p.callFunction("tenant_ws_handler"));
+            hs.setDefaultHandler("tenant", handler);
+            Counter calls(0);
+            hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                    *HttpServer::AbstractHttpRequestHandler h) {
+                calls.inc();
+                return rv;
+            });
+            hash<HttpListenerOptionInfo> lopt = <HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+                "http_version": "auto",
+            };
+            int port = (proto == "h3") ? hs.addQuicListener(lopt).port : hs.addListener(lopt).port;
+            hs.waitForAsyncIo();
+            on_exit hs.stopImmediate();
+            HttpClientIo::HttpClientConnectionManager mgr = newClient(proto);
+            on_exit mgr.closeAll();
+
+            hash<auto> r = mgr.request("https://127.0.0.1:" + port, "GET", "/sse", {"Accept": MimeTypeSse});
+            assertEq(200, r.status_code, proto + ": the event stream");
+            assertEq("data: tenant-" + proto + "\n\n", bodyStr(r.body), proto + ": the events of the tenant's source");
+            assertEq(1, calls.getCount(), proto + ": the filter saw the event stream's response");
+
+            Queue got();
+            WebSocketClient wsc(sub (*data msg) {
+                if (exists msg) {
+                    got.push(msg);
+                }
+            }, {
+                "url": sprintf("wss://127.0.0.1:%d/tws", port),
+                "http_version": proto == "h3" ? "3.0" : "2.0",
+                "ssl_verify_cert": False,
+                "connect_timeout": 10s,
+            });
+            wsc.connect();
+            on_exit wsc.disconnect();
+            wsc.send("hi");
+            assertEq("tenant:hi", got.get(Timeout), proto + ": the tenant's WebSocket connection sends");
+            assertEq(2, calls.getCount(), proto + ": the filter saw the WebSocket response");
+        }
+    }
+
+    #! a thread of a tenant's handler that sends a response of its own, again and again, while the server sets up
+    #! the event stream of the handler's response that the filter accepted, never sends it: the server hands the
+    #! stream over only after the header of the response, and the socket starts no response after it
+    testTenantSseRace() {
+        int n = 12;
+        foreach string proto in ("h2", "h3") {
+            Program p = newTenant();
+            HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-trace-" + proto,
+                LoggerLevel::getLevelFatal())});
+            object handler = p.callFunction("tenant_socket_handler");
+            handler.results = new Queue();
+            hs.setDefaultHandler("tenant", handler);
+            Counter calls(0);
+            # the host accepts event streams only
+            hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                    *HttpServer::AbstractHttpRequestHandler h) {
+                calls.inc();
+                if ((rv.hdr."Content-Type" ?? "") =~ /event-stream/) {
+                    return rv;
+                }
+                throw "FILTER-REFUSED", "event streams only";
+            });
+            hash<auto> t = protoStart(hs, proto);
+            on_exit hs.stopImmediate();
+            on_exit t.mgr.closeAll();
+            for (int i = 0; i < n; ++i) {
+                string label = sprintf("%s #%d", proto, i);
+                FilterHoldSource src();
+                handler.sse_source = src;
+                handler.stop = False;
+                Queue res();
+                background sub () {
+                    try {
+                        res.push(protoGet(proto, t, t.mgr, "/race"));
+                    } catch (hash<ExceptionInfo> ex) {
+                        res.push({"exc": ex.err + ": " + ex.desc});
+                    }
+                }();
+                assertEq(0, src.started.waitForZero(Timeout), label + ": the event stream is handed over");
+                handler.stop = True;
+                string tres = handler.results.get(Timeout);
+                src.release();
+                hash<auto> r = res.get(Timeout);
+                assertRegex("^done", tres, label + ": the tenant's thread sent no response");
+                assertEq(200, r.code, label + ": the event stream's response");
+                assertRegex("event-stream", r.hdr."content-type" ?? "", label + ": the event stream's header");
+                assertNothing(r.hdr."x-tenant", label + ": no header of the tenant's response");
+                assertEq(-1, r.body.find("SECRET"), label + ": no body of the tenant's response");
+                assertRegex("data: held", r.body, label + ": the event of the host's source");
+            }
+            assertEq(n, calls.getCount(), proto + ": the filter saw each response");
+        }
+    }
+
+    #! after the server handed a tenant's handler the event stream of a response that the filter accepted, the
+    #! socket of its request sends the data of the stream, and still starts no response: no response, no push
+    #! promise, no error response
+    testTenantAfterHandOver() {
+        hash<string, list<string>> starts = {
+            "h2": ("submitHttp2Response", "submitHttp2StreamingResponseHeaders",
+                "submitHttp2StreamingResponseWithStream", "submitHttp2ConnectResponse", "submitHttp2PushPromise",
+                "startPollSendHttp2Response", "startPollSendHttp2StreamingResponse",
+                "startPollSendHttp2ConnectResponse", "sendErrorResponse", "sendHttp2Trailers"),
+            "h3": ("submitQuicResponse", "submitQuicResponseStreaming", "submitQuicStreamingResponseWithStream",
+                "submitQuicConnectResponse", "startPollQuicSendResponse", "startPollQuicSendStreamingResponse",
+                "sendErrorResponse", "submitQuicDatagram"),
+        };
+        foreach string proto in ("h2", "h3") {
+            Program p = newTenant();
+            HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-tafter-" + proto,
+                LoggerLevel::getLevelFatal())});
+            object handler = p.callFunction("tenant_socket_handler");
+            handler.results = new Queue();
+            handler.go = new Counter(1);
+            on_exit if (handler.go.getCount()) {
+                handler.go.dec();
+            }
+            handler.after_methods = starts{proto};
+            FilterHoldSource src();
+            handler.sse_source = src;
+            on_exit src.release();
+            hs.setDefaultHandler("tenant", handler);
+            Counter calls(0);
+            hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                    *HttpServer::AbstractHttpRequestHandler h) {
+                calls.inc();
+                return rv;
+            });
+            hash<auto> t = protoStart(hs, proto);
+            on_exit hs.stopImmediate();
+            on_exit t.mgr.closeAll();
+            Queue res();
+            background sub () {
+                try {
+                    res.push(protoGet(proto, t, t.mgr, "/after"));
+                } catch (hash<ExceptionInfo> ex) {
+                    res.push({"exc": ex.err + ": " + ex.desc});
+                }
+            }();
+            assertEq(0, src.started.waitForZero(Timeout), proto + ": the event stream is handed over");
+            handler.go.dec();
+            string err = proto == "h3" ? "HTTP3-HANDLER-SOCKET-ERROR" : "HTTP2-HANDLER-SOCKET-ERROR";
+            foreach string method in (starts{proto}) {
+                assertRegex("^" + method + ": " + err + ": Socket::" + method + "\\(\\): the server has a response "
+                    "filter.*only on the stream of the response that the filter accepted",
+                    handler.results.get(Timeout), proto + ": " + method + " is refused after the hand-over");
+            }
+            assertEq("data: sent", handler.results.get(Timeout), proto + ": the data of the stream is sent");
+            src.release();
+            hash<auto> r = res.get(Timeout);
+            assertEq(200, r.code, proto + ": the event stream's response");
+            assertNothing(r.hdr."x-tenant", proto + ": no header of the tenant's response");
+            assertEq(-1, r.body.find("SECRET"), proto + ": no body of the tenant's response");
+            assertRegex("data: held", r.body, proto + ": the event of the host's source");
+            assertRegex("data: tenant-after", r.body, proto + ": the tenant's data on the stream");
+            assertEq(1, calls.getCount(), proto + ": the filter saw the response");
+        }
+    }
+
+    #! a filter that is set while a tenant's REST class of a host's RestHandler runs refuses the sends of the socket
+    #! of its request (cx.socketobject) that follow: the server decides at the dispatch, also without a filter, that
+    #! the handler runs the tenant's code
+    testTenantLateRest() {
+        Program p = newTenant();
+        foreach string proto in ("h1", "h2", "h3") {
+            object cls = p.callFunction("tenant_late_rest");
+            cls.entered = new Counter(1);
+            cls.go = new Counter(1);
+            on_exit if (cls.go.getCount()) {
+                cls.go.dec();
+            }
+            cls.results = new Queue();
+            RestHandler rest();
+            rest.addClass(cls);
+            HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-tlate-" + proto,
+                LoggerLevel::getLevelFatal())});
+            hs.setHandler("rest", "^laterest", NOTHING, rest);
+            hash<auto> t = protoStart(hs, proto);
+            on_exit hs.stopImmediate();
+            *HttpClientIo::HttpClientConnectionManager mgr = t.mgr;
+            on_exit if (mgr) {
+                mgr.closeAll();
+            }
+            Queue res();
+            background sub () {
+                try {
+                    res.push(protoGet(proto, t, mgr, "/laterest"));
+                } catch (hash<ExceptionInfo> ex) {
+                    res.push({"code": -1, "body": ex.err + ": " + ex.desc});
+                }
+            }();
+            assertEq(0, cls.entered.waitForZero(Timeout), proto + ": the REST class runs");
+            Counter calls(0);
+            hs.setResponseFilter(refuseAll(calls));
+            cls.go.dec();
+            assertRegex("Socket::[A-Za-z0-9]+\\(\\): the server has a response filter", cls.results.get(Timeout),
+                proto + ": the send of the REST class is refused");
+            hash<auto> r = res.get(Timeout);
+            assertRefused(r, proto + " late REST class");
+            assertNothing(r.hdr."x-tenant" ?? r.hdr."X-Tenant", proto + ": no header of the tenant's response");
+            # HTTP/1.x: the error response of the class's refused send is filtered; HTTP/2 and HTTP/3: reply_sent
+            # after a refused send gets the server's own error response (as without a filter)
+            assertEq(proto == "h1" ? 1 : 0, calls.getCount(), proto + ": the response that the filter saw");
+        }
+    }
+
+    #! a tenant's handler whose send was refused has sent no response also when the filter is removed before it
+    #! returns reply_sent: the socket records the refusal, and the request gets an error response (the stream is
+    #! not left open)
+    testTenantRefusedFilterRemoved() {
+        foreach string proto in ("h2", "h3") {
+            Program p = newTenant();
+            HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-trefrm-" + proto,
+                LoggerLevel::getLevelFatal())});
+            object handler = p.callFunction("tenant_socket_handler");
+            handler.results = new Queue();
+            handler.entered = new Counter(1);
+            handler.go = new Counter(1);
+            on_exit if (handler.go.getCount()) {
+                handler.go.dec();
+            }
+            hs.setDefaultHandler("tenant", handler);
+            hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                    *HttpServer::AbstractHttpRequestHandler h) {
+                return rv;
+            });
+            hash<auto> t = protoStart(hs, proto);
+            on_exit hs.stopImmediate();
+            on_exit t.mgr.closeAll();
+            string method = proto == "h3" ? "submitQuicResponse" : "submitHttp2Response";
+            Queue res();
+            background sub () {
+                try {
+                    res.push(protoGet(proto, t, t.mgr, "/fakelate/" + method));
+                } catch (hash<ExceptionInfo> ex) {
+                    res.push({"code": -1, "body": ex.err + ": " + ex.desc});
+                }
+            }();
+            assertEq(0, handler.entered.waitForZero(Timeout), proto + ": the send was made");
+            assertRegex("the server has a response filter", handler.results.get(Timeout),
+                proto + ": the send is refused");
+            hs.setResponseFilter();
+            handler.go.dec();
+            hash<auto> r = res.get(Timeout);
+            assertEq(500, r.code, proto + ": an error response, not an open stream (" + r.body + ")");
+            assertEq(-1, r.body.find("SECRET"), proto + ": nothing of the tenant");
+        }
+    }
+
+    #! a tenant's handler promises a stream and starts its response while the server has no filter; the host sets
+    #! a filter, which accepts the handler's event stream; after the hand-over of the event stream the socket sends
+    #! the data of the request's own stream, and none of the promised stream, whose response the filter never saw
+    testTenantPromisedAfterHandOver() {
+        Program p = newTenant();
+        HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-tpush", LoggerLevel::getLevelFatal())});
+        object handler = p.callFunction("tenant_socket_handler");
+        handler.results = new Queue();
+        handler.entered = new Counter(1);
+        handler.go = new Counter(1);
+        handler.go2 = new Counter(1);
+        on_exit {
+            if (handler.go.getCount()) {
+                handler.go.dec();
+            }
+            if (handler.go2.getCount()) {
+                handler.go2.dec();
+            }
+        }
+        FilterHoldSource src();
+        handler.sse_source = src;
+        on_exit src.release();
+        hs.setDefaultHandler("tenant", handler);
+        hash<auto> t = protoStart(hs, "h2");
+        on_exit hs.stopImmediate();
+        on_exit t.mgr.closeAll();
+        Queue res();
+        background sub () {
+            try {
+                res.push(protoGet("h2", t, t.mgr, "/pushlate"));
+            } catch (hash<ExceptionInfo> ex) {
+                res.push({"code": -1, "body": ex.err + ": " + ex.desc, "hdr": {}});
+            }
+        }();
+        assertEq(0, handler.entered.waitForZero(Timeout), "the handler runs");
+        assertEq("promised", handler.results.get(Timeout), "the push promise and its header before the filter");
+        Counter calls(0);
+        hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+                *HttpServer::AbstractHttpRequestHandler h) {
+            calls.inc();
+            return rv;
+        });
+        handler.go.dec();
+        assertEq(0, src.started.waitForZero(Timeout), "the event stream is handed over");
+        handler.go2.dec();
+        assertRegex("^promised-data: HTTP2-HANDLER-SOCKET-ERROR: Socket::sendHttp2StreamData\\(\\): the server has a "
+            "response filter.*only on the stream of the response that the filter accepted",
+            handler.results.get(Timeout), "the data of the promised stream is refused");
+        assertEq("own-data: sent", handler.results.get(Timeout), "the data of the request's own stream is sent");
+        src.release();
+        hash<auto> r = res.get(Timeout);
+        assertEq(200, r.code, "the event stream's response");
+        assertRegex("data: tenant-own", r.body, "the tenant's data on its own stream");
+        assertEq(1, calls.getCount(), "the filter saw the event stream's response");
+    }
+
+    #! a tenant's event stream that the server handed over while it had no filter (no filter saw its response) sends
+    #! no data once a filter is set, as a response that the handler started before the filter; the server still ends
+    #! the stream
+    testTenantUnfilteredStreamThenFilter() {
+        foreach string proto in ("h2", "h3") {
+            Program p = newTenant();
+            HttpServer hs(<HttpServerOptionInfo>{"logger": new Logger("filter-tunf-" + proto,
+                LoggerLevel::getLevelFatal())});
+            object handler = p.callFunction("tenant_socket_handler");
+            handler.results = new Queue();
+            handler.go = new Counter(1);
+            on_exit if (handler.go.getCount()) {
+                handler.go.dec();
+            }
+            FilterHoldSource src();
+            handler.sse_source = src;
+            on_exit src.release();
+            hs.setDefaultHandler("tenant", handler);
+            hash<auto> t = protoStart(hs, proto);
+            on_exit hs.stopImmediate();
+            on_exit t.mgr.closeAll();
+            Queue res();
+            background sub () {
+                try {
+                    res.push(protoGet(proto, t, t.mgr, "/after"));
+                } catch (hash<ExceptionInfo> ex) {
+                    res.push({"code": -1, "body": ex.err + ": " + ex.desc, "hdr": {}});
+                }
+            }();
+            assertEq(0, src.started.waitForZero(Timeout), proto + ": the event stream is handed over");
+            Counter calls(0);
+            hs.setResponseFilter(refuseAll(calls));
+            handler.go.dec();
+            string err = proto == "h3" ? "HTTP3-HANDLER-SOCKET-ERROR: Socket::submitQuicStreamData"
+                : "HTTP2-HANDLER-SOCKET-ERROR: Socket::sendHttp2StreamData";
+            string dres = handler.results.get(Timeout);
+            assertRegex("^data: " + err + "\\(\\): the server has a response filter", dres,
+                proto + ": the data of the stream is refused once a filter is set");
+            assertEq(-1, dres.find("only on the stream"), proto + ": the stream was not handed over for a filter");
+            src.release();
+            hash<auto> r = res.get(Timeout);
+            assertEq(200, r.code, proto + ": the event stream, ended by the server");
+            assertRegex("data: held", r.body, proto + ": the event before the filter");
+            assertEq(-1, r.body.find("tenant-after"), proto + ": nothing of the tenant after the filter");
+            assertEq(0, calls.getCount(), proto + ": the stream's response was sent before the filter");
+        }
+    }
+
     testH2() {
         testProto("h2");
     }
 
     testH3() {
         testProto("h3");
+    }
+
+    #! returns the Program of the tenant's code: sandboxed, or of trusted code
+    private Program newTenant(bool sandboxed = True) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        if (sandboxed) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! adds a TLS listener for the protocol, and returns its URL
+    private hash<auto> startTls(HttpServer hs, string proto) {
+        hash<HttpListenerOptionInfo> lopt = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+        };
+        int port = (proto == "h3") ? hs.addQuicListener(lopt).port : hs.addListener(lopt).port;
+        hs.waitForAsyncIo();
+        return {"url": "https://127.0.0.1:" + port};
+    }
+
+    private HttpClientIo::HttpClientConnectionManager newClient(string proto) {
+        return new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_NONE,
+            "protocol": proto,
+            "logger": new Logger("filter-" + proto + "-client", LoggerLevel::getLevelFatal()),
+            "request_timeout": Timeout,
+            "connect_timeout": 10s,
+        });
     }
 
     private testProto(string proto) {
@@ -478,33 +2204,21 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
             }
             return rv;
         });
-        hash<HttpListenerOptionInfo> lopt = <HttpListenerOptionInfo>{
-            "node": "127.0.0.1",
-            "service": 0,
-            "cert": new SSLCertificate(TestCertificates::CertPem),
-            "key": new SSLPrivateKey(TestCertificates::KeyPem),
-        };
-        int port = (proto == "h3") ? hs.addQuicListener(lopt).port : hs.addListener(lopt).port;
-        hs.waitForAsyncIo();
+        hash<auto> t = startTls(hs, proto);
         on_exit hs.stopImmediate();
-
-        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
-            "ssl_verify_mode": SSL_VERIFY_NONE,
-            "protocol": proto,
-            "logger": new Logger("filter-" + proto + "-client", LoggerLevel::getLevelError()),
-            "request_timeout": Timeout,
-            "connect_timeout": 10s,
-        });
+        HttpClientIo::HttpClientConnectionManager mgr = newClient(proto);
         on_exit mgr.closeAll();
-        string url = "https://127.0.0.1:" + port;
 
-        hash<auto> r = mgr.request(url, "GET", "/plain", {});
+        hash<auto> r = mgr.request(t.url, "GET", "/plain", {});
         assertEq(200, r.status_code, proto + ": plain");
         assertEq(1, calls.getCount(), proto + ": the filter saw the plain response");
-        r = mgr.request(url, "GET", "/sse", {"Accept": MimeTypeSse});
+        r = mgr.request(t.url, "GET", "/sse", {"Accept": MimeTypeSse});
         assertEq(200, r.status_code, proto + ": sse");
-        assertEq("data: wrapped-" + proto + "\n\n", r.body.toString("utf8"), proto + ": the wrapper is sent");
+        assertEq("data: wrapped-" + proto + "\n\n", bodyStr(r.body), proto + ": the wrapper is sent");
         assertEq(2, calls.getCount(), proto + ": the filter saw the event stream response");
         assertEq(0, handler.getLastSource().getStarts(), proto + ": the handler's source is never started");
+        r = mgr.request(t.url, "GET", "/chunked", {});
+        assertEq("SECRET-chunked", bodyStr(r.body), proto + ": a chunked body passed through");
+        assertEq(3, calls.getCount(), proto + ": the filter saw the chunked response");
     }
 }
