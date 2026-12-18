@@ -1355,6 +1355,16 @@ authenticate();
     refuses an object that sandboxed code created, also in
     @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()" (qore#6948).
 
+    Three registrations of the standard modules store a value without marking it, and the inventory test of the
+    registries lists them (\c examples/test/runner/shared-registry-marks.txt):
+    - the deferred initialization of a module that trusted code registered (the data provider catalog's and the
+      connection scheme cache's, while it runs): it registers what the module's own code made, which no code that a
+      sandbox governs holds, and it keeps the decision that marks nothing, which refuses an object that sandboxed
+      code created; a registration that such an initialization runs detached is still checked and marked
+    - the data provider type cache, which keeps the check of the caller until the value-aware check of its types
+      (qore#6948 part 2)
+    - test hooks of debug builds, which code that a sandbox governs cannot set
+
     A removal passes no value, so code that a trusted (governed) sandbox without an isolation domain governs can also
     remove what such a registry holds, such as the datasource credential resolver of \c SqlUtil
     (@ref SqlUtil::sqlutil_register_ds_credential_resolver() "sqlutil_register_ds_credential_resolver()"); this affects
