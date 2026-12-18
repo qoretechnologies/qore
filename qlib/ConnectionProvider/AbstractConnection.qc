@@ -181,15 +181,6 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         #! Customization timestamp
         *date customization_timestamp;
 
-        #! optional code for default post-processing of objects created by getImpl()
-        /** must take the connection object and the object created as arguments
-
-            @deprecated use setPostProcessing(), whose code sandboxed code cannot read: any code can read this public
-            member, also the code of sandboxed tenants, which would get the host's code (qore#6749); code set with
-            setPostProcessing() is used instead of the code set here
-        */
-        static *code post_processing;
-
         #! enabled/disabled indicator flag
         bool enabled = True;
 
@@ -285,6 +276,12 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
     }
 
     private:internal {
+        #! The default post-processing code of the objects that every connection creates (see setPostProcessing())
+        /** Process-wide; only this class's own methods reach it: not subclasses, other classes or code outside the
+            module (qore#6749, qore#9491)
+        */
+        static *code default_post_processing;
+
         #! Shortest sensitive value (in bytes) matched as a substring inside a header value
         const int MinimumRedactedSecretLength = 4;
 
@@ -733,22 +730,23 @@ conn.checkSandboxAccess(True);
         @throw SANDBOX-REGISTRATION-ERROR the calling code is sandboxed or acts for sandboxed code: the code is
         process-wide and runs for every caller
 
-        @note code set here is used instead of the code of the deprecated @ref post_processing member, which any code
-        can read
+        @note the public static member \c post_processing that this method replaces was removed: any code could
+        write it, also the code of sandboxed tenants, which would then get the objects that every connection creates
+        for every caller (qore#9491)
 
         @since ConnectionProvider 3.1
     */
     static setPostProcessing(*code callback) [dom=PROCESS_CONTROL] {
         # process-wide: it runs for every caller, of other tenants and of trusted code (qore#6749)
         SandboxManager::checkProcessWideRegistrationOf("set the default post-processing code of connections", callback);
-        ConnectionPostProcessing::callback = callback;
+        default_post_processing = callback;
     }
 
     # process-wide registry getter (qore#8245)
     #! Returns the default post-processing code of the objects that every connection creates
-    /** @return the code set with setPostProcessing(), else the code of the deprecated @ref post_processing member, or
-        @ref nothing "NOTHING" if neither is set or if the calling code is sandboxed or acts for sandboxed code, which
-        does not get the host's code (see @ref sandbox_process_wide_registries)
+    /** @return the code set with setPostProcessing(), or @ref nothing "NOTHING" if none is set or if the calling code
+        is sandboxed or acts for sandboxed code, which does not get the host's code (see
+        @ref sandbox_process_wide_registries)
 
         @since ConnectionProvider 3.1
     */
@@ -757,7 +755,7 @@ conn.checkSandboxAccess(True);
         if (!SandboxManager::isProcessWideRegistrationAllowed()) {
             return;
         }
-        return ConnectionPostProcessing::callback ?? post_processing;
+        return default_post_processing;
     }
 
     #! Checks if the calling code may receive a connection or its credentials from an object holding it
@@ -2396,7 +2394,7 @@ class MyDataProvider inherits AbstractDataProvider {
     #! Calls the default post-processing code, if any, with the object created (see setPostProcessing())
     private:internal postProcess(object o) {
         # read here, as the code that the host set is used for every caller
-        *code pp = ConnectionPostProcessing::callback ?? post_processing;
+        *code pp = default_post_processing;
         if (pp) {
             pp(self, o);
         }
@@ -4026,14 +4024,4 @@ scheme://user:pass@hostname:port/path
     }
 }
 
-#! The default post-processing code of connections (not public: only the module's own code uses it)
-/** Set by trusted code with AbstractConnection::setPostProcessing(); AbstractConnection::getPostProcessing() does not
-    hand it to sandboxed code (qore#6749)
-*/
-class ConnectionPostProcessing {
-    public {
-        #! the code, if any
-        static *code callback;
-    }
-}
 } # ConnectionProvider namespace

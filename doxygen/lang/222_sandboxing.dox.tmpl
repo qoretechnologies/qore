@@ -1449,8 +1449,8 @@ authenticate();
     - type descriptors, constants and settings that hold no data of any caller can still be read, such as the types
       of the process-wide type cache of \c DataProvider and the global options of that module
     - a public static member of a standard module that the host sets cannot be hidden from sandboxed code: such a
-      member is deprecated in favor of a setter and a getter that refuse sandboxed code, such as
-      \c AbstractConnection::post_processing, which \c AbstractConnection::setPostProcessing() replaces
+      member is replaced by a setter and a getter that refuse sandboxed code, such as
+      \c AbstractConnection::setPostProcessing(), which replaced the removed \c AbstractConnection::post_processing
 
     @since %Qore 3.0
 
