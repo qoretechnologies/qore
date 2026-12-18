@@ -31,7 +31,11 @@ public namespace QoreGuardrails {
     A rule that redacts what it finds (@ref QoreGuardrails::PiiDetector "PiiDetector" with the \c "redact" action)
     gives the rules after it the redacted text, and removes what it redacts from the violations of the rules before
     it as well (their details, redacted texts and the strings of their metadata), as an LLM-based rule's reason or
-    an error can quote the text that it checked; the result then gives back nothing that the chain redacted.
+    an error can quote the text that it checked.  It removes the values that it finds in the text that it checks
+    wherever they are quoted literally, and the values that it detects in the quoting strings themselves.  This is
+    best effort: a quote that changes a value (escapes, truncates or rewords it) is not recognized.  The redacting
+    rules after a critical violation that ends the chain (without \c evaluate_all) do not run, but still remove
+    what they would have redacted from the violations returned.
 
     Rules are filtered by direction: \c evaluateInput() only runs rules with
     direction "input" or "both", and \c evaluateOutput() only runs rules with
@@ -308,12 +312,11 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
         int evaluated = 0;
         bool passed = True;
 
-        foreach AbstractGuardrailRule rule in (rules) {
-            # Skip rules that don't apply to this phase
-            string dir = rule.getDirection();
-            if (dir != GD_BOTH && dir != phase) {
-                continue;
-            }
+        # the rules of the phase, in order
+        list<AbstractGuardrailRule> phase_rules = select rules, $1.getDirection() == GD_BOTH
+            || $1.getDirection() == phase;
+        for (int i = 0; i < phase_rules.size(); ++i) {
+            AbstractGuardrailRule rule = phase_rules[i];
 
             # Use modified text from previous rule if available
             string eval_text = current_text ?? text;
@@ -323,7 +326,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
             # what a redacting rule removes is removed from the violations of the rules before it as well, whose
             # details and metadata can quote the text that they checked
             if (all_violations && rule.redacts()) {
-                all_violations = map redactViolation($1, rule), all_violations;
+                all_violations = map redactViolation($1, rule, eval_text), all_violations;
             }
             if (result.violations) {
                 all_violations += result.violations;
@@ -335,6 +338,14 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
                 passed = False;
                 # Short-circuit on critical violations unless evaluate_all is set
                 if (!evaluate_all && hasCriticalViolation(result.violations)) {
+                    # the redacting rules that do not run still remove what they would have redacted from the
+                    # violations returned; the text is not returned redacted, as the check failed
+                    foreach AbstractGuardrailRule later in (phase_rules[i + 1..]) {
+                        if (all_violations && later.redacts()) {
+                            all_violations = map redactViolation($1, later, current_text ?? text),
+                                all_violations;
+                        }
+                    }
                     break;
                 }
             }
@@ -352,33 +363,34 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
     }
 
     #! Returns the violation with what the given rule redacts removed from its texts
-    private static hash<GuardrailViolation> redactViolation(hash<GuardrailViolation> v, AbstractGuardrailRule rule) {
-        v.detail = rule.redactText(v.detail);
+    private static hash<GuardrailViolation> redactViolation(hash<GuardrailViolation> v, AbstractGuardrailRule rule,
+            string source) {
+        v.detail = rule.redactText(v.detail, source);
         if (exists v.redacted_text) {
-            v.redacted_text = rule.redactText(v.redacted_text);
+            v.redacted_text = rule.redactText(v.redacted_text, source);
         }
         if (v.metadata) {
-            v.metadata = redactValue(v.metadata, rule);
+            v.metadata = redactValue(v.metadata, rule, source);
         }
         return v;
     }
 
     #! Returns the value with what the given rule redacts removed from every string in it
-    private static auto redactValue(auto v, AbstractGuardrailRule rule) {
+    private static auto redactValue(auto v, AbstractGuardrailRule rule, string source) {
         switch (v.typeCode()) {
             case NT_STRING:
-                return rule.redactText(v);
+                return rule.redactText(v, source);
             case NT_HASH: {
                 hash<auto> h = {};
                 foreach hash<auto> i in (v.pairIterator()) {
-                    h{i.key} = redactValue(i.value, rule);
+                    h{i.key} = redactValue(i.value, rule, source);
                 }
                 return h;
             }
             case NT_LIST: {
                 list<auto> l = ();
                 foreach auto e in (v) {
-                    push l, redactValue(e, rule);
+                    push l, redactValue(e, rule, source);
                 }
                 return l;
             }

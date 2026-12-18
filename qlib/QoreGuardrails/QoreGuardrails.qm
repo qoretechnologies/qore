@@ -101,7 +101,7 @@ if (!result.passed) {
     - security: a violation of @ref QoreGuardrails::PiiDetector "PiiDetector" names the type of the PII that it found,
       no longer the value, with every action, and @ref QoreGuardrails::GuardrailEngine "GuardrailEngine" removes what
       a redacting rule redacts from the violations of the rules before it in the chain, whose LLM reasons or errors
-      can quote the text
+      can quote the text, also when a critical violation ends the chain before the redacting rule runs
       (<a href="https://github.com/qoretechnologies/qore/issues/9478">issue 9478</a>)
 
     @subsection qoreguardrails_1_0 QoreGuardrails Module Version 1.0
