@@ -49,6 +49,32 @@ public namespace ModuleCreatedProgramProbe {
         "}\n"
         "Deep sub mk() { return new Deep(); }\n";
 
+    #! the code of a Program that module code created and gave a manager of its own (qore#8703): each object and
+    #! closure probes the file system or the network, and says whether it was allowed or the error that refused it
+    const PolicySource = "%modern\n"
+        "our *string last_dtor;\n"
+        "our string dtor_kind;\n"
+        "our string dtor_target;\n"
+        "class Pol {\n"
+        "    string use(string kind, string target) { return Pol::probe(kind, target); }\n"
+        "    static string probe(string kind, string target) {\n"
+        "        try {\n"
+        "            if (kind == \"file\") { File f(); f.open2(target); f.close(); }\n"
+        "            else { Socket s(); s.connect(\"127.0.0.1:\" + target); s.close(); }\n"
+        "            return \"ALLOWED\";\n"
+        "        } catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
+        "    }\n"
+        "    destructor() { if (dtor_kind != \"\") { last_dtor = Pol::probe(dtor_kind, dtor_target); } }\n"
+        "}\n"
+        "Pol sub mk() { return new Pol(); }\n"
+        "code sub mkc() { return string sub(string kind, string target) { return Pol::probe(kind, target); }; }\n"
+        "string sub lastDtor() { return last_dtor ?? \"none\"; }\n"
+        "sub setDtor(string kind, string target) { dtor_kind = kind; dtor_target = target; last_dtor = NOTHING; }\n"
+        "sub clearDtor() { dtor_kind = \"\"; dtor_target = \"\"; }\n";
+
+    our *Program g_pprog;
+    our *object g_pobj;
+    our *code g_pclo;
     our *Program g_prog;
     our *object g_obj;
     our *code g_clo;
@@ -91,6 +117,50 @@ public namespace ModuleCreatedProgramProbe {
         #! a call of a method of the object of the child that the module made with a ProgramControl
         static string callControlChild() {
             return g_ctl_obj.read();
+        }
+
+        #! the module creates a Program and gives it a manager of its own that allows everything: the manager governs
+        #! the Program's code alone unless the caller's sandbox adds to it (qore#8703)
+        static initPolicy(ExecMode mode) {
+            if (g_pprog) {
+                return;
+            }
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
+            p.setExecMode(mode);
+            SandboxManager sm();
+            sm.setFilesystemDefaultPolicy(True);
+            sm.setNetworkDefaultPolicy(True);
+            p.setSandboxManager(sm);
+            p.parse(PolicySource, "policy");
+            g_pobj = cast<object>(p.callFunction("mk"));
+            g_pclo = p.callFunction("mkc");
+            g_pprog = p;
+        }
+
+        static string policyMethod(string kind, string target) {
+            return g_pobj.use(kind, target);
+        }
+
+        static string policyClosure(string kind, string target) {
+            return g_pclo(kind, target);
+        }
+
+        #! makes an object of the Program and deletes it: its destructor probes for the caller of this method
+        static string policyDestructor(string kind, string target) {
+            g_pprog.callFunction("setDtor", kind, target);
+            {
+                object o = cast<object>(g_pprog.callFunction("mk"));
+                delete o;
+            }
+            return cast<string>(g_pprog.callFunction("lastDtor"));
+        }
+
+        static policyCleanup() {
+            # the destructor of the object that is removed next probes nothing
+            g_pprog.callFunction("clearDtor");
+            remove g_pclo;
+            remove g_pobj;
+            remove g_pprog;
         }
 
         #! a call of a method of the object of the module's Program, made by the module's code

@@ -11510,7 +11510,11 @@ static bool visit_thread_sandbox_stack(ThreadData* td, qore_program_id_t* pgm_id
         // manager that governs alone ends the walk.  For the restriction of the code, a trusted (governed) manager
         // does not end it: the code that it governs runs for its callers, and a restricting sandbox further out
         // still restricts it (qore#8947)
-        const bool ends = own && !own_additive && !(past_trusting && own->getUncontrolledApiPolicy());
+        // the manager of a Program that module code created is kept by the module for all of its callers: it adds to the
+        // sandbox of a restricted caller (the stricter policy wins) and does not govern alone, as the sandbox of the
+        // caller that uses its code governs that code too (qore#8703)
+        const bool ends = own && !own_additive && !pp->isModuleCreated()
+            && !(past_trusting && own->getUncontrolledApiPolicy());
         // the Program whose manager governs alone is reported, as before; otherwise the innermost Program that
         // contributes a manager (see report_contrib)
         if (pgm_id) {

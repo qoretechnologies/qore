@@ -624,3 +624,20 @@ read the flag from and is not marked.
 
 Test: `examples/test/qore/security/module-created-program-lent.qtest` (every execution mode and the IR tier).
 
+### The own sandbox of such a Program adds to the caller's (qore#8703)
+
+`visit_thread_sandbox_stack()` walks the Programs on the thread's stack from the innermost outwards and ends at a
+Program with a non-additive SandboxManager of its own (`try_pgm()`), because that manager governs the code of the
+Program alone. A `module_created` Program is the module's, kept for every caller; its manager is not the sandbox of the
+caller that uses it, so it does not end the walk: it adds to the sandbox of a restricted caller further out (the stricter
+policy wins), and a call that the caller's own file or network policy refuses is refused when the module-created
+Program's code makes it, whatever its own manager allows. It is not a capability grant either: a caller that is not
+restricted gets only what the manager allows, as before. The walk of a Program that the host created and that has a
+manager of its own is unchanged (its manager governs alone).
+The rule covers the Programs that the framework recognizes as module-created (the known limit above: a Program that C++
+code of a binary module creates with no Program on the stack is not, and its own manager still governs alone).
+
+Test: `examples/test/qore/security/module-created-program-policy.qtest` (method, closure and destructor, file and
+network policy, every execution mode and the IR tier; the controls are an unrestricted caller, the restricted caller's
+own direct call and the calls after the restricted ones).
+
