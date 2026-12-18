@@ -1,0 +1,429 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%require-types
+%enable-all-warnings
+%new-style
+%strict-args
+
+%requires ../../../../qlib/Util.qm
+%requires ../../../../qlib/QUnit.qm
+%requires ../../../../qlib/Logger.qm
+%requires ../../../../qlib/Mime.qm
+%requires ../../../../qlib/DataProvider
+
+%exec-class DataProviderActionCatalogOutputTypesTest
+
+#! Tests that deferred action output types are only resolved for the actions that a catalog call returns
+/** Resolving an output type can require network I/O (ex: Google discovery schemas); resolving the output types of
+    all applications whenever any application is looked up made every process that looked up an unrelated app pay
+    for all of them
+*/
+public class DataProviderActionCatalogOutputTypesTest inherits QUnit::Test {
+    private {
+        #! Number of calls to each deferred output type callback: "app/action" -> count
+        hash<string, int> calls;
+
+        #! Lock for the call counter
+        Mutex call_lck();
+    }
+
+    constructor() : Test("DataProviderActionCatalogOutputTypesTest", "1.0") {
+        addTestCase("app getters", \appGettersTest());
+        addTestCase("app action getters", \appActionGettersTest());
+        addTestCase("single action getters", \singleActionGettersTest());
+        addTestCase("scheme getter", \schemeGetterTest());
+        addTestCase("global action getters", \globalActionGettersTest());
+        addTestCase("data provider for action", \dataProviderForActionTest());
+        addTestCase("failing callback", \failingCallbackTest());
+        addTestCase("re-entrant callback", \reentrantCallbackTest());
+        addTestCase("concurrent resolution", \concurrentResolutionTest());
+        addTestCase("negative", \negativeTest());
+        addTestCase("deregistration", \deregistrationTest());
+
+        set_return_value(main());
+    }
+
+    appGettersTest() {
+        string app = registerTestApp();
+        registerTestAction(app, "a1");
+        registerTestAction(app, "a2");
+
+        assertEq(app, DataProviderActionCatalog::getApp(app).name);
+        assertEq(app, DataProviderActionCatalog::getAppEx(app).name);
+        assertTrue(DataProviderActionCatalog::getAppEx(app).supports_apis);
+        assertTrue((map $1.name, DataProviderActionCatalog::getAllApps()).contains(app));
+        assertEq((app,), (map $1.name, DataProviderActionCatalog::searchAppRegex("^" + app + "$")));
+        assertEq((app,), (map $1.name, DataProviderActionCatalog::searchAppSubstr(app)));
+        assertEq((app,), (map $1.name, DataProviderActionCatalog::searchAppSubstr(app, False)));
+
+        # no application getter may call an output type callback
+        assertEq(0, getCalls(app, "a1"));
+        assertEq(0, getCalls(app, "a2"));
+
+        # the types are still resolved when the actions are retrieved
+        list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActionsEx(app);
+        assertEq(2, actions.size());
+        map checkResolved($1), actions;
+        assertEq(1, getCalls(app, "a1"));
+        assertEq(1, getCalls(app, "a2"));
+    }
+
+    appActionGettersTest() {
+        # each getter is called on its own app and must leave the other app unresolved
+        hash<string, code> getters = {
+            "getActionHash": *hash<string, hash<DataProviderActionInfo>> sub (string app) {
+                return DataProviderActionCatalog::getActionHash(app);
+            },
+            "getActionHashEx": *hash<string, hash<DataProviderActionInfo>> sub (string app) {
+                return DataProviderActionCatalog::getActionHashEx(app);
+            },
+            "getActions": *list<hash<DataProviderActionInfo>> sub (string app) {
+                return DataProviderActionCatalog::getActions(app);
+            },
+            "getActionsEx": list<hash<DataProviderActionInfo>> sub (string app) {
+                return DataProviderActionCatalog::getActionsEx(app);
+            },
+            "searchAppActionRegex": *list<hash<DataProviderActionInfo>> sub (string app) {
+                return DataProviderActionCatalog::searchAppActionRegex(app, ".*");
+            },
+            "searchAppActionSubstr": *list<hash<DataProviderActionInfo>> sub (string app) {
+                return DataProviderActionCatalog::searchAppActionSubstr(app, "test");
+            },
+            "searchAppActionRegexEx": *list<hash<DataProviderActionInfo>> sub (string app) {
+                return DataProviderActionCatalog::searchAppActionRegexEx(app, ".*");
+            },
+            "searchAppActionSubstrEx": *list<hash<DataProviderActionInfo>> sub (string app) {
+                return DataProviderActionCatalog::searchAppActionSubstrEx(app, "TEST", True);
+            },
+        };
+
+        foreach hash<auto> i in (getters.pairIterator()) {
+            string app = registerTestApp();
+            string other = registerTestApp();
+            registerTestAction(app, "a1");
+            registerTestAction(app, "a2");
+            registerTestAction(other, "o1");
+
+            auto rv = i.value(app);
+            list<hash<DataProviderActionInfo>> actions = rv.typeCode() == NT_HASH ? rv.values() : rv;
+            assertEq(2, actions.size(), i.key);
+            map checkResolved($1, i.key), actions;
+            assertEq(1, getCalls(app, "a1"), i.key);
+            assertEq(1, getCalls(app, "a2"), i.key);
+            assertEq(0, getCalls(other, "o1"), i.key);
+
+            # a second call does not call the callbacks again
+            i.value(app);
+            assertEq(1, getCalls(app, "a1"), i.key);
+            assertEq(1, getCalls(app, "a2"), i.key);
+        }
+    }
+
+    singleActionGettersTest() {
+        string app = registerTestApp();
+        string other = registerTestApp();
+        registerTestAction(app, "a1");
+        registerTestAction(app, "a2");
+        registerTestAction(other, "o1");
+
+        checkResolved(DataProviderActionCatalog::getAppAction(app, "a1"));
+        assertEq(1, getCalls(app, "a1"));
+        assertEq(0, getCalls(app, "a2"));
+        assertEq(0, getCalls(other, "o1"));
+
+        checkResolved(DataProviderActionCatalog::getAppActionEx(app, "a2"));
+        assertEq(1, getCalls(app, "a1"));
+        assertEq(1, getCalls(app, "a2"));
+        assertEq(0, getCalls(other, "o1"));
+
+        # the action is returned resolved by the app getters too, without another callback call
+        map checkResolved($1), DataProviderActionCatalog::getActionsEx(app);
+        assertEq(1, getCalls(app, "a1"));
+        assertEq(1, getCalls(app, "a2"));
+        assertEq(0, getCalls(other, "o1"));
+    }
+
+    schemeGetterTest() {
+        string scheme = "test" + get_random_string(10, 3);
+        string app = registerTestApp(scheme);
+        string other = registerTestApp();
+        registerTestAction(app, "a1");
+        registerTestAction(app, "a2");
+        registerTestAction(other, "o1");
+
+        list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActionsForScheme(scheme);
+        assertEq(2, actions.size());
+        # the scheme map holds its own copies of the actions; they must be resolved too
+        map checkResolved($1), actions;
+        assertEq(1, getCalls(app, "a1"));
+        assertEq(1, getCalls(app, "a2"));
+        assertEq(0, getCalls(other, "o1"));
+
+        # actions resolved through another getter are also resolved in the scheme map
+        string app2 = registerTestApp(scheme + "x");
+        registerTestAction(app2, "b1");
+        checkResolved(DataProviderActionCatalog::getAppActionEx(app2, "b1"));
+        list<hash<DataProviderActionInfo>> actions2 = DataProviderActionCatalog::getActionsForScheme(scheme + "x");
+        assertEq(1, actions2.size());
+        checkResolved(actions2[0]);
+        assertEq(1, getCalls(app2, "b1"));
+
+        assertNothing(DataProviderActionCatalog::getActionsForScheme(get_random_string()));
+    }
+
+    globalActionGettersTest() {
+        string app0 = registerTestApp();
+        string app1 = registerTestApp();
+        registerTestAction(app0, "a1");
+        registerTestAction(app1, "a1");
+
+        # global action getters resolve all actions
+        hash<auto> amap = map {$1.app + "/" + $1.action: $1},
+            DataProviderActionCatalog::getAllActions();
+        checkResolved(amap{app0 + "/a1"});
+        checkResolved(amap{app1 + "/a1"});
+        assertEq(1, getCalls(app0, "a1"));
+        assertEq(1, getCalls(app1, "a1"));
+
+        string app2 = registerTestApp();
+        registerTestAction(app2, "a1", "unique-regex-desc");
+        list<hash<DataProviderActionInfo>> l = DataProviderActionCatalog::searchActionRegex("unique-regex-desc");
+        assertEq(1, l.size());
+        checkResolved(l[0]);
+
+        string app3 = registerTestApp();
+        registerTestAction(app3, "a1", "unique-substr-desc");
+        l = DataProviderActionCatalog::searchActionSubstr("UNIQUE-SUBSTR-DESC");
+        assertEq(1, l.size());
+        checkResolved(l[0]);
+        assertEq(1, getCalls(app2, "a1"));
+        assertEq(1, getCalls(app3, "a1"));
+    }
+
+    dataProviderForActionTest() {
+        string app = registerTestApp();
+        string other = registerTestApp();
+        registerTestAction(app, "a1", NOTHING, NOTHING, "DataProvider::NullDataProvider");
+        registerTestAction(other, "o1");
+
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "a1");
+        assertEq(1, getCalls(app, "a1"));
+        AbstractDataProvider prov = DataProviderActionCatalog::getDataProviderForAction(action);
+        assertEq("NullDataProvider", prov.className());
+        # creating the data provider does not need the output types of other actions
+        assertEq(0, getCalls(other, "o1"));
+    }
+
+    failingCallbackTest() {
+        string app = registerTestApp();
+        registerTestAction(app, "bad", NOTHING, sub () { throw "TEST-ERROR", "cannot get the schema"; });
+        registerTestAction(app, "good");
+
+        list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActionsEx(app);
+        hash<auto> amap = map {$1.action: $1}, actions;
+        # a failed callback leaves the action without an output type and is not retried
+        assertNothing(amap.bad.output_type);
+        assertNothing(amap.bad.get_output_type);
+        checkResolved(amap.good);
+        assertEq(1, getCalls(app, "bad"));
+        assertEq(1, getCalls(app, "good"));
+
+        DataProviderActionCatalog::getActionsEx(app);
+        DataProviderActionCatalog::getAppActionEx(app, "bad");
+        assertEq(1, getCalls(app, "bad"));
+    }
+
+    reentrantCallbackTest() {
+        string other = registerTestApp();
+        registerTestAction(other, "o1");
+        string app = registerTestApp();
+        # this callback uses the catalog to resolve another app's actions while the catalog lock is held
+        registerTestAction(app, "a1", NOTHING, AbstractDataProviderType sub () {
+            list<hash<DataProviderActionInfo>> l = DataProviderActionCatalog::getActionsEx(other);
+            return l[0].output_type;
+        });
+
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(app, "a1");
+        assertEq("string", action.output_type.getName());
+        assertEq(1, getCalls(app, "a1"));
+        assertEq(1, getCalls(other, "o1"));
+        checkResolved(DataProviderActionCatalog::getAppActionEx(other, "o1"));
+        assertEq(1, getCalls(other, "o1"));
+    }
+
+    concurrentResolutionTest() {
+        string app = registerTestApp();
+        registerTestAction(app, "a1", NOTHING, AbstractDataProviderType sub () {
+            # make the callback slow enough that the other threads try to resolve it at the same time
+            usleep(100ms);
+            return AbstractDataProviderTypeMap."string";
+        });
+
+        Counter c();
+        list<string> errors;
+        Mutex m();
+        for (int i = 0; i < 10; ++i) {
+            c.inc();
+            background sub () {
+                on_exit c.dec();
+                try {
+                    hash<DataProviderActionInfo> a = DataProviderActionCatalog::getAppActionEx(app, "a1");
+                    if (!a.output_type || a.get_output_type) {
+                        m.lock();
+                        on_exit m.unlock();
+                        errors += sprintf("unresolved action: %y", a - ("options",));
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    m.lock();
+                    on_exit m.unlock();
+                    errors += get_exception_string(ex);
+                }
+            }();
+        }
+        c.waitForZero();
+        assertEq((), errors ?? ());
+        assertEq(1, getCalls(app, "a1"));
+    }
+
+    negativeTest() {
+        string app = registerTestApp();
+        registerTestAction(app, "a1");
+
+        string unknown = "unknown" + get_random_string(10, 3);
+        assertThrows("APP-ERROR", \DataProviderActionCatalog::getAppEx(), unknown);
+        assertThrows("APP-ERROR", \DataProviderActionCatalog::getActionsEx(), unknown);
+        assertThrows("APP-ERROR", \DataProviderActionCatalog::getActionHashEx(), unknown);
+        assertThrows("APP-ERROR", \DataProviderActionCatalog::searchAppActionRegexEx(), (unknown, ".*"));
+        assertThrows("APP-ERROR", \DataProviderActionCatalog::searchAppActionSubstrEx(), (unknown, "x"));
+        assertThrows("APP-ACTION-ERROR", \DataProviderActionCatalog::getAppActionEx(), (unknown, "a1"));
+        assertNothing(DataProviderActionCatalog::getApp(unknown));
+        assertEq(0, DataProviderActionCatalog::getActions(unknown).size());
+        assertNothing(DataProviderActionCatalog::getAppAction(unknown, "a1"));
+        assertNothing(DataProviderActionCatalog::getAppAction(app, "none"));
+        assertThrows("ACTION-ERROR", \DataProviderActionCatalog::getAppActionEx(), (app, "none"));
+        # looking up unknown apps and actions does not resolve the registered actions
+        assertEq(0, getCalls(app, "a1"));
+
+        # an action cannot have both an output type and a deferred output type
+        assertThrows("ACTION-ERROR", \DataProviderActionCatalog::registerAction(), <DataProviderActionInfo>{
+            "app": app,
+            "action": "both",
+            "path": "/both",
+            "display_name": "test",
+            "short_desc": "test",
+            "desc": "test",
+            "action_code": DPAT_API,
+            "output_type": AbstractDataProviderTypeMap."string",
+            "get_output_type": AbstractDataProviderType sub () { return AbstractDataProviderTypeMap."string"; },
+        });
+    }
+
+    deregistrationTest() {
+        string scheme = "test" + get_random_string(10, 3);
+        string app = registerTestApp(scheme, True);
+        registerTestAction(app, "a1", "deregistered-app-desc");
+        registerTestAction(app, "a2", "deregistered-app-desc");
+
+        assertEq(app, DataProviderActionCatalog::deregisterDynamicApp(app).name);
+        assertNothing(DataProviderActionCatalog::getApp(app));
+        assertThrows("APP-ERROR", \DataProviderActionCatalog::getActionsEx(), app);
+        # the actions of a deregistered app are not returned by any action getter
+        assertFalse((map $1.app, DataProviderActionCatalog::getAllActions()).contains(app));
+        assertEq((), DataProviderActionCatalog::searchActionSubstr("deregistered-app-desc") ?? ());
+        assertNothing(DataProviderActionCatalog::getActionsForScheme(scheme));
+        # the deferred output types of a deregistered app are never resolved
+        assertEq(0, getCalls(app, "a1"));
+        assertEq(0, getCalls(app, "a2"));
+        # deregistering an unknown app is a no-op
+        assertNothing(DataProviderActionCatalog::deregisterDynamicApp(app));
+
+        # the app can be registered again with new actions
+        registerTestApp(scheme, True, app);
+        registerTestAction(app, "a1");
+        list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getActionsEx(app);
+        assertEq(1, actions.size());
+        checkResolved(actions[0]);
+        assertEq(1, getCalls(app, "a1"));
+        assertEq(1, (map $1, DataProviderActionCatalog::getAllActions(), $1.app == app).size());
+
+        # a non-dynamic app cannot be deregistered and is left intact
+        string static_app = registerTestApp();
+        registerTestAction(static_app, "s1");
+        assertThrows("PERMISSION-DENIED", \DataProviderActionCatalog::deregisterDynamicApp(), static_app);
+        assertEq(static_app, DataProviderActionCatalog::getAppEx(static_app).name);
+        actions = DataProviderActionCatalog::getActionsEx(static_app);
+        assertEq(1, actions.size());
+        checkResolved(actions[0]);
+        assertEq(1, getCalls(static_app, "s1"));
+    }
+
+    #! Registers a uniquely-named test app and returns its name
+    private string registerTestApp(*string scheme, *bool dynamic, *string name_arg) {
+        string name = name_arg ?? ("test" + get_random_string(20, 3));
+        hash<DataProviderAppInfo> app = <DataProviderAppInfo>{
+            "name": name,
+            "display_name": "test",
+            "short_desc": "test",
+            "desc": "test",
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+        };
+        if (scheme) {
+            app.scheme = scheme;
+        }
+        if (dynamic) {
+            app.dynamic = True;
+        }
+        DataProviderActionCatalog::registerApp(app);
+        return name;
+    }
+
+    #! Registers a test action with a counted deferred output type callback
+    /** @param app the app name
+        @param action the action name
+        @param desc the action description
+        @param cb the callback to call to get the output type; if not set, the "string" type is returned
+        @param cls an optional action data provider class
+    */
+    private registerTestAction(string app, string action, *string desc, *code cb, *string cls) {
+        string key = app + "/" + action;
+        hash<DataProviderActionInfo> info = <DataProviderActionInfo>{
+            "app": app,
+            "action": action,
+            "path": "/" + action,
+            "display_name": "test",
+            "short_desc": "test",
+            "desc": desc ?? "test",
+            "action_code": DPAT_API,
+            "get_output_type": *AbstractDataProviderType sub () {
+                {
+                    call_lck.lock();
+                    on_exit call_lck.unlock();
+                    ++calls{key};
+                }
+                return cb ? cb() : AbstractDataProviderTypeMap."string";
+            },
+        };
+        if (cls) {
+            info.cls = cls;
+        }
+        DataProviderActionCatalog::registerAction(info);
+    }
+
+    #! Returns the number of times the output type callback was called for the given action
+    private int getCalls(string app, string action) {
+        call_lck.lock();
+        on_exit call_lck.unlock();
+        return calls{app + "/" + action} ?? 0;
+    }
+
+    #! Checks that the given action has a resolved output type and no deferred output type callback
+    private checkResolved(*hash<DataProviderActionInfo> action, *string label) {
+        string msg = sprintf("%s%s/%s", label ? label + ": " : "", action.app, action.action);
+        assertTrue(exists action, msg);
+        assertEq("string", action.output_type.getName(), msg);
+        assertNothing(action.get_output_type, msg);
+    }
+}

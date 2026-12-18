@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file DataProviderActionCatalog.qc provides the DataProvider catalog API
 
-/** DataProviderActionCatalog.qc Copyright 2019 - 2025 Qore Technologies, s.r.o.
+/** DataProviderActionCatalog.qc Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -602,18 +602,21 @@ public class DataProviderActionCatalog {
             lck.unlock();
         }
 
+        *hash<DataProviderAppInfo> app = appcache{name};
+        # check before making any changes so that a non-dynamic app is left intact
+        if (app && !app.dynamic) {
+            throw "PERMISSION-DENIED", sprintf("Cannot remove non-dynamic app %y", name);
+        }
+
         remove initmap{name};
-        remove app_actionmap{name};
         remove initactionmap{name};
         if (exists (*string path = _mod_init_ctx ?? get_module_context_path())) {
             remove appmodmap{name}{path};
         }
-        *hash<DataProviderAppInfo> app = appcache{name};
         if (!app) {
+            remove app_actionmap{name};
+            remove resolve_output_types{name};
             return;
-        }
-        if (!app.dynamic) {
-            throw "PERMISSION-DENIED", sprintf("Cannot remove non-dynamic app %y", name);
         }
         deregisterAppIntern(name);
         return app;
@@ -782,9 +785,6 @@ public class DataProviderActionCatalog {
         @return all applications in the cache
     */
     static *list<hash<DataProviderAppInfo>> getAllApps() {
-        if (resolve_output_types) {
-            DataProviderActionCatalog::resolveOutputTypes();
-        }
         foreach string app in (keys initmap) {
             if (*hash<auto> h = remove initmap{app}) {
                 DataProviderActionCatalog::doInit(h);
@@ -808,9 +808,6 @@ public class DataProviderActionCatalog {
         if (*hash<auto> h = remove initmap{app}) {
             DataProviderActionCatalog::doInit(h);
         }
-        if (resolve_output_types) {
-            DataProviderActionCatalog::resolveOutputTypes();
-        }
         return appcache{app};
     }
 
@@ -832,9 +829,6 @@ public class DataProviderActionCatalog {
         if (*hash<auto> h = remove initmap{app}) {
             DataProviderActionCatalog::doInit(h);
         }
-        if (resolve_output_types) {
-            DataProviderActionCatalog::resolveOutputTypes();
-        }
         if (*hash<DataProviderAppInfo> rv = appcache{app}) {
             return rv;
         }
@@ -851,9 +845,6 @@ public class DataProviderActionCatalog {
         # initialize any matching pending apps
         map DataProviderActionCatalog::doInit(remove initmap{$1}), keys initmap,
             regex($1, regex_pattern, regex_options);
-        if (resolve_output_types) {
-            DataProviderActionCatalog::resolveOutputTypes();
-        }
         return map $1, appcache.values(),
             regex($1.name, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options);
     }
@@ -866,9 +857,6 @@ public class DataProviderActionCatalog {
         @return All applications that match the substring argument in the \c name or \c desc fields
     */
     static *list<hash<DataProviderAppInfo>> searchAppSubstr(string substr, bool ignore_case = True) {
-        if (resolve_output_types) {
-            DataProviderActionCatalog::resolveOutputTypes();
-        }
         if (ignore_case) {
             substr = substr.upr();
 
@@ -887,8 +875,9 @@ public class DataProviderActionCatalog {
         @return a list of actions associated with the given scheme
     */
     static *list<hash<DataProviderActionInfo>> getActionsForScheme(string scheme) {
+        # only resolve the deferred output types of the apps with this scheme
         if (resolve_output_types) {
-            DataProviderActionCatalog::resolveOutputTypes();
+            DataProviderActionCatalog::resolveOutputTypesForScheme(scheme);
         }
         return smap{scheme};
     }
@@ -910,8 +899,9 @@ public class DataProviderActionCatalog {
         }
         # initialize any pending actions for the app
         map (map DataProviderActionCatalog::doInit($1), $1.iterator()), remove initactionmap{app};
-        if (resolve_output_types) {
-            DataProviderActionCatalog::resolveOutputTypes();
+        # only resolve the deferred output types of this app's actions
+        if (resolve_output_types{app}) {
+            DataProviderActionCatalog::resolveOutputTypes(app);
         }
         return app_actionmap{app};
     }
@@ -935,8 +925,9 @@ public class DataProviderActionCatalog {
         }
         # initialize any pending actions for the app
         map (map DataProviderActionCatalog::doInit($1), $1.iterator()), remove initactionmap{app};
-        if (resolve_output_types) {
-            DataProviderActionCatalog::resolveOutputTypes();
+        # only resolve the deferred output types of this app's actions
+        if (resolve_output_types{app}) {
+            DataProviderActionCatalog::resolveOutputTypes(app);
         }
         if (*hash<string, hash<DataProviderActionInfo>> rv = app_actionmap{app}) {
             return rv;
@@ -961,8 +952,9 @@ public class DataProviderActionCatalog {
         }
         # initialize any pending actions for the app
         map (map DataProviderActionCatalog::doInit($1), $1.iterator()), remove initactionmap{app};
-        if (resolve_output_types) {
-            DataProviderActionCatalog::resolveOutputTypes();
+        # only resolve the deferred output types of this app's actions
+        if (resolve_output_types{app}) {
+            DataProviderActionCatalog::resolveOutputTypes(app);
         }
         return app_actionmap{app}.values();
     }
@@ -986,8 +978,9 @@ public class DataProviderActionCatalog {
         }
         # initialize any pending actions for the app
         map (map DataProviderActionCatalog::doInit($1), $1.iterator()), remove initactionmap{app};
-        if (resolve_output_types) {
-            DataProviderActionCatalog::resolveOutputTypes();
+        # only resolve the deferred output types of this app's actions
+        if (resolve_output_types{app}) {
+            DataProviderActionCatalog::resolveOutputTypes(app);
         }
         if (*list<hash<DataProviderActionInfo>> rv = app_actionmap{app}.values()) {
             return rv;
@@ -1032,8 +1025,9 @@ public class DataProviderActionCatalog {
                 remove initactionmap{app};
             }
         }
-        if (resolve_output_types) {
-            DataProviderActionCatalog::resolveOutputTypes();
+        # only resolve the deferred output type of the requested action
+        if (resolve_output_types{app}{action}) {
+            DataProviderActionCatalog::resolveOutputTypes(app, action);
         }
         return app_actionmap{app}{action};
     }
@@ -1065,8 +1059,9 @@ public class DataProviderActionCatalog {
                 remove initactionmap{app};
             }
         }
-        if (resolve_output_types) {
-            DataProviderActionCatalog::resolveOutputTypes();
+        # only resolve the deferred output type of the requested action
+        if (resolve_output_types{app}{action}) {
+            DataProviderActionCatalog::resolveOutputTypes(app, action);
         }
         *hash<string, hash<DataProviderActionInfo>> actionmap = app_actionmap{app};
         if (!actionmap) {
@@ -1087,9 +1082,6 @@ public class DataProviderActionCatalog {
     */
     static AbstractDataProvider getDataProviderForAction(hash<DataProviderActionInfo> action,
             *reference<hash<auto>> options) {
-        if (resolve_output_types) {
-            DataProviderActionCatalog::resolveOutputTypes();
-        }
         hash<auto> constructor_opts;
         map constructor_opts{$1.key} = remove options{$1.key}, action.options.pairIterator(),
             $1.value.loc == "constructor" && options.hasKey($1.key);
@@ -1116,8 +1108,9 @@ public class DataProviderActionCatalog {
         }
         # initialize any pending actions for the app
         map (map DataProviderActionCatalog::doInit($1), $1.iterator()), remove initactionmap{app};
-        if (resolve_output_types) {
-            DataProviderActionCatalog::resolveOutputTypes();
+        # only resolve the deferred output types of this app's actions
+        if (resolve_output_types{app}) {
+            DataProviderActionCatalog::resolveOutputTypes(app);
         }
         return map $1, app_actionmap{app}.values(),
             regex($1.short_desc, regex_pattern, regex_options) || regex($1.desc, regex_pattern, regex_options);
@@ -1143,8 +1136,9 @@ public class DataProviderActionCatalog {
         }
         # initialize any pending actions for the app
         map (map DataProviderActionCatalog::doInit($1), $1.iterator()), remove initactionmap{app};
-        if (resolve_output_types) {
-            DataProviderActionCatalog::resolveOutputTypes();
+        # only resolve the deferred output types of this app's actions
+        if (resolve_output_types{app}) {
+            DataProviderActionCatalog::resolveOutputTypes(app);
         }
         if (ignore_case) {
             substr = substr.upr();
@@ -1176,8 +1170,9 @@ public class DataProviderActionCatalog {
         }
         # initialize any pending actions for the app
         map (map DataProviderActionCatalog::doInit($1), $1.iterator()), remove initactionmap{app};
-        if (resolve_output_types) {
-            DataProviderActionCatalog::resolveOutputTypes();
+        # only resolve the deferred output types of this app's actions
+        if (resolve_output_types{app}) {
+            DataProviderActionCatalog::resolveOutputTypes(app);
         }
         *hash<string, hash<DataProviderActionInfo>> appmap = app_actionmap{app};
         if (!appmap) {
@@ -1209,8 +1204,9 @@ public class DataProviderActionCatalog {
         }
         # initialize any pending actions for the app
         map (map DataProviderActionCatalog::doInit($1), $1.iterator()), remove initactionmap{app};
-        if (resolve_output_types) {
-            DataProviderActionCatalog::resolveOutputTypes();
+        # only resolve the deferred output types of this app's actions
+        if (resolve_output_types{app}) {
+            DataProviderActionCatalog::resolveOutputTypes(app);
         }
         *hash<string, hash<DataProviderActionInfo>> appmap = app_actionmap{app};
         if (!appmap) {
@@ -1478,20 +1474,96 @@ public class DataProviderActionCatalog {
         return path == "/" ? path : "/" + path;
     }
 
-    #! Resolves output fypes in actions
-    private static resolveOutputTypes() {
-        AutoLock al(lck);
-        foreach hash<auto> i in ((remove resolve_output_types).pairIterator()) {
-            foreach hash<auto> j in (i.value.pairIterator()) {
-                string key = sprintf("%s/%s", i.key, j.key);
-                try {
-                    code get_output_type = remove top_actionmap{key}.get_output_type;
-                    remove app_actionmap{i.key}{j.key}.get_output_type;
-                    top_actionmap{key}.output_type = app_actionmap{i.key}{j.key}.output_type = get_output_type();
-                } catch (hash<ExceptionInfo> ex) {
-                    # ignore exceptions
+    #! Resolves deferred output types in actions
+    /** @param app if set, only the actions of this application are resolved, otherwise the actions of all
+        applications are resolved
+        @param action if set with \a app, only this action is resolved
+
+        Resolving an output type can be expensive (ex: it may require network I/O to retrieve a schema), therefore
+        callers should limit the scope of resolution to the actions they return
+    */
+    private static resolveOutputTypes(*string app, *string action) {
+        # an output type callback may use the catalog to resolve the actions of other applications
+        bool needs_lock = !lck.lockOwner();
+        if (needs_lock) {
+            lck.lock();
+        }
+        on_exit if (needs_lock) {
+            lck.unlock();
+        }
+        *hash<string, hash<string, bool>> todo;
+        if (!exists app) {
+            todo = resolve_output_types;
+        } else if (!exists action) {
+            if (*hash<string, bool> h = resolve_output_types{app}) {
+                todo{app} = h;
+            }
+        } else if (resolve_output_types{app}{action}) {
+            todo{app}{action} = True;
+        }
+        if (!todo) {
+            return;
+        }
+        foreach hash<auto> i in (todo.pairIterator()) {
+            *string scheme = appcache{i.key}.scheme;
+            foreach string act in (keys i.value) {
+                # an action is only removed from the pending set once it has been resolved; callers check the pending
+                # set without the lock, so they must see the action as pending (and therefore wait for the lock)
+                # until its resolved output type is available
+                on_exit {
+                    remove resolve_output_types{i.key}{act};
+                    if (!resolve_output_types{i.key}) {
+                        remove resolve_output_types{i.key};
+                    }
+                }
+                DataProviderActionCatalog::resolveOutputTypeIntern(i.key, act, scheme);
+            }
+        }
+    }
+
+    #! Resolves deferred output types in the actions of all applications with the given connection scheme
+    private static resolveOutputTypesForScheme(string scheme) {
+        bool needs_lock = !lck.lockOwner();
+        if (needs_lock) {
+            lck.lock();
+        }
+        on_exit if (needs_lock) {
+            lck.unlock();
+        }
+        # resolve the actions of each app with this scheme
+        map DataProviderActionCatalog::resolveOutputTypes($1), keys (map {$1.app: True}, smap{scheme});
+    }
+
+    #! Resolves the deferred output type of a single action; must be called with the lock held
+    /** Updates all cached copies of the action; the deferred output type callback is only called once; any
+        exception is ignored, in which case the action has no output type
+    */
+    private static resolveOutputTypeIntern(string app, string action, *string scheme) {
+        string key = sprintf("%s/%s", app, action);
+        *code get_output_type = remove top_actionmap{key}.get_output_type;
+        remove app_actionmap{app}{action}.get_output_type;
+        # the scheme map holds its own copies of the actions
+        *int sidx;
+        if (scheme && smap{scheme}) {
+            foreach hash<DataProviderActionInfo> a in (smap{scheme}) {
+                if (a.app == app && a.action == action) {
+                    sidx = $#;
+                    remove smap{scheme}[$#].get_output_type;
+                    break;
                 }
             }
+        }
+        if (!get_output_type) {
+            return;
+        }
+        try {
+            *AbstractDataProviderType output_type = get_output_type();
+            top_actionmap{key}.output_type = app_actionmap{app}{action}.output_type = output_type;
+            if (exists sidx) {
+                smap{scheme}[sidx].output_type = output_type;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # ignore exceptions
         }
     }
 
@@ -1505,8 +1577,11 @@ public class DataProviderActionCatalog {
     #! Deregisters an app and all its actions if an exception occurs during the other module's initialization
     private:internal static *bool deregisterAppIntern(string name) {
         *hash<DataProviderAppInfo> app = remove appcache{name};
-        remove app_actionmap{name};
+        *hash<string, hash<DataProviderActionInfo>> actions = remove app_actionmap{name};
         remove initactionmap{name};
+        remove resolve_output_types{name};
+        # remove the app's actions from the master action cache
+        map remove top_actionmap{name + "/" + $1}, keys actions;
         if (!app) {
             return;
         }
@@ -1514,8 +1589,6 @@ public class DataProviderActionCatalog {
         if (app.scheme) {
             remove smap{app.scheme};
         }
-        map remove top_actionmap{name + "/" + $1.action}, app_actionmap{name}.values();
-        remove app_actionmap{name};
 
         return True;
     }

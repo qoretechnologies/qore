@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! @file DataProvider.qm module for data access and introspection
 
-/*  DataProvider.qm Copyright 2019 - 2025 Qore Technologies, s.r.o.
+/*  DataProvider.qm Copyright 2019 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -45,7 +45,7 @@
 %endtry
 
 module DataProvider {
-    version = "3.2.2";
+    version = "3.2.3";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -165,6 +165,19 @@ $env:QORE_DATA_PROVIDERS="MyDataProvider;OtherDataProvider"
     processing large volumes of data.
 
     @section dataprovider_relnotes Release Notes
+
+    @subsection dataprovider_v3_2_3 DataProvider v3.2.3
+    - application lookups no longer resolve deferred action output types, and action lookups only resolve the output
+      types of the actions they return; previously looking up any application or action resolved the deferred output
+      types of all registered actions, which could cause long delays (ex: when the output types of other applications
+      require network I/O to an unreachable server)
+    - fixed returning actions without resolved output types from
+      @ref DataProvider::DataProviderActionCatalog::getActionsForScheme() "DataProviderActionCatalog::getActionsForScheme()"
+    - fixed a race condition where an action could be returned without its output type while another thread was
+      resolving it
+    - fixed deregistering dynamic applications to also remove their actions from the global action lists
+    - fixed @ref DataProvider::DataProviderActionCatalog::deregisterDynamicApp() "DataProviderActionCatalog::deregisterDynamicApp()"
+      to leave a non-dynamic application intact when it throws an exception
 
     @subsection dataprovider_v3_2_2 DataProvider v3.2.2
     - fixed setting the mandatory flag for hashes with dynamic fields

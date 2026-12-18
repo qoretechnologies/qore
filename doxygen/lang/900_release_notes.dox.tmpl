@@ -2,6 +2,25 @@
 
     @tableofcontents
 
+    @section qore_2_2_2 Qore 2.2.2
+
+    @par Release Summary
+    Bugfix release; see below for more information
+
+    @subsection qore_2_2_2_bug_fixes Bug Fixes in Qore
+    - <a href="../../modules/DataProvider/html/index.html">DataProvider</a> module
+      - application lookups no longer resolve deferred action output types, and action lookups only resolve the
+        output types of the actions they return; previously any lookup resolved the output types of all registered
+        actions, which could cause long delays when the output types of other applications (ex: Gmail, Google
+        Calendar) required network I/O to an unreachable server
+      - fixed returning actions without resolved output types from
+        @ref DataProvider::DataProviderActionCatalog::getActionsForScheme() "DataProviderActionCatalog::getActionsForScheme()"
+      - fixed a race condition where an action could be returned without its output type while another thread was
+        resolving it
+      - fixed deregistering dynamic applications to also remove their actions from the global action lists
+      - fixed @ref DataProvider::DataProviderActionCatalog::deregisterDynamicApp() "DataProviderActionCatalog::deregisterDynamicApp()"
+        to leave a non-dynamic application intact when it throws an exception
+
     @section qore_2_2_1 Qore 2.2.1
 
     @par Release Summary
