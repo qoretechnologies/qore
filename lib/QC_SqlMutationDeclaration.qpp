@@ -35,6 +35,25 @@
 
 DLLLOCAL extern QoreClass* QC_ABSTRACTDATASOURCE;
 
+void QoreSqlMutationDeclaration::doDestructor(ExceptionSink* xsink) {
+    if (!ds) {
+        return;
+    }
+    QoreObject* o = ds;
+    ds = nullptr;
+    if (id) {
+        SqlMutationDeclarationTicket ticket(o);
+        ticket.id = id;
+        ticket.tid = tid;
+        ticket.push = false;
+        SqlMutationDeclarationTicketHelper th(&ticket);
+        o->evalMethod("popMutationDeclaration", nullptr, xsink).discard(xsink);
+    } else {
+        o->evalMethod("popMutationDeclaration", nullptr, xsink).discard(xsink);
+    }
+    o->deref(xsink);
+}
+
 //! Declares producer-owned metadata for storage mutations issued in the current thread
 /** @par Overview
     %Qore performs no classification of %SQL text, database error text, or command tags, so a
@@ -73,6 +92,12 @@ DLLLOCAL extern QoreClass* QC_ABSTRACTDATASOURCE;
     @note
     - a declaration with no observer registered is inert; it costs a hash reference and a push onto
       a per-thread stack
+    - the object removes the declaration that it pushed, whatever code destroys it; under tenant isolation, a
+      declaration that code pushes on a datasource or pool that it does not own describes only the operations of the
+      code of its sandbox (see @ref sandbox_mutation_observer_owner)
+    - the declaration describes the operations of the thread that pushed it, so the object is destroyed in that
+      thread: if it is destroyed in another thread, the declaration is removed from the declarations of the thread
+      that pushed it, and the destruction raises \c SQL-MUTATION-DECLARATION-ERROR
     - this class is not available with the @ref PO_NO_DATABASE parse option
 
     @see
@@ -110,12 +135,18 @@ SqlMutationDeclaration::constructor(object ds, hash<SqlMutationInfo> info) [flag
     if (*xsink) {
         return;
     }
-    dso->evalMethod("pushMutationDeclaration", *call_args, xsink).discard(xsink);
+    // the builtin method records the entry that it pushes, which the destructor removes, whatever code destroys this
+    // object (qore#9040)
+    SqlMutationDeclarationTicket ticket(dso);
+    {
+        SqlMutationDeclarationTicketHelper th(&ticket);
+        dso->evalMethod("pushMutationDeclaration", *call_args, xsink).discard(xsink);
+    }
     if (*xsink) {
         return;
     }
 
-    self->setPrivate(CID_SQLMUTATIONDECLARATION, new QoreSqlMutationDeclaration(dso));
+    self->setPrivate(CID_SQLMUTATIONDECLARATION, new QoreSqlMutationDeclaration(dso, ticket.id, ticket.tid));
 }
 
 //! Removes the declaration from the datasource or pool
@@ -123,6 +154,9 @@ SqlMutationDeclaration::constructor(object ds, hash<SqlMutationInfo> info) [flag
     @code{.py}
 delete decl;
     @endcode
+
+    @throw SQL-MUTATION-DECLARATION-ERROR the object is destroyed in another thread than the one that pushed the
+    declaration; the declaration is removed from the declarations of the thread that pushed it
 
     @since %Qore 3.0
 */

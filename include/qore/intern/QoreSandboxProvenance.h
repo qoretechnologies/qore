@@ -277,6 +277,24 @@ DLLLOCAL bool qore_process_wide_registration_of_allowed(const QoreValue* values,
     code is sandboxed.
 */
 DLLLOCAL bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool owned);
+//! Returns the sandbox of the code that calls a method of \a receiver, as an object that it created now would record it
+//! (qore#9040)
+/** As qore_capture_sandbox_provenance() captures the context of the current code, but without the provenance frames
+    that the calls of \a receiver applied for it and the innermost frames of the calls of builtin methods: the
+    receiver's provenance names the code that created it, never the code that calls it.  If the frames of the receiver
+    cannot be told from the others, the context has no manager, so that it matches no sandboxed code (fails closed).
+    Never nullptr.
+
+    @throw std::bad_alloc
+*/
+DLLLOCAL QoreSandboxContext* qore_capture_receiver_caller_sandbox(const QoreObject& receiver);
+//! qore_sandbox_current_code_created() for an object that is owned (\a owned true), for the code that calls a method
+//! of \a receiver (qore#9040)
+/** The managers of the current code are looked up as qore_capture_receiver_caller_sandbox() does: without the frames
+    of \a receiver (with no \a receiver, without the innermost frames of the calls of builtin methods only), and with
+    every frame if they cannot be told apart (fails closed)
+*/
+DLLLOCAL bool qore_receiver_caller_created(const QoreSandboxContext* creation, const QoreObject* receiver);
 //! How the creation of an object relates to the sandboxes of a publisher (qore#8574; see
 //! QoreSandboxCreatorMatcher::match())
 enum class QoreSandboxCreatorRelation : unsigned char {

@@ -34,6 +34,7 @@ set(LOGGER_QPP_SRC
     src/QC_LoggerAppenderFile.qpp
     src/QC_LoggerInterface.qpp
     src/QC_Logger.qpp
+    src/QC_RestrictedLogger.qpp
 )
 
 set(LOGGER_CPP_SRC
@@ -73,6 +74,7 @@ set(LOGGER_H_SRC
     src/QC_LoggerAppenderFile.h
     src/QC_LoggerInterface.h
     src/QC_Logger.h
+    src/QC_RestrictedLogger.h
 )
 
 set(QORE_DOX_LOGGER_TMPL_SRC

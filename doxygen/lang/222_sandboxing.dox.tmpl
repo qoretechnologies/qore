@@ -1071,9 +1071,10 @@ authenticate();
       @ref sandbox_dbi_reconnect): a connection that is open when the host denies raw datasources later stays open
       until it is lost, as do the open connections of a pool, and a driver that checks its reconnects does not make it
       again; a host that revokes a sandbox's access closes or destroys the datasources and pools that its code created
-    - the copies that code makes of a lent datasource or pool with \c copy() keep its event queue (and the warning
-      callback of a pool), so their events reach the host's queue with the host's argument; \c newDatasource() and
-      \c newPool() keep neither.  A host that does not want that lends datasources and pools without them
+    - the copies that code makes of a lent datasource or pool with \c copy() keep no event queue (since issue 9059), so
+      their events do not reach the host's queue; a copy of a pool keeps the warning callback of the pool, so its
+      warnings reach the host's callback with the host's argument, and \c newDatasource() and \c newPool() keep
+      neither.  A host that does not want that lends pools without a warning callback
     - code that holds a datasource or pool can open more connections to its target (with \c copy(),
       \c newDatasource() or \c newPool(), any number of times, with limits of its choice); lending one lends that
       ability, which the limits of the database bound (its connections per user, for example), not the sandbox
@@ -1600,6 +1601,47 @@ authenticate();
     \c SANDBOX-OBJECT-ACCESS-ERROR from a method of the class, a static method, a closure, a call reference and the
     reflection API, in every execution mode.  A binary module applies the same owner check to its own state with
     \c qore_caller_owns_object() and \c qore_check_caller_owns_object() (\c QORE_HAVE_SANDBOX_OBJECT_OWNER_CHECK).
+
+    @anchor sandbox_logger_restricted
+    A host gives code that may not change a logger (sandboxed code, another tenant's code) a
+    @ref Qore::Logger::RestrictedLogger "RestrictedLogger" instead of the @ref Qore::Logger::Logger "Logger" itself: the
+    code logs through the logger with its level, appenders and layouts, and gets its name and level, but it cannot
+    change the logger (its level, parent, additivity or appenders) nor get an object through which it could change it.
+    The logger is held in a private:internal member of the RestrictedLogger, which no %Qore code reaches.  The code
+    that holds the @ref Qore::Logger::Logger "Logger" itself (also an appender or a filter) is authorized to change it,
+    as a borrower of any other object (<a href="https://github.com/qoretechnologies/qore/issues/9040">issue 9040</a>):
+    @code{.py}
+# host code: the tenant logs through the host's logger
+Logger logger("host");
+logger.addAppender(appender);
+tenant.callFunction("setLogger", new RestrictedLogger(logger));
+    @endcode
+
+    @anchor sandbox_mutation_observer_owner
+    The mutation observer of a @ref Qore::SQL::Datasource "Datasource" or
+    @ref Qore::SQL::DatasourcePool "DatasourcePool" (\c setMutationObserver() and \c clearMutationObserver()) is the
+    admission control of the code that owns the object over the operations of every user of it, so code that is
+    sandboxed or acts for sandboxed code under tenant isolation sets or removes it only on an object that its sandbox
+    created (\c SANDBOX-OBJECT-ACCESS-ERROR), also on a datasource that it reaches through a connection or a table that
+    it was given; the other settings of a datasource or pool are not restricted.  A copy made with \c copy() keeps the
+    owner of the original (see @ref sandbox_object_ownership) and shares its mutation observer (also one that is
+    registered after the copy is made), which the same code controls on both; \c newDatasource() and \c newPool() give a
+    datasource or pool of the calling code's own, whose operations the mutation observer of the original observes as
+    well: its owner cannot change or remove that observer through it, and the observer that it registers on it is its
+    own, which is called after the inherited one.  A mutation declaration (\c pushMutationDeclaration(),
+    @ref Qore::SQL::SqlMutationDeclaration "SqlMutationDeclaration") is not restricted: it only describes the operations
+    that the calling thread issues on the object, and the observer of the owner decides what it admits; a declaration
+    that such code pushes on an object that it does not own describes only the operations of the code of its sandbox
+    (the sandbox of the calling code, never that of the object's creator: a declaration that one tenant pushes on an
+    object of another describes neither the owner's operations nor the host's), only that code removes it
+    (\c popMutationDeclaration() does not remove a declaration of the owner for it), and it ends with the declaration of
+    the owner that it was pushed in, so a declaration that it leaves pushed on a thread does not describe the later
+    operations of other code on the thread.  A function of trusted code that sandboxed code calls acts for that code, so
+    it cannot set the mutation observer of an object that it creates for its caller, which no sandbox owns; host code
+    that gives sandboxed code such an object sets the observer before it serves sandboxed code, or creates the object
+    and sets it in a capability of
+    @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()", whose code does not
+    act for its caller (<a href="https://github.com/qoretechnologies/qore/issues/9040">issue 9040</a>).
 
     @anchor sandbox_file_redirect
     @ref Qore::File::redirect() "File::redirect()" makes a file refer to the descriptor of another, and the file

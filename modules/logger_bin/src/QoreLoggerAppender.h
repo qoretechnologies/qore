@@ -33,6 +33,7 @@
 #define _QORE_MODULE_LOGGER_LOGGERAPPENDER_H
 
 #include "qore_logger.h"
+#include "QoreLoggerEvent.h"
 
 class QoreLoggerStoreMark;
 class QoreLoggerAppenderQueue;

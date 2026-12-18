@@ -37,6 +37,7 @@
 #include "QC_LoggerLayoutPattern.h"
 #include "QC_LoggerAppender.h"
 #include "QC_LoggerAppenderQueue.h"
+#include "QC_RestrictedLogger.h"
 #include "QC_LoggerAppenderWithLayout.h"
 #include "QC_LoggerAppenderFile.h"
 #include "QC_LoggerInterface.h"
@@ -278,6 +279,7 @@ static void logger_module_init(QoreModuleInitContext& ctx, ExceptionSink& xsink)
 
     LoggerNS.addSystemClass(initLoggerInterfaceClass(LoggerNS));
     LoggerNS.addSystemClass(initLoggerClass(LoggerNS));
+    LoggerNS.addSystemClass(initRestrictedLoggerClass(LoggerNS));
 }
 
 static void logger_module_ns_init(QoreNamespace* rns, QoreNamespace* qns, ExceptionSink& xsink) {

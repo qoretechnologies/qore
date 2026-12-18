@@ -190,6 +190,12 @@
     @ref requires "%requires", @ref try-module "%try-module", or @ref Qore::Program::loadModule() are unseen until the
     session ends or a module, path, or module parse-option mask changes (<a href="https://github.com/qoretechnologies/qore/issues/8988">issue 8988</a>, <a href="https://github.com/qoretechnologies/qore/issues/9179">issue 9179</a>).
 
+    @par A Copy of a Datasource or Pool Keeps No Event Queue
+    @ref Qore::SQL::Datasource::copy() "Datasource::copy()" and @ref Qore::SQL::DatasourcePool::copy()
+    "DatasourcePool::copy()" no longer keep the event queue of the original, so that the events of a copy that other
+    code makes do not reach the queue of the original's owner; set it on the copy to get its events
+    (<a href="https://github.com/qoretechnologies/qore/issues/9059">issue 9059</a>).
+
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
     @ref Qore::basename(), @ref Qore::dirname(), @ref Qore::absolute_path(), @ref Qore::absolute_path_unix(), and
     @ref Qore::absolute_path_windows() now convert non-ASCII-compatible paths (UTF-16, UTF-32, stateful, EBCDIC) via
@@ -3743,6 +3749,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/3420">issue 3420</a>)
       - @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" masks everything that it logs
         (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
+      - @ref Qore::Logger::RestrictedLogger "RestrictedLogger" gives code that may not change a logger only its logging
+        methods (see @ref sandbox_logger_restricted; <a href="https://github.com/qoretechnologies/qore/issues/9040">issue
+        9040</a>)
       - see @ref logger_v1_1 and @ref logger_v1_2 for all changes
 
     - @ref mailmessageintro "MailMessage" module

@@ -11603,9 +11603,10 @@ public:
     explicit QoreProvenanceFrameSkip(const QoreSandboxProvenanceHelper* frame) : frame(frame) {
     }
 
-    //! skips the frames of the owner checks of \a obj on the thread of \a td
+    //! skips the frames of the owner checks of \a obj on the thread of \a td; with no \a obj, only the innermost
+    //! frames that the calls of builtin methods applied for their receivers (qore#9040)
     QoreProvenanceFrameSkip(const ThreadData* td, const QoreObject* obj) : td(td), obj(obj) {
-        assert(td && obj);
+        assert(td);
         // the innermost frames that builtin method calls applied for their receivers (a call can apply two: the
         // receiver's provenance and its builtin origin, see QoreBuiltinOriginFrame)
         builtin_bottom = td->sandbox_provenance;
@@ -11634,6 +11635,9 @@ public:
             if (top == f) {
                 return true;
             }
+        }
+        if (!obj) {
+            return false;
         }
         // a frame that a call applied for the object, under which no code of another object runs
         bool applied = false;
@@ -17443,10 +17447,69 @@ static bool qore_sandbox_managers_created(const std::vector<const QoreSandboxMan
     return true;
 }
 
-bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool owned) {
+//! The context of the code that calls a method of \a receiver (qore#9040)
+/** The context of the current code, whose sandbox managers are looked up without the provenance frames that do not
+    count for the owner checks of \a receiver (QoreProvenanceFrameSkip): the frames that the calls of the receiver
+    applied for it, wherever they are on the stack, and the innermost frames that the calls of builtin methods applied
+    for their receivers while the builtin's own code runs; with no \a receiver, only the latter.  The receiver's
+    provenance names the code that created it, not the code that calls it, so it must not be taken for the calling
+    code's sandbox.
+
+    @param receiver the receiver whose frames do not count, or nullptr
+    @param lost_empty if a record of an elided frame is missing, so that the frames of the receiver cannot be told
+    from the others: true for a context with no manager, which matches no sandboxed code (for a context that is
+    recorded), false for every frame to count (for a context that is compared with a record); both fail closed
+
+    @throw std::bad_alloc
+*/
+static QoreSandboxContext* qore_receiver_caller_context(const QoreObject* receiver, bool lost_empty) {
+    std::unique_ptr<QoreSandboxContext> ctx(new QoreSandboxContext(false));
+    ThreadData* td = thread_data.get();
+    // no frame was applied for a receiver: the context of the current code
+    if (!td || !td->sandbox_provenance || td->receiver_provenance.empty()) {
+        return ctx.release();
+    }
+    ReferenceHolder<QoreSandboxManager> manager(nullptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> policy(nullptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> provenance(nullptr, nullptr);
+    ReferenceHolder<QoreSandboxManager> provenance_policy(nullptr, nullptr);
+    if (!td->receiver_elision_lost) {
+        QoreProvenanceFrameSkip skip(td, receiver);
+        // as the constructor of QoreSandboxContext looks them up, without the frames that do not count
+        manager = find_thread_sandbox_manager_ref_intern(nullptr, false, &skip);
+        QoreSandboxManager* base_policy = find_thread_sandbox_manager_ref_intern(nullptr, true, &skip);
+#ifdef DEBUG
+        base_policy = qore_sandbox_dbg_filter_policy(base_policy);
+#endif
+        policy = qore_sandbox_policy_fail_closed(base_policy);
+        provenance = find_thread_provenance_ref(false, &skip);
+        provenance_policy = find_thread_provenance_ref(true, &skip);
+    } else if (!lost_empty) {
+        return ctx.release();
+    }
+    // the managers that the constructor found are replaced
+    for (QoreSandboxManager** field : {&ctx->manager, &ctx->policy_manager, &ctx->provenance_manager,
+            &ctx->provenance_policy_manager}) {
+        if (*field) {
+            (*field)->deref(nullptr);
+            *field = nullptr;
+        }
+    }
+    ctx->manager = manager.release();
+    ctx->policy_manager = policy.release();
+    ctx->provenance_manager = provenance.release();
+    ctx->provenance_policy_manager = provenance_policy.release();
+    return ctx.release();
+}
+
+QoreSandboxContext* qore_capture_receiver_caller_sandbox(const QoreObject& receiver) {
+    return qore_receiver_caller_context(&receiver, true);
+}
+
+//! qore_sandbox_current_code_created() and qore_receiver_caller_created(): \a current is the context of the code
+static bool qore_sandbox_code_created_intern(QoreSandboxContext* current_ctx, const QoreSandboxContext* creation,
+        bool owned) {
     try {
-        // the sandboxes that govern the current code, as they would be recorded for an object that it created now
-        // (qore_capture_sandbox_provenance())
         // held until the managers are compared, also when an allocation below fails, so that the context is
         // released and the managers that it references stay alive while they are compared
         struct ContextHolder {
@@ -17454,7 +17517,7 @@ bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool 
             ~ContextHolder() {
                 ctx->deref();
             }
-        } current{new QoreSandboxContext(false)};
+        } current{current_ctx};
         std::vector<const QoreSandboxManager*> current_managers;
         qore_add_sandbox_context_managers(*current.ctx, current_managers);
         if (qore_sandbox_managers_created(current_managers, creation, owned)) {
@@ -17477,6 +17540,30 @@ bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool 
         // the sandboxes cannot be compared: fails closed
         return false;
     }
+}
+
+bool qore_sandbox_current_code_created(const QoreSandboxContext* creation, bool owned) {
+    QoreSandboxContext* current;
+    try {
+        // the sandboxes that govern the current code, as they would be recorded for an object that it created now
+        // (qore_capture_sandbox_provenance())
+        current = new QoreSandboxContext(false);
+    } catch (std::bad_alloc&) {
+        // the sandboxes cannot be compared: fails closed
+        return false;
+    }
+    return qore_sandbox_code_created_intern(current, creation, owned);
+}
+
+bool qore_receiver_caller_created(const QoreSandboxContext* creation, const QoreObject* receiver) {
+    QoreSandboxContext* current;
+    try {
+        current = qore_receiver_caller_context(receiver, false);
+    } catch (std::bad_alloc&) {
+        // the sandboxes cannot be compared: fails closed
+        return false;
+    }
+    return qore_sandbox_code_created_intern(current, creation, true);
 }
 
 QoreSandboxCreatorMatcher::QoreSandboxCreatorMatcher(const QoreSandboxContext* code) {

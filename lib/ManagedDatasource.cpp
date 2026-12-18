@@ -794,3 +794,32 @@ int ManagedDatasource::pushMutationDeclaration(const QoreHashNode* info, Excepti
     DsLocker al(*this);
     return Datasource::pushMutationDeclaration(info, xsink);
 }
+
+SqlMutationContext* ManagedDatasource::getOrCreateMutationContext() {
+    DsLocker al(*this);
+    return qore_ds_private::get(*this)->getOrCreateMutationContext();
+}
+
+int ManagedDatasource::pushMutationDeclaration(const QoreHashNode* info, SqlMutationDeclarationScope& scope,
+        SqlMutationDeclarationTicket* ticket, ExceptionSink* xsink) {
+    SqlMutationContext* ctx;
+    {
+        DsLocker al(*this);
+        ctx = qore_ds_private::get(*this)->getOrCreateMutationContext();
+    }
+    return ctx->pushDeclaration(info, scope, ticket, xsink);
+}
+
+int ManagedDatasource::popMutationDeclaration(const SqlMutationDeclarationScope& scope,
+        SqlMutationDeclarationTicket* ticket, ExceptionSink* xsink) {
+    SqlMutationContext* ctx = qore_ds_private::get(*this)->getMutationCtx();
+    if (!ctx) {
+        if (ticket) {
+            return 0;
+        }
+        xsink->raiseException(SQL_MUTATION_DECLARATION_ERR, "there is no active mutation declaration in this thread "
+            "to remove");
+        return -1;
+    }
+    return ctx->popDeclaration(scope, ticket, xsink);
+}

@@ -708,6 +708,10 @@ struct qore_ds_private : public QoreDbiForkObject {
             opt_setters(std::move(snap.opts.getSetters())),
             event_queue(old.event_queue ? old.event_queue->queueRefSelf() : nullptr),
             event_arg(old.event_arg.refSelf()),
+            // a copy (Datasource::copy()) shares the mutation context of the original, which Datasource::copy()
+            // creates first: it keeps the original's owner, so the same code controls the observer of both; a new
+            // datasource that the caller owns (Datasource::newDatasource()) takes a context of its own that inherits
+            // it with inheritMutationContext() (qore#9040)
             mutation_ctx(old.getMutationCtx() ? old.getMutationCtx()->refSelf() : nullptr),
             dsh(dsh) {
     }
@@ -1200,6 +1204,29 @@ struct qore_ds_private : public QoreDbiForkObject {
             mutation_ctx.store(ctx, std::memory_order_release);
         }
         return ctx;
+    }
+
+    //! gives a new datasource a mutation context of its own that inherits the one that it shares with the datasource
+    //! that it was copied from (qore#9040)
+    /** For a new datasource that the calling code owns (Datasource::newDatasource()), which is copied from a
+        datasource that has a mutation context: the observer of the original observes its operations as well, and its
+        owner cannot change or remove it; its own observer is its owner's (see
+        SqlMutationContext::SqlMutationContext(SqlMutationContext*)).  Not shared yet, so it needs no lock
+
+        @return 0 for OK, -1 if the context could not be allocated (an exception is raised then)
+    */
+    DLLLOCAL int inheritMutationContext(ExceptionSink* xsink) {
+        SqlMutationContext* shared = getMutationCtx();
+        assert(shared);
+        SqlMutationContext* ctx;
+        try {
+            ctx = new SqlMutationContext(shared);
+        } catch (const std::bad_alloc&) {
+            qore_raise_allocation_failure(xsink, "the mutation context of a Datasource");
+            return -1;
+        }
+        setMutationContext(ctx, xsink);
+        return 0;
     }
 
     //! replaces the mutation context; takes ownership of the reference passed

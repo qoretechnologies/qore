@@ -44,20 +44,18 @@
 */
 class QoreSqlMutationDeclaration : public AbstractPrivateData {
 public:
-    DLLLOCAL QoreSqlMutationDeclaration(QoreObject* ds) : ds(ds) {
+    //! \a id is the identity of the entry that the declaration pushed on a builtin datasource or pool, 0 if not
+    //! known (an object of a class that does not push it with the builtin method); \a tid is the thread that pushed it
+    DLLLOCAL QoreSqlMutationDeclaration(QoreObject* ds, int64 id, int tid) : ds(ds), id(id), tid(tid) {
         ds->ref();
     }
 
     //! removes the declaration from the datasource and releases the reference to it
-    DLLLOCAL void doDestructor(ExceptionSink* xsink) {
-        if (!ds) {
-            return;
-        }
-        QoreObject* o = ds;
-        ds = nullptr;
-        o->evalMethod("popMutationDeclaration", nullptr, xsink).discard(xsink);
-        o->deref(xsink);
-    }
+    /** The entry that the declaration pushed is removed, whatever code destroys the object (qore#9040), from the
+        declarations of the thread that pushed it; if the object is destroyed in another thread,
+        \c SQL-MUTATION-DECLARATION-ERROR is raised as well
+    */
+    DLLLOCAL void doDestructor(ExceptionSink* xsink);
 
 protected:
     DLLLOCAL virtual ~QoreSqlMutationDeclaration() {
@@ -66,6 +64,10 @@ protected:
 
 private:
     QoreObject* ds;
+    //! the identity of the entry pushed; 0 = not known
+    int64 id;
+    //! the thread that pushed the entry
+    int tid;
 };
 
 DLLEXPORT extern qore_classid_t CID_SQLMUTATIONDECLARATION;
