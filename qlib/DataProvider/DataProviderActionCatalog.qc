@@ -6923,6 +6923,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Drops the catalog worker's state in the child of a fork(); @ref lazy_worker_lck must be held
     /** The child has none of the parent's threads: the jobs queued for them are dropped, and the output types that
         they attempted are no longer attempted by any job (see resolveOutputTypesOnWorker())
+
+        The job queue and the conditions are replaced, not reused: threads of the parent may have been waiting on
+        them when the process was copied, and a condition variable whose waiters do not exist in the child can lose
+        its wakeups (with musl's, a signal goes to a waiter of the parent, and the child's worker or reader waits
+        forever)
     */
     private:internal static resetLazyWorkerAfterFork() {
         int fork_gen = get_fork_generation();
@@ -6933,7 +6938,11 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         lazy_workers_starting = 0;
         lazy_confirmed_starts = {};
         lazy_pending = 0;
-        lazy_jobs.clear();
+        lazy_jobs = new Queue();
+        lazy_job_cond = new Condition();
+%ifdef QoreDebug
+        lazy_queue_cond = new Condition();
+%endif
         lazy_delivery_requests = 0;
         lazy_output_types = {};
         lazy_output_type_jobs = {};
