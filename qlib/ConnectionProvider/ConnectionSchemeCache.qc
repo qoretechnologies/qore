@@ -1358,8 +1358,8 @@ public class ConnectionSchemeCache {
                     # do not cache a scheme entry carrying sandbox provenance or sandboxed-Program code (qore#6948)
                     # the entry of code that no deferred initialization runs is checked and marked: code that a
                     # sandbox governs that gets it from the cache cannot change it unchecked (qore#6948); the entry
-                    # of a deferred initialization that trusted code registered is the module's own, which no code
-                    # that a sandbox governs holds, and is not marked, as in the data provider catalog (see
+                    # of a deferred initialization that trusted code registered is the module's own and is not
+                    # marked, as in the data provider catalog, so a host must not lend it to tenant code (see
                     # DataProviderSandboxState::checkRegistrationOf() and "Process-Wide Registries" in the sandboxing
                     # documentation)
                     if (Priv::_trusted_scheme_init
