@@ -315,6 +315,24 @@ public class DebugMcpServer inherits McpServerHandler::McpServerHandler {
         registerTools();
     }
 
+    #! Returns the error of a tool as the client gets it: with its description, without credentials
+    /** The client of the debugger controls the program that it debugs (it can evaluate expressions in it), and the
+        errors of the tools describe its own requests, so it gets their descriptions, unlike the default of
+        @ref McpServerHandler::McpServerHandler::formatToolError() "McpServerHandler::formatToolError()"; the
+        credentials in a description (such as the user information of a URL or a token) are masked with
+        @ref HttpServer::http_mask_data() "http_mask_data()", and the argument is not given.
+
+        @param ex the exception that a tool raised
+
+        @return the exception as the client gets it
+    */
+    hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
+        hash<ExceptionInfo> rv = ex;
+        rv.desc = http_mask_data(ex.desc ?? "");
+        remove rv.arg;
+        return rv;
+    }
+
     #! Ends the debug session
     destructor() {
         endSession();

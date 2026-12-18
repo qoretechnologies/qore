@@ -311,6 +311,20 @@ hash<auto> sub myTool(*hash<auto> args) {
     The server can request LLM completions from the client using \c requestSampling()
     and user input using \c requestElicitationForm() (requires client capability support).
 
+    @subsection mcpserverhandler_tool_errors The Errors of Application Code
+    The exceptions that application code raises, that is a tool, a resource reader or a prompt handler, reach the
+    client through @ref McpServerHandler::McpServerHandler::formatToolError() "formatToolError()": as an \c isError
+    tool result, as the error of a failed task (\c tasks/get and \c tasks/result), or as a JSON-RPC error response
+    of \c resources/read and \c prompts/get.  The description and the argument of an exception can hold sensitive
+    data, such as a URL with user information, a token that a server echoed or the names of internal hosts, and the
+    client passes them on to a model, so by default the client gets only the error code: the description is
+    replaced with @ref McpServerHandler::McpServerHandler::ToolErrorMaskedDesc "ToolErrorMaskedDesc", and the
+    argument is removed (an integer argument, the JSON-RPC error code of the response, is kept).  The whole
+    exception, masked as with @ref HttpServer::http_get_masked_exception_string() "http_get_masked_exception_string()",
+    is in the log of the handler.  An application that wants its clients to get more detail reimplements
+    @ref McpServerHandler::McpServerHandler::formatToolError() "formatToolError()"; an exception that it raises is
+    logged and the masked error is given.
+
     @subsection mcpserverhandler_credentials The Credentials of a Request
     The code that the handler calls with the request context gets it without the credentials of the request when it
     is the code of a %Program that a sandbox that does not trust its code governs, also when trusted code registered it
