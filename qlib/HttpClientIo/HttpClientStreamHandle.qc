@@ -691,7 +691,7 @@ public class HttpClientStreamHandle {
     /** Set by @ref HttpClientConnectionManager::acquireStream(): the connection has shown that its protocol works,
         and an error of the stream is not a failure of the protocol (qore#9143)
 
-        @since HttpClientIo 1.0
+        @since HttpClientIo 1.3
     */
     markConnectionReady() {
         connection_ready = True;
@@ -700,7 +700,7 @@ public class HttpClientStreamHandle {
     #! Returns True if this stream's connection was ready when the stream took it from the pool
     /** @see @ref markConnectionReady()
 
-        @since HttpClientIo 1.0
+        @since HttpClientIo 1.3
     */
     bool wasConnectionReady() {
         return connection_ready;
