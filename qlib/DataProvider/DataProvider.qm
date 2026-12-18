@@ -54,7 +54,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.20";
+    version = "3.21";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2004,7 +2004,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
-    @section dataprovider_v3_20 DataProvider v3.20
+    @section dataprovider_v3_21 DataProvider v3.21
     - the metrics of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" count the error of a processor in
       its element's \c error_count instead of in an entry for its queue, a queue's submission that a branch refuses
       after another branch's error aborted the pipeline is no longer an error of its own (in \c total_errors and in the
@@ -2017,13 +2017,17 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::AbstractPipelineMetricsCollector "metrics collector" also while they are busy, so that a queue
       kept busy by blocks of records, by a slower child queue or by a slow source no longer reports its metrics only
       when it goes idle or after 100 queue items; added
-      @ref DataProvider::PipelineMetricsCollector::getIntervalMs() "PipelineMetricsCollector::getIntervalMs()" and
+      @ref DataProvider::PipelineMetricsCollector::getIntervalMs() "PipelineMetricsCollector::getIntervalMs()",
       @ref DataProvider::PipelineMetricsCollector::getRecordInterval() "PipelineMetricsCollector::getRecordInterval()"
+      and @ref DataProvider::PipelineMetricsCollector::getReportDueMonoUs()
+      "PipelineMetricsCollector::getReportDueMonoUs()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9484">issue 9484</a>)
     - the queues of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" process their records at the same
       time, as their processors run without the pipeline's lock, so a pipeline with several branches takes about as
       long as its slowest branch instead of the sum of its branches (see @ref dataprovider_pipeline_threads)
       (<a href="https://github.com/qoretechnologies/qore/issues/9476">issue 9476</a>)
+
+    @section dataprovider_v3_20 DataProvider v3.20
     - the record-level @ref DataProvider::QoreMovingAverageProcessor "QoreMovingAverageProcessor" and
       @ref DataProvider::QoreRateOfChangeProcessor "QoreRateOfChangeProcessor" compute each event at a constant cost
       per record from the exact sum of their sliding window (@ref DataProvider::AnalyticsWindowStats

@@ -578,10 +578,12 @@ class PipelineQueue {
         */
         int record_flush_units = 0;
 
-        #! The monotonic time in microseconds when the queue's thread last reported its metrics
-        /** Used only by the queue's thread (see runIntern())
+        #! The monotonic time in microseconds when the collector's time interval falls due, or 0 if it has none
+        /** Read from the collector when the queue's thread reports its metrics, as the collector's report time does
+            not change when a report of the queue does not make it report (see flushMetricsBatch()); used only by the
+            queue's thread (see runIntern())
         */
-        int last_flush_us = 0;
+        int report_due_us = 0;
 
         #! The queue thread's reference to the pipeline for its calls of the pipeline (see getPipeline())
         /** Released only when the queue thread does not hold the pipeline's lock (see releasePipeline()): a release
@@ -1212,9 +1214,8 @@ class PipelineQueue {
         int batch_count = 0;
         int metrics_batch_size = 100;
         int metrics_record_interval = mc_cache ? mc_cache.getRecordInterval() : 0;
-        int metrics_interval_us = mc_cache ? mc_cache.getIntervalMs() * 1000 : 0;
         record_flush_units = metrics_record_interval;
-        last_flush_us = clock_get_monotonic_us();
+        report_due_us = mc_cache ? mc_cache.getReportDueMonoUs() : 0;
         # Per-element accumulators (initialized on first record when metrics enabled)
         list<int> acc_in();
         list<int> acc_out();
@@ -1400,8 +1401,7 @@ class PipelineQueue {
                     }
                     if (++batch_count >= metrics_batch_size
                         || (metrics_record_interval > 0 && batch_units >= record_flush_units)
-                        || (metrics_interval_us > 0
-                            && (clock_get_monotonic_us() - last_flush_us) >= metrics_interval_us)) {
+                        || (report_due_us > 0 && clock_get_monotonic_us() >= report_due_us)) {
                         flushMetricsBatch(\batch_count, \acc_in, \acc_out,
                             \acc_completed, \acc_processing_us, \acc_queue_wait_us);
                     }
@@ -1414,8 +1414,10 @@ class PipelineQueue {
                 }
                 # a child queue refuses the record because the pipeline has aborted after an error of another queue
                 # (or abort()): the record is dropped, as the records in the queues are, and the refusal is not an error
-                # of its own (qore#9477)
-                if (fan_out && queue_abort && ex.err == "PIPELINE-SUBMISSION-ABORTED") {
+                # of its own (qore#9477); the pipeline's abort flag is checked as well as the queue's, as abort() sets
+                # them without the lock (to interrupt iterators that submit data), the pipeline's before any queue's,
+                # so a child queue can refuse the record before the flag of this queue is set
+                if (fan_out && ex.err == "PIPELINE-SUBMISSION-ABORTED" && (queue_abort || shared.abort_flag)) {
                     processing = False;
                     if (queue_waiting) {
                         cond.broadcast();
@@ -1476,6 +1478,9 @@ class PipelineQueue {
             # count toward too, so that a report covers about the record interval and not up to twice it
             int ri = mc_cache.getRecordInterval();
             record_flush_units = ri > since_report ? ri - since_report : 1;
+            # the next report is due when the collector's time interval has passed since its last report, which a
+            # report of the queue that did not make the collector report does not change
+            report_due_us = mc_cache.getReportDueMonoUs();
 
             # Flush local queue metrics (depth + backpressure) in batch
             if (local_max_queue_depth || local_backpressure_count) {
@@ -1495,7 +1500,6 @@ class PipelineQueue {
             }
         }
         batch_count = 0;
-        last_flush_us = clock_get_monotonic_us();
     }
 
     #! Flushes the elements of the queue
@@ -1620,8 +1624,9 @@ class PipelineQueue {
                     } catch (hash<ExceptionInfo> ex) {
                         # a child queue refuses the records because the pipeline has aborted after an error of another
                         # queue (or abort()): they are dropped, and the refusal is not an error of its own (qore#9477); the
-                        # flush of the queue's later processors ends, as their records would be refused too
-                        if (!queue_abort || ex.err != "PIPELINE-SUBMISSION-ABORTED") {
+                        # flush of the queue's later processors ends, as their records would be refused too; the
+                        # pipeline's abort flag is checked as in runIntern()
+                        if (ex.err != "PIPELINE-SUBMISSION-ABORTED" || !(queue_abort || shared.abort_flag)) {
                             rethrow;
                         }
                         break;
@@ -2135,7 +2140,7 @@ public class PipelineMetricsCollector {
 
         The queues of the pipeline report the metrics of the records that they process at least at this interval
 
-        @since DataProvider 3.20
+        @since DataProvider 3.21
     */
     int getRecordInterval() {
         return cached_record_interval;
@@ -2148,10 +2153,27 @@ public class PipelineMetricsCollector {
         The queues of the pipeline report the metrics of the records that they process at least at this interval while
         they are processing records
 
-        @since DataProvider 3.20
+        @since DataProvider 3.21
     */
     int getIntervalMs() {
         return cached_interval_ms;
+    }
+
+    #! Returns the monotonic time when the collector's time interval falls due
+    /** @return the monotonic time in microseconds (see @ref Qore::clock_get_monotonic_us() "clock_get_monotonic_us()")
+        when the collector's time interval has passed since its last report (or since the start of the collection),
+        after which the next metrics that the pipeline's queues report make it report, or 0 if the collector reports
+        by record count only
+
+        @since DataProvider 3.21
+    */
+    int getReportDueMonoUs() {
+        if (cached_interval_ms <= 0) {
+            return 0;
+        }
+        metrics_lock.lock();
+        on_exit metrics_lock.unlock();
+        return (last_callback_mono_us ?? collection_start_mono_us) + cached_interval_ms * 1000;
     }
 
     #! Records an error for an element
