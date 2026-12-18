@@ -1570,6 +1570,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
     }
 
     #! Returns the lower-case model or inference profile ID used for capability checks
+    /** @since BedrockRestClient 1.3.1 */
     static string capabilityModelId(string model_id) {
         string id = model_id.lwr();
         if (id =~ /^arn:aws[a-z-]*:bedrock:[^:]+:[0-9]*:(foundation-model|inference-profile)\/[^\/]+$/) {
@@ -1585,7 +1586,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         model"), while Claude Opus 4.6 and Sonnet 4.6 accept it; Claude Fable and Mythos models do not accept sampling
         parameters either (https://platform.claude.com/docs/en/about-claude/models/migration-guide).
 
-        @param model_id the model ID or inference profile ID
+        @param model_id the model ID, inference profile ID or corresponding Bedrock ARN
     */
     static bool rejectsTemperature(string model_id) {
         string id = capabilityModelId(model_id);
@@ -1612,7 +1613,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         and the other model families have not been verified: DeepSeek-R1 always reasons and has no reasoning
         control, and Amazon Nova 2 does not reason unless \c reasoningConfig enables it.
 
-        @param model_id the model ID or inference profile ID
+        @param model_id the model ID, inference profile ID or corresponding Bedrock ARN
 
         @return the \c additionalModelRequestFields, or @ref nothing for models whose thinking controls have not
         been verified
@@ -1647,7 +1648,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         with \c eu.anthropic.claude-opus-5-5; \c minimal and \c none are refused with "unknown variant"): \c none is
         reasoning turned off (@ref getClaudeReasoningOffFields()), and \c minimal is \c low, the least it takes.
 
-        @param model_id the model ID or inference profile ID
+        @param model_id the model ID, inference profile ID or corresponding Bedrock ARN
         @param effort the reasoning effort
 
         @return the \c additionalModelRequestFields, or @ref nothing for a model that does not take adaptive thinking

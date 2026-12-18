@@ -217,6 +217,7 @@ class LlmReasoningAlwaysOnTest inherits QUnit::Test {
             ),
             "bedrock": (
                 "us.anthropic.claude-opus-5", "anthropic.claude-fable-5", "us.deepseek.r1-v1:0",
+                "anthropic.claude-fable-5-3",
                 "amazon.nova-2-lite-v1:0", "",
             ),
         };
