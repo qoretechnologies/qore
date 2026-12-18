@@ -1093,6 +1093,10 @@ printf("Created invoice: %s\n", invoice.id);
 
     @section wavedataproviderrelnotes Release Notes
 
+    @subsection wavedataproviderv1_1 WaveDataProvider v1.1
+    - code that is lent a provider now gets the connection and the credentials that the provider holds instead of
+      \c PERMISSION-DENIED: lending an object lends everything that it holds (see @ref sandbox_lent_ownership)
+
     @subsection wavedataproviderv1_0 WaveDataProvider v1.0
     - initial release
 */

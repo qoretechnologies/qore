@@ -111,6 +111,10 @@ printf("Customers: %Y\n", result.body);
 
     @section striperestclientrelnotes Release Notes
 
+    @subsection striperestclientv1_1 StripeRestClient v1.1
+    - code that is lent a client now gets its default headers instead of \c PERMISSION-DENIED
+      (see @ref sandbox_lent_ownership)
+
     @subsection striperestclientv1_0 StripeRestClient v1.0
     - initial release
 */
@@ -281,9 +285,6 @@ public class StripeRestClient inherits RestClient::RestClient, StripeRestClientB
     #! Returns the default headers sent with every request
     # the type of RestClient::getDefaultHeaders(), which this overrides (issue #5838)
     hash<auto> getDefaultHeaders() {
-        # the caller of this override is the one that is checked: the base class's getter would see this override,
-        # which is library code, as its caller (qore#7864)
-        SandboxManager::checkSecretAccess(getSecretOwner(), "default headers");
         return headers;
     }
 }
@@ -301,9 +302,6 @@ public class StripeRestClientIo inherits RestClientIo::RestClientIo, StripeRestC
     #! Returns the default headers sent with every request
     # the type of RestClientIo::getDefaultHeaders(), which this overrides (issue #5838)
     hash<auto> getDefaultHeaders() {
-        # the headers hold the API key: the caller of this override is the one that is checked, as the base class's
-        # getter would see this override, which is library code, as its caller (qore#7863)
-        SandboxManager::checkSecretAccess(getSecretOwner(), "default headers");
         return headers;
     }
 }

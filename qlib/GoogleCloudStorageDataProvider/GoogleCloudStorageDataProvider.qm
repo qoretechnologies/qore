@@ -492,6 +492,8 @@ FileLocationHandler::writeFileToLocation("conn://gcs/reports/2026/q2.csv{contain
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - code that is lent a provider now gets the connection and the credentials that the provider holds instead of
+      \c PERMISSION-DENIED: lending an object lends everything that it holds (see @ref sandbox_lent_ownership)
 
     @subsection googlecloudstoragedataproviderv1_0 GoogleCloudStorageDataProvider v1.0
     - initial release

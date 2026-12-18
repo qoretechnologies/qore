@@ -736,6 +736,10 @@ module LemlistDataProvider {
 
     @section lemlistdataproviderrelnotes Release Notes
 
+    @subsection lemlistdataproviderv1_1 LemlistDataProvider v1.1
+    - code that is lent a provider now gets the connection and the credentials that the provider holds instead of
+      \c PERMISSION-DENIED: lending an object lends everything that it holds (see @ref sandbox_lent_ownership)
+
     @subsection lemlistdataproviderv1_0 LemlistDataProvider v1.0
     - initial release
 */

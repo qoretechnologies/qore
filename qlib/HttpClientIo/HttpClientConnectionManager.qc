@@ -1722,9 +1722,8 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
         @return the new connection manager
 
-        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own this manager, which has
-        secrets (proxy credentials, the client key), or this manager is bound to the target of its client for the
-        calling code; or the calling code may not create a connection manager (see
+        @throw PERMISSION-DENIED this manager is bound to the target of its client for the calling code; or the calling
+        code may not create a connection manager (see
         @ref constructor(*hash<HttpClientConnectionManagerOptions>) "constructor()")
         @throw HTTPCLIENT-OPTION-ERROR the value of \c ssl_pinned_cert in \a tls_opts is not a certificate
 
@@ -1765,9 +1764,6 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
     #! Returns a new connection manager with other TLS options; see copyWithTlsOptions() and copyForOtherOrigin()
     private:internal HttpClientConnectionManager copyIntern(hash<auto> tls_opts, bool other_origin) {
-        # the copy has the secrets of the manager for other servers: restricted code that does not own the manager
-        # cannot copy it, also through library code that acts for it
-        checkStateCaller("copy");
         # a manager that is bound to the target of its client for the calling code creates connections only to that
         # target, which a copy for other servers would not be
         if (getBindingProof()) {
@@ -1828,8 +1824,7 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     #! Returns the cookie jar (NOTHING if cookies are disabled)
     /** @return the CookieJar instance, or NOTHING if \c enable_cookies is False
     */
-    *CookieJar getCookieJar(*HttpClientCreatorProof proof) {
-        checkStateCaller("take the cookie jar of", proof);
+    *CookieJar getCookieJar() {
         return cookie_jar;
     }
 
@@ -2009,8 +2004,9 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
 
     #! Raises an exception if the cookie jar is the manager's own and the calling code is restricted and does not own the manager
     /** A client that shares the cookie jar of its manager (see
-        @ref RestClientIo::RestClientIo::getCookieJar() "RestClientIo::getCookieJar()") asks before it gives the jar to
-        its caller; a jar of another kind is not checked
+        @ref RestClientIo::RestClientIo::storeClientCookies() "RestClientIo::storeClientCookies()") asks before its
+        caller stores cookies in the jar, which the requests of every caller of the manager send; a jar of another kind
+        is not checked
 
         @param jar the cookie jar
 
@@ -2021,26 +2017,13 @@ public class HttpClientConnectionManager inherits HttpClientConnectionManagerBas
     */
     checkCookieJar(*CookieJar jar) {
         if (isOwnJar(jar)) {
-            checkStateCaller("take the cookie jar of");
+            checkStateCaller("store cookies in the jar of");
         }
     }
 
     #! Returns @ref True if the cookie jar is the manager's own, which holds the cookies of the host (qore#7837)
     private:internal bool isOwnJar(*CookieJar jar) {
         return jar && cookie_jar && jar.uniqueHash() == cookie_jar.uniqueHash();
-    }
-
-    #! Raises an exception if restricted code that does not own the manager uses its secrets for a request (qore#7837)
-    /** The cookies of the manager's jar and the credentials of its proxy are sent for the requests of every caller; the
-        headers that prepareRequestHeaders() returns give them to the code that calls it, so code that a sandbox
-        restricts and that does not own the manager is refused when the request uses them
-
-        @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager
-    */
-    private:internal checkRequestSecretCaller(hash<auto> auth_state) {
-        if (proxy_auth || ((auth_state.cookies ?? True) && isOwnJar(auth_state.cookie_jar ?? cookie_jar))) {
-            checkStateCaller("use the cookies and the proxy credentials of");
-        }
     }
 
     #! Raises an exception if restricted code that does not own the manager asks for a pooled connection (qore#7813)
@@ -3286,11 +3269,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
     #! Returns the authenticator for the credentials in the proxy URL, if any
     /** @since HttpClientIo 1.0
     */
-    /** @throw PERMISSION-DENIED the calling code is restricted by a sandbox and does not own the manager (qore#7830):
-        the authenticator gives the credentials of the proxy
-    */
     *HttpAuthenticator getProxyAuthenticator() {
-        checkStateCaller("take the proxy credentials of");
         return proxy_auth;
     }
 
@@ -3419,7 +3398,6 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
     */
     hash<auto> prepareRequestHeaders(HttpRedirectFollower rf, *HttpAuthenticator auth,
             reference<hash<auto>> auth_state, bool decoded = True) {
-        checkRequestSecretCaller(auth_state);
         return prepareRequestHeadersIntern(rf, auth, \auth_state, decoded);
     }
 
@@ -3438,7 +3416,7 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
         return prepareRequestHeadersIntern(rf, auth, \auth_state, decoded);
     }
 
-    #! The body of prepareRequestHeaders(), for the callers that were checked
+    #! The body of prepareRequestHeaders()
     private:internal hash<auto> prepareRequestHeadersIntern(HttpRedirectFollower rf, *HttpAuthenticator auth,
             reference<hash<auto>> auth_state, bool decoded = True) {
         string origin = rf.getOrigin();
@@ -3593,15 +3571,11 @@ HttpClientResponseStream stream = mgr.openStream("https://example.com/file.iso",
 
         @since HttpClientIo 1.0
     */
-    hash<auto> addCookieHeaders(string url, string path, *hash<auto> headers, *CookieJar jar,
-            *HttpClientCreatorProof proof) {
-        if (isOwnJar(jar ?? cookie_jar)) {
-            checkStateCaller("take the cookies of", proof);
-        }
+    hash<auto> addCookieHeaders(string url, string path, *hash<auto> headers, *CookieJar jar) {
         return addCookieHeadersIntern(url, path, headers, jar);
     }
 
-    #! The body of addCookieHeaders(), for the callers that were checked
+    #! The body of addCookieHeaders()
     private:internal hash<auto> addCookieHeadersIntern(string url, string path, *hash<auto> headers, *CookieJar jar) {
         # the headers are set in an "auto!" local: a caller's literal may be narrowed (e.g. hash<string, int> for
         # {"X-Count": 1}), and adding the Cookie header would throw

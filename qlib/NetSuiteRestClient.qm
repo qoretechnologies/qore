@@ -88,6 +88,10 @@ printf("%Y\n", ans.body);
 
     @section NetSuiterestclientrelnotes Release Notes
 
+    @subsection NetSuiterestclientv1_2 NetSuiteRestClient v1.2
+    - code that is lent a connection now gets its OAuth2 options instead of \c PERMISSION-DENIED: lending an object
+      lends everything that it holds (see @ref sandbox_lent_ownership)
+
     @subsection NetSuiterestclientv1_1 NetSuiteRestClient v1.1
     - @ref NetSuiteRestClient::NetSuiteRestConnection::getOAuth2Options() "NetSuiteRestConnection::getOAuth2Options()"
       raises \c PERMISSION-DENIED for sandboxed, tenant, and \c PO_NO_EXTERNAL_INFO callers that do not own the
@@ -523,14 +527,8 @@ public class NetSuiteRestConnection inherits RestClient::RestConnection {
 
     #! Return OAuth2 options
     /** @return a hash of OAuth2 options
-
-        @throw PERMISSION-DENIED a sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO caller does not own the connection
-        (trusted library code is allowed; see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
     */
     hash<auto> getOAuth2Options() {
-        # check the caller directly: when loaded as a trusted library module, the base getter sees this override
-        # as library code (qore#9206)
-        SandboxManager::checkSecretAccess(getSecretOwner(), "OAuth2 options");
         return RestConnection::getOAuth2Options() + {
             "oauth2_auth_url": getAuthUrl(),
             "oauth2_token_url": getTokenUrl(),

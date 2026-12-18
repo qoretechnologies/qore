@@ -429,6 +429,10 @@ map printf("Submission %s: %y\n", $1.id, $1.answers),
 
     @section jotformdataproviderrelnotes Release Notes
 
+    @subsection jotformdataproviderv1_1 JotformDataProvider v1.1
+    - code that is lent a provider now gets the connection and the credentials that the provider holds instead of
+      \c PERMISSION-DENIED: lending an object lends everything that it holds (see @ref sandbox_lent_ownership)
+
     @subsection jotformdataproviderv1_0 JotformDataProvider v1.0
     - initial release
 */

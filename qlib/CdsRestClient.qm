@@ -158,6 +158,8 @@ printf("%Y\n", ans.body);
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - code that is lent a connection now gets its OAuth2 options instead of \c PERMISSION-DENIED: lending an object
+      lends everything that it holds (see @ref sandbox_lent_ownership)
 
     @subsection cdsrestclientv2_2 CdsRestClient v2.2
     - @ref CdsRestClient::CdsRestConnection::getOAuth2Options() "CdsRestConnection::getOAuth2Options()" raises
@@ -1235,14 +1237,9 @@ public class CdsRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns OAuth2 options in a standard format
-    /** @throw PERMISSION-DENIED a sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO caller does not own the connection
-        (trusted library code is allowed; see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
-
-        @since %CdsRestClient 2.0
+    /** @since %CdsRestClient 2.0
     */
     hash<auto> getOAuth2Options() {
-        # check the caller directly because this override does not call the base getter (qore#9206)
-        SandboxManager::checkSecretAccess(getSecretOwner(), "OAuth2 options");
         hash<auto> rv;
         foreach hash<auto> i in (OAuth2Options.pairIterator()) {
             rv{i.value} = real_opts{i.key};

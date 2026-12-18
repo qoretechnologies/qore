@@ -850,6 +850,10 @@ printf("Created issue: %s\n", issue.identifier);
 
     @section lineardataproviderrelnotes Release Notes
 
+    @subsection lineardataproviderv1_1 LinearDataProvider v1.1
+    - code that is lent a provider now gets the connection and the credentials that the provider holds instead of
+      \c PERMISSION-DENIED: lending an object lends everything that it holds (see @ref sandbox_lent_ownership)
+
     @subsection lineardataproviderv1_0 LinearDataProvider v1.0
     - initial release
 */

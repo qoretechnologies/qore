@@ -183,15 +183,9 @@ public bool sub get_mod_caller_scoped() {
     @ref sandbox_lent_ownership).  Code that may not receive the host's secrets therefore gets connection objects from
     the functions above only from modules that resolve names for it, and other connection objects only when trusted code
     lends or grants them or when it creates them itself; other restricted code can look up the host's connections
-    itself.  A host that wants restricted code to use a connection without its credentials lends it a data provider or a
-    client created from the connection instead: a data provider does not give restricted code that it is lent the
-    connection object that it was created from, nor credentials that it keeps itself, while restricted code that created
-    the data provider itself gets them (see
-    @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection()
-    "AbstractConnection::checkCallerMayReceiveConnection()"), and a client, also the client that a data provider uses
-    and returns, keeps its credentials from restricted code only where its class documents it: a client whose class
-    returns them to the code that holds the object (as the URL methods of @ref Qore::HTTPClient "HTTPClient" do) lends
-    them with it.
+    itself.  Lending an object that holds a connection (a data provider or a client created from the connection) lends
+    the connection with it in the same way: the code that holds the object can take the connection object, its client
+    and the credentials that the object holds.
 
     Connection provider modules declared in the \c "QORE_CONNECTION_PROVIDERS" environment variable must
     be separated by the platform-specific @ref Qore::PathSep "PathSep" character as in the following
@@ -292,6 +286,11 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_6 ConnectionProvider 3.6
+    - removed \c AbstractConnection::checkCallerMayReceiveConnection() and the owner checks of the ping state methods:
+      code that is lent a connection or an object created from one now gets the connection and its credentials
+      (see @ref sandbox_lent_ownership)
 
     @section connectionprovider_3_9 ConnectionProvider 3.9
     - added the protected method \c AbstractConnection::getRedactedHeaderNames(), which gives the headers of the
@@ -455,8 +454,7 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       data provider created from a connection does not give restricted code that it is lent the connection object or
       credentials that it keeps from it, while restricted code that created the data provider itself gets them: the
       providers' methods that return them call the new
-      @ref ConnectionProvider::AbstractConnection::checkCallerMayReceiveConnection()
-      "AbstractConnection::checkCallerMayReceiveConnection()" (see @ref connectionprovider_caller_scoped)
+      \c AbstractConnection::checkCallerMayReceiveConnection() (see @ref connectionprovider_caller_scoped)
       (<a href="https://github.com/qoretechnologies/qore/issues/7945">issue 7945</a>)
     - a connection is a capability of the code that creates it: code restricted from the functional domain of a
       connection's clients (\c NETWORK, \c FILESYSTEM or \c DATABASE) cannot create the connection, by a constructor

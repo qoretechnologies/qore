@@ -341,6 +341,12 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 /** @page restclientrelnotes Release Notes
 
 
+    @section restclientv2_11 RestClient v2.11
+    - removed \c AbstractRestClient::setSecretOwner() and \c getSecretOwner(): code that is lent a client or connection
+      now gets its URL, proxy URL, user name, password, options, OAuth2 options, default headers and tokens instead of
+      \c PERMISSION-DENIED, and the overrides of \c getURL(), \c getProxyURL(), \c getUsername() and \c getPassword()
+      were removed in favor of the inherited methods (see @ref sandbox_lent_ownership)
+
     @section restclientv2_12 RestClient v2.12
     - the clients of a REST connection redact in their diagnostics, such as the request debug log, the values of the
       headers of its \c headers and \c ping_headers options that the connection information redacts where they
@@ -2159,32 +2165,6 @@ public class AbstractRestClient inherits Serializable, Qore::Thread::AbstractPoo
     auto preprocessRequestBody(auto request_body) {
         return request_body;
     }
-
-    #! Returns @ref True if copyWithUrl() may give the owner of \a original to the copy that its class made (qore#8630)
-    /** The copy is made by the class of \a original (its copySelf(), copySelfWithTlsCredentials() and constructor),
-        whoever calls copyWithUrl().  copyWithUrl() may give it the owner of \a original if:
-        - it has that owner already, so its owner does not change; or
-        - no restricted %Program declared the class of \a original, so trusted code made the copy, and the code that
-          checks is not restricted (Qore::SandboxManager::isRestricted(); the check runs in a method of the copy, so
-          it is restricted also if a restricted sandbox governs the copy) or the caller of copyWithUrl() owns the copy
-
-        Code of a class that a restricted %Program declared can keep a reference to what it returns, so copyWithUrl()
-        never changes the owner of a copy that such code made, also when trusted code calls it: such code cannot get
-        a client of another owner, such as one that a host factory lent to it creates, relabelled to its own owner.
-
-        @param original the client that copyWithUrl() copies
-        @param copy_owner_pgm_id the owner of the copy (see Qore::SandboxManager::getCallerProgramId())
-        @param original_owner_pgm_id the owner of \a original
-        @param caller_pgm_id the %Program of the code that called copyWithUrl()
-
-        @return @ref True if the copy may be given the owner of \a original
-    */
-    private static bool copyOwnerAllowed(AbstractRestClient original, *int copy_owner_pgm_id,
-            *int original_owner_pgm_id, *int caller_pgm_id) {
-        return copy_owner_pgm_id == original_owner_pgm_id
-            || (!SandboxManager::isFromRestrictedProgram(original)
-                && (!SandboxManager::isRestricted() || copy_owner_pgm_id == caller_pgm_id));
-    }
 }
 
 #! Strips RestClient-level options before invoking the HTTPClient base constructor
@@ -3040,12 +3020,8 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         */
         transient *SealedOAuth2Credentials sealed_creds;
 
-        #! The program of the code that the options, tokens and headers of the client are of (qore#7864)
-        /** The creator of the client, or for the client that a connection creates for a restricted borrower of it, the
-            creator of the connection (see setSecretOwner()); copies made with copyWithUrl() have the owner of the
-            original.  Code that a sandbox restricts, and tenants, that are not the owner are refused by the methods that
-            give the secrets of the client (see SandboxManager::checkSecretAccess()).  transient: a deserialized
-            client has none
+        #! The program of the code that created the client (qore#7864)
+        /** Copies made with copyWithUrl() have the owner of the original.  transient: a deserialized client has none
         */
         transient *int owner_pgm_id;
     }
@@ -3620,7 +3596,6 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         @since RestClient 2.2
     */
     hash<auto> getOAuth2Options() {
-        SandboxManager::checkSecretAccess(owner_pgm_id, "OAuth2 options");
         # sealed credentials are given only when set: the object gives out no secret (qoretechnologies/qore#7248)
         return (sealed_creds ? {"oauth2_sealed_credentials": sealed_creds} : {}) + {
             "username": username,
@@ -3797,40 +3772,7 @@ hash<auto> h = rest.getDefaultHeaders();
         @since %RestClient 1.3
     */
     hash<auto> getDefaultHeaders() {
-        SandboxManager::checkSecretAccess(owner_pgm_id, "default headers");
         return headers;
-    }
-
-    #! Returns the owner of the client for the classes that override a getter that gives a secret (qore#7864)
-    /** An override of such a getter (getToken(), getDefaultHeaders(), getUrl(), getOAuth2Options()) checks the caller
-        itself with SandboxManager::checkSecretAccess() and this owner: a call of the base class's getter from the
-        override would see the override, which is library code, as its caller
-
-        @return the program id of the owner of the client, see SandboxManager::checkSecretAccess()
-
-        @since %RestClient 2.8
-    */
-    private:hierarchy *int getSecretOwner() {
-        return owner_pgm_id;
-    }
-
-    #! Hands the secrets of the client to another owner, for the client that a connection creates for a restricted borrower
-    /** Called by @ref RestClient::AbstractRestConnection "AbstractRestConnection" for the client that it creates for
-        code that is restricted: the client is the connection creator's, so the borrower never owns the connection's
-        tokens, headers and options.  Refused for code that does not own the client and is sandboxed, a tenant, or
-        \c PO_NO_EXTERNAL_INFO, as the getters are
-
-        @param owner the program id of the new owner, or @ref nothing for none (only code that is not restricted, and
-        library code, then use the secrets)
-
-        @throw PERMISSION-DENIED the calling code is sandboxed, a tenant, or \c PO_NO_EXTERNAL_INFO and does not own
-        the client (see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
-
-        @since %RestClient 2.8
-    */
-    setSecretOwner(*int owner) {
-        SandboxManager::checkSecretAccess(owner_pgm_id, "owner");
-        owner_pgm_id = owner;
     }
 
     #! Returns the options the object was created with
@@ -3846,7 +3788,6 @@ hash<auto> h = rest.getDefaultHeaders();
         @since %RestClient 2.7
     */
     hash<auto> getConstructorOptions() {
-        SandboxManager::checkSecretAccess(owner_pgm_id, "options");
         # the caller's options may be narrowed (e.g. hash<string, string> for {"url": "..."}); callers add
         # values of other types to the returned hash, such as a token or flags, to create another client
         hash<auto!> rv = saved_opts;
@@ -4611,24 +4552,6 @@ hash<auto> ans = rest.del("/orders/1");
         return new RestRequestPollOperation(self, method, path, body, hdr, True, info, negotiate_context);
     }
 
-    #! Returns the URL of the client; a URL with credentials is refused to restricted code that does not own the client
-    /** The builtin method of the base class gives the credentials of the URL to any caller (qore#7864); this override
-        checks the caller as the getters of the client do
-
-        @param code the URL format code, see @ref Qore::HTTPClient::getURL()
-
-        @throw PERMISSION-DENIED the URL has credentials and the calling code is sandboxed, a tenant, or
-        \c PO_NO_EXTERNAL_INFO and does not own the client
-        (see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
-    */
-    *string getURL(int code = URL_NORMAL) {
-        *string rv = HTTPClient::getURL(code);
-        if (rv =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\/?#]*@/) {
-            SandboxManager::checkSecretAccess(owner_pgm_id, "URL");
-        }
-        return rv;
-    }
-
     #! Sets the URL of the client
     /** As @ref Qore::HTTPClient::setURL() "HTTPClient::setURL()"; the TLS settings of a client that a server gave a
         URL of another origin (see @ref setServerGivenURL()) follow the origin of the URL: on an origin that a server
@@ -4686,49 +4609,11 @@ hash<auto> ans = rest.del("/orders/1");
         useConfiguredOriginTls();
     }
 
-    #! Returns the URL of the proxy; a URL with credentials is refused to restricted code that does not own the client
-    /** @param code the URL format code, see @ref Qore::HTTPClient::getProxyURL()
-
-        @throw PERMISSION-DENIED the proxy URL has credentials and the calling code is sandboxed, a tenant, or
-        \c PO_NO_EXTERNAL_INFO and does not own the client
-        (see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
-    */
-    *string getProxyURL(int code = URL_NORMAL) {
-        *string rv = HTTPClient::getProxyURL(code);
-        if (rv =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\/?#]*@/) {
-            SandboxManager::checkSecretAccess(owner_pgm_id, "proxy URL");
-        }
-        return rv;
-    }
-
-    #! Returns the user name of the client; refused to restricted code that does not own the client
-    /** @throw PERMISSION-DENIED the calling code is sandboxed, a tenant, or \c PO_NO_EXTERNAL_INFO and does not own
-        the client (see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
-    */
-    *string getUsername() {
-        SandboxManager::checkSecretAccess(owner_pgm_id, "user name");
-        return HTTPClient::getUsername();
-    }
-
-    #! Returns the password of the client; refused to restricted code that does not own the client
-    /** @throw PERMISSION-DENIED the calling code is sandboxed, a tenant, or \c PO_NO_EXTERNAL_INFO and does not own
-        the client (see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
-    */
-    *string getPassword() {
-        SandboxManager::checkSecretAccess(owner_pgm_id, "password");
-        return HTTPClient::getPassword();
-    }
-
     #! Returns the target URL for this client (lowercase name for @ref AbstractRestClient parity)
     /** @return the target URL (delegates to @ref Qore::HTTPClient::getURL())
     */
     string getUrl() {
-        # a URL with credentials is a secret of the client; the URL without them is not (see getSafeUrl())
-        string rv = getURL();
-        if (rv =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\/[^\/?#]*@/) {
-            SandboxManager::checkSecretAccess(owner_pgm_id, "URL");
-        }
-        return rv;
+        return getURL();
     }
 
     #! Returns the target URL with any password masked for safe display/logging
@@ -4871,29 +4756,26 @@ hash<auto> ans = rest.del("/orders/1");
                 }
             }
             if (credentials) {
-                *int copy_caller_pgm_id = SandboxManager::getCallerProgramId();
                 int min_copy_seq = copy_seq.next();
-                return keepOwner(copySelfWithTlsCredentials(opts, credentials), min_copy_seq, copy_caller_pgm_id);
+                return keepOwner(copySelfWithTlsCredentials(opts, credentials), min_copy_seq);
             }
             # Serialization drops the TLS objects. The saved paths are informational and must not restore them.
             opts -= connection_tls_paths;
         }
-        *int copy_caller_pgm_id = SandboxManager::getCallerProgramId();
         int min_copy_seq = copy_seq.next();
-        return keepOwner(copySelf(opts), min_copy_seq, copy_caller_pgm_id);
+        return keepOwner(copySelf(opts), min_copy_seq);
     }
 
-    #! Gives a copy of this client the owner of this client (qore#7864)
-    /** The copy was constructed by the caller of copyWithUrl(), which would own it with the options and tokens of this
-        client otherwise; the copy also gets the URL path mask of this client (see setUrlPathMask())
+    #! Gives a copy of this client the owner and the URL path mask of this client (qore#7864)
+    /** The copy was constructed by the caller of copyWithUrl(); it gets the URL path mask of this client (see
+        setUrlPathMask())
     */
-    private:internal AbstractRestClient keepOwner(AbstractRestClient copy, int min_copy_seq,
-            *int expected_owner_pgm_id) {
+    private:internal AbstractRestClient keepOwner(AbstractRestClient copy, int min_copy_seq) {
         if (copy instanceof RestClient) {
             RestClient rc = cast<RestClient>(copy);
-            # Verify copySelf() / copySelfWithTlsCredentials() returned a newly constructed copy owned by this caller
-            # before mutating owner_pgm_id or the URL path mask (qore#8630)
-            rc.claimFreshCopy(min_copy_seq, expected_owner_pgm_id, self);
+            # Verify copySelf() / copySelfWithTlsCredentials() returned a newly constructed copy before mutating
+            # owner_pgm_id or the URL path mask (qore#8630)
+            rc.claimFreshCopy(min_copy_seq, self);
             rc.owner_pgm_id = owner_pgm_id;
             # the copy masks as this client does (see setUrlPathMask())
             *code<string(string)> mask = url_path_mask;
@@ -4905,12 +4787,9 @@ hash<auto> ans = rest.del("/orders/1");
     }
 
     #! Verifies that this client is a newly constructed copy before copyWithUrl() propagates owner state
-    private:internal nothing claimFreshCopy(int min_copy_seq, *int expected_owner_pgm_id, RestClient original) {
-        # the copy must be a new object of this call, and its owner one that copyWithUrl() may replace with the owner
-        # of the original (see AbstractRestClient::copyOwnerAllowed())
-        if (self == original || instance_seq <= min_copy_seq || copy_owner_sealed
-                || !AbstractRestClient::copyOwnerAllowed(original, owner_pgm_id, original.owner_pgm_id,
-                    expected_owner_pgm_id)) {
+    private:internal nothing claimFreshCopy(int min_copy_seq, RestClient original) {
+        # the copy must be a new object of this call
+        if (self == original || instance_seq <= min_copy_seq || copy_owner_sealed) {
             throw "REST-COPY-ERROR", "copySelf() must return a newly constructed RestClient instance";
         }
         copy_owner_sealed = True;
@@ -4928,9 +4807,8 @@ hash<auto> ans = rest.del("/orders/1");
         distribution uses.  A subclass whose constructor does not take those arguments must
         override this method.
 
-        An override must return a client that it constructs in this call.  If a restricted %Program declares the
-        subclass, the copy must also have the owner of this client, as one that the subclass's constructor creates
-        has, whoever calls copyWithUrl(); copyWithUrl() raises \c REST-COPY-ERROR otherwise (qore#8630).
+        An override must return a client that it constructs in this call; copyWithUrl() raises \c REST-COPY-ERROR
+        otherwise (qore#8630).
 
         @param opts the resolved constructor options, including the new URL and any inherited
         OAuth2 token state
@@ -5130,7 +5008,6 @@ hash<auto> ans = rest.del("/orders/1");
     /** @since %RestClient 2.0
     */
     *string getToken() {
-        SandboxManager::checkSecretAccess(owner_pgm_id, "token");
         return token;
     }
 
@@ -5429,7 +5306,6 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        SandboxManager::checkSecretAccess(owner_pgm_id, "tokens");
         if (!oauth2_grant_type && !custom_token_auth) {
             throw "AUTH-CONFIG-ERROR", "Not all of 'oauth2_grant_type', 'oauth2_token_url', 'oauth2_client_id' are "
                 "set; also custom token refresh options are not set; cannot request a new token";
@@ -8836,37 +8712,17 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         return "rest";
     }
 
-    #! Returns the owner of the connection for subclasses that override a getter that returns secrets (qore#9206)
-    /** An override of such a getter (@ref getOAuth2Options()) must check the caller itself with
-        @ref Qore::SandboxManager::checkSecretAccess() and this owner: overrides that do not delegate to the base
-        getter bypass the base check, and when loaded as a trusted library module a delegating override is seen by the
-        base getter as library code.
-
-        @return the program id of the owner of the connection, see @ref Qore::SandboxManager::checkSecretAccess()
-    */
-    private:hierarchy *int getSecretOwner() {
-        return getCreatorProgramId();
-    }
-
     #! Returns OAuth2 options in a standard format
-    /** @throw PERMISSION-DENIED a sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO caller does not own the connection
-        (trusted library code is allowed; see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
-
-        @since %RestClient 2.0
+    /** @since %RestClient 2.0
     */
     hash<auto> getOAuth2Options() {
-        SandboxManager::checkSecretAccess(getCreatorProgramId(), "OAuth2 options");
         return real_opts{OAuth2Options};
     }
 
     #! Processes the OAuth2 token response
-    /** @throw PERMISSION-DENIED a sandboxed, tenant, or \c PO_NO_EXTERNAL_INFO caller does not own the connection
-        (trusted library code is allowed; see @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()")
-
-        @since %RestClient 2.0
+    /** @since %RestClient 2.0
     */
     hash<auto> processOAuth2TokenResponse(hash<auto> resp) {
-        SandboxManager::checkSecretAccess(getCreatorProgramId(), "OAuth2 token response");
         *hash<auto> new_opts = processOAuth2TokenResponseImpl(resp);
         if (new_opts && update_options) {
             doUpdateOptions(self, new_opts);
@@ -9940,11 +9796,6 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         RestClient rc = credentials.cert || credentials.key
             ? new RestClient(opts, !connect, credentials)
             : new RestClient(opts, !connect);
-        # the tokens, headers and options of the client are the connection creator's, not the restricted borrower's
-        # (NETWORK-restricted, sandboxed, tenant, or PO_NO_EXTERNAL_INFO non-owner; qore#7864, qore#9224)
-        if (isRestrictedBorrower()) {
-            rc.setSecretOwner(getCreatorProgramId());
-        }
         return rc;
     }
 
