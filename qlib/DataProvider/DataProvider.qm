@@ -2005,6 +2005,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_20 DataProvider v3.20
+    - the queues of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" report the metrics of the records
+      that they process at the record and time intervals of the
+      @ref DataProvider::AbstractPipelineMetricsCollector "metrics collector" also while they are busy, so that a queue
+      kept busy by blocks of records, by a slower child queue or by a slow source no longer reports its metrics only
+      when it goes idle or after 100 queue items; added
+      @ref DataProvider::PipelineMetricsCollector::getIntervalMs() "PipelineMetricsCollector::getIntervalMs()" and
+      @ref DataProvider::PipelineMetricsCollector::getRecordInterval() "PipelineMetricsCollector::getRecordInterval()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9484">issue 9484</a>)
     - the queues of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" process their records at the same
       time, as their processors run without the pipeline's lock, so a pipeline with several branches takes about as
       long as its slowest branch instead of the sum of its branches (see @ref dataprovider_pipeline_threads)

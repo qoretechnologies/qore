@@ -563,6 +563,17 @@ class PipelineQueue {
     }
 
     private:internal {
+        #! The number of record units after which the queue's thread reports its metrics, so that the collector
+        #! reaches its record interval (see flushMetricsBatch())
+        /** Used only by the queue's thread (see runIntern())
+        */
+        int record_flush_units = 0;
+
+        #! The monotonic time in microseconds when the queue's thread last reported its metrics
+        /** Used only by the queue's thread (see runIntern())
+        */
+        int last_flush_us = 0;
+
         #! The queue thread's reference to the pipeline for its calls of the pipeline (see getPipeline())
         /** Released only when the queue thread does not hold the pipeline's lock (see releasePipeline()): a release
             that destroys the pipeline runs its destructor, which takes the lock and waits for the other queue threads,
@@ -1185,9 +1196,16 @@ class PipelineQueue {
         # cnt.add()/cnt.done() is managed in run() (the caller); see run() for
         # the rationale on why cnt's scope must coincide with the entire thread.
 
-        # Metrics batch state — flushed at threshold or when the queue goes idle
+        # Metrics batch state — flushed when the queue goes idle and while it is busy: every 100 queue items, and at
+        # the collector's record and time intervals, as a queue that is kept busy (by blocks, which are one item each,
+        # by back-pressure from a child queue, or by a slow source) may not go idle until the end of the run
+        # (qore#9484)
         int batch_count = 0;
         int metrics_batch_size = 100;
+        int metrics_record_interval = mc_cache ? mc_cache.getRecordInterval() : 0;
+        int metrics_interval_us = mc_cache ? mc_cache.getIntervalMs() * 1000 : 0;
+        record_flush_units = metrics_record_interval;
+        last_flush_us = clock_get_monotonic_us();
         # Per-element accumulators (initialized on first record when metrics enabled)
         list<int> acc_in();
         list<int> acc_out();
@@ -1354,7 +1372,16 @@ class PipelineQueue {
                 if (has_metrics) {
                     # Attribute queue wait time to the first processing element
                     acc_queue_wait_us[0] += record_queue_wait_us;
-                    if (++batch_count >= metrics_batch_size) {
+                    # the records that the batch counts toward the collector's record interval: the collector counts a
+                    # record once for each element that it enters (see PipelineMetricsCollector::recordBatchFlush())
+                    int batch_units = 0;
+                    if (metrics_record_interval > 0) {
+                        map batch_units += $1, acc_in;
+                    }
+                    if (++batch_count >= metrics_batch_size
+                        || (metrics_record_interval > 0 && batch_units >= record_flush_units)
+                        || (metrics_interval_us > 0
+                            && (clock_get_monotonic_us() - last_flush_us) >= metrics_interval_us)) {
                         flushMetricsBatch(\batch_count, \acc_in, \acc_out,
                             \acc_completed, \acc_processing_us, \acc_queue_wait_us);
                     }
@@ -1388,8 +1415,8 @@ class PipelineQueue {
 
     #! Flushes accumulated metrics batch to the collector
     /** Reports per-element processing metrics for all accumulated records and resets
-        the batch counter and accumulators.  Called at batch threshold, on idle, and
-        on error.
+        the batch counter and accumulators.  Called at batch threshold, at the collector's record and time
+        intervals, on idle, on error, and when the queue is stopped; called with the pipeline lock held.
 
         @param batch_count reference to batch counter (reset to 0)
         @param acc_in per-element input record accumulators (reset to 0)
@@ -1413,8 +1440,12 @@ class PipelineQueue {
             int submitted = (!id && acc_in && acc_in[0] > 0) ? acc_in[0] : 0;
 
             # Atomically update all metrics and trigger at most one snapshot
-            mc_cache.recordBatchFlush(submitted, elem_ids, acc_processing_us, acc_queue_wait_us,
+            int since_report = mc_cache.recordBatchFlush(submitted, elem_ids, acc_processing_us, acc_queue_wait_us,
                 acc_in, acc_out, acc_completed, now);
+            # the next report is due when the collector reaches its record interval, which the other queues' reports
+            # count toward too, so that a report covers about the record interval and not up to twice it
+            int ri = mc_cache.getRecordInterval();
+            record_flush_units = ri > since_report ? ri - since_report : 1;
 
             # Flush local queue metrics (depth + backpressure) in batch
             if (local_max_queue_depth || local_backpressure_count) {
@@ -1434,6 +1465,7 @@ class PipelineQueue {
             }
         }
         batch_count = 0;
+        last_flush_us = clock_get_monotonic_us();
     }
 
     #! Flushes the elements of the queue
@@ -1842,13 +1874,17 @@ public class PipelineMetricsCollector {
         @param records_out per-element output record counts
         @param records_completed per-element completed record counts (only last element normally > 0)
         @param timestamp caller-provided timestamp to avoid redundant now_us() calls
+
+        @return the number of records counted toward the collector's record interval since its last report, after
+        this batch (0 if this batch triggered a report)
     */
-    recordBatchFlush(int submitted_count, list<string> element_ids, list<int> processing_us,
+    int recordBatchFlush(int submitted_count, list<string> element_ids, list<int> processing_us,
             list<int> queue_wait_us,
             list<int> records_in, list<int> records_out, list<int> records_completed,
             date timestamp) {
         int ri = cached_record_interval;
         int ims = cached_interval_ms;
+        int since_report;
 
         *hash<PipelineMetricsSnapshot> snapshot;
         {
@@ -1920,6 +1956,7 @@ public class PipelineMetricsCollector {
 
             # Trigger at most one snapshot after all updates are applied
             snapshot = maybeGetSnapshot(ri, ims);
+            since_report = records_since_callback;
         }
 
         # Call collector outside the lock
@@ -1930,6 +1967,7 @@ public class PipelineMetricsCollector {
                 logError("metrics collector error: %s: %s", ex.err, ex.desc);
             }
         }
+        return since_report;
     }
 
     #! Records records entering the pipeline (internal use only)
@@ -2042,6 +2080,31 @@ public class PipelineMetricsCollector {
             element_metrics{queue_id}.max_queue_depth = max_depth;
         }
         element_metrics{queue_id}.queue_full_count += backpressure_count;
+    }
+
+    #! Returns the collector's record interval, read when the metrics collector was created
+    /** @return the number of records after which the collector reports its metrics, or 0 if it reports them by time
+        only
+
+        The queues of the pipeline report the metrics of the records that they process at least at this interval
+
+        @since DataProvider 3.20
+    */
+    int getRecordInterval() {
+        return cached_record_interval;
+    }
+
+    #! Returns the collector's time interval in milliseconds, read when the metrics collector was created
+    /** @return the interval in milliseconds after which the collector reports its metrics, or 0 if it reports them by
+        record count only
+
+        The queues of the pipeline report the metrics of the records that they process at least at this interval while
+        they are processing records
+
+        @since DataProvider 3.20
+    */
+    int getIntervalMs() {
+        return cached_interval_ms;
     }
 
     #! Records an error for an element
