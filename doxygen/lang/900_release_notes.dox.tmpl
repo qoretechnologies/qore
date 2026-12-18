@@ -3479,7 +3479,7 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
       - record creation raises a sandbox or security policy denial with its own code, not \c CREATE-RECORD-ERROR
         (see @ref dataprovider_v3_16; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dataprovider_v3_21, @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
+      - see @ref dataprovider_v3_22, @ref dataprovider_v3_21, @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
         @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
         @ref dataprovider_v3_12 for all changes
 
@@ -4623,7 +4623,7 @@
       <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
     - a published REST schema is immutable, and the schema objects of untrusted document data use no discriminator
       mapping it carries (see @ref RestSchemaValidator::AbstractRestSchemaValidator::runInView() "runInView()";
-      DataProvider 3.21, RestSchemaValidator 2.7, OpenApi3 1.3, Swagger 2.8, AsyncApi 1.1, RestClient 2.11, RestClientIo
+      DataProvider 3.22, RestSchemaValidator 2.7, OpenApi3 1.3, Swagger 2.8, AsyncApi 1.1, RestClient 2.11, RestClientIo
       1.2, RestHandler 1.8, RestSchemaActions 1.1, RestSchemaDataProvider 2.5; <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
     - a registration of REST schema actions publishes them with the schema's type build lock held, and the provider
       modules with several API descriptions register one list per description, so that a first read no longer fails

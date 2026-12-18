@@ -40,7 +40,7 @@
 %requires(reexport) Mime >= 1.9
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider >= 3.21
+%requires(reexport) DataProvider >= 3.22
 
 # supports loading files from URLs
 %requires(reexport) FileLocationHandler

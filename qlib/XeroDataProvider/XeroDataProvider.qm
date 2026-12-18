@@ -29,7 +29,7 @@
 %modern
 
 %requires Mime >= 1.3
-%requires(reexport) DataProvider >= 3.21
+%requires(reexport) DataProvider >= 3.22
 %requires(reexport) RestSchemaActions
 %requires XeroRestClient
 %requires RestClientIo
