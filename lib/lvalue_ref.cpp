@@ -57,7 +57,7 @@ static bool compute_has_member_path(QoreValue n, QoreObject* self, const qore_cl
     }
 }
 
-thread_local bool QoreReferenceParamBindHelper::active = false;
+thread_local constinit bool QoreReferenceParamBindHelper::active = false;
 
 const qore_class_private* lvalue_ref::getUseClass(const qore_class_private* use_cls) const {
     return (cls_own_use_only && (use_cls != cls || QoreReferenceParamBindHelper::active)) ? nullptr : cls;

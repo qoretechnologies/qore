@@ -55,7 +55,7 @@ public:
     }
 
     //! true while a reference argument with a class context of its own code only is checked
-    DLLLOCAL static thread_local bool active;
+    DLLLOCAL static thread_local constinit bool active;
 
 private:
     bool old;
