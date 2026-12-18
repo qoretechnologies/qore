@@ -12865,6 +12865,35 @@ bool qore_calling_code_is_untrusted() {
     return td->current_pgm && qore_program_code_is_untrusted(td->current_pgm);
 }
 
+QoreSandboxLimitCaps qore_sandbox_limit_caps() {
+    QoreSandboxLimitCaps caps;
+    if (!qore_calling_code_is_untrusted()) {
+        return caps;
+    }
+    // the limits of the calls of the thread: every enclosing call enforces its own (see
+    // design/sandbox-resource-limits.md)
+    if (ThreadData* td = thread_data.get()) {
+        td->sandbox_budgets.tightenLimitCaps(caps.wall_time_ms, caps.cpu_time_ms, caps.stack_bytes, caps.memory_bytes);
+    }
+    // the sandbox that the threads of the code are counted against (as in QoreInheritedSandbox::capture()), whose
+    // limits also cap the calls that the code makes into sandboxes from now on, also if they are tighter than when the
+    // calls of the thread started
+    QoreSandboxContext ctx(false);
+    if (const QoreSandboxManager* sm = ctx.manager) {
+        auto tighten = [](int64& cap, int64 limit) {
+            if (limit > 0 && (cap <= 0 || limit < cap)) {
+                cap = limit;
+            }
+        };
+        tighten(caps.max_threads, sm->getMaxThreads());
+        tighten(caps.wall_time_ms, sm->getWallTimeLimit());
+        tighten(caps.cpu_time_ms, sm->getCPUTimeLimit());
+        tighten(caps.stack_bytes, sm->getMaxStackSize());
+        tighten(caps.memory_bytes, sm->getMemoryLimit());
+    }
+    return caps;
+}
+
 bool qore_calling_code_is_untrusted_besides(const QoreProgram* trusted) {
     ThreadData* td = thread_data.get();
     if (!td) {

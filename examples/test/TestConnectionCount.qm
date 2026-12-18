@@ -311,6 +311,17 @@ public namespace TestConnectionCount {
         return filterOwnIds(active_ids, own_id).size();
     }
 
+    #! Isolates raw connections that fail before a request can carry an identity
+    /** Linux routes the entire 127/8 block to loopback. Keep the listener off the addresses other tests
+        normally use. Other systems may only have 127.0.0.1 configured (as in RestClientH3ServerRestart).
+    */
+    public string sub loopbackAddress() {
+        if (PlatformOS != "Linux") {
+            return "127.0.0.1";
+        }
+        return sprintf("127.%d.%d.%d", 1 + rand() % 254, rand() % 256, 1 + rand() % 254);
+    }
+
     #! Generates a per-test opaque ASCII token for tagging HTTP/SSE/WebSocket requests via @ref TokenHeader
     public string sub makeToken() {
         return sprintf("%d-%s", getpid(), get_random_bytes(16).toHex());
