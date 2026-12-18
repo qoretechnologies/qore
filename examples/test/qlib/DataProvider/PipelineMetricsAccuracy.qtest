@@ -1,0 +1,394 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class PipelineMetricsAccuracyTest
+
+#! the longest time that a test waits for an event, in milliseconds; it is reached only when the event does not happen
+const HangTimeout = 20000;
+
+#! passes its records on unchanged
+class PassProcessor inherits DataProvider::AbstractDataProcessor {
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! raises an error for the given record
+class FailingProcessor inherits DataProvider::AbstractDataProcessor {
+    private {
+        int fail_n;
+    }
+
+    constructor(int fail_n) {
+        self.fail_n = fail_n;
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        if (_data.n == fail_n) {
+            throw "TEST-ERROR", sprintf("record %d failed", fail_n);
+        }
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! holds back its records, and raises an error when it is flushed
+class FailingFlushProcessor inherits DataProvider::AbstractDataProcessor {
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+    }
+
+    private flushImpl(code<nothing(auto)> enqueue) {
+        throw "TEST-FLUSH-ERROR", "the flush failed";
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! holds back its records and passes them all on when it is flushed
+class HoldingFlushProcessor inherits DataProvider::AbstractDataProcessor {
+    private {
+        list<auto> held();
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        push held, _data;
+    }
+
+    private flushImpl(code<nothing(auto)> enqueue) {
+        map enqueue($1), remove held;
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! holds each record until the test releases it with a token; once a wait has timed out, it waits no more
+class TokenProcessor inherits DataProvider::AbstractDataProcessor {
+    public {
+        Queue tokens();
+        bool timed_out = False;
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        if (!timed_out) {
+            try {
+                tokens.get(HangTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                timed_out = True;
+            }
+        }
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! holds its first record until the given counter is zero
+class HoldFirstProcessor inherits DataProvider::AbstractDataProcessor {
+    public {
+        Counter go;
+        int wait_rc = -1;
+    }
+
+    constructor(Counter go) {
+        self.go = go;
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        if (wait_rc == -1) {
+            wait_rc = go.waitForZero(HangTimeout);
+        }
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! a collector that only reports at the end of the run
+class EndCollector inherits DataProvider::AbstractPipelineMetricsCollector {
+    int getIntervalMs() {
+        return 0;
+    }
+
+    int getRecordInterval() {
+        return 0;
+    }
+
+    reportMetrics(hash<PipelineMetricsSnapshot> snapshot) {
+    }
+
+    shutdown() {
+    }
+
+    reset() {
+    }
+}
+
+public class PipelineMetricsAccuracyTest inherits QUnit::Test {
+    constructor() : Test("PipelineMetricsAccuracy", "1.0") {
+        addTestCase("the failing element's error_count counts its error (qore#9477)", \elementErrorTest());
+        addTestCase("the error_count of a branch's failing element (qore#9477)", \branchErrorTest());
+        addTestCase("the error_count of an element whose flush fails (qore#9477)", \flushErrorTest());
+        addTestCase("a submission refused by a branch aborted by another branch's error is not an error (qore#9477)",
+            \refusedSubmissionTest());
+        addTestCase("an error of the output callback is counted for the queue (qore#9477)", \outputErrorTest());
+        addTestCase("back-pressure of submissions to a full queue is counted (qore#9477)",
+            \submitBackpressureTest());
+        addTestCase("back-pressure of a queue's submissions to a full child queue is counted (qore#9477)",
+            \childBackpressureTest());
+        addTestCase("a pipeline without reported elements gives metrics snapshots", \noElementsTest());
+
+        set_return_value(main());
+    }
+
+    #! runs the pipeline to its failure and returns its metrics snapshot
+    private hash<PipelineMetricsSnapshot> runToFailure(DataProviderPipeline pipe, int n, string err) {
+        try {
+            map pipe.submit({"n": $1}), xrange(n);
+        } catch (hash<ExceptionInfo> ex) {
+            # the pipeline aborts when the error is reported, and a later submission is refused
+            assertEq("PIPELINE-SUBMISSION-ABORTED", ex.err);
+        }
+        try {
+            pipe.waitDone();
+            assertTrue(False, "the run fails");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PIPELINE-FAILED", ex.err);
+            assertEq(err, ex.arg[0].err);
+            assertEq(1, ex.arg.size(), "the run has one error");
+        }
+        return pipe.getMetrics();
+    }
+
+    elementErrorTest() {
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "element-error",
+            "metrics_collector": new EndCollector(),
+        });
+        pipe.append(new PassProcessor());
+        pipe.append(new FailingProcessor(2));
+        # an element with a display ID
+        pipe.append(0, new PassProcessor(), "display-id");
+        hash<PipelineMetricsSnapshot> snap = runToFailure(pipe, 5, "TEST-ERROR");
+        assertEq(1, snap.element_metrics."0:1".error_count, "the failing element counts its error");
+        assertEq(0, snap.element_metrics."0:0".error_count, "the element before it has no error");
+        assertEq(0, snap.element_metrics."display-id".error_count, "the element after it has no error");
+        assertEq(1, snap.total_errors);
+        assertFalse(snap.element_metrics.hasKey("0"), "no error is recorded for the queue");
+    }
+
+    branchErrorTest() {
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "branch-error",
+            "metrics_collector": new EndCollector(),
+        });
+        pipe.append(new PassProcessor());
+        int q1 = pipe.appendQueue(0);
+        int q2 = pipe.appendQueue(0);
+        pipe.append(q1, new PassProcessor());
+        pipe.append(q2, new PassProcessor());
+        # an element with a display ID fails
+        pipe.append(q2, new FailingProcessor(3), "failing-state");
+        hash<PipelineMetricsSnapshot> snap = runToFailure(pipe, 10, "TEST-ERROR");
+        assertEq(1, snap.element_metrics."failing-state".error_count, "the failing element counts its error");
+        assertEq(0, snap.element_metrics{q2 + ":0"}.error_count);
+        assertEq(0, snap.element_metrics{q1 + ":0"}.error_count);
+        assertEq(0, snap.element_metrics."0:0".error_count);
+        # the refusal of queue 0's submissions by the aborted branch is not an error of its own
+        assertEq(1, snap.total_errors);
+        assertFalse(snap.element_metrics.hasKey(q2.toString()), "no error is recorded for the queue");
+        assertFalse(snap.element_metrics.hasKey("0"), "no error is recorded for queue 0");
+    }
+
+    #! queue 0 waits to submit a record to a full branch when another branch fails: the full branch refuses the record
+    #! as the pipeline has aborted, which is not an error of its own
+    refusedSubmissionTest() {
+        Counter error_logged(1);
+        bool logged;
+        HoldFirstProcessor hold(error_logged);
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "refused-submission",
+            "metrics_collector": new EndCollector(),
+            "error_log": sub (string fmt, ...) {
+                if (!logged) {
+                    logged = True;
+                    error_logged.dec();
+                }
+            },
+        });
+        pipe.append(new PassProcessor());
+        # the failing branch gets each record first
+        int q_fail = pipe.appendQueue(0);
+        int q_hold = pipe.appendQueue(0);
+        pipe.append(q_fail, new FailingProcessor(2));
+        # holds record 0 until the error has been reported, with record 1 in its queue: queue 0 waits to submit
+        # record 2 to it while the failing branch processes record 2
+        pipe.append(q_hold, hold);
+        hash<PipelineMetricsSnapshot> snap = runToFailure(pipe, 3, "TEST-ERROR");
+        assertEq(0, hold.wait_rc, "the branch held its first record until the error was reported");
+        assertEq(1, snap.element_metrics{q_fail + ":0"}.error_count, "the failing element counts its error");
+        assertEq(1, snap.total_errors, "the refused submission is not an error");
+        assertFalse(snap.element_metrics.hasKey("0"), "no error is recorded for queue 0");
+    }
+
+    flushErrorTest() {
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "flush-error",
+            "metrics_collector": new EndCollector(),
+        });
+        pipe.append(new PassProcessor());
+        pipe.append(new FailingFlushProcessor());
+        hash<PipelineMetricsSnapshot> snap = runToFailure(pipe, 3, "TEST-FLUSH-ERROR");
+        assertEq(1, snap.element_metrics."0:1".error_count, "the element whose flush failed counts its error");
+        assertEq(0, snap.element_metrics."0:0".error_count);
+        assertEq(1, snap.total_errors);
+        assertFalse(snap.element_metrics.hasKey("0"), "no error is recorded for the queue");
+
+        # an element fails while it processes the records flushed by the element before it: the error is its own,
+        # and the flush of the element before it is reported
+        pipe = new DataProviderPipeline(<PipelineOptionInfo>{
+            "name": "flushed-records-error",
+            "metrics_collector": new EndCollector(),
+        });
+        pipe.append(new HoldingFlushProcessor());
+        pipe.append(new FailingProcessor(1));
+        snap = runToFailure(pipe, 3, "TEST-ERROR");
+        assertEq(1, snap.element_metrics."0:1".error_count, "the element that failed on a flushed record");
+        assertEq(0, snap.element_metrics."0:0".error_count, "the flushed element did not fail");
+        assertEq(3, snap.element_metrics."0:0".records_output, "the flushed element's output is reported");
+        assertEq(1, snap.total_errors);
+    }
+
+    outputErrorTest() {
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "output-error",
+            "metrics_collector": new EndCollector(),
+            "output_callback": sub (auto rec) {
+                if (rec.n == 1) {
+                    throw "TEST-OUTPUT-ERROR", "the output failed";
+                }
+            },
+        });
+        pipe.append(new PassProcessor());
+        hash<PipelineMetricsSnapshot> snap = runToFailure(pipe, 3, "TEST-OUTPUT-ERROR");
+        # the output callback is not an element: its error is counted for the queue
+        assertEq(0, snap.element_metrics."0:0".error_count, "the element did not fail");
+        assertEq(1, snap.total_errors);
+    }
+
+    #! records submitted one at a time to queue 0 while its processor holds a record: every submission that finds the
+    #! queue full is counted
+    /** The processor holds record k until the submission of record k + 2 has taken the pipeline lock (its debug log
+        message is logged with the lock held), so that submission finds record k + 1 in the queue: the processor cannot
+        take the next record from the queue without the lock
+    */
+    submitBackpressureTest() {
+        int n = 50;
+        TokenProcessor proc();
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "submit-backpressure",
+            "metrics_collector": new EndCollector(),
+            "debug_log": sub (string fmt, ...) {
+                if (fmt =~ /queue %d data submission/ && !argv[0] && argv[1].n >= 2) {
+                    proc.tokens.push(True);
+                }
+            },
+        });
+        pipe.append(proc);
+        map pipe.submit({"n": $1}), xrange(n);
+        # the last two records
+        proc.tokens.push(True);
+        proc.tokens.push(True);
+        pipe.waitDone();
+        assertFalse(proc.timed_out, "no record was held until the processor's wait timed out");
+        int bp = pipe.getMetricsCollector().getQueueMetrics()."0".queue_full_count;
+        # every submission from the third one found the queue full; the second one did if the processor had not yet
+        # taken the first record
+        assertGe(n - 2, bp, "back-pressure events");
+        assertLe(n - 1, bp, "back-pressure events");
+    }
+
+    #! queue 0 holds back its records and submits them all to its child queue when it is flushed, with the pipeline
+    #! lock held: every submission but the first finds the child queue full
+    childBackpressureTest() {
+        int n = 40;
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "child-backpressure",
+            "metrics_collector": new EndCollector(),
+        });
+        pipe.append(new HoldingFlushProcessor());
+        int q = pipe.appendQueue(0);
+        pipe.append(q, new PassProcessor());
+        map pipe.submit({"n": $1}), xrange(n);
+        pipe.waitDone();
+        hash<string, hash<PipelineElementMetrics>> qm = pipe.getMetricsCollector().getQueueMetrics();
+        assertEq(n - 1, qm{q}.queue_full_count, "back-pressure events of the child queue");
+        assertEq(1, qm{q}.max_queue_depth);
+        hash<PipelineMetricsSnapshot> snap = pipe.getMetrics();
+        assertEq(n, snap.element_metrics{q + ":0"}.records_processed);
+    }
+
+    #! a pipeline whose elements are not reported (mappers) gives snapshots, also when it is destroyed
+    noElementsTest() {
+        {
+            DataProviderPipeline pipe(<PipelineOptionInfo>{
+                "name": "no-elements",
+                "metrics_collector": new EndCollector(),
+            });
+            hash<PipelineMetricsSnapshot> snap = pipe.getMetrics();
+            assertEq({}, snap.element_metrics);
+            assertEq(0, snap.total_errors);
+        }
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "mapper-elements",
+            "metrics_collector": new EndCollector(),
+        });
+        pipe.append(0, new PassProcessor(), NOTHING, "mapper");
+        map pipe.submit({"n": $1}), xrange(3);
+        pipe.waitDone();
+        hash<PipelineMetricsSnapshot> snap = pipe.getMetrics();
+        assertEq({}, snap.element_metrics, "a mapper element is not reported");
+        assertEq(3, snap.total_records_submitted);
+    }
+}

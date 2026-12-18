@@ -3452,6 +3452,12 @@
         <a href="https://github.com/qoretechnologies/qore/issues/7777">issue 7777</a>)
       - a synchronous @ref DataProvider::DataProviderPipeline "DataProviderPipeline" processes the records of an
         iterator instead of hanging (<a href="https://github.com/qoretechnologies/qore/issues/7793">issue 7793</a>)
+      - the queues of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" process their records at the
+        same time (see @ref dataprovider_pipeline_threads;
+        <a href="https://github.com/qoretechnologies/qore/issues/9476">issue 9476</a>)
+      - when a branch of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" fails, another branch's
+        refusal of the records submitted after the abort is no longer reported as an additional error
+        (<a href="https://github.com/qoretechnologies/qore/issues/9477">issue 9477</a>)
       - app, action, scheme, type and factory lookups and DPQL load no module for code that a sandbox governs
         (see @ref dataprovider_v3_15;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
