@@ -36,6 +36,7 @@ class SandboxProgramHandleRegistrationsTest inherits QUnit::Test {
         const TenantCode = "
 string sub f() { return 'tenant'; }
 code sub tenant_code() { return sub () {}; }
+Program sub make_program() { Program p(PO_NEW_STYLE); p.parse('string sub g() { return \\'made\\'; }', 'made'); return p; }
 auto sub check_value(auto v) {
     try {
         return SandboxManager::isProcessWideRegistrationAllowedFor(v);
@@ -52,6 +53,7 @@ auto sub check_value(auto v) {
         addTestCase("a governed registration of a sandboxed Program", \governedTest());
         addTestCase("a Program that no sandbox governs", \hostProgramTest());
         addTestCase("a sandboxed Program in a global variable", \globalTest());
+        addTestCase("a Program that sandboxed code created is no handle", \tenantMadeTest());
         set_return_value(main());
     }
 
@@ -108,6 +110,19 @@ auto sub check_value(auto v) {
         hp.parse("our auto g;", "host");
         hp.setGlobalVarValue("g", tp.callFunction("tenant_code"));
         assertFalse(SandboxManager::isProcessWideRegistrationAllowedFor(sub () { hp.getGlobalVariable("g"); }));
+    }
+
+    #! a Program that tenant code created is not taken as an opaque handle by the marking walk of a registration of host
+    #! code: the tenant may still hold it, so it is checked as any object of its class, and refused
+    tenantMadeTest() {
+        Program pgm = tenant();
+        Program made = pgm.callFunction("make_program");
+        code c = sub () { made.callFunction("g"); };
+        assertFalse(SandboxManager::markProcessWideRegistrationOf("test", c));
+        assertFalse(SandboxManager::isRegisteredObject(made));
+        # a Program that the host created and sandboxed is a handle (see hostClosureTest())
+        Program own = tenant();
+        assertTrue(SandboxManager::markProcessWideRegistrationOf("test", sub () { own.callFunction("f"); }));
     }
 
     globalTest() {
