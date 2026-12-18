@@ -4544,6 +4544,9 @@
       constructing a subclass and raise \c PRIVATE-MEMBER (matching constructor bodies) if dynamically reading a
       subclass's private member (<a href="https://github.com/qoretechnologies/qore/issues/8754">issue 8754</a>)
 
+    - \c qdbg and \c qdbg-remote no longer report an error for a history file that does not exist yet, as before the
+      end of their first session (see @ref DebugLinenoiseCmdLine::DebugLinenoiseCommandLine "DebugLinenoiseCmdLine")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9496">issue 9496</a>)
     - @ref Qore::parse_datasource() "parse_datasource()" now parses a datasource string with a user name but no
       password whose database name has a \c "/" (ex: <tt>sqlite3:x\@a/shop.db</tt>).
     - @ref Qore::FtpClient::setURL() "FtpClient::setURL()" now releases the previous URL fields when replacing
