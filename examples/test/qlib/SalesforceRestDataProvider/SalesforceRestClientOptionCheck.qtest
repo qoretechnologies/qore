@@ -335,14 +335,14 @@ public class SalesforceRestClientOptionCheckTest inherits QUnit::Test {
             }
         }
 
-        # a sandbox without a tenant: the host's grant is the host's decision
+        # a sandbox without a tenant: a sandboxed caller is refused the host's secrets regardless of the barrier
         SandboxManager sandboxed();
         Program sp = getBorrower(sandboxed);
-        assertEq({"may_receive": True, "domain": NOTHING}, sp.callFunction("host_state", checker));
+        assertEq({"may_receive": False, "domain": NOTHING}, sp.callFunction("host_state", checker));
         foreach object c in ((rc, brc)) {
             string label = sprintf("sandboxed %s via a policy barrier", c.className());
-            assertEq("match", sp.callFunction("via_host", checker, c, match), label);
-            assertEq("SALESFORCE-REST-OPTION-ERROR", sp.callFunction("via_host", checker, c, {"password": "guess"}),
+            assertEq("PERMISSION-DENIED", sp.callFunction("via_host", checker, c, match), label);
+            assertEq("PERMISSION-DENIED", sp.callFunction("via_host", checker, c, {"password": "guess"}),
                 label + ", mismatch");
         }
     }
