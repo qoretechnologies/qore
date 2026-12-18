@@ -55,6 +55,10 @@ CATEGORIES = {"transient", "returned", "gated", "no-values", "reads", "uses", "r
 #! with only plain data or no parameters may store code: each of their methods checks or is listed by itself
 CODE_BY_NAME = {"Program", "Expression"}
 
+#! a method that may remove a value that the object holds (a queue, a callback, an observer): a class entry does not
+#! cover it, as code that a sandbox governs removes nothing from a registered object; it checks, or is listed by itself
+REMOVAL_NAME = re.compile(r"::(clear|remove|deregister|unregister|unset|delete)\w*\(")
+
 #! the helpers of the rule
 HELPER = re.compile(r"\bQoreRegisteredStore\b|\bqore_registered_object_store(_args)?\s*\(|\bpromise_store\s*\(|"
                     r"\bqore_check_registered_object_change\s*\(")
@@ -184,7 +188,7 @@ def class_exempt(key, scalar, classes):
     """Returns True if a class entry covers the method \a key"""
     path, sig = key
     cls = sig.split("::", 1)[0]
-    return scalar and cls not in CODE_BY_NAME and (path, cls) in classes
+    return scalar and cls not in CODE_BY_NAME and (path, cls) in classes and not REMOVAL_NAME.search(sig)
 
 
 class RegisteredStoreSetterTest(unittest.TestCase):

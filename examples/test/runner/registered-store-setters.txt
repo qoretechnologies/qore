@@ -186,3 +186,12 @@ transient lib/QC_Socket.qpp Socket::submitQuicRequestStreaming(string, string, *
 transient lib/QC_Socket.qpp Socket::submitQuicResponse(int, int, int, *hash<auto>, *data) - the headers are encoded and the body or stream is read while the stream is sent; nothing is handed out to other users of the object
 transient lib/QC_Socket.qpp Socket::submitQuicResponseStreaming(int, int, int, *hash<auto>) - the headers are encoded and the body or stream is read while the stream is sent; nothing is handed out to other users of the object
 transient lib/QC_Socket.qpp Socket::submitQuicStreamingResponseWithStream(int, int, int, *hash<auto>, InputStream[InputStream]) - the headers are encoded and the body or stream is read while the stream is sent; nothing is handed out to other users of the object
+plain lib/QC_FtpClient.qpp FtpClient::clearStats() - clears counters, plain data; no value that names code is removed
+plain lib/QC_HTTPClient.qpp HTTPClient::clearPersistent() - clears a flag, plain data; no value that names code is removed
+plain lib/QC_HTTPClient.qpp HTTPClient::clearProxyURL() - clears a URL, plain data, as setProxyURL() sets it
+plain lib/QC_HTTPClient.qpp HTTPClient::clearProxyUserPassword() - clears credentials, plain data
+plain lib/QC_HTTPClient.qpp HTTPClient::clearStats() - clears counters, plain data; no value that names code is removed
+plain lib/QC_HTTPClient.qpp HTTPClient::clearUserPassword() - clears credentials, plain data
+gated lib/QC_SandboxManager.qpp SandboxManager::clearFilesystemSandboxRoot() - a SandboxManager refuses every change to code that a sandbox governs (qore_sandbox_manager_check_change())
+gated lib/QC_SandboxManager.qpp SandboxManager::clearInterrupt() - a SandboxManager refuses every change to code that a sandbox governs (qore_sandbox_manager_check_change())
+plain lib/QC_Socket.qpp Socket::clearStats() - clears counters, plain data; no value that names code is removed
