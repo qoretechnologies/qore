@@ -3405,8 +3405,9 @@
       - a sandboxed lookup of a pending scheme leaves the host's pending initialization as it is, and waits for
         another thread's initialization are seen by deadlock detection (see @ref connectionprovider_3_2;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-      - see @ref connectionprovider_3_6, @ref connectionprovider_3_5, @ref connectionprovider_3_4,
-        @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
+      - see @ref connectionprovider_3_7, @ref connectionprovider_3_6, @ref connectionprovider_3_5,
+        @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and
+        @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
       - actions whose caller supplies SQL text declare
@@ -3475,9 +3476,9 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
       - record creation raises a sandbox or security policy denial with its own code, not \c CREATE-RECORD-ERROR
         (see @ref dataprovider_v3_16; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dataprovider_v3_21, @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
-        @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
-        @ref dataprovider_v3_12 for all changes
+      - see @ref dataprovider_v3_22, @ref dataprovider_v3_21, @ref dataprovider_v3_20, @ref dataprovider_v3_19,
+        @ref dataprovider_v3_18, @ref dataprovider_v3_17, @ref dataprovider_v3_16, @ref dataprovider_v3_15,
+        @ref dataprovider_v3_14, @ref dataprovider_v3_13 and @ref dataprovider_v3_12 for all changes
 
     - @ref datasourceproviderintro "DatasourceProvider" module
       - @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()" returns a connection string and, for eligible
@@ -3717,7 +3718,7 @@
         restoreThreadLocalData() with a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can
         verify (see @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue
         9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
-      - see @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
+      - see @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - the trailer fields of a chunked request body are not merged into the request's header fields
