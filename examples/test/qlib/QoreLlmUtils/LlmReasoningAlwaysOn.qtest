@@ -52,6 +52,7 @@ class LlmReasoningAlwaysOnTest inherits QUnit::Test {
                 "gemini-2.5-pro", "projects/p/locations/global/publishers/google/models/gemini-2.5-pro",
             ),
             "mistral": (
+                "mistral-large-4", "mistral-large-4-0",
                 "magistral-medium-2509", "magistral-small-2509", "magistral-medium-2506", "magistral-small-2507",
             ),
             "grok": (
@@ -124,7 +125,7 @@ class LlmReasoningAlwaysOnTest inherits QUnit::Test {
             ),
             "mistral": (
                 # reasoning_effort "none"
-                "mistral-large-4", "mistral-medium-3-5", "mistral-small-latest", "magistral-medium-latest",
+                "mistral-medium-3-5", "mistral-small-latest", "magistral-medium-latest",
                 "magistral-small-latest",
                 # not reasoning models
                 "mistral-large-latest", "mistral-large-2512",
