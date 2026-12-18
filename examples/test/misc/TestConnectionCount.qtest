@@ -25,6 +25,7 @@ class TestConnectionCountTest inherits QUnit::Test {
         addTestCase("acceptMatching rejects unrelated peer queued ahead of client", \acceptMatchingTest());
         addTestCase("non-socket and empty connection maps", \nonSocketEntriesTest());
         addTestCase("filterOwnIds and countOwnIds", \ownIdsTest());
+        addTestCase("raw loopback listener uses the selected address", \loopbackAddressTest());
         addTestCase("makeToken uniqueness", \makeTokenTest());
         set_return_value(main());
     }
@@ -319,6 +320,25 @@ class TestConnectionCountTest inherits QUnit::Test {
         assertEq(0, TestConnectionCount::countOwnIds(active, "own-missing"));
         assertEq((), TestConnectionCount::filterOwnIds(NOTHING, "own-1"));
         assertEq(0, TestConnectionCount::countOwnIds(NOTHING, "own-1"));
+    }
+
+    loopbackAddressTest() {
+        string node = TestConnectionCount::loopbackAddress();
+        if (PlatformOS == "Linux") {
+            assertFalse(node =~ /^127\.0\./, "avoid the shared localhost range");
+        } else {
+            assertEq("127.0.0.1", node);
+        }
+        Socket listener();
+        on_exit listener.close();
+        listener.bindINET(node, 0, True);
+        listener.listen();
+        Socket client();
+        on_exit client.close();
+        client.connect(node + ":" + listener.getSocketInfo(False).port, HangGuard);
+        Socket accepted = TestConnectionCount::acceptMatching(listener, client, HangGuard);
+        on_exit accepted.close();
+        assertEq(node, accepted.getSocketInfo(False).address);
     }
 
     makeTokenTest() {

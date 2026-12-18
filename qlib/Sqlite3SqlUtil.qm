@@ -67,6 +67,14 @@ module Sqlite3SqlUtil {
       for communication with Sqlite3 databases
     - This module does not yet support schema management for sqlite3 DBs
 
+    @section sqlite3_to_date Filtering by date
+
+    SQLite converts an ISO date to a number in <tt>CAST(x AS timestamp)</tt>, often just the year.  Its
+    \c datetime() function also loses fractional seconds.  For this reason, \c toDate() has no native SQL
+    implementation on SQLite.  Using it directly in a table query raises
+    \c SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE.  For a DbDataProvider search, set \c allow_client_side_filter
+    to \c True to evaluate the date comparison in Qore on the rows returned by SQLite.
+
     @section sqlite_schema_management Schema Management on Sqlite3
 
     @subsection sqlite3_type_mapping Type Mapping
@@ -245,6 +253,8 @@ hash<auto> desc = {
 
 
     @section sqlite3sqlutilv13 Sqlite3SqlUtil_1_3 Sqlite3SqlUtil Module v1.3
+    - fixed incorrect matches for dates in the same year by leaving @ref sqlite3_to_date "toDate() comparisons"
+      to the client-side filter
     - \c getSqlName() of @ref Sqlite3SqlUtil::Sqlite3Table "Sqlite3Table" is final, so that a subclass does not
       change the SQL that the library builds (see @ref sqlutil_sandbox_subclasses;
       <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
@@ -1523,6 +1533,12 @@ string sql = pk.getTableConstraintSql();
                             AbstractDataProviderTypeMap."any");
                         return sprintf("cast(%s as numeric)", exp0);
                     },
+                },
+                # Keep the one-argument signature for the residual filter. SQLite has no timestamp cast.
+                DP_OP_TO_DATE: {
+                    "exp": cast<hash<DataProviderExpressionInfo>>(DefaultExpressionMap{DP_OP_TO_DATE}.exp + {
+                        "desc": "Converts a value to a date/time in a client-side filter on SQLite",
+                    }),
                 },
                 # --- String manipulation (SQLite uses LENGTH, not CHAR_LENGTH) ---
                 DP_OP_LENGTH: {

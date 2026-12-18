@@ -464,6 +464,13 @@ public:
     */
     DLLLOCAL bool hasStackBudget() const;
 
+    //! Tightens each limit to the tightest of that kind of the thread's calls into sandboxes (qore#9420)
+    /** Each argument is a limit (0 = none) that is set to the limit of that kind of a budget of the thread if it is
+        tighter: the limits that every call of the thread enforces, see qore_sandbox_limit_caps()
+    */
+    DLLLOCAL void tightenLimitCaps(int64& wall_time_ms, int64& cpu_time_ms, int64& stack_bytes,
+            int64& memory_bytes) const;
+
     //! Returns the innermost budget with a CPU-time limit, or nullptr if there is none
     DLLLOCAL const QoreSandboxCallBudget* findCPUBudget() const;
 
