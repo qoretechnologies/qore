@@ -87,6 +87,7 @@ class DbRecordMutationTest inherits QUnit::Test {
         addTestCase("row to bulk iterator adapter", \testRowToBulkIteratorAdapter());
         addTestCase("raw SQL provider metadata", \testRawSqlProviderMetadata());
         addTestCase("raw SQL record typing", \testRawSqlRecordTyping());
+        addTestCase("SQLite toDate residual filtering", \testSqliteToDate());
         addTestCase("residual expression filtering", \testResidualExpressionFiltering());
         addTestCase("SQLite string expression semantics", \testSqliteStringExpressionSemantics());
         addTestCase("field rename preserves data", \testFieldRenamePreservesData());
@@ -516,6 +517,45 @@ class DbRecordMutationTest inherits QUnit::Test {
         assertEq((1, 3), getIteratorIds(alone_provider.searchRecords('@flag && @"unit\.flag" == 1', opts)));
         # the field read client-side alone
         assertEq((1, 3), getIteratorIds(alone_provider.searchRecords('@"unit\.flag" && @flag == 1', opts)));
+        ds.rollback();
+    }
+
+    private testSqliteToDate() {
+        requireSqlite();
+        ds.execRaw("create table date_filter_test (id integer primary key, stamp text)");
+        on_exit {
+            ds.execRaw("drop table date_filter_test");
+            ds.commit();
+        }
+        # The first two instants are one microsecond apart, in reverse order as text.
+        ds.execRaw("insert into date_filter_test values "
+            "(1, '2026-03-01T12:00:00.123456+02:00'), (2, '2026-03-01T10:00:00.123457Z'), "
+            "(3, null), (4, '2026-04-01T10:00:00Z'), (5, '2027-01-01T00:00:00Z')");
+        ds.commit();
+        Sqlite3Table dates(ds, "date_filter_test");
+        DbTableDataProvider reader(dates);
+        string native = '@id < 5 && @stamp != null';
+        string later = 'toDate(@stamp) > toDate("2026-03-01T10:00:00.123456Z")';
+        hash<DataProviderExpression> cond = DataProvider::parseDpqlExpression(native + " && " + later);
+        hash<auto> opts = {"orderby": "id", "allow_client_side_filter": True};
+        assertEq((1, 2, 4), getIteratorIds(reader.searchRecords(native, {"orderby": "id"})));
+        assertEq((2, 4), getIteratorIds(reader.searchRecords(cond, opts)));
+        assertEq((1,), getIteratorIds(reader.searchRecords(
+            '@stamp != null && toDate(@stamp) == toDate("2026-03-01T10:00:00.123456Z")', opts)));
+
+        hash<string, hash<DataProviderExpressionInfo>> expressions = reader.getExpressionsWithOptions();
+        assertFalse(expressions{DP_OP_TO_DATE}.supports_pushdown);
+        assertTrue(expressions{DP_OP_TO_NUMBER}.supports_pushdown);
+
+        hash<auto> split = AbstractDataProvider::splitPushdownableExpression(cond, dates.getExpressionMap());
+        assertEq(DataProvider::parseDpqlExpression(native), split.pushdown);
+        assertEq(DataProvider::parseDpqlExpression(later), split.client);
+        assertThrows("SQLUTIL-EXPRESSION-NOT-PUSHDOWNABLE", "toDate", sub () {
+            dates.select({"where": cond});
+        });
+        assertThrows("CLIENT-SIDE-FILTER-DISABLED", sub () {
+            reader.searchRecords(cond);
+        });
         ds.rollback();
     }
 
