@@ -1704,6 +1704,7 @@ examples/test/qlib/HttpClientIo/HttpClientErrorInfoRace.qtest	1.0	1.0	-	5.0	1.0	
 examples/test/qlib/HttpClientIo/HttpClientH3SettledError.qtest	4.0	4.0	-	3.0	3.0	-	-	4.0	-	3.0	3.0
 examples/test/qlib/HttpClientIo/HttpClientHeaderSizeLimit.qtest	1.0	1.0	-	1.0	1.0	-	-	1.0	-	1.0	1.0
 examples/test/qlib/HttpClientIo/HttpClientIo.qtest	26.0	27.0	-	27.0	26.0	22.0	-	28.0	-	26.0	26.0
+examples/test/qlib/HttpClientIo/HttpClientIoAcquireNonOwner.qtest	0.0	2.0	-	2.0	0.0	-	-	2.0	-	1.0	1.0
 examples/test/qlib/HttpClientIo/HttpClientIoAlpnFallback.qtest	2.0	1.0	-	1.0	3.0	-	-	2.0	-	1.0	1.0
 examples/test/qlib/HttpClientIo/HttpClientIoAuth.qtest	1.0	2.0	-	1.0	3.0	-	-	2.0	-	1.0	0.0
 examples/test/qlib/HttpClientIo/HttpClientIoAutoAlpnHttp11.qtest	0.0	1.0	-	1.0	1.0	1.0	-	1.0	-	1.0	1.0
@@ -1716,6 +1717,7 @@ examples/test/qlib/HttpClientIo/HttpClientIoH2SubmitFailure.qtest	1.0	0.0	-	0.0	
 examples/test/qlib/HttpClientIo/HttpClientIoH3ClosedSession.qtest	5.0	6.0	-	1.0	0.0	-	-	6.0	-	5.0	0.0
 examples/test/qlib/HttpClientIo/HttpClientIoH3FamilyRace.qtest	1.0	1.0	-	1.0	1.0	-	-	2.0	-	1.0	1.0
 examples/test/qlib/HttpClientIo/HttpClientIoHttp1Race.qtest	6.0	7.0	-	6.0	6.0	-	-	7.0	-	5.0	6.0
+examples/test/qlib/HttpClientIo/HttpClientIoLentConnectionScope.qtest	2.0	0.0	-	1.0	1.0	-	-	2.0	-	0.0	0.0
 examples/test/qlib/HttpClientIo/HttpClientIoLentPooledSocket.qtest	1.0	1.0	-	1.0	1.0	-	-	2.0	-	0.0	0.0
 examples/test/qlib/HttpClientIo/HttpClientIoLentSwitchedSocket.qtest	0.0	0.0	-	1.0	1.0	-	-	1.0	-	0.0	0.0
 examples/test/qlib/HttpClientIo/HttpClientIoManagerConfigNonOwner.qtest	1.0	2.0	-	2.0	3.0	-	-	3.0	-	1.0	0.0

@@ -1364,6 +1364,17 @@ public class HttpAuthenticator {
         self.proxy = proxy;
     }
 
+    #! Creates a copy with the credentials and the Digest challenge state of the original, which it does not share
+    /** The copy has a lock of its own: challenges processed and nonce counts used by one object do not reach the other
+    */
+    copy(HttpAuthenticator old) {
+        m = new Mutex();
+        AutoLock al(old.m);
+        challenge = old.challenge;
+        algorithm = old.algorithm;
+        nc = old.nc;
+    }
+
     #! Returns the user name
     string getUsername() {
         return username;

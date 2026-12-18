@@ -262,6 +262,12 @@ resp = rc.restGet("/api/data");
       without using up its retries after the server ended its pooled connection at most
       @ref HttpClientIo::MaxRecycledResends "HttpClientIo::MaxRecycledResends" times, as the connection manager
       does (<a href="https://github.com/qoretechnologies/qore/issues/9143">issue 9143</a>)
+    - code that is lent a client now gets its URL, connection manager, options, OAuth2 options, default headers, tokens
+      and a copy of the cookie jar that it shares with its manager instead of \c PERMISSION-DENIED
+      (see @ref sandbox_lent_ownership);
+      @ref RestClientIo::RestClientIo::setUpdateOptionsCode() "setUpdateOptionsCode()" raises \c PERMISSION-DENIED for
+      code that is sandboxed or restricted from external information and is not the code that the client's options
+      are of, as the callback persists the options that the creator of the connection stores
 
     @subsection restclientio_v1_1 Version 1.1
     - the arguments of the \c OAUTH2-ERROR exception of a token request and of the \c REST-RESPONSE-ERROR exception of
@@ -892,7 +898,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             #! The program of the code that the client's options and secrets are of (qore#7861)
             /** The creator of the client, or for a client that the connection of the host created for code that was lent
-                it, the host that the creator proof is of
+                it, the host that the creator proof is of; see setUpdateOptionsCode()
             */
             transient *int owner_pgm_id;
         }
@@ -1864,7 +1870,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                     ? new HttpClientIo::HttpClientConnectionManager(mgr_opts, creator_proof)
                     : new HttpClientIo::HttpClientConnectionManager(mgr_opts);
                 mgr_owner = new RestClientIoConnectionManagerOwner(mgr);
-                cookie_jar = mgr.getCookieJar();
+                cookie_jar = mgr.getCookieJar(creator_proof);
             }
 
             # the options and the tokens are the creator's: of the host for a client that the connection of the host
@@ -2284,10 +2290,19 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
         }
 
         #! Returns the cookie jar of the client, or @ref nothing if cookies are disabled
-        /** @since RestClientIo 1.0
+        /** The jar of a client that owns its manager, and of a copy of it, is the manager's, whose cookies the requests
+            of every caller of the manager send: code that a sandbox restricts and that does not own the manager gets a
+            copy of it, so that it reads the cookies but cannot change the jar of the client (see
+            @ref HttpClientIo::HttpClientConnectionManager::getCallerCookieJar()
+            "HttpClientConnectionManager::getCallerCookieJar()" and storeClientCookies(), which refuses such code)
+
+            @return the cookie jar of the client (a copy of it for code that a sandbox restricts and that does not own
+            the manager whose jar it is), or @ref nothing if cookies are disabled
+
+            @since RestClientIo 1.0
         */
         *HttpClientIo::CookieJar getCookieJar() {
-            return cookie_jar;
+            return mgr.getCallerCookieJar(cookie_jar);
         }
 
         #! Returns the request options for the cookie jar and the declared sensitive headers of the client
@@ -6078,9 +6093,24 @@ rest.addSensitiveHeaders("Qorus-Token");
         }
 
         #! Sets the callback for option updates (token changes)
-        /** @param update_options the callback to set, or NOTHING to clear
+        /** The callback of a client that a connection created persists the options that the creator of the connection
+            stores: code that is sandboxed or restricted from external information and that is not the code that the
+            client's options are of (see \c owner_pgm_id: the creator of the client, or the host whose connection
+            created it) cannot replace or clear it
+
+            @param update_options the callback to set, or NOTHING to clear
+
+            @throw PERMISSION-DENIED the calling code is sandboxed or restricted from external information and is not
+            the code of the %Program that the client's options are of
         */
         setUpdateOptionsCode(*code update_options) {
+            if (!SandboxManager::callerMayReceiveHostSecrets()) {
+                *int caller = SandboxManager::getCallerProgramId();
+                if (!exists caller || !exists owner_pgm_id || caller != owner_pgm_id) {
+                    throw "PERMISSION-DENIED", "code that was lent a REST client cannot replace the callback that "
+                        "persists its stored options";
+                }
+            }
             self.update_options = update_options;
         }
 

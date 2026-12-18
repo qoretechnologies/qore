@@ -573,6 +573,12 @@ mv.doRequest({"concurrent": True});
       is restricted is not called (\c PERMISSION-DENIED), and both take @ref nothing to remove the lookup (see
       @ref sqlutil_sandbox_connection_host_secrets;
       <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>); the module requires SqlUtil 3.14
+    - the refusal of SQL text (the \c exec-sql child provider, the \c sql search option and index expressions) from
+      code of a tenant through a provider that the host only lent it (\c DB-SANDBOX-ERROR), and of host code that
+      serves a tenant with the tenant's lent database object (\c PERMISSION-DENIED), were removed: such code now gives
+      SQL text through a lent provider unless it is restricted from database access or its sandbox refuses SQL text
+      (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()"), and a table provider uses
+      the database object of its table's connection without an owner (see @ref sandbox_lent_ownership)
 
     @subsection dbdataprovider_v2_7 DbDataProvider v2.7
     - the \c select-sql and \c exec-sql actions declare

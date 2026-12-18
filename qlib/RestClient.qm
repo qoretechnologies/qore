@@ -345,7 +345,13 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     - removed \c AbstractRestClient::setSecretOwner() and \c getSecretOwner(): code that is lent a client or connection
       now gets its URL, proxy URL, user name, password, options, OAuth2 options, default headers and tokens instead of
       \c PERMISSION-DENIED, and the overrides of \c getURL(), \c getProxyURL(), \c getUsername() and \c getPassword()
-      were removed in favor of the inherited methods (see @ref sandbox_lent_ownership)
+      were removed in favor of the inherited methods (see @ref sandbox_lent_ownership);
+      @ref RestClient::AbstractRestConnection::processOAuth2TokenResponse()
+      "AbstractRestConnection::processOAuth2TokenResponse()", which changes the options that the creator of the
+      connection stores, still raises \c PERMISSION-DENIED for sandboxed code and code restricted from external
+      information that did not create the connection, and so does \c setUpdateOptionsCode() of a REST connection and
+      of a @ref RestClient::RestClient "RestClient" for such code that did not create the object, before it replaces
+      or clears the callback that persists the stored options
 
     @section restclientv2_12 RestClient v2.12
     - the clients of a REST connection redact in their diagnostics, such as the request debug log, the values of the
@@ -3021,7 +3027,8 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
         transient *SealedOAuth2Credentials sealed_creds;
 
         #! The program of the code that created the client (qore#7864)
-        /** Copies made with copyWithUrl() have the owner of the original.  transient: a deserialized client has none
+        /** Copies made with copyWithUrl() have the owner of the original.  transient: a deserialized client has none;
+            see checkUpdateOptionsCaller()
         */
         transient *int owner_pgm_id;
     }
@@ -3371,6 +3378,27 @@ RestClient rest({"url": "http://localhost:8001/rest"});
             }
         }
         initRestClient(opts, do_not_connect);
+    }
+
+    #! Raises an exception if the calling code may not replace the callback that persists the client's options
+    /** The \c update_options callback of a client that a connection created persists the options that the creator of
+        the connection stores: code that is sandboxed or restricted from external information and that did not create
+        the client cannot replace or clear it
+
+        @throw PERMISSION-DENIED the calling code is sandboxed or restricted from external information and is not the
+        code of the %Program that created the client
+
+        @since %RestClient 2.11
+    */
+    private checkUpdateOptionsCaller() {
+        if (SandboxManager::callerMayReceiveHostSecrets()) {
+            return;
+        }
+        *int caller = SandboxManager::getCallerProgramId();
+        if (!exists caller || !exists owner_pgm_id || caller != owner_pgm_id) {
+            throw "PERMISSION-DENIED", "code that was lent a REST client cannot replace the callback that persists "
+                "its stored options";
+        }
     }
 
     private:internal initRestClient(*hash<auto> opts, *softbool do_not_connect) {
@@ -8720,9 +8748,27 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
     }
 
     #! Processes the OAuth2 token response
-    /** @since %RestClient 2.0
+    /** The token, refresh token, expiry and URL of the response become options of the connection, which are passed to
+        the \c update_options callback that its creator gave, if any, and which the host's later clients use
+
+        @param resp the token response
+
+        @return the options of the connection with the new options of the response
+
+        @throw PERMISSION-DENIED the calling code is sandboxed or restricted from external information and is not the
+        code of the %Program that created the connection: code that was lent a connection cannot update its stored
+        options (see @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
+        "AbstractConnection::callerMayUpdateStoredOptions()")
+
+        @since %RestClient 2.0
     */
     hash<auto> processOAuth2TokenResponse(hash<auto> resp) {
+        # the options of the response change the host's connection and are persisted for it: a mutation of the lent
+        # object, not a read of what it holds
+        if (!callerMayUpdateStoredOptions()) {
+            throw "PERMISSION-DENIED", sprintf("connection %y: code that was lent a connection cannot update its "
+                "stored options with an OAuth2 token response", name);
+        }
         *hash<auto> new_opts = processOAuth2TokenResponseImpl(resp);
         if (new_opts && update_options) {
             doUpdateOptions(self, new_opts);
@@ -8731,6 +8777,24 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
             remove needs_auth;
         }
         return (real_opts - "url") + new_opts;
+    }
+
+    #! Raises an exception if the calling code may not replace the callback that persists the connection's options
+    /** The \c update_options callback persists the options that the creator of the connection stores: code that was
+        lent the connection cannot replace or clear it (see
+        @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
+        "AbstractConnection::callerMayUpdateStoredOptions()")
+
+        @throw PERMISSION-DENIED the calling code is sandboxed or restricted from external information and is not the
+        code of the %Program that created the connection
+
+        @since %RestClient 2.11
+    */
+    private checkUpdateOptionsCaller() {
+        if (!callerMayUpdateStoredOptions()) {
+            throw "PERMISSION-DENIED", sprintf("connection %y: code that was lent a connection cannot replace the "
+                "callback that persists its stored options", name);
+        }
     }
 
     #! Returns headers to use with OAuth2 authorization / token requests

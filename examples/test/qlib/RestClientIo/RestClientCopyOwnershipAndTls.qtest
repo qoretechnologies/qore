@@ -156,9 +156,9 @@ public class RestClientCopyOwnershipAndTlsTest inherits QUnit::Test {
             "key": new SSLPrivateKey(ReadOnlyFile::readTextFile(key_path), "password"),
         };
 
-        addTestCase("RestClientIo::copyWithUrl tenant ownership, lent client, and launder defense",
+        addTestCase("RestClientIo::copyWithUrl copy freshness for a tenant and a lent client, and launder defense",
             \restClientIoCopyOwnershipTest());
-        addTestCase("RestClient::copyWithUrl sync tenant ownership, lent client, and launder defense",
+        addTestCase("RestClient::copyWithUrl sync copy freshness for a tenant and a lent client, and launder defense",
             \syncRestClientCopyOwnershipTest());
         addTestCase("RestClient::copyWithUrl preserves bound TLS credentials and fails closed",
             \restClientTlsCredentialsCopyTest());
@@ -168,7 +168,7 @@ public class RestClientCopyOwnershipAndTlsTest inherits QUnit::Test {
             \coreReflectionOwnershipTest());
         addTestCase("Host-started copyWithUrl() through a tenant override that returns a fresh client (NB2)",
             \hostStartedCopyLaunderTest());
-        addTestCase("A fresh copy is accepted whichever Program created it", \copyOwnerRuleTest());
+        addTestCase("Copy freshness: a fresh copy is accepted whichever Program created it", \copyOwnerRuleTest());
         addTestCase("Copies under a trusted sandbox allowing uncontrolled APIs (S1)",
             \copyOwnerTrustedSandboxTest());
         set_return_value(main());

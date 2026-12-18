@@ -19,9 +19,14 @@
     with its credentials, the constructor options and the OAuth2 options of a lent @ref RestClient::RestClient
     "RestClient" and @ref RestClientIo::RestClientIo "RestClientIo", also of a copy that they make with
     \c copyWithUrl(), and the OAuth2 options of a lent OAuth2 @ref RestClient::RestConnection "RestConnection", also of
-    its copy, and give it a token response, whose new options reach the host's \c update_options code.  The functional
-    domain still holds: the borrower that is restricted from the \c NETWORK domain cannot create a REST client of its
-    own, which the sandboxed borrower, whose sandbox allows the address, can.
+    its copy.  Giving the lent connection a token response is a mutation of the host's connection, whose new options
+    the host's \c update_options code persists, not a read of what it holds: it is refused to the sandboxed borrower,
+    the borrower restricted from external information and the tenant (\c PERMISSION-DENIED, and \c update_options is
+    not called), while the borrower restricted only from the \c NETWORK domain, the host and a tenant that created the
+    connection itself give it one; the same borrowers cannot replace or clear the \c update_options callback of a lent
+    connection or client.  The functional domain still holds: the borrower that is restricted from the
+    \c NETWORK domain cannot create a REST client of its own, which the sandboxed borrower, whose sandbox allows the
+    address, can.
 */
 
 #! the secrets of the host
@@ -59,13 +64,53 @@ hash<auto> sub readClient(object c) {
 string sub readUrl(object c) {
     return c.getUrl();
 }
-# reads what a lent REST connection holds and gives it a token response
-hash<auto> sub readConnection(object conn, hash<auto> resp) {
+# reads what a lent REST connection holds
+hash<auto> sub readConnection(object conn) {
     return {
         'oauth2': conn.getOAuth2Options(),
         'copy_oauth2': conn.copy().getOAuth2Options(),
-        'processed': conn.processOAuth2TokenResponse(resp),
     };
+}
+# gives a lent REST connection a token response; returns the options of the connection, or the error
+auto sub processConnection(object conn, hash<auto> resp) {
+    try {
+        return conn.processOAuth2TokenResponse(resp);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+# creates a REST connection of its own and gives it a token response; returns the options of the connection and the
+# options that its update_options code got, or the error
+auto sub ownConnection(hash<auto> resp) {
+    try {
+        RestClient::RestConnection conn({
+            'name': 'own-rest', 'desc': 'desc', 'url': 'rests://127.0.0.1:1',
+            'opts': {'oauth2_client_id': 'cid', 'oauth2_client_secret': 'own-secret'},
+        });
+        list<hash<auto>> updates = ();
+        conn.setUpdateOptionsCode(sub (hash<auto> new_opts) {
+            updates += new_opts;
+        });
+        return {
+            'processed': conn.processOAuth2TokenResponse(resp),
+            'updates': updates,
+        };
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+# sets or clears the update_options callback of a lent connection or client; returns what happened
+string sub setCallback(object o, bool clear) {
+    try {
+        if (clear) {
+            o.setUpdateOptionsCode();
+        } else {
+            o.setUpdateOptionsCode(sub (hash<auto> new_opts) {});
+        }
+        return 'set';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
 }
 # creates a REST client of its own; returns the error if it is refused
 string sub ownClient() {
@@ -86,8 +131,11 @@ class RestClientLendingPolicyTest inherits QUnit::Test {
         addTestCase("a borrower reads the token, headers, options and OAuth2 options of a lent RestClientIo",
             \asyncClientTest());
         addTestCase("a borrower reads the URL with credentials of a lent client", \urlTest());
-        addTestCase("a borrower reads the OAuth2 options of a lent RestConnection and calls update_options",
-            \connectionTest());
+        addTestCase("a borrower reads the OAuth2 options of a lent RestConnection but cannot update its stored "
+            "options", \connectionTest());
+        addTestCase("the code that created a RestConnection updates its stored options", \connectionCreatorTest());
+        addTestCase("a borrower cannot replace the update_options callback of a lent connection or client",
+            \callbackTest());
         addTestCase("a borrower restricted from the NETWORK domain cannot create a client of its own",
             \noNetworkTest());
         set_return_value(main());
@@ -201,19 +249,98 @@ class RestClientLendingPolicyTest inherits QUnit::Test {
             });
             string access = "NEW-ACCESS-" + i.key;
             string refresh = "NEW-REFRESH-" + i.key;
-            hash<auto> r = i.value.callFunction("readConnection", conn, {
-                "access_token": access,
-                "refresh_token": refresh,
-            });
+            hash<auto> r = i.value.callFunction("readConnection", conn);
             assertEq(ClientSecret, r.oauth2.oauth2_client_secret, i.key + ": OAuth2 client secret");
             assertEq(Refresh, r.oauth2.oauth2_refresh_token, i.key + ": OAuth2 refresh token");
             assertEq(ClientSecret, r.copy_oauth2.oauth2_client_secret, i.key + ": OAuth2 client secret of a copy");
-            assertEq(access, r.processed.token, i.key + ": token of the processed token response");
-            assertEq(refresh, r.processed.oauth2_refresh_token, i.key + ": refresh token of the token response");
-            # the new options reach the host's update_options code
-            assertEq(1, updates.size(), i.key + ": update_options called once");
-            assertEq(access, updates[0].token, i.key + ": update_options got the new token");
-            assertEq(refresh, updates[0].oauth2_refresh_token, i.key + ": update_options got the new refresh token");
+            if (i.key == "PO_NO_NETWORK") {
+                # code restricted only from another functional domain may change the host's connection, as the host
+                # may
+                auto processed = i.value.callFunction("processConnection", conn, {
+                    "access_token": access,
+                    "refresh_token": refresh,
+                });
+                assertEq(access, processed.token, i.key + ": token of the processed token response");
+                assertEq(refresh, processed.oauth2_refresh_token, i.key + ": refresh token of the token response");
+                assertEq(1, updates.size(), i.key + ": update_options called once");
+                assertEq(access, updates[0].token, i.key + ": update_options got the new token");
+                continue;
+            }
+            # a token response that would point the host's connection at another server with other tokens
+            auto processed = i.value.callFunction("processConnection", conn, {
+                "access_token": access,
+                "refresh_token": refresh,
+                "url": "https://attacker.example",
+            });
+            assertRegex("^PERMISSION-DENIED: .*code that was lent a connection cannot update its stored options",
+                processed, i.key + ": token response");
+            assertEq(0, updates.size(), i.key + ": update_options is not called");
+            assertEq("rests://127.0.0.1:1", conn.url, i.key + ": the URL of the host's connection is unchanged");
+            assertEq(Refresh, conn.getOAuth2Options().oauth2_refresh_token,
+                i.key + ": the refresh token of the host's connection is unchanged");
+        }
+    }
+
+    connectionCreatorTest() {
+        # the host, which created the connection
+        RestClient::RestConnection conn({
+            "name": "host-rest", "desc": "desc", "url": "rests://127.0.0.1:1",
+            "opts": {"oauth2_client_id": "cid", "oauth2_client_secret": ClientSecret, "oauth2_refresh_token": Refresh},
+        });
+        list<hash<auto>> updates = ();
+        conn.setUpdateOptionsCode(sub (hash<auto> new_opts) {
+            updates += new_opts;
+        });
+        hash<auto> processed = conn.processOAuth2TokenResponse({"access_token": "HOST-ACCESS"});
+        assertEq("HOST-ACCESS", processed.token, "the host's token response");
+        assertEq(1, updates.size(), "the host's update_options called once");
+        assertEq("HOST-ACCESS", updates[0].token, "the host's update_options got the new token");
+        # a tenant, which the rule refuses for a connection of the host, gives a connection that it created a token
+        # response
+        auto r = getTenant().callFunction("ownConnection", {"access_token": "TENANT-ACCESS"});
+        assertEq("TENANT-ACCESS", r.processed.token, sprintf("the tenant's token response: %y", r));
+        assertEq(1, r.updates.size(), "the tenant's update_options called once");
+        assertEq("TENANT-ACCESS", r.updates[0].token, "the tenant's update_options got the new token");
+    }
+
+    callbackTest() {
+        foreach hash<auto> i in (getBorrowers().pairIterator()) {
+            list<hash<auto>> updates = ();
+            code cb = sub (hash<auto> new_opts) {
+                updates += new_opts;
+            };
+            RestClient::RestConnection conn({
+                "name": "lent-rest-cb", "desc": "desc", "url": "rests://127.0.0.1:1",
+                "opts": {"oauth2_client_id": "cid", "oauth2_client_secret": ClientSecret},
+            });
+            conn.setUpdateOptionsCode(cb);
+            RestClientIo::RestClientIo io({"url": "http://127.0.0.1:1", "no_connect": True, "update_options": cb});
+            RestClient::RestClient sync({"url": "http://127.0.0.1:1", "update_options": cb}, True);
+            foreach object o in ((conn, io, sync)) {
+                foreach bool clear in ((False, True)) {
+                    string label = sprintf("%s %s %s", i.key, o.className(), clear ? "clear" : "set");
+                    string rv = i.value.callFunction("setCallback", o, clear);
+                    if (i.key == "PO_NO_NETWORK") {
+                        # code restricted only from another functional domain may change it, as the host may
+                        assertEq("set", rv, label);
+                    } else {
+                        assertRegex("^PERMISSION-DENIED: .*cannot replace the callback that persists its stored "
+                            "options", rv, label);
+                    }
+                }
+            }
+            if (i.key == "PO_NO_NETWORK") {
+                continue;
+            }
+            # the host's callback still persists the connection's options
+            conn.processOAuth2TokenResponse({"access_token": "HOST-ACCESS-" + i.key});
+            assertEq(1, updates.size(), i.key + ": the host's update_options called once");
+            assertEq("HOST-ACCESS-" + i.key, updates[0].token, i.key + ": the host's update_options got the token");
+            # the owner still sets and clears the callbacks
+            foreach object o in ((conn, io, sync)) {
+                o.setUpdateOptionsCode(cb);
+                o.setUpdateOptionsCode();
+            }
         }
     }
 

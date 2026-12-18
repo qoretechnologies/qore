@@ -1243,9 +1243,17 @@ only `FILESYSTEM`, `NETWORK` and `EXTERNAL_INFO` to its own methods; `PO_NO_DATA
 lent table), the policy of its sandbox (file system, network and SQL text: `qore_check_caller_raw_sql`,
 `sqlutil_check_caller_sql_text()`), the binding of a lent connection's clients to its creator's target, the host's
 ambient credentials (`SandboxManager::callerMayReceiveHostSecrets()`), the mutation and lifetime of objects
-(`SandboxManager::checkObjectOwnedByCaller()`, `qore_check_caller_owns_object()`), certificate pinning, and the
-integrity of state that several callers share (an `HttpClientIo` pool's connections, leases and streams, the
-authenticator of an `HttpServer` handler).  An `HttpServer` is not lent to restricted code.
+(`SandboxManager::checkObjectOwnedByCaller()`, `qore_check_caller_owns_object()`; the options that the creator of a
+REST connection stores, and the `update_options` callback of a connection or REST client that persists them, are
+changed only by its creator or code that may receive the host's secrets:
+`AbstractConnection::callerMayUpdateStoredOptions()`, `UpdateOptionsInterface::checkUpdateOptionsCaller()`),
+certificate pinning, and the integrity of state that several callers share (an `HttpClientIo` pool's connections,
+leases and streams, its cookie jar, proxy authentication and origin authenticators, the authenticator of an
+`HttpServer` handler).  A reader that returns such a shared mutable object of a lent object returns a borrower a copy
+of it (`HttpClientConnectionManager::getCookieJar()`, `getProxyAuthenticator()`, `getAuthenticator()` and
+`getRequestAuthenticator()`, `RestClientIo::getCookieJar()`), so that a write through it does not bypass the writer's
+check.  An `HttpServer` is
+not lent to restricted code.
 
 The SQL text check of the core reads the frame of the call: the runtime marks the frame of a call that library code
 makes through a call reference that the code of a library module did not create (a callback that its caller gave it,

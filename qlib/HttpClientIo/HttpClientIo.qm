@@ -332,6 +332,16 @@ if (state == HttpClientConnectionState::Draining) {
     - a caller's \c :method, \c :path, \c :scheme or \c :authority pseudo-header is never sent over HTTP/2: the
       client's own are always sent, as over HTTP/3, and a \c :method header no longer counts as the method of a request
       with a body (<a href="https://github.com/qoretechnologies/qore/issues/9195">issue 9195</a>)
+    - the \c proof argument of \c HttpClientConnectionManager::addCookieHeaders() was removed: code that is lent a
+      manager now gets its cookies and copies of its cookie jar and its proxy authenticator
+      (@ref HttpClientIo::HttpClientConnectionManager::getCookieJar() "HttpClientConnectionManager::getCookieJar()",
+      @ref HttpClientIo::HttpClientConnectionManager::getProxyAuthenticator() "getProxyAuthenticator()", and the
+      authenticators of the origins from
+      @ref HttpClientIo::HttpClientConnectionManager::getAuthenticator() "getAuthenticator()" and
+      @ref HttpClientIo::HttpClientConnectionManager::getRequestAuthenticator() "getRequestAuthenticator()"; added
+      @ref HttpClientIo::HttpClientConnectionManager::getCallerCookieJar() "getCallerCookieJar()" and the copy
+      constructor of @ref HttpClientIo::CookieJar "CookieJar"), while its shared cookie jar, proxy authentication,
+      pooled connections, leases and streams keep their owner checks (see @ref sandbox_lent_ownership)
 
     @subsection httpclientio_v1_2 Version 1.2
     - added the read-only TLS accessors of the connection of a stream

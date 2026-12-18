@@ -155,7 +155,9 @@ foreach hash<RetrievalHit> hit in (hits) {
       host lent it through the classes of this module gets the same outcome whether or not a sandbox governs it
       (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
     - code that is lent a @ref QoreRagUtils::PgVectorRagProvider "PgVectorRagProvider" now gets its datasource instead
-      of \c PERMISSION-DENIED (see @ref sandbox_lent_ownership)
+      of \c PERMISSION-DENIED (see @ref sandbox_lent_ownership), unless it is restricted from database access
+      (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), as before; the refusal of code restricted from the \c NETWORK or
+      \c FILESYSTEM domain was removed
 
     @subsection QoreRagUtilsv1_1 QoreRagUtils v1.1
     - code whose sandbox refuses SQL text gives no \c where_sql filter and creates no object of a subclass of

@@ -704,7 +704,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
     #! Returns the redirect follower, creating it with the first request if necessary
     private HttpRedirectFollower getFollower() {
         if (!rf) {
-            auth = mgr.getRequestAuthenticator(url, opts.credentials);
+            auth = HttpClientIoSocketAccess::getRequestAuthenticator(mgr, url, opts.credentials);
             auth_state = mgr.newRequestState(<HttpClientRequestOptions>{
                 "cookie_jar": opts.cookie_jar,
                 "cookies": opts.cookies,

@@ -32,8 +32,8 @@
     authentication, are refused for code that a sandbox restricts and that does not own the manager
     (PERMISSION-DENIED), as the methods that lease, pin, acquire or close connections are (qore#7570, qore#7813,
     qore#7828): the host's requests use the shared state, the logger would receive the host's log messages, and the
-    callback would run on the host's connections.  Lending the manager authorizes the borrower to what it holds: its
-    cookie jar and its proxy authenticator are given to the borrower, and it copies the manager into a new one
+    callback would run on the host's connections.  Lending the manager authorizes the borrower to what it holds: copies
+    of its cookie jar and its proxy authenticator are given to the borrower, and it copies the manager into a new one
     (copyWithTlsOptions(), qore#8723), which is the manager's owner's, unless the manager is bound to the target of a
     client for the borrower.
     The restricted code that owns its manager, the owner, and the connections that restricted code that was lent them
@@ -508,16 +508,21 @@ class HttpClientIoManagerConfigNonOwnerTest inherits QUnit::Test {
         *HttpAuthenticator proxy_auth = mgr.getProxyAuthenticator();
         assertTrue(exists proxy_auth, "the host's manager has a proxy authenticator");
         Program p = getBorrower(srv.port);
-        # the borrower gets the host's own jar, with the host's cookie, and the host's proxy authenticator
+        # the borrower gets a copy of the host's jar, with the host's cookie, and of the host's proxy authenticator,
+        # with its credentials: writes through them do not reach the manager
         auto borrower_jar = p.callFunction("read", mgr, "getCookieJar");
         assertTrue(borrower_jar instanceof HttpClientIo::CookieJar, sprintf("the borrower gets the jar: %y",
             borrower_jar));
-        assertTrue(borrower_jar == jar, "the borrower gets the jar of the manager");
+        assertFalse(borrower_jar == jar, "the borrower gets a copy of the jar of the manager");
         assertEq("sid=SECRET", borrower_jar.getCookieHeader("127.0.0.1", "/", False), "the host's cookie");
         auto borrower_auth = p.callFunction("read", mgr, "getProxyAuthenticator");
         assertTrue(borrower_auth instanceof HttpAuthenticator, sprintf("the borrower gets the proxy authenticator: "
             "%y", borrower_auth));
-        assertTrue(borrower_auth == proxy_auth, "the borrower gets the proxy authenticator of the manager");
+        assertFalse(borrower_auth == proxy_auth, "the borrower gets a copy of the proxy authenticator of the manager");
+        assertTrue(borrower_auth.hasCredentials("puser", "psecret"), "the copy has the proxy credentials");
+        # the owner gets the manager's own objects
+        assertTrue(mgr.getCookieJar() == jar, "the owner gets the jar of the manager");
+        assertTrue(mgr.getProxyAuthenticator() == proxy_auth, "the owner gets the proxy authenticator of the manager");
         # the proxy authentication state is still not changed by the borrower
         assertEq("PERMISSION-DENIED", p.callFunction("change", mgr, "processProxyConnectFailure"),
             "processProxyConnectFailure");

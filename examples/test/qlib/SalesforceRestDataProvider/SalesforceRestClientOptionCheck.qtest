@@ -1,0 +1,201 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SalesforceRestClient
+%requires SalesforceRestDataProvider
+
+%exec-class SalesforceRestClientOptionCheckTest
+
+#! host code that checks the options of a client for its caller: its own caller is the host's code, the owner of the
+#! client, so only the call stack shows that restricted code asks
+class HostChecker {
+    string check(object rc, hash<auto> opts) {
+        try {
+            rc.checkClientOptions(opts);
+            return "match";
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+    }
+}
+
+#! the code of the borrowers of the clients
+const BorrowerCode = "%modern
+%requires SalesforceRestClient
+%requires SalesforceRestDataProvider
+
+string sub check(object rc, hash<auto> opts) {
+    try {
+        rc.checkClientOptions(opts);
+        return \"match\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub data_provider(SalesforceRestClientIo rc, hash<auto> opts) {
+    try {
+        SalesforceRestDataProvider dp(opts + {\"salesforcerestclient\": rc});
+        return dp.getName();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+#! the dummy credentials of the clients; none may appear in the text of an error
+const ClientSecret = "DUMMY-CLIENT-SECRET-9187-a";
+const Password = "DUMMY-PASSWORD-9187-b";
+const OtherSecret = "DUMMY-OTHER-SECRET-9187-c";
+const OtherPassword = "DUMMY-OTHER-PASSWORD-9187-d";
+
+#! the options of the clients; the URL has no listener: no request is made
+const ClientOpts = {
+    "url": "http://127.0.0.1:1",
+    "oauth2_client_id": "dummy-client-id",
+    "oauth2_client_secret": ClientSecret,
+    "username": "dummy-user",
+    "password": Password,
+    # with a token, the async client does not log in when it is created
+    "token": "DUMMY-TOKEN-9187-e",
+};
+
+#! the options that differ from the client's, with values of other types too; each must be named by the error,
+#! and no value may appear in it
+const Mismatches = (
+    {"oauth2_client_secret": OtherSecret},
+    {"password": OtherPassword},
+    {"username": "dummy-other-user"},
+    {"oauth2_client_id": "dummy-other-client-id"},
+    {"oauth2_client_secret": 91870001},
+    {"password": 9187.25},
+    {"password": True},
+    {"oauth2_client_secret": ("DUMMY-LIST-SECRET-9187-e",)},
+    {"oauth2_client_secret": {"x": "DUMMY-HASH-SECRET-9187-f"}},
+    {"oauth2_client_secret": NOTHING},
+);
+
+#! Tests that the option check of the Salesforce REST clients gives no option value in its error and that the data
+#! providers given a client check its options (qore#9187)
+/** Lending a client authorizes the borrower to what it holds (see \c sandbox_lent_ownership): a sandboxed borrower, a
+    tenant and a borrower restricted from external information compare options with a lent client as the host does,
+    while the error of the check gives no option value to any caller (masking)
+*/
+public class SalesforceRestClientOptionCheckTest inherits QUnit::Test {
+    constructor() : Test("SalesforceRestClientOptionCheckTest", "1.0") {
+        addTestCase("async client: errors give no value", \asyncClientTest());
+        addTestCase("blocking client: errors give no value", \blockingClientTest());
+        addTestCase("data providers check the options of a given client", \dataProviderTest());
+        addTestCase("borrowers compare the options of a lent client", \borrowerTest());
+
+        set_return_value(main());
+    }
+
+    asyncClientTest() {
+        SalesforceRestClientIo rc(ClientOpts);
+        checkClient(rc, "async");
+    }
+
+    blockingClientTest() {
+        # the blocking client does not log in when it is created; with a token it ignores the user name
+        SalesforceRestClient rc(ClientOpts - "token", True);
+        checkClient(rc, "blocking");
+    }
+
+    dataProviderTest() {
+        SalesforceRestClientIo rc(ClientOpts);
+
+        # the options that match: the client is used
+        hash<auto> match = ClientOpts{"oauth2_client_id", "oauth2_client_secret", "username", "password"};
+        SalesforceRestDataProvider dp(match + {"salesforcerestclient": rc});
+        assertEq("/", dp.getName());
+        SalesforceRestTablesDataProvider tdp(match + {"salesforcerestclient": rc});
+        assertEq("/", tdp.getName());
+        # only the client
+        dp = new SalesforceRestDataProvider({"salesforcerestclient": rc});
+        assertEq("/", dp.getName());
+
+        # options that differ: the error names the option and gives no value
+        foreach hash<auto> opt in ({"oauth2_client_secret": OtherSecret}, {"password": OtherPassword}) {
+            string key = opt.firstKey();
+            checkError(sub () { new SalesforceRestDataProvider(match + opt + {"salesforcerestclient": rc}); }, key,
+                opt{key}, "data provider " + key);
+            checkError(sub () { new SalesforceRestTablesDataProvider(match + opt + {"salesforcerestclient": rc}); },
+                key, opt{key}, "tables data provider " + key);
+        }
+    }
+
+    borrowerTest() {
+        SalesforceRestClientIo rc(ClientOpts);
+        SalesforceRestClient brc(ClientOpts - "token", True);
+        hash<auto> match = ClientOpts{"oauth2_client_id", "oauth2_client_secret", "username", "password"};
+        SandboxManager sandboxed();
+        SandboxManager tenant();
+        tenant.setUncontrolledApiPolicy(True);
+        tenant.setIsolationDomain("tenant-9187");
+        hash<string, Program> borrowers = {
+            "sandboxed": getBorrower(sandboxed),
+            "tenant": getBorrower(tenant),
+            "PO_NO_EXTERNAL_INFO": getBorrower(NOTHING, PO_NO_EXTERNAL_INFO),
+        };
+        foreach hash<auto> b in (borrowers.pairIterator()) {
+            foreach object c in ((rc, brc)) {
+                string label = sprintf("%s %s", b.key, c.className());
+                assertEq("match", b.value.callFunction("check", c, match), label + " match");
+                assertEq("SALESFORCE-REST-OPTION-ERROR", b.value.callFunction("check", c,
+                    match + {"password": OtherPassword}), label + " mismatch");
+            }
+            # a data provider that the borrower makes with the lent client checks its options
+            assertEq("/", b.value.callFunction("data_provider", rc, match), b.key + " data provider");
+            assertEq("SALESFORCE-REST-OPTION-ERROR", b.value.callFunction("data_provider", rc,
+                match + {"password": OtherPassword}), b.key + " data provider mismatch");
+        }
+    }
+
+    private Program getBorrower(*SandboxManager sm, int po = 0) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS | po);
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        p.parse(BorrowerCode, "borrower");
+        return p;
+    }
+
+    private checkClient(object rc, string label) {
+        # the options that match, with other keys, which are not compared
+        hash<auto> match = ClientOpts{"oauth2_client_id", "oauth2_client_secret", "username", "password"};
+        HostChecker checker();
+        assertEq("match", checker.check(rc, match), label + " match");
+        assertEq("match", checker.check(rc, match + {"salesforcerestclient": rc, "salesforcerestclient_options":
+            {"a": 1}, "other": 1, "other_list": (1, 2)}), label + " match with other keys");
+        assertEq("match", checker.check(rc, {}), label + " no options");
+
+        foreach hash<auto> opt in (Mismatches) {
+            string key = opt.firstKey();
+            checkError(sub () { rc.checkClientOptions(match + opt); }, key, opt{key}, sprintf("%s %s %y", label, key,
+                opt{key}));
+        }
+    }
+
+    private checkError(code c, string key, auto given, string label) {
+        try {
+            c();
+            assertTrue(False, label + ": no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SALESFORCE-REST-OPTION-ERROR", ex.err, label);
+            string text = sprintf("%s %y", ex.desc, ex.arg);
+            assertRegex(key, text, label + ": option named");
+            foreach string secret in (ClientSecret, Password, OtherSecret, OtherPassword, "DUMMY-LIST-SECRET-9187-e",
+                    "DUMMY-HASH-SECRET-9187-f", "91870001", "9187.25", "dummy-other-user", "dummy-other-client-id",
+                    "dummy-user", "dummy-client-id", "DUMMY-TOKEN-9187-e") {
+                assertEq(-1, text.find(secret), label + ": no value");
+            }
+        }
+    }
+}

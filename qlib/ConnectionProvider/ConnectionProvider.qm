@@ -288,9 +288,17 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
 /** @page connectionproviderrelnotes Release Notes
 
     @section connectionprovider_3_6 ConnectionProvider 3.6
-    - removed \c AbstractConnection::checkCallerMayReceiveConnection() and the owner checks of the ping state methods:
-      code that is lent a connection or an object created from one now gets the connection and its credentials
-      (see @ref sandbox_lent_ownership)
+    - removed \c AbstractConnection::checkCallerMayReceiveConnection() and the owner checks of the ping state methods
+      (@ref ConnectionProvider::AbstractConnection::handlePingSuccess() "AbstractConnection::handlePingSuccess()" and
+      @ref ConnectionProvider::AbstractConnection::handlePingFailed() "handlePingFailed()" no longer raise
+      \c PERMISSION-DENIED): code that is lent a connection or an object created from one now gets the connection and
+      its credentials, and changes its ping state (see @ref sandbox_lent_ownership); the new
+      @ref ConnectionProvider::AbstractConnection::callerMayUpdateStoredOptions()
+      "AbstractConnection::callerMayUpdateStoredOptions()" tells a connection class whether its caller may change the
+      options that the creator of the connection stores, and
+      @ref ConnectionProvider::UpdateOptionsInterface::setUpdateOptionsCode() "setUpdateOptionsCode()"
+      calls the new \c checkUpdateOptionsCaller() before it changes the callback, which a class whose callback
+      persists those options overrides to refuse code that was lent the object
 
     @section connectionprovider_3_9 ConnectionProvider 3.9
     - added the protected method \c AbstractConnection::getRedactedHeaderNames(), which gives the headers of the

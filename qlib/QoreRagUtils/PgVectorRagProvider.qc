@@ -371,13 +371,35 @@ public class PgVectorRagProvider inherits AbstractVectorStore {
         #! The program of the code that created the provider (qore#7945)
         /** A copy keeps the owner of the provider that it copies, and a deserialized provider is owned by the code that
             deserializes it; lending the provider lends its connection and credentials with it (see
-            @ref sandbox_lent_ownership)
+            @ref sandbox_lent_ownership), except to code that is restricted from database access, which gets the
+            datasource only of a provider that it created (see getDatasource())
         */
         transient *int secret_owner = SandboxManager::getCallerProgramId();
     }
 
     #! Returns the underlying datasource — useful for cleanup or schema operations
+    /** The code that holds the provider gets its datasource, whether it created the provider or the host lent it to it
+        (see @ref sandbox_lent_ownership).  Code that is restricted from database access
+        (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") gets the datasource only of a provider that it created; the code of
+        a library module that acts for its caller gets it, as for
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()"
+
+        @return the underlying datasource
+
+        @throw PERMISSION-DENIED the calling code is restricted from database access, did not create this provider
+        and is not library code
+    */
     Qore::SQL::AbstractDatasource getDatasource() {
+        # the functional domain, as SqlUtil's sqlutil_check_database_restricted_access() decides it (this module does
+        # not load SqlUtil); the immediate caller is read in this method, as the check needs the frame of its caller
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+            if ((!caller || !caller.library || caller.restricted)
+                && (!secret_owner || SandboxManager::getCallerProgramId() != secret_owner)) {
+                throw "PERMISSION-DENIED", "code that is restricted from database access cannot take the datasource of "
+                    "an object that it did not create";
+            }
+        }
         return ds;
     }
 

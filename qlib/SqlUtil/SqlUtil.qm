@@ -36,8 +36,8 @@
 # a table holds its column, index, constraint and trigger descriptions with "@=" so that
 # dereferencing a table does not scan them; see AbstractTable's members for the invariant
 %allow-opaque-references
-# the registry of the datasources that the host lends (sqlutil_lend_datasource()) holds the datasources and the Programs
-# with weak references, so that it keeps neither alive
+# the record of the datasources that the host lends (sqlutil_lend_datasource(), which no longer has an effect) holds the
+# datasources and the Programs with weak references, so that it keeps neither alive
 %allow-weak-references
 
 # require type definitions everywhere
@@ -711,7 +711,9 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       datasource, statements, description objects and SQL text methods instead of \c PERMISSION-DENIED unless it is
       restricted from database access (\c PO_NO_DATABASE); the sandbox's SQL policy
       (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()") still applies
-      (see @ref sandbox_lent_ownership)
+      (see @ref sandbox_lent_ownership); @ref SqlUtil::sqlutil_lend_datasource() "sqlutil_lend_datasource()" and
+      @ref SqlUtil::sqlutil_return_datasource() "sqlutil_return_datasource()" no longer change what a borrower gets
+      and are kept for compatibility until they are removed
 
     @section sqlutilv3_17_0 SqlUtil v3.17.0
     - code that a registered datasource serializer refuses for an object of its own is code restricted from external
@@ -11392,72 +11394,49 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         }
     }
 
-    #! Lends a datasource of the host to the code of a %Program, which then owns its connection (for the host)
-    /** The host lends a datasource to sandboxed code (a tenant, or restricted code) in one of three ways (see
-        @ref sqlutil_sandbox_connection_provisioning):
-        - it transfers a datasource that it created to the code of a %Program
-          (@ref Qore::SandboxManager::transferObjectToProgram() "SandboxManager::transferObjectToProgram()"), whose
-          sandbox then owns it for good
-        - it transfers a datasource that it created while it served that code
-          (@ref Qore::SandboxManager::transferObjectToCaller() "SandboxManager::transferObjectToCaller()"), which the
-          code's sandbox then owns for good
-        - it lends a datasource with this function, for the code of the given %Program, until it returns it with
-          sqlutil_return_datasource()
+    #! Records a datasource of the host as lent to a %Program (for the host); it no longer has an effect
+    /** Since %SqlUtil 3.14.0 the lend changes nothing that the code of the %Program, or any other code, gets: every
+        code that holds an object of @ref sqlutilintro "SqlUtil", @ref TableMapper, @ref BulkSqlUtil, @ref Schema or
+        @ref DbDataProvider "DbDataProvider" on a known connection, whether it created the object or the host lent it
+        to it, gets the connection unless it is restricted from database access (see sqlutil_caller_owns_connection()
+        and @ref sqlutil_sandbox_connection_owner).  The function still checks that its caller is the host's code and
+        records the lend, which nothing reads; it is kept for compatibility until it is removed.  A host gives a tenant
+        a connection of its own as described in @ref sqlutil_sandbox_connection_provisioning.
 
-        In each case the code of that %Program owns the datasource's connection (see sqlutil_caller_owns_connection()):
-        every object of @ref sqlutilintro "SqlUtil", @ref TableMapper, @ref BulkSqlUtil, @ref Schema and
-        @ref DbDataProvider "DbDataProvider" on the datasource, also one that the host created, gives it the
-        connection, runs the SQL that it gives and resolves the names of the other tables of the connection for it.
-        Other code that the host lends such objects to (another tenant, other restricted code) and trusted code that
-        acts for it get neither.
+        The record holds neither the %Program nor the datasource with a strong reference, so it keeps neither alive.
 
-        The lend lasts until the host returns it, or until the %Program or the datasource is deleted: the function holds
-        neither with a strong reference, so it keeps neither alive, and a lend to a deleted %Program ends with it.  The
-        return takes back only the host's objects on the datasource (see sqlutil_return_datasource()).
-
-        @param ds the datasource to lend
-        @param pgm the %Program of the code that the datasource is lent to
+        @param ds the datasource to record as lent
+        @param pgm the %Program of the code that the datasource is recorded as lent to
 
         @throw PERMISSION-DENIED the calling code is governed by a sandbox, is restricted or acts for restricted code,
         or is restricted from database access
 
-        @par Example:
-        @code{.py}
-Datasource ds("pgsql:user/pass@db");
-sqlutil_lend_datasource(ds, tenant_pgm);
-on_exit sqlutil_return_datasource(ds);
-# the tenant uses the connection of the objects that the host creates on the datasource for it
-tenant_pgm.callFunction("run", new Table(ds, "orders"));
-        @endcode
-
         @see @ref sqlutil_sandbox_connection_owner
 
-        @since %SqlUtil 3.12.0
+        @since %SqlUtil 3.12.0; since %SqlUtil 3.14.0 it has no effect on what any code gets
     */
     public nothing sub sqlutil_lend_datasource(Qore::SQL::AbstractDatasource ds, Program pgm) {
         sqlutil_check_lending_caller("sqlutil_lend_datasource");
         SqlUtilLentDatasources::lend(ds, pgm);
     }
 
-    #! Returns a datasource that the host lent with sqlutil_lend_datasource() (for the host)
-    /** After the return, the host's objects on the datasource give the code of the %Program nothing again, as for a
-        datasource that the host only passed to it.  The return does not take back what the code obtained during the
-        lend: the objects that it created on the datasource are its own, and it keeps the datasource object that
-        it was given or that it took with \c getDatasource() from an object of the host, with which it runs any SQL;
-        a host that must be able to take a connection back lends the code only objects on it during the lend, never
-        the datasource, and closes the connection when it returns it (see
-        @ref sqlutil_sandbox_connection_provisioning)
+    #! Removes the record of a lent datasource (for the host); it no longer has an effect
+    /** Since %SqlUtil 3.14.0 neither the lend nor the return changes what the code of the %Program gets: the host's
+        objects on the datasource that the code holds give it the connection before and after the return, unless it is
+        restricted from database access (see sqlutil_lend_datasource()).  The function still checks that its caller is
+        the host's code and removes the record; it is kept for compatibility until it is removed.  A host that must be
+        able to take a connection back closes it (see @ref sqlutil_sandbox_connection_provisioning)
 
         @param ds the datasource
         @param pgm the %Program to return it from; if not given, it is returned from every %Program
 
-        @return @ref True if the datasource was lent to the %Program (or, without \a pgm, to any %Program that
-        exists)
+        @return @ref True if the datasource was recorded as lent to the %Program (or, without \a pgm, to any %Program
+        that exists)
 
         @throw PERMISSION-DENIED the calling code is governed by a sandbox, is restricted or acts for restricted code,
         or is restricted from database access
 
-        @since %SqlUtil 3.12.0
+        @since %SqlUtil 3.12.0; since %SqlUtil 3.14.0 it has no effect on what any code gets
     */
     public bool sub sqlutil_return_datasource(Qore::SQL::AbstractDatasource ds, *Program pgm) {
         sqlutil_check_lending_caller("sqlutil_return_datasource");

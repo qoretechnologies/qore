@@ -223,9 +223,14 @@ on_error table1.rollback();
 
 
     @section tablemapperv1_6 TableMapper v1.6
-    - code that is lent an object now gets its datasource and statements instead of \c PERMISSION-DENIED unless it is
-      restricted from database access (\c PO_NO_DATABASE): lending an object lends everything that it holds
-      (see @ref sandbox_lent_ownership)
+    - the refusals of restricted code and code of a tenant that was only lent a mapper were removed: such code now
+      gets the mapper's connection (\c getDatasource()) and the statements of the connection
+      (\c getStatement(), \c getRowIterator()) instead of \c PERMISSION-DENIED, and a tenant gives the SQL statement of
+      a @ref TableMapper::SqlStatementOutboundMapper "SqlStatementOutboundMapper" on a connection that it was lent
+      instead of \c DB-SANDBOX-ERROR; code restricted from database access (\c PO_NO_DATABASE) is still refused the
+      connection of an object that it did not create, and code whose sandbox refuses SQL text still gives none
+      (@ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed()"; see
+      @ref sandbox_lent_ownership)
 
     @section tablemapperv1_7 TableMapper v1.7
     - the errors and the bind values that the mappers log are masked, as they can carry credentials

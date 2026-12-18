@@ -124,8 +124,8 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
             reader can tell a connection that was never checked from one that is down).
 
             It is set to @ref True "True" by a successful ping (@ref handlePingSuccessIntern(), called by @ref ping()
-            and subclass \c pingIntern() overrides, or @ref handlePingSuccess(), called by connection monitoring or the
-            connection's owner), by a successful connection made with @ref get() with \a connect
+            and subclass \c pingIntern() overrides, or @ref handlePingSuccess(), called by connection monitoring or
+            other code that holds the connection), by a successful connection made with @ref get() with \a connect
             @ref True "True", and by the first connection that an async HTTP or REST client acquired with
             @ref getAsync() makes (when its first request is submitted on a connection made successfully; see
             \c watchFirstConnection(); <a href="https://github.com/qoretechnologies/qore/issues/7274">issue 7274</a>),
@@ -446,7 +446,7 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         #! The program id of the code that created the connection (qore#9213)
         /** Initialized from @ref Qore::SandboxManager::getCallerProgramId() at construction and reset in
             @ref deserializeMembers() in lockstep with \c creator_proof (which is only present for HTTP connections),
-            so that a serialized value is never taken over.
+            so that a serialized value is never taken over; see callerMayUpdateStoredOptions()
         */
         transient *int creator_program_id = SandboxManager::getCallerProgramId();
 
@@ -2226,8 +2226,8 @@ conn.checkSandboxAccess(True);
         # domains itself, or that the connection was lent to (qore#6954)
         checkCallerClientDomains(getModuleClientDomains());
         # the HTTP client that the connection creates for restricted code that was lent the connection is the
-        # creator's, bound to its target (qore#7262); a caller that is not restricted takes a proof of its own, so no
-        # restricted code that runs while it calls (a callback, for example) can take the connection's
+        # creator's, bound to its target (qore#7262); a caller that is not restricted from NETWORK takes a proof of its
+        # own, so no restricted code that runs while it calls (a callback, for example) can take the connection's
         *HttpClientIo::HttpClientCreatorProofGrant grant;
         if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
             # a client that the connection's code creates from its members, which the restricted code can change,
@@ -2298,8 +2298,8 @@ conn.checkSandboxAccess(True);
         # domains itself, or that the connection was lent to, as get() (qore#6954)
         checkCallerClientDomains(getModuleClientDomains());
         # the HTTP client that the connection creates for restricted code that was lent the connection is the
-        # creator's, bound to its target (qore#7262); a caller that is not restricted takes a proof of its own, so no
-        # restricted code that runs while it calls (a callback, for example) can take the connection's
+        # creator's, bound to its target (qore#7262); a caller that is not restricted from NETWORK takes a proof of its
+        # own, so no restricted code that runs while it calls (a callback, for example) can take the connection's
         *HttpClientIo::HttpClientCreatorProofGrant grant;
         if (isRestrictedBorrower()) {
             # the connection's members, which the borrower can change, name the target that the async client is created
@@ -2726,6 +2726,27 @@ conn.checkSandboxAccess(True);
     */
     final private bool isRestrictedBorrower() {
         return SandboxManager::isLentToRestricted(DOM_NETWORK);
+    }
+
+    #! Returns @ref True if the calling code may change the options of the connection that its creator stores
+    /** Lending a connection authorizes the borrower to what it holds, but not to change the connection's options that
+        the host persists (with the \c update_options callback) and that the host's later clients use: that is a
+        mutation of the host's object.  Code that may receive the host's secrets (neither sandboxed nor restricted from
+        external information) may change them, as may the code of the %Program that created the connection, also
+        through library code that acts for it (library code is not a %Program of its own for
+        @ref Qore::SandboxManager::getCallerProgramId() "SandboxManager::getCallerProgramId()"); other code may not,
+        and an unknown caller may not either
+
+        @return @ref True if the calling code may change the stored options of the connection
+
+        @since ConnectionProvider 3.6
+    */
+    final private:hierarchy bool callerMayUpdateStoredOptions() {
+        if (SandboxManager::callerMayReceiveHostSecrets()) {
+            return True;
+        }
+        *int caller = SandboxManager::getCallerProgramId();
+        return exists caller && exists creator_program_id && caller == creator_program_id;
     }
 
     #! Returns the functional domains that the code that is lent the connection is confined for
