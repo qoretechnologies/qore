@@ -1,0 +1,207 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires FsUtil
+%requires QUnit
+%requires ../../TestInterpreter.qm
+
+%exec-class SetReturnValueSandboxTest
+
+#! Tests where set_return_value() may be called by code restricted from process control (qore#9503)
+/** In a Program that other code created, the value is only returned by Program::run() to that code, so restricted code
+    (a sandbox) may set it, and a QUnit test that calls set_return_value(main()) runs in a sandbox; in the Program that
+    the process runs, the value is the exit status of the process, which code restricted from process control, or code
+    that such code calls, may not set.  The cases of the Program that the process runs run scripts in qore processes
+    of their own.
+*/
+public class SetReturnValueSandboxTest inherits QUnit::Test {
+    private {
+        #! the directory of the scripts
+        FsUtil::TmpDir tmp_dir("set-return-value-");
+
+        #! a class that sets its Program's return value with a direct call
+        const ExecClass = "%exec-class T\nclass T { constructor() { set_return_value(7); } }";
+
+        #! a class that sets its Program's return value with a call by name
+        const ExecClassByName = "%exec-class T\nclass T { constructor() { call_function(\"set_return_value\", 8); } }";
+
+        #! a script that sets the exit status of its process
+        const MainScript = "%new-style\n%exec-class T\nclass T { constructor() { set_return_value(5); } }\n";
+
+        #! a script that sets the exit status of its process by a call by name
+        const MainScriptByName = "%new-style\n%exec-class T\n"
+            "class T { constructor() { call_function(\"set_return_value\", 5); } }\n";
+
+        #! a script restricted from process control by a parse directive
+        const MainScriptDirective = "%new-style\n%no-process-control\n%exec-class T\n"
+            "class T { constructor() { set_return_value(5); } }\n";
+
+        #! a script whose code that sets the exit status is called by a Program restricted from process control, which
+        #! a SandboxManager governs with the argument "sandbox"
+        const ChainScript = "%new-style
+%exec-class T
+class T {
+    constructor() {
+        Program r(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+        if (ARGV[0] == \"sandbox\") {
+            r.setSandboxManager(new SandboxManager());
+        }
+        r.parse(\"sub call_it(code c) { c(); }\", \"restricted\");
+        try {
+            r.callFunction(\"call_it\", sub () { set_return_value(6); });
+            print(\"no error\\n\");
+        } catch (hash<ExceptionInfo> ex) {
+            printf(\"%s: %s\\n\", ex.err, ex.desc);
+        }
+        # the same code, called by the script's own code, sets the exit status
+        if (ARGV[0] == \"own\") {
+            set_return_value(4);
+        }
+    }
+}
+";
+
+        #! a host script that runs a QUnit test with two failures in a Program restricted from process control, with
+        #! the usual set_return_value(main()) of a test script; QUNIT_PATH is replaced with the path of the module that
+        #! this test loaded
+        const QUnitHostScript = "%new-style
+# the host loads the module, which the tenant then requires by name: restricted code may not load one by a path
+%requires QUNIT_PATH
+Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_PROCESS_CONTROL);
+p.parse(\"%requires QUnit
+%exec-class ExitTest
+class ExitTest inherits QUnit::Test {
+    constructor() : Test('ExitTest', '1.0') {
+        addTestCase('passes', sub () { assertEq(2, 1 + 1); });
+        addTestCase('fails 1', sub () { assertEq(3, 1 + 1); });
+        addTestCase('fails 2', sub () { assertTrue(False); });
+        set_return_value(main());
+    }
+}\", \"tenant\");
+printf(\"run() returned %y\\n\", p.run());
+";
+    }
+
+    constructor() : QUnit::Test("set_return_value() in sandboxes", "1.0") {
+        addTestCase("a restricted Program sets the value that run() returns", \testRestrictedProgram());
+        addTestCase("a sandboxed Program sets the value that run() returns", \testSandboxManager());
+        addTestCase("an unrestricted Program that code created is unchanged", \testUnrestrictedProgram());
+        addTestCase("a Program not in %exec-class mode is unchanged", \testNotExecClass());
+        addTestCase("the process's Program sets the exit status", \testProcessProgram());
+        addTestCase("the process's Program restricted from process control is refused", \testRestrictedProcess());
+        addTestCase("code called by sandboxed code may not set the exit status", \testCallerChain());
+        addTestCase("a QUnit test with set_return_value(main()) runs in a sandbox", \testQUnitInSandbox());
+        set_return_value(main());
+    }
+
+    testRestrictedProgram() {
+        # direct call and call by name; the value is returned to the code that runs the Program
+        foreach string src in (ExecClass, ExecClassByName) {
+            Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+            p.parse(src, "restricted");
+            assertEq(src == ExecClass ? 7 : 8, p.run());
+        }
+        # the other process-control functions stay refused at parse time
+        Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+        assertThrows("PARSE-EXCEPTION", "exit", \p.parse(), ("%exec-class T\nclass T { constructor() { exit(1); } }",
+            "restricted"));
+    }
+
+    testSandboxManager() {
+        Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(ExecClass, "sandboxed");
+        assertEq(7, p.run());
+    }
+
+    testUnrestrictedProgram() {
+        Program p(PO_NEW_STYLE);
+        p.parse(ExecClass, "unrestricted");
+        assertEq(7, p.run());
+    }
+
+    testNotExecClass() {
+        Program p(PO_NEW_STYLE | PO_NO_PROCESS_CONTROL);
+        p.parse("sub t() { set_return_value(1); }", "restricted");
+        assertThrows("SETRETURNVALUE-ERROR", \p.callFunction(), "t");
+    }
+
+    testProcessProgram() {
+        hash<auto> r = runScript("main.q", MainScript);
+        assertEq(5, r.rc, r.out);
+        r = runScript("main-by-name.q", MainScriptByName);
+        assertEq(5, r.rc, r.out);
+        # without %exec-class mode the error is unchanged
+        r = runScript("main-no-exec-class.q", "%new-style\nset_return_value(5);\n");
+        assertEq(3, r.rc, r.out);
+        assertRegex("SETRETURNVALUE-ERROR", r.out);
+    }
+
+    testRestrictedProcess() {
+        # restricted on the command line (-P, --no-process-control): the script parses, but the call is refused when
+        # it runs (an unhandled exception: exit status 3, not 5)
+        foreach hash<auto> c in ({"name": "direct", "script": MainScript},
+                {"name": "by name", "script": MainScriptByName}) {
+            hash<auto> r = runScript("restricted.q", c.script, "-P");
+            assertEq(3, r.rc, c.name + ": " + r.out);
+            assertRegex("INVALID-FUNCTION-ACCESS.*set_return_value\\(\\) cannot set the exit status", r.out, c.name);
+        }
+        # restricted by a parse directive
+        hash<auto> r = runScript("directive.q", MainScriptDirective);
+        assertEq(3, r.rc, r.out);
+        assertRegex("INVALID-FUNCTION-ACCESS", r.out);
+    }
+
+    testCallerChain() {
+        # host code that a sandboxed Program calls acts for it: the exit status is not set
+        hash<auto> r = runScript("chain.q", ChainScript, "sandbox");
+        assertRegex("^PROCESS-ACCESS-DENIED: set_return_value\\(\\) cannot be called", r.out);
+        assertEq(0, r.rc, r.out);
+        # host code that a Program restricted without a sandbox calls runs with the host's rights, as for exit()
+        r = runScript("chain-plain.q", ChainScript, "plain");
+        assertRegex("^no error", r.out);
+        assertEq(6, r.rc, r.out);
+        # the script's own call of the same code is not refused
+        r = runScript("chain-own.q", ChainScript, "own");
+        assertEq(4, r.rc, r.out);
+    }
+
+    testQUnitInSandbox() {
+        string script = replace(QUnitHostScript, "QUNIT_PATH", get_module_hash().QUnit.filename);
+        hash<auto> r = runScript("qunit-host.q", script);
+        # the tenant's test ran and returned its failures to the host; the host's process exits normally
+        assertRegex("Ran 3 test cases, 1 succeeded, 2 failed", r.out);
+        assertRegex("run\\(\\) returned 2", r.out);
+        assertEq(0, r.rc, r.out);
+    }
+
+    private hash<auto> runScript(string name, string script, *string args) {
+        string path = tmp_dir.path + "/" + name;
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(script);
+        f.close();
+        string cmd;
+        foreach string var in ("LD_LIBRARY_PATH", "DYLD_LIBRARY_PATH") {
+            if (ENV{var}) { # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+                cmd += sprintf("%s=%s ", var, shellQuote(ENV{var})); # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
+            }
+        }
+        # -P comes before the script; any other argument after it
+        string opts = args == "-P" ? "-P" : "";
+        string script_args = (args && args != "-P") ? shellQuote(args) : "";
+        cmd += sprintf("%s %s %s %s 2>&1", shellQuote(TestInterpreter::qore_interpreter()), opts, shellQuote(path),
+            script_args);
+        int rc;
+        string out = backquote(cmd, \rc);
+        return {"rc": rc, "out": out};
+    }
+
+    private static string shellQuote(string str) {
+        return "'" + replace(str, "'", "'\\''") + "'";
+    }
+}
