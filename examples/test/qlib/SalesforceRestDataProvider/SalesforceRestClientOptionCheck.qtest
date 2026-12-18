@@ -26,8 +26,8 @@ class HostChecker {
 }
 
 #! host code that compares the options for its caller inside a policy barrier (SandboxManager::callWithSystemPolicy()):
-#! the caller's sandbox does not count there (SandboxManager::callerMayReceiveHostSecrets() is True), but a tenant's
-#! code is still on the stack (SandboxManager::getCallerIsolationDomain())
+#! a tenant's code is still on the stack there (SandboxManager::getCallerIsolationDomain()), and a sandboxed caller is
+#! refused the host's secrets regardless of the barrier
 class HostGrantChecker {
     string check(object rc, hash<auto> opts) {
         return SandboxManager::callWithSystemPolicy(string sub () {
@@ -305,9 +305,9 @@ public class SalesforceRestClientOptionCheckTest inherits QUnit::Test {
         }
     }
 
-    # the tenant term of the check: inside a policy barrier of the host, the caller's sandbox does not count
-    # (callerMayReceiveHostSecrets() is True), but the tenant whose call reached the host code is on the stack, so
-    # the host's grant does not give the tenant an oracle for the credentials (qore#9187)
+    # host code that compares the options for a tenant inside a policy barrier of the host: the tenant whose call
+    # reached the host code is on the stack, so the host's barrier does not give the tenant an oracle for the
+    # credentials (qore#9187)
     barrierTenantTest() {
         SalesforceRestClientIo rc(ClientOpts);
         SalesforceRestClient brc(ClientOpts - "token", True);
@@ -318,8 +318,12 @@ public class SalesforceRestClientOptionCheckTest inherits QUnit::Test {
         tenant.setUncontrolledApiPolicy(True);
         tenant.setIsolationDomain("tenant-9187-barrier");
         Program tp = getBorrower(tenant);
-        # the premise: the barrier masks the sandbox, not the tenant
-        assertEq({"may_receive": True, "domain": "tenant-9187-barrier"}, tp.callFunction("host_state", checker));
+        # the premise: the tenant is on the stack inside the barrier; a sandboxed caller is refused the host's secrets
+        # regardless of the barrier (callerMayReceiveHostSecrets() is False for it), so the domain term of the check
+        # is a second line that this case reaches only if a barrier ever grants a tenant's sandbox; the refusals below
+        # must hold either way
+        hash<auto> state = tp.callFunction("host_state", checker);
+        assertEq("tenant-9187-barrier", state.domain);
         foreach object c in ((rc, brc)) {
             foreach string key in (keys match) {
                 string label = sprintf("tenant %s %s via a policy barrier", c.className(), key);
