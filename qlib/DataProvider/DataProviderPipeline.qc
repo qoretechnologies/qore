@@ -276,6 +276,9 @@ public hashdecl PipelineOptionInfo {
         output by the last processor in each terminal queue.  The pipeline
         blocks until the callback returns, throttling throughput.
 
+        The callback is called without the pipeline's lock; in a pipeline with more than one terminal queue it can be
+        called by the threads of different queues at the same time (see @ref dataprovider_pipeline_threads).
+
         If the callback throws, the pipeline aborts via reportError().
 
         @since DataProvider 3.4
@@ -1173,7 +1176,10 @@ class PipelineQueue {
         }
     }
 
-    /** @note Called in the pipeline lock
+    #! Processes the records of the queue until it is stopped
+    /** @note Called with the pipeline lock held; the lock is released while the queue's processors process a record
+        or are flushed, so that the queues of the pipeline process their records at the same time (qore#9476), and
+        while the thread waits
     */
     private runIntern() {
         # cnt.add()/cnt.done() is managed in run() (the caller); see run() for
@@ -1200,7 +1206,7 @@ class PipelineQueue {
                 }
 
                 if (do_flush) {
-                    flushIntern();
+                    flushIntern(True);
                     do_flush = False;
                     if (flush_waiting) {
                         flush_cond.broadcast();
@@ -1264,6 +1270,8 @@ class PipelineQueue {
             push data_recs, qdata;
 
             int elem_count = elems.size();
+            # the processor elements precede the list of child queues, which can only be the last element
+            int proc_count = (elem_count && elems.last().typeCode() == NT_LIST) ? elem_count - 1 : elem_count;
 
             try {
                 # Initialize per-element accumulators on first record
@@ -1278,12 +1286,18 @@ class PipelineQueue {
                     acc_initialized = True;
                 }
 
-                # iterate each element in the queue
-                int elem_index = 0;
-                foreach auto elem in (elems) {
-                    softlist<auto> new_recs;
-                    if (elem instanceof AbstractDataProcessor) {
-                        AbstractDataProcessor processor = cast<AbstractDataProcessor>(elem);
+                if (proc_count) {
+                    # the processors run without the pipeline lock, so that the queues of the pipeline process their
+                    # records at the same time (qore#9476); they use only the state of this thread: the elements of
+                    # the queue, which do not change while the pipeline processes data, and local variables; the
+                    # queue's shared state is changed only with the lock held, and the record is still marked as being
+                    # processed (processing), so that the end of the run waits for it
+                    lck.unlock();
+                    on_exit lck.lock();
+
+                    for (int elem_index = 0; elem_index < proc_count; ++elem_index) {
+                        AbstractDataProcessor processor = cast<AbstractDataProcessor>(elems[elem_index]);
+                        softlist<auto> new_recs;
                         # Measure per-element processing time
                         int elem_start_us;
                         if (has_metrics) {
@@ -1294,7 +1308,7 @@ class PipelineQueue {
                             softlist<auto> new_elem_recs = processShapedData(processor, data_elem);
                             new_recs += new_elem_recs;
                             logDebugToPipeline("queue %d data processor %y output: %y", id,
-                                elem.className(), new_elem_recs);
+                                processor.className(), new_elem_recs);
                         }
 
                         # Per-element accounting
@@ -1316,18 +1330,24 @@ class PipelineQueue {
                         if (output_callback && elem_index == elem_count - 1) {
                             emitOutputRecords(new_recs);
                         }
-                    } else {
-                        # Fan-out to child queues
-                        # Queue 0 tracks acc_in so flushMetricsBatch can compute submitted
-                        if (has_metrics && !id) {
-                            acc_in[elem_index] += countShapedRecords(data_recs);
-                        }
+                        data_recs = new_recs;
+                    }
+                }
+
+                if (proc_count < elem_count) {
+                    # Fan-out to child queues, with the lock held
+                    # Queue 0 tracks acc_in so flushMetricsBatch can compute submitted
+                    if (has_metrics && !id) {
+                        acc_in[proc_count] += countShapedRecords(data_recs);
+                    }
+                    # the pipeline can have been stopped while the processors ran without the lock; the records are
+                    # then dropped, as the records in the queues are
+                    if (!queue_stop) {
+                        list<auto> children = elems[proc_count];
                         foreach auto data_elem in (data_recs) {
-                            map $1.submit(data_elem), elem;
+                            map $1.submit(data_elem), children;
                         }
                     }
-                    data_recs = new_recs;
-                    ++elem_index;
                 }
 
                 # Increment batch counter; flush at threshold
@@ -1356,6 +1376,13 @@ class PipelineQueue {
             if (queue_waiting) {
                 cond.broadcast();
             }
+        }
+
+        # the queue has been stopped: the metrics of the records that it processed since its last flush are reported
+        # (the pipeline can be stopped while the processors run without the lock, qore#9476)
+        if (batch_count > 0) {
+            flushMetricsBatch(\batch_count, \acc_in, \acc_out,
+                \acc_completed, \acc_processing_us, \acc_queue_wait_us);
         }
     }
 
@@ -1409,16 +1436,37 @@ class PipelineQueue {
         batch_count = 0;
     }
 
-    private flushIntern() {
+    #! Flushes the elements of the queue
+    /** @param unlocked @ref True if the processors are flushed without the pipeline lock (in the queue's thread, so
+        that the queues flush at the same time, qore#9476), @ref False if the lock is kept (a synchronous pipeline
+        flushes on the caller's thread)
+
+        @note Called with the pipeline lock held
+    */
+    private flushIntern(bool unlocked = False) {
         # Use cached collector reference (avoids weak-ref deref per call)
         *PipelineMetricsCollector mc = mc_cache;
 
         int elem_count = elems.size();
+        # the processor elements precede the list of child queues, which can only be the last element
+        int proc_count = (elem_count && elems.last().typeCode() == NT_LIST) ? elem_count - 1 : elem_count;
 
         try {
-            int elem_index = 0;
-            foreach auto elem in (elems) {
-                if (elem instanceof AbstractDataProcessor) {
+            for (int elem_index = 0; elem_index < proc_count; ++elem_index) {
+                # the flushed records, after the processors that follow the flushed element
+                softlist<auto> data_recs;
+                # the metrics of the flush, recorded once the lock is held again, so that the metrics collector is
+                # called with the lock held, as the queue threads report their metrics (see flushMetricsBatch())
+                list<list<auto>> elem_metrics();
+                {
+                    if (unlocked) {
+                        lck.unlock();
+                    }
+                    on_exit if (unlocked) {
+                        lck.lock();
+                    }
+
+                    AbstractDataProcessor elem = cast<AbstractDataProcessor>(elems[elem_index]);
                     # Measure flush processing time (conditional)
                     int start_us;
                     if (mc) {
@@ -1433,86 +1481,84 @@ class PipelineQueue {
                     }
 
                     if (!flush_results) {
-                        ++elem_index;
                         continue;
-                    }
-                    if (!data_flushed) {
-                        data_flushed = True;
                     }
 
                     # Record flush metrics for the element that produced records
                     if (mc) {
-                        string element_id = elem_ids[elem_index];
                         int records_out = countShapedRecords(flush_results);
                         # Flush produces records without input, so records_in = 0.
-                        int completed = 0;
-                        if (elem_index == elem_count - 1) {
-                            completed = records_out;
-                        }
-                        mc.recordElementProcessing(element_id, processing_us, 0, records_out,
-                            0, completed, end_time);
+                        push elem_metrics, (elem_ids[elem_index], processing_us, 0, records_out,
+                            elem_index == elem_count - 1 ? records_out : 0, end_time);
                     }
 
-                    softlist<auto> data_recs = flush_results;
+                    data_recs = flush_results;
                     logDebugToPipeline("queue %d data processor %y flush output: %y", id, elem.className(),
                         flush_results);
-                    int elem_size = elems.size();
                     # iterate subsequent processor elements in the queue
-                    for (int i = $# + 1; i < elem_size; ++i) {
+                    for (int i = elem_index + 1; i < proc_count; ++i) {
                         softlist<auto> new_recs;
+                        AbstractDataProcessor elem2 = cast<AbstractDataProcessor>(elems[i]);
                         # iterate each data element in the current data set and submit it to processors
                         foreach auto data_elem in (data_recs) {
-                            if (elems[i] instanceof AbstractDataProcessor) {
-                                AbstractDataProcessor elem2 = cast<AbstractDataProcessor>(elems[i]);
+                            # Measure processing time (conditional)
+                            if (mc) {
+                                start_us = clock_get_monotonic_us();
+                            }
+                            softlist<auto> new_elem_recs = processShapedData(elem2, data_elem);
+                            processing_us = 0;
+                            if (mc) {
+                                processing_us = clock_get_monotonic_us() - start_us;
+                                end_time = now_us();
+                            }
 
-                                # Measure processing time (conditional)
-                                if (mc) {
-                                    start_us = clock_get_monotonic_us();
-                                }
-                                softlist<auto> new_elem_recs = processShapedData(elem2, data_elem);
-                                processing_us = 0;
-                                if (mc) {
-                                    processing_us = clock_get_monotonic_us() - start_us;
-                                    end_time = now_us();
-                                }
+                            new_recs += new_elem_recs;
+                            logDebugToPipeline("queue %d data processor %y processing flushed output: %y", id,
+                                elem2.className(), new_elem_recs);
 
-                                new_recs += new_elem_recs;
-                                logDebugToPipeline("queue %d data processor %y processing flushed output: %y", id,
-                                    elem2.className(), new_elem_recs);
-
-                                # Record metrics for processing flushed data
-                                if (mc) {
-                                    string element_id = elem_ids[i];
-                                    int records_in = AbstractDataProcessor::shapeRecordCount(data_elem);
-                                    int records_out = countShapedRecords(new_elem_recs);
-                                    int completed = 0;
-                                    if (i == elem_size - 1) {
-                                        completed = records_out;
-                                    }
-                                    mc.recordElementProcessing(element_id, processing_us, records_in, records_out,
-                                        0, completed, end_time);
-                                }
-                            } else {
-                                # must be the last entry in the list - submitting to child queues
-                                map $1.submit(data_elem), elems[i];
+                            # Record metrics for processing flushed data
+                            if (mc) {
+                                int records_out = countShapedRecords(new_elem_recs);
+                                push elem_metrics, (elem_ids[i], processing_us,
+                                    AbstractDataProcessor::shapeRecordCount(data_elem), records_out,
+                                    i == elem_count - 1 ? records_out : 0, end_time);
                             }
                         }
                         data_recs = new_recs;
                     }
 
                     # Invoke output callback for terminal flushed output records
-                    if (output_callback && data_recs) {
+                    if (output_callback && proc_count == elem_count && data_recs) {
                         emitOutputRecords(data_recs);
                     }
-                } else {
-                    # must be the last entry in the list - propagate flush to child queues
-                    # Signal each child queue to flush in its own worker thread, ensuring
-                    # thread-affine resources (e.g. OutputStreamWrapper) are accessed from the
-                    # same thread that executed submit/processRecord
-                    map $1.requestFlush(), elem;
-                    map $1.awaitFlush(), elem;
                 }
-                ++elem_index;
+
+                # the flag is read by the threads that wait for the flush, with the lock held
+                if (!data_flushed) {
+                    data_flushed = True;
+                }
+                foreach list<auto> m in (elem_metrics) {
+                    mc.recordElementProcessing(m[0], m[1], m[2], m[3], 0, m[4], m[5]);
+                }
+
+                # submit the flushed records to the child queues; the pipeline can have been stopped while the
+                # processors ran without the lock, and the records are then dropped, as the records in the queues are
+                if (proc_count < elem_count && data_recs && !queue_stop) {
+                    list<auto> children = elems[proc_count];
+                    foreach auto data_elem in (data_recs) {
+                        map $1.submit(data_elem), children;
+                    }
+                }
+            }
+
+            if (proc_count < elem_count) {
+                # the last element is the list of child queues: propagate the flush to them
+                # Signal each child queue to flush in its own worker thread, ensuring
+                # thread-affine resources (e.g. OutputStreamWrapper) are accessed from the
+                # same thread that executed submit/processRecord
+                list<auto> children = elems[proc_count];
+                map $1.requestFlush(), children;
+                map $1.awaitFlush(), children;
             }
         } catch (hash<ExceptionInfo> ex) {
             # Record error for flush operations
@@ -2332,6 +2378,9 @@ public class PipelineMetricsCollector {
 #! Defines a class for passing data through record processors
 /** Record processing pipelines run in background threads.  Each queue has an integer queue ID; a queue with
     ID 0 is created by default as the initial queue.
+
+    Each queue processes its records in a thread of its own, and the processors of different queues run at the same
+    time (see @ref dataprovider_pipeline_threads).
 
     The queue threads run only while the pipeline processes data: they are started when data is first submitted, and
     end when waitDone() or abort() ends the run, so that a pipeline that is not processing data, also one in a global

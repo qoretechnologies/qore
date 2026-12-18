@@ -868,6 +868,22 @@ DataProviderRetryUtil::setTransportRetryDelayUnit(1ms);
     Pipeline data can be any data type except a list, as list values are interpreted as multiple output values in
     @ref DataProvider::AbstractDataProcessor "pipeline processor objects".
 
+    @section dataprovider_pipeline_threads Data Provider Pipeline Threads
+
+    Each queue of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" processes its records in a thread
+    of its own, and its processors run without the pipeline's lock, so the queues of a pipeline process their records
+    at the same time: a pipeline whose queue 0 fans out to several branches takes about as long as its slowest branch,
+    not the sum of its branches.  The queues are bounded, so a slow branch holds back the queue that submits records to
+    it, and with it the other branches of that queue, by a few records at most.
+
+    Therefore:
+    - a processor object is appended to one queue only, unless it can process records in several threads at the same
+      time
+    - the @ref DataProvider::PipelineOptionInfo::output_callback "output callback" and the log closures of a pipeline
+      can be called by the threads of different queues at the same time
+    - the processors of one queue process its records one at a time in the queue's thread, in the order of the
+      records, and are flushed in that thread
+
     @section dataprovider_pipeline_bulk_processing Data Provider Pipeline Bulk Processing
 
     Bulk processing is processing of record data that is in "hash of lists" form, so a single hash, where each key
@@ -1989,6 +2005,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_20 DataProvider v3.20
+    - the queues of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" process their records at the same
+      time, as their processors run without the pipeline's lock, so a pipeline with several branches takes about as
+      long as its slowest branch instead of the sum of its branches (see @ref dataprovider_pipeline_threads)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9476">issue 9476</a>)
     - the record-level @ref DataProvider::QoreMovingAverageProcessor "QoreMovingAverageProcessor" and
       @ref DataProvider::QoreRateOfChangeProcessor "QoreRateOfChangeProcessor" compute each event at a constant cost
       per record from the exact sum of their sliding window (@ref DataProvider::AnalyticsWindowStats
