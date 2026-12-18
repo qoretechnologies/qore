@@ -37,6 +37,33 @@
 class RSetHelper;
 class ClosureVarValue;
 
+//! sets for its scope that the reference being checked is bound to a parameter of a call (qore#8736)
+/** The check of a reference argument reads the referenced lvalue in the caller's code, before the callee runs: a
+    reference whose class context applies only in the code of its class (lvalue_ref::cls_own_use_only) is then checked
+    without a class context, as for a use in a function of another class context
+*/
+class QoreReferenceParamBindHelper {
+public:
+    DLLLOCAL QoreReferenceParamBindHelper(bool set) : old(active) {
+        if (set) {
+            active = true;
+        }
+    }
+
+    DLLLOCAL ~QoreReferenceParamBindHelper() {
+        active = old;
+    }
+
+    //! true while a reference argument with a class context of its own code only is checked
+    DLLLOCAL static thread_local bool active;
+
+private:
+    bool old;
+
+    QoreReferenceParamBindHelper(const QoreReferenceParamBindHelper&) = delete;
+    QoreReferenceParamBindHelper& operator=(const QoreReferenceParamBindHelper&) = delete;
+};
+
 class lvalue_ref {
 public:
     QoreValue vexp{};
@@ -55,10 +82,23 @@ public:
     QoreReferenceCounter weak_refs;
     //! true if the reference path can reach an object member (self, class context, or hash/object dereference)
     bool has_member_path;
+    //! true if \a cls is applied only where the reference is used in the code of \a cls itself
+    /** Set for a reference that the code of \a cls made to a member of another object (not through \c self) whose
+        first member step does not name a member that \a cls declares: the access that \a cls has to it only by
+        inheritance from the class that declares it is not carried to code of another class context, where the
+        reference is checked without a class context (qore#8736)
+    */
+    bool cls_own_use_only;
 
     DLLLOCAL lvalue_ref(QoreValue lvexp, const QoreTypeInfo* typeInfo, QoreObject* self, const void* lvid, const qore_class_private* cls);
 
     DLLLOCAL lvalue_ref(const lvalue_ref& old);
+
+    //! returns the class context of a use of the reference in the class context \a use_cls
+    /** A use while the reference is bound to a parameter of a call is not a use in the code of \a cls: the check of
+        the binding runs before the callee's code (see QoreReferenceParamBindHelper)
+    */
+    DLLLOCAL const qore_class_private* getUseClass(const qore_class_private* use_cls) const;
 
     DLLLOCAL ~lvalue_ref() {
         //printd(5, "lvalue_ref::~lvalue_ref() this: %p vexp: %p self: %p pgm: %p\n", this, vexp, self, pgm);
