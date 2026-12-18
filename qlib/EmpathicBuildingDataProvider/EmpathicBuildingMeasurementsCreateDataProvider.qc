@@ -111,7 +111,9 @@ public class EmpathicBuildingMeasurementsCreateDataProvider inherits EmpathicBui
             emap{event.name} = event.events.size();
         }
         try {
-            LoggerWrapper::debug("posting measurements: %y", req0);
+            if (LoggerWrapper::isDebugEnabled()) {
+                LoggerWrapper::debug("posting measurements: %y", http_mask_value(req0));
+            }
             # this API returns no data
             rest.restPost("v2/measurements", req0);
             return emap;

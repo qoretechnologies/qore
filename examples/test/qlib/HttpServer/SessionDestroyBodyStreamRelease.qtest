@@ -69,10 +69,50 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
             \testRegularFileHalfReadRelease(), "h3");
         addTestCase("HTTP/2 session destroyed before first I/O pass leaves unclaimed stream reusable",
             \testDestroyBeforeFirstIoPass());
+        addTestCase("HTTP/2 deferred poll-op release releases half-read body stream immediately",
+            \testDeferredReleaseHalfRead(), "h2");
+        addTestCase("HTTP/3/QUIC deferred poll-op release releases half-read body stream immediately",
+            \testDeferredReleaseHalfRead(), "h3");
+        addTestCase("HTTP/2 deferred poll-op release releases half-read regular-file body stream immediately",
+            \testDeferredReleaseRegularFile(), "h2");
+        addTestCase("HTTP/3/QUIC deferred poll-op release releases half-read regular-file body stream immediately",
+            \testDeferredReleaseRegularFile(), "h3");
+        addTestCase("HTTP/2 direct Socket::close() releases half-read body stream while poll op is held",
+            \testDirectCloseWhilePollOpHeldH2());
+        addTestCase("HTTP/2 direct Socket::shutdown() releases half-read body stream while poll op is held",
+            \testDirectShutdownWhilePollOpHeldH2());
+        addTestCase("HTTP/2 direct poll-op abort() releases half-read body stream while socket is held",
+            \testDirectAbortWhilePollOpHeldH2());
+        addTestCase("HTTP/2 abort() on completed send poll op keeps live multiplexed session alive",
+            \testCompletedSendOpAbortKeepsSessionAliveH2());
+        addTestCase("HTTP/2 stale abort() after failed send keeps live session and sibling stream alive",
+            \testFailedSendOpStaleAbortKeepsSessionAndSiblingAliveH2());
+        addTestCase("HTTP/2 genuine active send poll op abort() tears down session and releases body stream",
+            \testActiveSendOpAbortTearsDownSessionAndReleasesStreamH2());
+        addTestCase("HTTP/2 stale abort() on completed flush keeps live session and sibling stream alive",
+            \testCompletedFlushOpAbortKeepsSessionAndSiblingAliveH2());
+        addTestCase("HTTP/2 genuine active flush poll op abort() tears down session and releases body stream",
+            \testActiveFlushOpAbortTearsDownSessionAndReleasesStreamH2());
+        addTestCase("HTTP/2 nested flush abort() without socket claim keeps live session and sibling stream alive",
+            \testNestedFlushAbortKeepsSessionAndSiblingAliveH2());
+        addTestCase("HTTP/2 concurrent cleanup cannot return before TID ownership is released",
+            \testConcurrentCleanupWaitsForTidReleaseH2());
+        addTestCase("HTTP/2 concurrent cleanup error path releases hold before manager close",
+            \testConcurrentCleanupErrorUnwindH2());
+        addTestCase("HTTP/3/QUIC direct Socket::close() releases half-read body stream while poll op is held",
+            \testDirectCloseWhilePollOpHeldH3());
+        addTestCase("HTTP/3/QUIC direct poll-op abort() releases half-read body stream while session ref is held",
+            \testDirectAbortWhileSessionRefHeldH3());
+        addTestCase("HTTP/3/QUIC direct poll-op abort() waits for delayed client registration before teardown",
+            \testDirectAbortDelayedClientRegistrationH3());
+        addTestCase("HTTP/3/QUIC concurrent cleanup cannot return before TID ownership is released",
+            \testConcurrentCleanupWaitsForTidReleaseH3());
+        addTestCase("HTTP/3/QUIC concurrent cleanup error path releases hold before manager close",
+            \testConcurrentCleanupErrorUnwindH3());
         set_return_value(main());
     }
 
-    private hash<auto> setupHalfRead(string protocol) {
+    private hash<auto> setupHalfRead(string protocol, bool hold_releases = False) {
         string fifo = tmp.path + DirSep + sprintf("body-%s-%d.fifo", protocol, ++seq);
         mkfifo(fifo, 0600);
 
@@ -129,7 +169,15 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
         handler.waitSubmitted();
 
         # Destroy the server session FIRST while the client is still open and fis is half-read (!eof),
-        # so processStreamInputStreams() never runs a post-EOF cleanup pass before ~Http2Session() / ~QuicSession()
+        # so processStreamInputStreams() never runs a post-EOF cleanup pass before ~Http2Session() / ~QuicSession().
+        # When hold_releases is True, keep controller off-I/O-thread releases paused so that any
+        # SocketPollOperation deferred to the release queue outlives `delete server` (qore#9115).
+        if (hold_releases) {
+            if (!Option::HAVE_LIBRARY_DEBUGGING) {
+                testSkip("debug build required for dbg_async_io_hold_releases()");
+            }
+            call_function("dbg_async_io_hold_releases", True);
+        }
         delete server;
         sh.cancel();
         mgr.closeAll();
@@ -171,7 +219,12 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
             protocol));
     }
 
-    private testRegularFileHalfReadRelease(string protocol) {
+    private testRegularFileHalfReadRelease(string protocol, bool hold_releases = False) {
+        if (hold_releases) {
+            if (!Option::HAVE_LIBRARY_DEBUGGING) {
+                testSkip("debug build required for dbg_async_io_hold_releases()");
+            }
+        }
         # Use a regular file larger than the initial flow-control window + server staging buffer so the server's
         # I/O thread claims the FileInputStream (or uses io_uring on Linux for H2) and sends initial chunks while
         # the stream remains half-read (!eof) when the session is destroyed:
@@ -232,6 +285,20 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
         }
         handler.waitSubmitted();
 
+        bool releases_held = False;
+        on_exit {
+            if (releases_held && Option::HAVE_LIBRARY_DEBUGGING) {
+                call_function("dbg_async_io_hold_releases", False);
+            }
+        }
+        if (hold_releases) {
+            if (!Option::HAVE_LIBRARY_DEBUGGING) {
+                testSkip("debug build required for dbg_async_io_hold_releases()");
+            }
+            call_function("dbg_async_io_hold_releases", True);
+            releases_held = True;
+        }
+
         # Destroy server while regular-file body stream is still active (!eof)
         delete server;
         sh.cancel();
@@ -265,9 +332,20 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
         ls.setPrivateKey(new SSLPrivateKey(KeyPem));
         ls.bind("127.0.0.1:0");
         ls.listen();
+        on_exit ls.close();
         int port = ls.getPort();
 
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+        });
+        on_exit mgr.closeAll();
+
+        Queue client_ready();
         Queue server_res();
+        bool server_joined = False;
         background sub () {
             try {
                 Socket s = ls.accept(10s);
@@ -285,12 +363,316 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
                 }
                 int sid = read_op.getOutput().stream_id;
                 s.submitHttp2StreamingResponseWithStream(sid, 200, {"content-type": "application/octet-stream"}, fis);
+                # Wait for client startStreaming() to return before tearing down the socket
+                client_ready.get(10s);
                 # Destroy socket/Http2Session immediately without ever running a send/I/O pass
                 s.close();
                 delete s;
                 server_res.push("OK");
             } catch (hash<ExceptionInfo> ex) {
                 server_res.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        on_exit {
+            client_ready.push(True);
+            try { mgr.closeAll(); } catch () {}
+            if (!server_joined) {
+                try { server_res.get(10s); } catch () {}
+            }
+        }
+
+        HttpClientStreamHandle sh = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh.startStreaming("GET", "/unclaimed");
+        client_ready.push(True);
+        assertEq("OK", server_res.get(10s), "server submitted stream and destroyed session before first I/O pass");
+        server_joined = True;
+        sh.cancel();
+        mgr.closeAll();
+        ls.close();
+
+        # Unclaimed stream must still be cleanly reclaimable and completely unread
+        fis.reassignThread();
+        assertEq(binary("unclaimed-body"), fis.read(64), "unclaimed stream retains full unread body");
+        assertEq(NOTHING, fis.read(16), "unclaimed stream reaches EOF cleanly");
+    }
+
+    private testDeferredReleaseHalfRead(string protocol) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug build required for dbg_async_io_hold_releases()");
+        }
+        on_exit {
+            call_function("dbg_async_io_hold_releases", False);
+        }
+        hash<auto> st = setupHalfRead(protocol, True);
+        on_exit {
+            try { st.wf.close(); } catch () {}
+        }
+
+        # While controller releases are still held (so any deferred SocketPollOperation destruction
+        # has NOT run yet), the main thread must still be able to reclaim and read fis immediately.
+        st.wf.write("world");
+        st.wf.close();
+
+        st.fis.reassignThread();
+        assertEq(binary("world"), st.fis.read(16),
+            sprintf("%s half-read stream readable while controller releases are held", protocol));
+        assertEq(NOTHING, st.fis.read(16),
+            sprintf("%s deferred-release stream reaches EOF cleanly", protocol));
+    }
+
+    private testDeferredReleaseRegularFile(string protocol) {
+        testRegularFileHalfReadRelease(protocol, True);
+    }
+
+    private string readInitialChunk(HttpClientStreamHandle sh, string label) {
+        string received = "";
+        while (received.size() < 5) {
+            auto item = sh.readData(10s);
+            assertTrue(exists item, sprintf("%s client received stream event before EOF (got %y)", label, received));
+            if (item.typeCode() == NT_HASH) {
+                # Report the original error before another read sees only the closed channel.
+                if (item.error) {
+                    throw item.error.err, item.error.desc;
+                }
+                if (item.body) {
+                    received += item.body.typeCode() == NT_BINARY ? item.body.toString() : string(item.body);
+                }
+            } else if (item.typeCode() == NT_BINARY) {
+                received += item.toString();
+            } else if (item.typeCode() == NT_STRING) {
+                received += item;
+            }
+        }
+        return received;
+    }
+
+    private runDirectH2TeardownTest(string action) {
+        string fifo = tmp.path + DirSep + sprintf("direct-h2-%s-%d.fifo", action, ++seq);
+        mkfifo(fifo, 0600);
+
+        FileInputStream fis(fifo, -1, True);
+        fis.unassignThread();
+        File wf();
+        wf.open2(fifo, O_WRONLY);
+        on_exit {
+            try { wf.close(); } catch () {}
+        }
+        wf.write("hello");
+
+        Socket ls();
+        ls.setCertificate(new SSLCertificate(CertPem));
+        ls.setPrivateKey(new SSLPrivateKey(KeyPem));
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        on_exit ls.close();
+        int port = ls.getPort();
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+        });
+        on_exit mgr.closeAll();
+
+        Queue client_ready();
+        Queue server_action_done();
+        Queue release_server_refs();
+        Queue server_exit();
+
+        background sub () {
+            try {
+                Socket s = ls.accept(10s);
+                s.setAlpnProtocols(("h2",));
+                s.upgradeServerToSSL(10s);
+                AbstractPollOperation read_op = s.startPollReadHttp2Request();
+
+                # Request 1: client asks for /stream; server submits half-read FIFO stream
+                hash<SocketPollResultInfo> r1 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": read_op,
+                    "owner": "direct-h2-" + action + "-1",
+                    "to": 10s,
+                });
+                if (r1.ex) {
+                    throw r1.ex.err, r1.ex.desc;
+                }
+                int sid1 = read_op.getOutput().stream_id;
+                s.submitHttp2StreamingResponseWithStream(sid1, 200,
+                    {"content-type": "application/octet-stream"}, fis);
+
+                # Request 2: re-executing read_op pumps fis on the I/O thread (sending "hello" on sid1)
+                # and completes cleanly with goalReached() == True when the client sends /ping, leaving
+                # read_op alive (holding h2_session) and set_non_block == False while fis is still
+                # claimed by the I/O thread.
+                hash<SocketPollResultInfo> r2 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": read_op,
+                    "owner": "direct-h2-" + action + "-2",
+                    "to": 10s,
+                });
+                if (r2.ex) {
+                    throw r2.ex.err, r2.ex.desc;
+                }
+                int sid2 = read_op.getOutput().stream_id;
+
+                # Wait for client sh2.startStreaming("/ping") to finish registering and return
+                # before tearing down the connection (qore#9115).
+                client_ready.get(10s);
+
+                if (action == "close") {
+                    # Keep read_op alive in scope so ~Http2Session() does NOT run during s.close()
+                    s.close();
+                } else if (action == "shutdown") {
+                    # Keep both s and read_op alive in scope so ~Http2Session() does NOT run during s.shutdown()
+                    s.shutdown();
+                } else {
+                    # Keep both s and read_op alive in scope (set_non_block is False, so abortLocked()
+                    # does not close s, and s still holds h2_session)
+                    read_op.abort();
+                }
+
+                # Submitting a new stream on a closed/aborted session must fail cleanly without
+                # leaving the stream assigned
+                bool submit_failed = False;
+                try {
+                    StringInputStream dummy("x");
+                    dummy.unassignThread();
+                    s.submitHttp2StreamingResponseWithStream(sid2, 200,
+                        {"content-type": "text/plain"}, dummy);
+                } catch () {
+                    submit_failed = True;
+                }
+                server_action_done.push(submit_failed ? "OK" : "SUBMIT-DID-NOT-FAIL");
+
+                # Hold s and read_op alive until main thread finishes reclaiming and reading fis!
+                release_server_refs.get(10s);
+                s.close();
+                server_exit.push("DONE");
+            } catch (hash<ExceptionInfo> ex) {
+                server_action_done.push(sprintf("%s: %s", ex.err, ex.desc));
+                server_exit.push("ERR");
+            }
+        }();
+        on_exit {
+            client_ready.push(True);
+            release_server_refs.push(True);
+            try { mgr.closeAll(); } catch () {}
+            try { server_exit.get(10s); } catch () {}
+        }
+
+        HttpClientStreamHandle sh1 = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh1.startStreaming("GET", "/stream");
+        assertEq("hello", readInitialChunk(sh1, "direct-h2-" + action),
+            sprintf("direct H2 (%s) client received initial chunk from half-read stream", action));
+
+        # Send a second request on the same connection so read_op reaches goalReached() cleanly,
+        # then signal server that sh2.startStreaming() has returned before teardown starts.
+        HttpClientStreamHandle sh2 = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh2.startStreaming("GET", "/ping");
+        client_ready.push(True);
+
+        assertEq("OK", server_action_done.get(10s),
+            sprintf("direct H2 (%s) server performed teardown and rejected post-close submit", action));
+
+        # While the server thread STILL holds read_op (and s), main thread must be able to reclaim fis!
+        wf.write("world");
+        wf.close();
+
+        fis.reassignThread();
+        assertEq(binary("world"), fis.read(16),
+            sprintf("direct H2 (%s) releases half-read stream while peer references remain alive", action));
+        assertEq(NOTHING, fis.read(16),
+            sprintf("direct H2 (%s) stream reaches EOF cleanly", action));
+
+        sh1.cancel();
+        sh2.cancel();
+        mgr.closeAll();
+    }
+
+    private testDirectCloseWhilePollOpHeldH2() {
+        runDirectH2TeardownTest("close");
+    }
+
+    private testDirectShutdownWhilePollOpHeldH2() {
+        runDirectH2TeardownTest("shutdown");
+    }
+
+    private testDirectAbortWhilePollOpHeldH2() {
+        runDirectH2TeardownTest("abort");
+    }
+
+    private testCompletedSendOpAbortKeepsSessionAliveH2() {
+        # Calling abort() on an already-completed one-shot SocketHttp2SendResponsePollOperation
+        # (e.g. from an on_exit guard) must NOT mark the shared multiplexed Http2Session closed
+        # or tear down other active streams on the connection.
+        Socket ls();
+        ls.setCertificate(new SSLCertificate(CertPem));
+        ls.setPrivateKey(new SSLPrivateKey(KeyPem));
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        on_exit ls.close();
+        int port = ls.getPort();
+
+        Queue server_exit();
+        background sub () {
+            try {
+                Socket s = ls.accept(10s);
+                on_exit s.close();
+                s.setAlpnProtocols(("h2",));
+                s.upgradeServerToSSL(10s);
+                AbstractPollOperation read_op = s.startPollReadHttp2Request();
+
+                # Request 1: send response with one-shot send_op, then call abort() after completion
+                hash<SocketPollResultInfo> r1 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": read_op,
+                    "owner": "h2-completed-send-1",
+                    "to": 10s,
+                });
+                if (r1.ex) {
+                    throw r1.ex.err, r1.ex.desc;
+                }
+                int sid1 = read_op.getOutput().stream_id;
+                AbstractPollOperation send_op = s.startPollSendHttp2Response(sid1, 200,
+                    {"content-type": "text/plain"}, binary("first"));
+                hash<SocketPollResultInfo> sr1 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": send_op,
+                    "owner": "h2-completed-send-resp-1",
+                    "to": 10s,
+                });
+                if (sr1.ex) {
+                    throw sr1.ex.err, sr1.ex.desc;
+                }
+                # Abort the already-completed one-shot send_op: must be a safe no-op for the live session
+                send_op.abort();
+
+                # Request 2 on the same multiplexed H2 connection must still succeed
+                hash<SocketPollResultInfo> r2 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": read_op,
+                    "owner": "h2-completed-send-2",
+                    "to": 10s,
+                });
+                if (r2.ex) {
+                    throw r2.ex.err, r2.ex.desc;
+                }
+                int sid2 = read_op.getOutput().stream_id;
+                AbstractPollOperation send_op2 = s.startPollSendHttp2Response(sid2, 200,
+                    {"content-type": "text/plain"}, binary("second"));
+                hash<SocketPollResultInfo> sr2 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": send_op2,
+                    "owner": "h2-completed-send-resp-2",
+                    "to": 10s,
+                });
+                if (sr2.ex) {
+                    throw sr2.ex.err, sr2.ex.desc;
+                }
+                server_exit.push("OK");
+            } catch (hash<ExceptionInfo> ex) {
+                server_exit.push(sprintf("%s: %s", ex.err, ex.desc));
             }
         }();
 
@@ -302,16 +684,1347 @@ class SessionDestroyBodyStreamReleaseTest inherits QUnit::Test {
         });
         on_exit mgr.closeAll();
 
-        HttpClientStreamHandle sh = mgr.acquireStream("https://127.0.0.1:" + port);
-        sh.startStreaming("GET", "/unclaimed");
-        assertEq("OK", server_res.get(10s), "server submitted stream and destroyed session before first I/O pass");
-        sh.cancel();
-        mgr.closeAll();
-        ls.close();
+        hash<auto> resp1 = mgr.request("https://127.0.0.1:" + port, "GET", "/one");
+        assertEq(200, resp1.status_code, "first H2 request succeeds");
+        assertEq("first", resp1.body.toString(), "first H2 response body matches");
 
-        # Unclaimed stream must still be cleanly reclaimable and completely unread
+        hash<auto> resp2 = mgr.request("https://127.0.0.1:" + port, "GET", "/two");
+        assertEq(200, resp2.status_code, "second H2 request succeeds after completed send_op.abort()");
+        assertEq("second", resp2.body.toString(), "second H2 response body matches");
+
+        assertEq("OK", server_exit.get(10s), "server completed both requests cleanly");
+        mgr.closeAll();
+    }
+
+    #! Verifies that a stale abort() on a one-shot HTTP/2 send op that failed submit (and therefore
+    #! already released its socket claim) does NOT close the shared Http2Session or drop an unrelated
+    #! live sibling stream's I/O-thread ownership, while genuine teardown still releases it (qore#9115).
+    private testFailedSendOpStaleAbortKeepsSessionAndSiblingAliveH2() {
+        string fifo = tmp.path + DirSep + sprintf("direct-h2-failed-send-%d.fifo", ++seq);
+        mkfifo(fifo, 0600);
+
+        FileInputStream fis(fifo, -1, True);
+        fis.unassignThread();
+        File wf();
+        wf.open2(fifo, O_WRONLY);
+        on_exit {
+            try { wf.close(); } catch () {}
+        }
+        wf.write("hello");
+
+        Socket ls();
+        ls.setCertificate(new SSLCertificate(CertPem));
+        ls.setPrivateKey(new SSLPrivateKey(KeyPem));
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        on_exit ls.close();
+        int port = ls.getPort();
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+        });
+        on_exit mgr.closeAll();
+
+        Queue stale_abort_done();
+        Queue start_real_teardown();
+        Queue real_teardown_done();
+        Queue release_server_refs();
+        Queue server_exit();
+
+        background sub () {
+            try {
+                Socket s = ls.accept(10s);
+                s.setAlpnProtocols(("h2",));
+                s.upgradeServerToSSL(10s);
+                AbstractPollOperation read_op = s.startPollReadHttp2Request();
+
+                # Request 1: /stream -> obtain sid1
+                hash<SocketPollResultInfo> r1 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": read_op,
+                    "owner": "h2-failed-send-1",
+                    "to": 10s,
+                });
+                if (r1.ex) {
+                    throw r1.ex.err, r1.ex.desc;
+                }
+                int sid1 = read_op.getOutput().stream_id;
+
+                # Retain a one-shot send op with invalid stream_id=0 and fail its submit so it ends
+                # with error and releases its socket claim while remaining in H2S_NONE.
+                AbstractPollOperation bad = s.startPollSendHttp2Response(0, 200, {}, NOTHING);
+                *string bad_err;
+                try {
+                    bad.continuePoll();
+                } catch (hash<ExceptionInfo> ex) {
+                    bad_err = ex.err;
+                }
+                if (bad_err != "HTTP2-ERROR") {
+                    throw "CONTROL-ERROR", sprintf("expected HTTP2-ERROR from invalid submit, got %y", bad_err);
+                }
+
+                # Now serve the live half-read FIFO stream on valid sid1
+                s.submitHttp2StreamingResponseWithStream(sid1, 200,
+                    {"content-type": "application/octet-stream"}, fis);
+
+                # Request 2: /ping -> pumps fis ("hello" delivered to client) and obtains sid2
+                hash<SocketPollResultInfo> r2 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": read_op,
+                    "owner": "h2-failed-send-2",
+                    "to": 10s,
+                });
+                if (r2.ex) {
+                    throw r2.ex.err, r2.ex.desc;
+                }
+                int sid2 = read_op.getOutput().stream_id;
+
+                # Stale abort on the already-failed send op: must NOT close the shared session or
+                # release the unrelated live sibling stream fis!
+                bad.abort();
+
+                # Submitting a valid streaming response on unrelated sid2 MUST succeed
+                StringInputStream dummy("pong");
+                dummy.unassignThread();
+                s.submitHttp2StreamingResponseWithStream(sid2, 200,
+                    {"content-type": "text/plain"}, dummy);
+                stale_abort_done.push("OK");
+
+                # Wait for main thread to verify fis is STILL claimed by the I/O thread, then perform
+                # genuine terminal teardown via read_op.abort() while keeping s and read_op alive.
+                start_real_teardown.get(10s);
+                read_op.abort();
+                real_teardown_done.push("OK");
+
+                release_server_refs.get(10s);
+                s.close();
+                server_exit.push("DONE");
+            } catch (hash<ExceptionInfo> ex) {
+                stale_abort_done.push(sprintf("%s: %s", ex.err, ex.desc));
+                real_teardown_done.push(sprintf("%s: %s", ex.err, ex.desc));
+                server_exit.push("ERR");
+            }
+        }();
+        on_exit {
+            start_real_teardown.push(True);
+            release_server_refs.push(True);
+            try { mgr.closeAll(); } catch () {}
+            try { server_exit.get(10s); } catch () {}
+        }
+
+        HttpClientStreamHandle sh1 = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh1.startStreaming("GET", "/stream");
+        assertEq("hello", readInitialChunk(sh1, "failed-send-stale-abort"),
+            "client received initial chunk from live sibling FIFO stream");
+
+        HttpClientStreamHandle sh2 = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh2.startStreaming("GET", "/ping");
+
+        assertEq("OK", stale_abort_done.get(10s),
+            "stale abort() of failed send op kept shared H2 session alive and allowed sid2 submit");
+
+        # Control: unrelated live sibling stream fis must STILL be claimed by the I/O thread
+        *string live_err;
+        try {
+            fis.reassignThread();
+        } catch (hash<ExceptionInfo> ex) {
+            live_err = ex.err;
+        }
+        assertEq("STREAM-THREAD-ERROR", live_err,
+            "stale abort() of failed send op did not drop unrelated live sibling stream ownership");
+
+        # Genuine terminal teardown must still release fis immediately while peer refs remain alive
+        start_real_teardown.push(True);
+        assertEq("OK", real_teardown_done.get(10s), "genuine read_op.abort() completed");
+
+        wf.write("world");
+        wf.close();
         fis.reassignThread();
-        assertEq(binary("unclaimed-body"), fis.read(64), "unclaimed stream retains full unread body");
-        assertEq(NOTHING, fis.read(16), "unclaimed stream reaches EOF cleanly");
+        assertEq(binary("world"), fis.read(16),
+            "genuine teardown after stale abort releases half-read FIFO stream");
+        assertEq(NOTHING, fis.read(16), "half-read FIFO stream reaches EOF cleanly");
+
+        sh1.cancel();
+        sh2.cancel();
+        mgr.closeAll();
+    }
+
+    #! Positive control for one-shot send/flush terminal abort: when an active one-shot send or flush
+    #! operation owns the socket's non-blocking claim (set_non_block == true), abort() closes the
+    #! socket, marks the session closed, and releases half-read body InputStreams immediately.
+    private runActiveOneShotAbortTest(string kind) {
+        string fifo = tmp.path + DirSep + sprintf("direct-h2-active-%s-%d.fifo", kind, ++seq);
+        mkfifo(fifo, 0600);
+
+        FileInputStream fis(fifo, -1, True);
+        fis.unassignThread();
+        File wf();
+        wf.open2(fifo, O_WRONLY);
+        on_exit {
+            try { wf.close(); } catch () {}
+        }
+        wf.write("hello");
+
+        Socket ls();
+        ls.setCertificate(new SSLCertificate(CertPem));
+        ls.setPrivateKey(new SSLPrivateKey(KeyPem));
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        on_exit ls.close();
+        int port = ls.getPort();
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+        });
+        on_exit mgr.closeAll();
+
+        Queue client_ready();
+        Queue server_action_done();
+        Queue release_server_refs();
+        Queue server_exit();
+
+        background sub () {
+            try {
+                Socket s = ls.accept(10s);
+                s.setAlpnProtocols(("h2",));
+                s.upgradeServerToSSL(10s);
+                AbstractPollOperation read_op = s.startPollReadHttp2Request();
+
+                hash<SocketPollResultInfo> r1 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": read_op,
+                    "owner": "h2-active-" + kind + "-1",
+                    "to": 10s,
+                });
+                if (r1.ex) {
+                    throw r1.ex.err, r1.ex.desc;
+                }
+                int sid1 = read_op.getOutput().stream_id;
+                s.submitHttp2StreamingResponseWithStream(sid1, 200,
+                    {"content-type": "application/octet-stream"}, fis);
+
+                hash<SocketPollResultInfo> r2 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": read_op,
+                    "owner": "h2-active-" + kind + "-2",
+                    "to": 10s,
+                });
+                if (r2.ex) {
+                    throw r2.ex.err, r2.ex.desc;
+                }
+                int sid2 = read_op.getOutput().stream_id;
+
+                # Wait for client sh2.startStreaming("/ping") to return before tearing down the connection
+                client_ready.get(10s);
+
+                # Create an active one-shot op that OWNS set_non_block and abort it before completion
+                AbstractPollOperation active_op = kind == "send"
+                    ? s.startPollSendHttp2Response(sid2, 200, {"content-type": "text/plain"}, binary("x"))
+                    : s.startPollHttp2Flush();
+                active_op.abort();
+
+                # Post-abort submit must fail because the active abort tore down the session
+                *string post_err;
+                try {
+                    StringInputStream dummy("x");
+                    dummy.unassignThread();
+                    s.submitHttp2StreamingResponseWithStream(sid2, 200,
+                        {"content-type": "text/plain"}, dummy);
+                } catch (hash<ExceptionInfo> ex) {
+                    post_err = ex.err;
+                }
+                server_action_done.push(post_err ?? "SUBMIT-DID-NOT-FAIL");
+
+                # Hold s, read_op, and active_op alive until main thread reclaims fis
+                release_server_refs.get(10s);
+                s.close();
+                server_exit.push("DONE");
+            } catch (hash<ExceptionInfo> ex) {
+                server_action_done.push(sprintf("%s: %s", ex.err, ex.desc));
+                server_exit.push("ERR");
+            }
+        }();
+        on_exit {
+            client_ready.push(True);
+            release_server_refs.push(True);
+            try { mgr.closeAll(); } catch () {}
+            try { server_exit.get(10s); } catch () {}
+        }
+
+        HttpClientStreamHandle sh1 = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh1.startStreaming("GET", "/stream");
+        assertEq("hello", readInitialChunk(sh1, "active-" + kind + "-abort"),
+            sprintf("active H2 %s abort client received initial chunk", kind));
+
+        HttpClientStreamHandle sh2 = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh2.startStreaming("GET", "/ping");
+        client_ready.push(True);
+
+        string post_err = server_action_done.get(10s);
+        assertNeq("SUBMIT-DID-NOT-FAIL", post_err,
+            sprintf("active H2 %s abort() marked session closed", kind));
+
+        wf.write("world");
+        wf.close();
+        fis.reassignThread();
+        assertEq(binary("world"), fis.read(16),
+            sprintf("active H2 %s abort() released half-read stream while peer refs remained alive", kind));
+        assertEq(NOTHING, fis.read(16),
+            sprintf("active H2 %s abort() stream reaches EOF cleanly", kind));
+
+        sh1.cancel();
+        sh2.cancel();
+        mgr.closeAll();
+    }
+
+    private testActiveSendOpAbortTearsDownSessionAndReleasesStreamH2() {
+        runActiveOneShotAbortTest("send");
+    }
+
+    private testActiveFlushOpAbortTearsDownSessionAndReleasesStreamH2() {
+        runActiveOneShotAbortTest("flush");
+    }
+
+    #! Verifies that abort() on an already-completed SocketHttp2FlushPollOperation leaves a live
+    #! multiplexed session and unrelated sibling FIFO stream intact.
+    private testCompletedFlushOpAbortKeepsSessionAndSiblingAliveH2() {
+        string fifo = tmp.path + DirSep + sprintf("direct-h2-completed-flush-%d.fifo", ++seq);
+        mkfifo(fifo, 0600);
+
+        FileInputStream fis(fifo, -1, True);
+        fis.unassignThread();
+        File wf();
+        wf.open2(fifo, O_WRONLY);
+        on_exit {
+            try { wf.close(); } catch () {}
+        }
+        wf.write("hello");
+
+        Socket ls();
+        ls.setCertificate(new SSLCertificate(CertPem));
+        ls.setPrivateKey(new SSLPrivateKey(KeyPem));
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        on_exit ls.close();
+        int port = ls.getPort();
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+        });
+        on_exit mgr.closeAll();
+
+        Queue flush_abort_done();
+        Queue start_real_teardown();
+        Queue real_teardown_done();
+        Queue release_server_refs();
+        Queue server_exit();
+
+        background sub () {
+            try {
+                Socket s = ls.accept(10s);
+                s.setAlpnProtocols(("h2",));
+                s.upgradeServerToSSL(10s);
+                AbstractPollOperation read_op = s.startPollReadHttp2Request();
+
+                hash<SocketPollResultInfo> r1 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": read_op,
+                    "owner": "h2-completed-flush-1",
+                    "to": 10s,
+                });
+                if (r1.ex) {
+                    throw r1.ex.err, r1.ex.desc;
+                }
+                int sid1 = read_op.getOutput().stream_id;
+
+                # Run a one-shot flush op to completion (H2F_DONE, set_non_block == false)
+                # while no open InputStream data provider is queued, then retain it for a
+                # stale abort() after fis becomes active on sid1.
+                AbstractPollOperation flush_op = s.startPollHttp2Flush();
+                hash<SocketPollResultInfo> fr = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": flush_op,
+                    "owner": "h2-completed-flush-op",
+                    "to": 10s,
+                });
+                if (fr.ex) {
+                    throw fr.ex.err, fr.ex.desc;
+                }
+
+                s.submitHttp2StreamingResponseWithStream(sid1, 200,
+                    {"content-type": "application/octet-stream"}, fis);
+
+                hash<SocketPollResultInfo> r2 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": read_op,
+                    "owner": "h2-completed-flush-2",
+                    "to": 10s,
+                });
+                if (r2.ex) {
+                    throw r2.ex.err, r2.ex.desc;
+                }
+                int sid2 = read_op.getOutput().stream_id;
+
+                # Abort the retained already-completed flush op: must NOT close live session
+                # or drop unrelated live sibling stream fis!
+                flush_op.abort();
+
+                StringInputStream dummy("pong");
+                dummy.unassignThread();
+                s.submitHttp2StreamingResponseWithStream(sid2, 200,
+                    {"content-type": "text/plain"}, dummy);
+                flush_abort_done.push("OK");
+
+                start_real_teardown.get(10s);
+                read_op.abort();
+                real_teardown_done.push("OK");
+
+                release_server_refs.get(10s);
+                s.close();
+                server_exit.push("DONE");
+            } catch (hash<ExceptionInfo> ex) {
+                flush_abort_done.push(sprintf("%s: %s", ex.err, ex.desc));
+                real_teardown_done.push(sprintf("%s: %s", ex.err, ex.desc));
+                server_exit.push("ERR");
+            }
+        }();
+        on_exit {
+            start_real_teardown.push(True);
+            release_server_refs.push(True);
+            try { mgr.closeAll(); } catch () {}
+            try { server_exit.get(10s); } catch () {}
+        }
+
+        HttpClientStreamHandle sh1 = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh1.startStreaming("GET", "/stream");
+        assertEq("hello", readInitialChunk(sh1, "completed-flush-abort"),
+            "client received initial chunk from sibling FIFO stream");
+
+        HttpClientStreamHandle sh2 = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh2.startStreaming("GET", "/ping");
+
+        assertEq("OK", flush_abort_done.get(10s),
+            "completed flush_op.abort() kept shared H2 session alive and allowed sid2 submit");
+
+        *string live_err;
+        try {
+            fis.reassignThread();
+        } catch (hash<ExceptionInfo> ex) {
+            live_err = ex.err;
+        }
+        assertEq("STREAM-THREAD-ERROR", live_err,
+            "completed flush_op.abort() did not drop unrelated live sibling stream ownership");
+
+        start_real_teardown.push(True);
+        assertEq("OK", real_teardown_done.get(10s), "genuine read_op.abort() completed");
+
+        wf.write("world");
+        wf.close();
+        fis.reassignThread();
+        assertEq(binary("world"), fis.read(16),
+            "genuine teardown after completed flush abort releases half-read FIFO stream");
+        assertEq(NOTHING, fis.read(16), "half-read FIFO stream reaches EOF cleanly");
+
+        sh1.cancel();
+        sh2.cancel();
+        mgr.closeAll();
+    }
+
+    #! Verifies that aborting a nested SocketHttp2FlushPollOperation (controller_deferred_init == true,
+    #! running while a parent poll operation owns non_block_flags so set_non_block == false) while it
+    #! is still in H2F_FLUSHING does NOT mark the parent's live Http2Session closed or release an
+    #! unrelated live sibling stream's I/O-thread ownership (qore#9115).
+    private testNestedFlushAbortKeepsSessionAndSiblingAliveH2() {
+        string fifo = tmp.path + DirSep + sprintf("direct-h2-nested-flush-%d.fifo", ++seq);
+        mkfifo(fifo, 0600);
+
+        FileInputStream fis(fifo, -1, True);
+        fis.unassignThread();
+        File wf();
+        wf.open2(fifo, O_WRONLY);
+        on_exit {
+            try { wf.close(); } catch () {}
+        }
+        wf.write("hello");
+
+        Socket ls();
+        ls.setCertificate(new SSLCertificate(CertPem));
+        ls.setPrivateKey(new SSLPrivateKey(KeyPem));
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        on_exit ls.close();
+        int port = ls.getPort();
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+        });
+        on_exit mgr.closeAll();
+
+        Queue client_ready();
+        Queue flush_sock_ready();
+        Queue nested_flush_done();
+        Queue start_real_teardown();
+        Queue real_teardown_done();
+        Queue release_server_refs();
+        Queue server_exit();
+        *Socket srv_sock_ref;
+
+        background sub () {
+            try {
+                Socket s = ls.accept(10s);
+                s.setAlpnProtocols(("h2",));
+                s.upgradeServerToSSL(10s);
+                AbstractPollOperation read_op = s.startPollReadHttp2Request();
+
+                # Request 1: /stream -> submit half-read FIFO stream on sid1
+                hash<SocketPollResultInfo> r1 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": read_op,
+                    "owner": "h2-nested-flush-1",
+                    "to": 10s,
+                });
+                if (r1.ex) {
+                    throw r1.ex.err, r1.ex.desc;
+                }
+                int sid1 = read_op.getOutput().stream_id;
+                s.submitHttp2StreamingResponseWithStream(sid1, 200,
+                    {"content-type": "application/octet-stream"}, fis);
+
+                # Request 2: /ping -> pumps fis ("hello" delivered) and yields sid2
+                hash<SocketPollResultInfo> r2 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": read_op,
+                    "owner": "h2-nested-flush-2",
+                    "to": 10s,
+                });
+                if (r2.ex) {
+                    throw r2.ex.err, r2.ex.desc;
+                }
+                int sid2 = read_op.getOutput().stream_id;
+
+                client_ready.get(10s);
+
+                # Hand socket reference to main thread so it can cancel ONLY the nested
+                # SocketHttp2FlushPollOperation once parked on AsyncIoController.
+                # Http2PollOperationBase::continuePoll() off the I/O thread drives read_op
+                # (keeping non_block_flags claimed by this thread) and then calls
+                # flushHttp2PendingDataForAsyncPoll() -> SocketHttp2FlushPollOperation(
+                # defer_init=true, set_non_block=false), which parks in H2F_FLUSHING waiting
+                # on SOCK_POLLIN because sid1's fis data provider is still open.
+                flush_sock_ready.push(s);
+
+                Http2PollOperationBase h2op(s, read_op, False);
+                h2op.continuePoll();
+
+                # After the nested flush was canceled/aborted while in H2F_FLUSHING with
+                # set_non_block == false, the parent's shared H2 session must still be open!
+                StringInputStream dummy("pong");
+                dummy.unassignThread();
+                s.submitHttp2StreamingResponseWithStream(sid2, 200,
+                    {"content-type": "text/plain"}, dummy);
+                nested_flush_done.push("OK");
+
+                start_real_teardown.get(10s);
+                h2op.abort();
+                real_teardown_done.push("OK");
+
+                release_server_refs.get(10s);
+                s.close();
+                server_exit.push("DONE");
+            } catch (hash<ExceptionInfo> ex) {
+                flush_sock_ready.push(sprintf("%s: %s", ex.err, ex.desc));
+                nested_flush_done.push(sprintf("%s: %s", ex.err, ex.desc));
+                real_teardown_done.push(sprintf("%s: %s", ex.err, ex.desc));
+                server_exit.push("ERR");
+            }
+        }();
+        on_exit {
+            client_ready.push(True);
+            if (srv_sock_ref) {
+                try { AsyncIoController::cancel(srv_sock_ref); } catch () {}
+            }
+            start_real_teardown.push(True);
+            release_server_refs.push(True);
+            try { mgr.closeAll(); } catch () {}
+            try { server_exit.get(10s); } catch () {}
+        }
+
+        HttpClientStreamHandle sh1 = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh1.startStreaming("GET", "/stream");
+        assertEq("hello", readInitialChunk(sh1, "nested-flush-abort"),
+            "client received initial chunk from live sibling FIFO stream");
+
+        HttpClientStreamHandle sh2 = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh2.startStreaming("GET", "/ping");
+        client_ready.push(True);
+
+        auto srv_sock = flush_sock_ready.get(10s);
+        assertTrue(srv_sock instanceof Socket, "server entered nested flush setup cleanly");
+        srv_sock_ref = srv_sock;
+
+        # Wait deterministically until the nested flush operation is registered on AsyncIoController
+        # for srv_sock, then cancel it so SocketHttp2FlushPollOperation::abort() runs while
+        # set_non_block == false and h2f_state == H2F_FLUSHING.
+        bool canceled_nested = False;
+        date deadline = now_us() + 10s;
+        while (now_us() < deadline) {
+            if (AsyncIoController::cancel(srv_sock)) {
+                canceled_nested = True;
+                break;
+            }
+            usleep(5ms);
+        }
+        assertTrue(canceled_nested, "nested SocketHttp2FlushPollOperation was registered and canceled in H2F_FLUSHING");
+
+        assertEq("OK", nested_flush_done.get(10s),
+            "aborting nested flush without socket claim kept shared H2 session alive and allowed sid2 submit");
+
+        # Control: unrelated live sibling stream fis must STILL be claimed by the I/O thread
+        *string live_err;
+        try {
+            fis.reassignThread();
+        } catch (hash<ExceptionInfo> ex) {
+            live_err = ex.err;
+        }
+        assertEq("STREAM-THREAD-ERROR", live_err,
+            "aborting nested flush did not drop unrelated live sibling stream ownership");
+
+        start_real_teardown.push(True);
+        assertEq("OK", real_teardown_done.get(10s), "genuine h2op.abort() completed");
+
+        wf.write("world");
+        wf.close();
+        fis.reassignThread();
+        assertEq(binary("world"), fis.read(16),
+            "genuine teardown after nested flush abort releases half-read FIFO stream");
+        assertEq(NOTHING, fis.read(16), "half-read FIFO stream reaches EOF cleanly");
+
+        sh1.cancel();
+        sh2.cancel();
+        mgr.closeAll();
+    }
+
+    #! Verifies that a concurrent terminal cleanup of Http2Session cannot return before an earlier
+    #! cleanup that detached stream_input_streams_ finishes releasing recorded TID ownership (qore#9115).
+    #! When @p inject_failure is True, throws while the cleanup hold is actively blocking Thread A
+    #! and Thread B's s.close() to verify error-path unwind releases the hold before mgr.closeAll().
+    private runConcurrentCleanupH2(bool inject_failure = False, *Queue unwind_close_status) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build (dbg_hold_stream_cleanup)");
+        }
+        string fifo = tmp.path + DirSep + sprintf("direct-h2-concurrent-cleanup-%d.fifo", ++seq);
+        mkfifo(fifo, 0600);
+
+        FileInputStream fis(fifo, -1, True);
+        fis.unassignThread();
+        File wf();
+        wf.open2(fifo, O_WRONLY);
+        on_exit {
+            try { wf.close(); } catch () {}
+        }
+        wf.write("hello");
+
+        Socket ls();
+        ls.setCertificate(new SSLCertificate(CertPem));
+        ls.setPrivateKey(new SSLPrivateKey(KeyPem));
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        on_exit ls.close();
+        int port = ls.getPort();
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "accept_all_certs": True,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+        });
+
+        Counter held(1);
+        Counter release(1);
+        Counter close_done(1);
+        Counter thread_a_launched(1);
+        Counter thread_b_launched(1);
+        Queue client_ready();
+        Queue server_ready();
+        Queue close_result();
+        Queue abort_exit();
+        Queue server_exit();
+        bool server_joined = False;
+        bool thread_a_joined = False;
+        bool thread_b_joined = False;
+
+        # Single ordered unwind: ALWAYS release cleanup holds and cancel client_ready BEFORE
+        # mgr.closeAll() or any thread join so an exception on any path can never deadlock the
+        # I/O thread, leak a global hold, or leave background workers unjoined (qore#9115).
+        on_exit {
+            try { release.dec(); } catch () {}
+            if (call_function("dbg_cancel_stream_cleanup_hold")) {
+                try { held.dec(); } catch () {}
+            }
+            client_ready.push(False);
+            try { wf.close(); } catch () {}
+            try { mgr.closeAll(); } catch () {}
+            if (!server_joined) {
+                try { ls.close(); } catch () {}
+                try { server_exit.get(10s); } catch () {}
+            }
+            # Backstop disarm in case the server armed the hold concurrently with early unwind
+            call_function("dbg_cancel_stream_cleanup_hold");
+            if (thread_a_launched.getCount() == 0 && !thread_a_joined) {
+                try { abort_exit.get(10s); } catch () {}
+            }
+            if (thread_b_launched.getCount() == 0 && !thread_b_joined) {
+                try {
+                    string cr = close_result.get(10s);
+                    if (unwind_close_status) {
+                        unwind_close_status.push(cr);
+                    }
+                } catch () {}
+            }
+        }
+
+        background sub () {
+            try {
+                Socket s = ls.accept(10s);
+                s.setAlpnProtocols(("h2",));
+                s.upgradeServerToSSL(10s);
+                AbstractPollOperation read_op = s.startPollReadHttp2Request();
+
+                hash<SocketPollResultInfo> r1 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": read_op,
+                    "owner": "h2-concurrent-cleanup-1",
+                    "to": 10s,
+                });
+                if (r1.ex) {
+                    throw r1.ex.err, r1.ex.desc;
+                }
+                int sid1 = read_op.getOutput().stream_id;
+                s.submitHttp2StreamingResponseWithStream(sid1, 200,
+                    {"content-type": "application/octet-stream"}, fis);
+
+                hash<SocketPollResultInfo> r2 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": read_op,
+                    "owner": "h2-concurrent-cleanup-2",
+                    "to": 10s,
+                });
+                if (r2.ex) {
+                    throw r2.ex.err, r2.ex.desc;
+                }
+
+                # Wait for client sh2.startStreaming("/ping") to return before arming hold and tearing down;
+                # False sentinel means main unwound early on error, so exit without arming any hold.
+                if (!client_ready.get(10s)) {
+                    s.close();
+                    server_exit.push("ABORTED");
+                    return;
+                }
+
+                # Arm the one-shot hold point between map detachment and unassignThreadOf()
+                call_function("dbg_hold_stream_cleanup", "h2", held, release);
+                server_ready.push("READY");
+
+                # Thread A: read_op.abort() enters cleanupStreamInputStreams(), swaps the map,
+                # and pauses at the hold point before unassignThreadOf().
+                thread_a_launched.dec();
+                background sub () {
+                    try {
+                        read_op.abort();
+                        abort_exit.push("OK");
+                    } catch (hash<ExceptionInfo> ex) {
+                        abort_exit.push(sprintf("%s: %s", ex.err, ex.desc));
+                    }
+                }();
+
+                if (held.waitForZero(10s)) {
+                    throw "TEST-TIMEOUT-ERROR", "timed out waiting for H2 cleanup hold point";
+                }
+
+                # Thread B: concurrent terminal caller s.close() enters cleanupStreamInputStreams()
+                # while Thread A is paused before unassignThreadOf().  It MUST NOT return before
+                # Thread A releases fis's TID; once s.close() returns, fis MUST be immediately reusable.
+                thread_b_launched.dec();
+                background sub () {
+                    try {
+                        s.close();
+                        try { close_done.dec(); } catch () {}
+                        fis.reassignThread();
+                        *binary rest = fis.read(16);
+                        *binary eof_chunk = fis.read(16);
+                        if (rest != binary("world") || exists eof_chunk) {
+                            close_result.push(sprintf("BAD-READ:%y:%y", rest, eof_chunk));
+                        } else {
+                            close_result.push("OK");
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        try { close_done.dec(); } catch () {}
+                        close_result.push(sprintf("%s: %s", ex.err, ex.desc));
+                    }
+                }();
+
+                server_exit.push("LAUNCHED");
+            } catch (hash<ExceptionInfo> ex) {
+                server_ready.push(sprintf("%s: %s", ex.err, ex.desc));
+                server_exit.push("ERR");
+            }
+        }();
+
+        HttpClientStreamHandle sh1 = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh1.startStreaming("GET", "/stream");
+        assertEq("hello", readInitialChunk(sh1, "h2-concurrent-cleanup"),
+            "H2 concurrent cleanup client received initial chunk");
+
+        HttpClientStreamHandle sh2 = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh2.startStreaming("GET", "/ping");
+        client_ready.push(True);
+
+        assertEq("READY", server_ready.get(10s), "H2 server armed cleanup hold point");
+        string srv_status = server_exit.get(10s);
+        server_joined = True;
+        assertEq("LAUNCHED", srv_status, "H2 concurrent cleanup threads launched while Thread A is held");
+        if (srv_status != "LAUNCHED") {
+            return;
+        }
+
+        # Write remaining FIFO data before releasing
+        wf.write("world");
+        wf.close();
+
+        # Control: while Thread A is held before unassignThreadOf(), fis is still claimed AND
+        # Thread B's s.close() MUST remain blocked inside cleanupStreamInputStreams()
+        assertNeq(0, close_done.waitForZero(100ms),
+            "concurrent H2 s.close() must not return while earlier cleanup has not released TID");
+        *string held_err;
+        try {
+            fis.reassignThread();
+        } catch (hash<ExceptionInfo> ex) {
+            held_err = ex.err;
+        }
+        assertEq("STREAM-THREAD-ERROR", held_err,
+            "precondition control: fis is still owned by I/O thread while Thread A is held");
+
+        if (inject_failure) {
+            # Simulate an unexpected failure while Thread A holds Http2Session::m at the cleanup
+            # hold point and Thread B is blocked in s.close(): on_exit MUST release the hold
+            # BEFORE mgr.closeAll() runs and then join both workers so unwind completes without hanging.
+            throw "SIMULATED-CLEANUP-FAILURE", "forced error while H2 cleanup hold is active";
+        }
+
+        # Release Thread A -> unassignThreadOf() completes under m -> Thread B finishes s.close()
+        # and immediately reclaims and reads fis with zero STREAM-THREAD-ERROR!
+        release.dec();
+        assertEq("OK", abort_exit.get(10s), "Thread A read_op.abort() finished cleanly");
+        thread_a_joined = True;
+        assertEq("OK", close_result.get(10s),
+            "Thread B s.close() returned only after TID release and immediately reclaimed fis");
+        thread_b_joined = True;
+
+        sh1.cancel();
+        sh2.cancel();
+        mgr.closeAll();
+    }
+
+    private testConcurrentCleanupWaitsForTidReleaseH2() {
+        runConcurrentCleanupH2(False);
+    }
+
+    private testConcurrentCleanupErrorUnwindH2() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build (dbg_hold_stream_cleanup)");
+        }
+        Queue unwind_close_status();
+        *string err;
+        try {
+            runConcurrentCleanupH2(True, unwind_close_status);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "TEST-SKIPPED-EXCEPTION") {
+                rethrow;
+            }
+            err = ex.err;
+        }
+        assertEq("SIMULATED-CLEANUP-FAILURE", err,
+            "H2 concurrent cleanup error path unwound cleanly without hanging in mgr.closeAll()");
+        assertFalse(call_function("dbg_cancel_stream_cleanup_hold"),
+            "H2 cleanup hold was already disarmed during error unwind");
+        assertEq("OK", unwind_close_status.get(10s),
+            "H2 concurrent cleanup error unwind released Thread A/B cleanly and reclaimed fis to EOF");
+    }
+
+    private runDirectH3TeardownTest(string action, bool delay_h3_register = False) {
+        if (delay_h3_register && !Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build (dbg_http_hold_at)");
+        }
+        string fifo = tmp.path + DirSep + sprintf("direct-h3-%s-%d.fifo", action, ++seq);
+        mkfifo(fifo, 0600);
+
+        FileInputStream fis(fifo, -1, True);
+        fis.unassignThread();
+        File wf();
+        wf.open2(fifo, O_WRONLY);
+        on_exit {
+            try { wf.close(); } catch () {}
+        }
+        wf.write("hello");
+
+        Socket s();
+        s.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        s.setCertificate(new SSLCertificate(CertPem));
+        s.setPrivateKey(new SSLPrivateKey(KeyPem));
+        on_exit s.close();
+        int port = s.getSocketInfo().port;
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+        });
+        on_exit mgr.closeAll();
+
+        Counter reg_held(1);
+        Counter reg_release(1);
+        Counter server_teardown_started(1);
+        Queue server_got_r2();
+        Queue client_ready();
+        Queue server_action_done();
+        Queue release_server_refs();
+        Queue server_exit();
+        Queue reg_coord_exit();
+        bool reg_coord_started = False;
+
+        on_exit {
+            if (delay_h3_register && Option::HAVE_LIBRARY_DEBUGGING) {
+                try { reg_release.dec(); } catch () {}
+                call_function("dbg_http_hold_clear");
+                try { reg_held.dec(); } catch () {}
+            }
+            server_got_r2.push(True);
+            client_ready.push(False);
+            release_server_refs.push(True);
+            try { mgr.closeAll(); } catch () {}
+            if (reg_coord_started) {
+                try { reg_coord_exit.get(10s); } catch () {}
+            }
+            try { server_exit.get(10s); } catch () {}
+        }
+
+        background sub () {
+            try {
+                # Exercise a client whose Initial is queued before the listener enables packet info.
+                # Later handshake packets must still be recognized as arriving on the same path.
+                if (delay_h3_register && !s.isDataAvailable(10s)) {
+                    throw "TEST-TIMEOUT-ERROR", "no QUIC Initial before accept";
+                }
+                AbstractPollOperation quic_op = s.startPollQuicAccept();
+
+                # Request 1: client asks for /stream; server submits half-read FIFO stream
+                hash<SocketPollResultInfo> r1 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": quic_op,
+                    "owner": "direct-h3-" + action + "-1",
+                    "to": 10s,
+                });
+                if (r1.ex) {
+                    throw r1.ex.err, r1.ex.desc;
+                }
+                hash<auto> req1 = quic_op.getOutput();
+                int session_id = req1.session_id;
+                int sid1 = req1.stream_id;
+                s.submitQuicStreamingResponseWithStream(session_id, sid1, 200,
+                    {"content-type": "application/octet-stream"}, fis);
+
+                # Request 2: re-executing quic_op pumps fis on the I/O thread (sending "hello" on sid1)
+                # and completes cleanly with goalReached() == True when the client sends /ping, leaving
+                # quic_op alive (holding QuicSession) while fis is still claimed by the I/O thread.
+                hash<SocketPollResultInfo> r2 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": quic_op,
+                    "owner": "direct-h3-" + action + "-2",
+                    "to": 10s,
+                });
+                if (r2.ex) {
+                    throw r2.ex.err, r2.ex.desc;
+                }
+                int sid2 = quic_op.getOutput().stream_id;
+                server_got_r2.push(True);
+
+                # Wait for client sh2.startStreaming("/ping") to finish registering its channel and
+                # return BEFORE sending CONNECTION_CLOSE / tearing down the QUIC session (qore#9115);
+                # False sentinel means main unwound early on error.
+                if (!client_ready.get(10s)) {
+                    s.close();
+                    server_exit.push("ABORTED");
+                    return;
+                }
+                server_teardown_started.dec();
+
+                # For abort, hold an extra shared_ptr<QuicSession> in send_op so ~QuicSession()
+                # cannot run during quic_op.abort(); only abort()'s explicit cleanup releases fis.
+                *AbstractPollOperation send_op;
+                if (action == "close") {
+                    # Keep quic_op alive in scope so ~QuicSession() does NOT run during s.close()
+                    s.close();
+                } else {
+                    send_op = s.startPollQuicSendResponse(session_id, sid2, 200,
+                        {"content-type": "text/plain"}, "ok");
+                    quic_op.abort();
+                }
+
+                # Submitting a new stream on a closed/aborted session must fail cleanly
+                bool submit_failed = False;
+                try {
+                    StringInputStream dummy("x");
+                    dummy.unassignThread();
+                    s.submitQuicStreamingResponseWithStream(session_id, sid2, 200,
+                        {"content-type": "text/plain"}, dummy);
+                } catch () {
+                    submit_failed = True;
+                }
+                server_action_done.push(submit_failed ? "OK" : "SUBMIT-DID-NOT-FAIL");
+
+                # Hold quic_op and send_op alive until main thread finishes reclaiming and reading fis!
+                release_server_refs.get(10s);
+                if (send_op) {
+                    send_op.abort();
+                }
+                s.close();
+                server_exit.push("DONE");
+            } catch (hash<ExceptionInfo> ex) {
+                server_got_r2.push(True);
+                server_action_done.push(sprintf("%s: %s", ex.err, ex.desc));
+                server_exit.push("ERR");
+            }
+        }();
+
+        HttpClientStreamHandle sh1 = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh1.startStreaming("GET", "/stream");
+        assertEq("hello", readInitialChunk(sh1, "direct-h3-" + action),
+            sprintf("direct H3 (%s) client received initial chunk from half-read stream", action));
+
+        # Send a second request on the same connection so quic_op reaches goalReached() cleanly.
+        # When delay_h3_register is True, hold the client at h3-register until AFTER the server has
+        # received /ping (proving the server waits for client_ready instead of sending CONNECTION_CLOSE
+        # while sh2.startStreaming() is still registering its channel).
+        if (delay_h3_register && Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_http_hold_at", "h3-register", reg_held, reg_release);
+            reg_coord_started = True;
+            background sub () {
+                try {
+                    bool held_ok = !reg_held.waitForZero(10s);
+                    bool r2_ok = False;
+                    try {
+                        server_got_r2.get(10s);
+                        r2_ok = True;
+                    } catch () {}
+                    # Negative control: while the client is held at h3-register after the server
+                    # received /ping, the server MUST stay gated on client_ready and NOT enter
+                    # teardown yet.
+                    bool gated_ok = server_teardown_started.waitForZero(100ms) != 0;
+                    try { reg_release.dec(); } catch () {}
+                    reg_coord_exit.push(held_ok && r2_ok && gated_ok
+                        ? "OK"
+                        : sprintf("HOLD-FAIL:held=%y:r2=%y:gated=%y", held_ok, r2_ok, gated_ok));
+                } catch (hash<ExceptionInfo> ex) {
+                    try { reg_release.dec(); } catch () {}
+                    reg_coord_exit.push(sprintf("%s: %s", ex.err, ex.desc));
+                }
+            }();
+        }
+        HttpClientStreamHandle sh2 = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh2.startStreaming("GET", "/ping");
+        if (delay_h3_register) {
+            assertEq("OK", reg_coord_exit.get(10s),
+                "server received /ping while client was held at h3-register and waited for client_ready");
+            reg_coord_started = False;
+        }
+        client_ready.push(True);
+
+        assertEq("OK", server_action_done.get(10s),
+            sprintf("direct H3 (%s) server performed teardown and rejected post-close submit", action));
+
+        # While the server thread STILL holds quic_op / send_op, main thread must be able to reclaim fis!
+        wf.write("world");
+        wf.close();
+
+        fis.reassignThread();
+        assertEq(binary("world"), fis.read(16),
+            sprintf("direct H3 (%s) releases half-read stream while peer references remain alive", action));
+        assertEq(NOTHING, fis.read(16),
+            sprintf("direct H3 (%s) stream reaches EOF cleanly", action));
+
+        sh1.cancel();
+        sh2.cancel();
+        mgr.closeAll();
+    }
+
+    private testDirectCloseWhilePollOpHeldH3() {
+        runDirectH3TeardownTest("close");
+    }
+
+    private testDirectAbortWhileSessionRefHeldH3() {
+        runDirectH3TeardownTest("abort");
+    }
+
+    private testDirectAbortDelayedClientRegistrationH3() {
+        runDirectH3TeardownTest("abort", True);
+    }
+
+    #! Verifies that a concurrent terminal cleanup of QuicSession cannot return before an earlier
+    #! cleanup that detached stream_input_streams_ finishes releasing recorded TID ownership (qore#9115).
+    #! When @p inject_failure is True, throws while the cleanup hold is actively blocking Thread A
+    #! and Thread B's s.close() to verify error-path unwind releases the hold before mgr.closeAll().
+    private runConcurrentCleanupH3(bool inject_failure = False, *Queue unwind_close_status) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build (dbg_hold_stream_cleanup)");
+        }
+        string fifo = tmp.path + DirSep + sprintf("direct-h3-concurrent-cleanup-%d.fifo", ++seq);
+        mkfifo(fifo, 0600);
+
+        FileInputStream fis(fifo, -1, True);
+        fis.unassignThread();
+        File wf();
+        wf.open2(fifo, O_WRONLY);
+        on_exit {
+            try { wf.close(); } catch () {}
+        }
+        wf.write("hello");
+
+        Socket s();
+        s.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        s.setCertificate(new SSLCertificate(CertPem));
+        s.setPrivateKey(new SSLPrivateKey(KeyPem));
+        on_exit s.close();
+        int port = s.getSocketInfo().port;
+
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "connect_timeout": 10s,
+            "request_timeout": 10s,
+        });
+
+        Counter held(1);
+        Counter release(1);
+        Counter close_done(1);
+        Counter thread_a_launched(1);
+        Counter thread_b_launched(1);
+        Queue client_ready();
+        Queue server_ready();
+        Queue close_result();
+        Queue abort_exit();
+        Queue server_exit();
+        bool server_joined = False;
+        bool thread_a_joined = False;
+        bool thread_b_joined = False;
+
+        # Single ordered unwind: ALWAYS release cleanup holds and cancel client_ready BEFORE
+        # mgr.closeAll() or any thread join so an exception on any path can never deadlock the
+        # I/O thread, leak a global hold, or leave background workers unjoined (qore#9115).
+        on_exit {
+            try { release.dec(); } catch () {}
+            if (call_function("dbg_cancel_stream_cleanup_hold")) {
+                try { held.dec(); } catch () {}
+            }
+            client_ready.push(False);
+            try { wf.close(); } catch () {}
+            try { mgr.closeAll(); } catch () {}
+            if (!server_joined) {
+                try { AsyncIoController::cancel(s); } catch () {}
+                try { server_exit.get(10s); } catch () {}
+            }
+            # Backstop disarm in case the server armed the hold concurrently with early unwind
+            call_function("dbg_cancel_stream_cleanup_hold");
+            if (thread_a_launched.getCount() == 0 && !thread_a_joined) {
+                try { abort_exit.get(10s); } catch () {}
+            }
+            if (thread_b_launched.getCount() == 0 && !thread_b_joined) {
+                try {
+                    string cr = close_result.get(10s);
+                    if (unwind_close_status) {
+                        unwind_close_status.push(cr);
+                    }
+                } catch () {}
+            }
+        }
+
+        background sub () {
+            try {
+                AbstractPollOperation quic_op = s.startPollQuicAccept();
+
+                hash<SocketPollResultInfo> r1 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": quic_op,
+                    "owner": "h3-concurrent-cleanup-1",
+                    "to": 10s,
+                });
+                if (r1.ex) {
+                    throw r1.ex.err, r1.ex.desc;
+                }
+                hash<auto> req1 = quic_op.getOutput();
+                int session_id = req1.session_id;
+                int sid1 = req1.stream_id;
+                s.submitQuicStreamingResponseWithStream(session_id, sid1, 200,
+                    {"content-type": "application/octet-stream"}, fis);
+
+                hash<SocketPollResultInfo> r2 = AsyncIoController::exec(<SocketPollOperationInfo>{
+                    "sock": s,
+                    "spop": quic_op,
+                    "owner": "h3-concurrent-cleanup-2",
+                    "to": 10s,
+                });
+                if (r2.ex) {
+                    throw r2.ex.err, r2.ex.desc;
+                }
+
+                # Wait for client sh2.startStreaming("/ping") to finish registering its channel
+                # and return before arming the cleanup hold and tearing down the QUIC session;
+                # False sentinel means main unwound early on error, so exit without arming any hold.
+                if (!client_ready.get(10s)) {
+                    s.close();
+                    server_exit.push("ABORTED");
+                    return;
+                }
+
+                # Arm the one-shot hold point between map detachment and unassignThreadOf()
+                call_function("dbg_hold_stream_cleanup", "quic", held, release);
+                server_ready.push("READY");
+
+                # Thread A: quic_op.abort() releases sock->priv->m BEFORE entering
+                # session->cleanupStreamInputStreams() (and BEFORE removeQuicSession(id)),
+                # pausing at the hold point before unassignThreadOf().
+                thread_a_launched.dec();
+                background sub () {
+                    try {
+                        quic_op.abort();
+                        abort_exit.push("OK");
+                    } catch (hash<ExceptionInfo> ex) {
+                        abort_exit.push(sprintf("%s: %s", ex.err, ex.desc));
+                    }
+                }();
+
+                if (held.waitForZero(10s)) {
+                    throw "TEST-TIMEOUT-ERROR", "timed out waiting for QUIC cleanup hold point";
+                }
+
+                # Thread B: concurrent terminal caller s.close() acquires sock->priv->m cleanly
+                # (Thread A already released it), finds the session still in s.quic_sessions, and
+                # enters session->cleanupStreamInputStreams() — contending strictly on QuicSession::mtx_.
+                thread_b_launched.dec();
+                background sub () {
+                    try {
+                        s.close();
+                        try { close_done.dec(); } catch () {}
+                        fis.reassignThread();
+                        *binary rest = fis.read(16);
+                        *binary eof_chunk = fis.read(16);
+                        if (rest != binary("world") || exists eof_chunk) {
+                            close_result.push(sprintf("BAD-READ:%y:%y", rest, eof_chunk));
+                        } else {
+                            close_result.push("OK");
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        try { close_done.dec(); } catch () {}
+                        close_result.push(sprintf("%s: %s", ex.err, ex.desc));
+                    }
+                }();
+
+                server_exit.push("LAUNCHED");
+            } catch (hash<ExceptionInfo> ex) {
+                server_ready.push(sprintf("%s: %s", ex.err, ex.desc));
+                server_exit.push("ERR");
+            }
+        }();
+
+        HttpClientStreamHandle sh1 = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh1.startStreaming("GET", "/stream");
+        assertEq("hello", readInitialChunk(sh1, "h3-concurrent-cleanup"),
+            "H3 concurrent cleanup client received initial chunk");
+
+        HttpClientStreamHandle sh2 = mgr.acquireStream("https://127.0.0.1:" + port);
+        sh2.startStreaming("GET", "/ping");
+        client_ready.push(True);
+
+        assertEq("READY", server_ready.get(10s), "H3 server armed cleanup hold point");
+        string srv_status = server_exit.get(10s);
+        server_joined = True;
+        assertEq("LAUNCHED", srv_status, "H3 concurrent cleanup threads launched while Thread A is held");
+        if (srv_status != "LAUNCHED") {
+            return;
+        }
+
+        wf.write("world");
+        wf.close();
+
+        # Control: while Thread A is held before unassignThreadOf(), fis is still claimed AND
+        # Thread B's s.close() MUST remain blocked inside QuicSession::cleanupStreamInputStreams()
+        assertNeq(0, close_done.waitForZero(100ms),
+            "concurrent H3 s.close() must not return while earlier cleanup has not released TID");
+        *string held_err;
+        try {
+            fis.reassignThread();
+        } catch (hash<ExceptionInfo> ex) {
+            held_err = ex.err;
+        }
+        assertEq("STREAM-THREAD-ERROR", held_err,
+            "precondition control: fis is still owned by I/O thread while Thread A is held");
+
+        if (inject_failure) {
+            # Simulate an unexpected failure while Thread A holds QuicSession::mtx_ at the cleanup
+            # hold point and Thread B is blocked in s.close(): on_exit MUST release the hold
+            # BEFORE mgr.closeAll() runs and then join both workers so unwind completes without hanging.
+            throw "SIMULATED-CLEANUP-FAILURE", "forced error while H3 cleanup hold is active";
+        }
+
+        # Release Thread A -> unassignThreadOf() completes under mtx_ -> Thread B finishes
+        # s.close() and immediately reclaims and reads fis with zero STREAM-THREAD-ERROR!
+        release.dec();
+        assertEq("OK", abort_exit.get(10s), "Thread A quic_op.abort() finished cleanly");
+        thread_a_joined = True;
+        assertEq("OK", close_result.get(10s),
+            "Thread B s.close() returned only after TID release and immediately reclaimed fis");
+        thread_b_joined = True;
+
+        sh1.cancel();
+        sh2.cancel();
+        mgr.closeAll();
+    }
+
+    private testConcurrentCleanupWaitsForTidReleaseH3() {
+        runConcurrentCleanupH3(False);
+    }
+
+    private testConcurrentCleanupErrorUnwindH3() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build (dbg_hold_stream_cleanup)");
+        }
+        Queue unwind_close_status();
+        *string err;
+        try {
+            runConcurrentCleanupH3(True, unwind_close_status);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "TEST-SKIPPED-EXCEPTION") {
+                rethrow;
+            }
+            err = ex.err;
+        }
+        assertEq("SIMULATED-CLEANUP-FAILURE", err,
+            "H3 concurrent cleanup error path unwound cleanly without hanging in mgr.closeAll()");
+        assertFalse(call_function("dbg_cancel_stream_cleanup_hold"),
+            "H3 cleanup hold was already disarmed during error unwind");
+        assertEq("OK", unwind_close_status.get(10s),
+            "H3 concurrent cleanup error unwind released Thread A/B cleanly and reclaimed fis to EOF");
     }
 }

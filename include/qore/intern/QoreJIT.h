@@ -857,6 +857,25 @@ DLLLOCAL BatchCalleeReturnKind qore_ir_get_fast_entry_return_kind(
 DLLLOCAL bool qore_jit_budget_check_sizes(const std::vector<uint64_t>& sizes, int opt_level, uint64_t budget,
     uint64_t& effective, bool& in_range);
 
+//! A call-reference adapter defined by a batch module (qore#5725): the fields of a QoreJITCallRefEntry but its
+//! standard entry, which QoreJIT::publishCallRefEntry() gives it
+struct QoreJITCallRefAdapter {
+    //! the adapter (QoreJITCallRefEntry::fn_t)
+    void* fn = nullptr;
+    //! the number of parameters
+    uint8_t nparams = 0;
+    //! the kind of the value that the adapter returns (BatchCalleeReturnKind)
+    uint8_t ret_kind = 0;
+    //! see QoreJITCallRefEntry::context_free_body
+    bool context_free_body = false;
+    //! see QoreJITCallRefEntry::refuses_given_args
+    bool refuses_given_args = false;
+    //! see QoreJITCallRefEntry::real_ref_params
+    uint16_t real_ref_params = 0;
+    //! the kind of each parameter (BatchCalleeParamKind)
+    uint8_t kinds[15] = {};
+};
+
 class QoreJIT {
 public:
     enum class DeoptPolicy {
@@ -1069,8 +1088,8 @@ public:
     static uint64_t getMaxJITLLVMInstructions(int opt_level);
 
     //! Returns the default of getMaxJITLLVMInstructions() for an optimization level (qore#8296)
-    /** The size of one function that compiles in about 3 s of CPU on a release build: 73000 LLVM instructions at
-        level 0, 64000 at level 1, 66000 at level 2 and 52000 at level 3 (design/jit-compile-cost-budget.md)
+    /** The size of one function that compiles in about 3 s of CPU on a release build: 780000 LLVM instructions at
+        level 0, 103000 at level 1, 115000 at level 2 and 112000 at level 3 (design/jit-compile-cost-budget.md)
     */
     static uint64_t getDefaultMaxJITLLVMInstructions(int opt_level);
 
@@ -1323,6 +1342,19 @@ public:
     */
     void waitForBgCompileQueue(QoreProgram* pgm);
 
+    //! Drains the background compilations that reference \a pgm before a failed parse of it is rolled back
+    /** As waitForBgCompileQueue(QoreProgram*), but the Program stays open for background compiles: the compiles
+        queued for it are cancelled, one in progress is awaited while it reads Program data and detached in its LLVM
+        phase, and no compile that references it is accepted until endBgCompileRollback() is called, once the rollback
+        has deleted the code of the parse.  The code of the parse can have been submitted to the background compiler
+        before the parse is committed (a function called by the value of an enum member, which is evaluated when the
+        parse is initialized; qore#9159), and the rollback deletes the functions that the lowering reads.
+    */
+    void drainBgCompileForRollback(QoreProgram* pgm);
+
+    //! Accepts compiles that reference \a pgm again after its rollback (drainBgCompileForRollback())
+    void endBgCompileRollback(QoreProgram* pgm) noexcept;
+
 private:
     QoreJIT() = default;
     // Not reached for the singleton: instance() never destroys it, so that it outlives every
@@ -1346,6 +1378,18 @@ private:
     std::unordered_set<std::string> defined_batch_symbols;
     //! The ABI of each defined fast entry; a later batch can only call one whose ABI matches its own analysis
     std::unordered_map<std::string, std::string> defined_fast_entry_abi;
+    //! The call-reference adapters defined by batch modules added to the JIT, by their symbols (qore#5725), which
+    //! publishCallRefEntry() publishes on their variants with the standard entries installed for them; removed with
+    //! the unit that defines the adapter
+    std::unordered_map<std::string, QoreJITCallRefAdapter> callref_adapters;
+
+    //! Publishes the call-reference entry of a batch callee whose native code \a fn has just been installed, if a
+    //! batch module defined its adapter (qore#5725)
+    /** @param uvb the callee's variant
+        @param fn the standard entry installed as the variant's native code
+        @param callee_name the name of the callee's standard entry
+    */
+    void publishCallRefEntry(const UserVariantBase* uvb, JitFunctionPtr fn, const std::string& callee_name);
 
     //! A module added to the JIT: removing its tracker removes its symbols and frees its code (qore#5772)
     struct CodeUnit {
@@ -1762,6 +1806,10 @@ private:
 
     //! True if a work item's root or any folded-in callee IR belongs to pgm.
     static bool workReferencesPgm(const BgCompileWork& work, const QoreProgram* pgm);
+
+    //! Drains the background compilations that reference \a pgm; \a closing: the Program is deleted and takes no
+    //! more work, otherwise it is rolled back (see waitForBgCompileQueue(QoreProgram*), drainBgCompileForRollback())
+    void drainBgCompileForProgram(QoreProgram* pgm, bool closing);
 
 
     //! Cancel a queued background work item: reset its root's state, release refs, update the active count

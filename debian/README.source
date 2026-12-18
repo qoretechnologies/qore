@@ -19,7 +19,7 @@ Qore 3.0 currently needs dependencies newer than those in the standard stable/LT
 archives. The Build-Depends versions deliberately match the upstream CMake
 requirements. Before building, provide distribution-specific backports of:
 
-  c-ares >= 1.34.8
+  c-ares >= 1.34.9
   nghttp2 >= 1.70.0
   ngtcp2 and its matching OpenSSL crypto backend >= 1.25.0
   nghttp3 >= 1.18.0

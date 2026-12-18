@@ -171,7 +171,7 @@ public class DeepgramDataProviderCommon inherits DataProvider::AbstractDataProvi
                     continue;
                 }
                 rethrow ex.err, sprintf("%s (request path: %y)", ex.desc,
-                    ex.arg.request_path ?? path), ex.arg;
+                    get_exception_arg_hash(ex.arg).request_path ?? path), ex.arg;
             }
         }
     }

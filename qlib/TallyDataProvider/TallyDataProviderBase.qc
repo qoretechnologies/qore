@@ -245,7 +245,9 @@ public class TallyDataProviderBase inherits DataProvider::AbstractDataProvider {
         int retries = 0;
         while (True) {
             try {
-                debug("REST %y %y body: %y", method, path, body);
+                if (isDebugEnabled()) {
+                    debug("REST %y %y body: %s", method, http_mask_url(path), http_get_value_summary(body));
+                }
                 switch (method.upr()) {
                     case "GET":
                         return rest.restGet(path, hdr);
@@ -280,8 +282,9 @@ public class TallyDataProviderBase inherits DataProvider::AbstractDataProvider {
         surface as-is.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex, string path) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
-        auto body = ex.arg.body;
+        auto body = arg.body;
         switch (body.typeCode()) {
             case NT_STRING:
                 if (body.val()) {
@@ -325,7 +328,7 @@ public class TallyDataProviderBase inherits DataProvider::AbstractDataProvider {
                 break;
             }
         }
-        return sprintf("%s (request path: %y)", desc, ex.arg.request_path ?? path);
+        return sprintf("%s (request path: %y)", desc, arg.request_path ?? path);
     }
 
     #! Returns True if the error indicates that the operation should be retried

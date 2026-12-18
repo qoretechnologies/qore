@@ -20,6 +20,40 @@
 
 %exec-class SchemaUntrustedAccessTest
 
+class MockUntrustedDatasource inherits Qore::SQL::AbstractDatasource {
+    string getDriverName() { return "mock_untrusted_9216"; }
+    *string getUserName() { return NOTHING; }
+    *string getPassword() { return NOTHING; }
+    *string getDBName() { return "mock"; }
+    *string getDBEncoding() { return "utf8"; }
+    *string getOSEncoding() { return "utf8"; }
+    *string getHostName() { return NOTHING; }
+    *int getPort() { return NOTHING; }
+    auto getServerVersion() { return "1.0"; }
+    auto getClientVersion() { return "1.0"; }
+    bool inTransaction() { return False; }
+    bool currentThreadInTransaction() { return False; }
+    hash<auto> getConfigHash() { return {"type": "mock_untrusted_9216"}; }
+    string getConfigString() { return "mock_untrusted_9216:"; }
+    auto getOption(string opt) { return NOTHING; }
+    auto select(string sql, ...) { return {}; }
+    auto vselect(string sql, *softlist<auto> vargs) { return {}; }
+    auto selectRow(string sql, ...) { return {}; }
+    auto vselectRow(string sql, *softlist<auto> vargs) { return {}; }
+    auto selectRows(string sql, ...) { return (); }
+    auto vselectRows(string sql, *softlist<auto> vargs) { return (); }
+    auto selectTyped(string sql, ...) { return {}; }
+    auto vselectTyped(string sql, *softlist<auto> vargs) { return {}; }
+    auto selectRowsTyped(string sql, ...) { return (); }
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) { return (); }
+    auto exec(string sql, ...) { return 1; }
+    auto vexec(string sql, *softlist<auto> vargs) { return 1; }
+    auto execRaw(string sql) { return 1; }
+    nothing beginTransaction() {}
+    nothing commit() {}
+    nothing rollback() {}
+}
+
 class SchemaUntrustedAccessTest inherits QUnit::Test {
     private {
         *Datasource ds;
@@ -33,6 +67,7 @@ class SchemaUntrustedAccessTest inherits QUnit::Test {
         addTestCase("DataSchema at each access level", \dataSchemaTest());
         addTestCase("MigrationExecutor at the untrusted access level", \executorTest());
         addTestCase("an untrusted schema aligns without SQL text", \alignTest());
+        addTestCase("restricted PO_NO_DATABASE caller at AL_TRUSTED runs full description and migration tables (qore#9216)", \restrictedCallerTablesTest());
         set_return_value(main());
     }
 
@@ -303,4 +338,143 @@ class SchemaUntrustedAccessTest inherits QUnit::Test {
         }
         assertEq(0, ds.selectRow("select count(1) as c from items").c);
     }
+
+    private list<hash<auto>> getDescriptionCases() {
+        hash<auto> b = SchemaUntrustedAccessTest::normalized(base());
+        list<hash<auto>> cases = (
+            {"where": "functions", "desc": b + {"functions": {"f": "returns int as $$ select 1 $$ language sql"}}},
+            {"where": "procedures", "desc": b + {"procedures": {"p": "as begin null; end;"}}},
+            {"where": "types", "desc": b + {"types": {"t": "as enum ('a')"}}},
+            {"where": "packages", "desc": b + {"packages": {"pk": {"src": "x"}}}},
+            {"where": "materialized_views", "desc": b + {"materialized_views": {"mv": {"src": "select 1"}}}},
+            {"where": "tables.items.triggers", "desc": b + {"tables": {"items": b.tables.items + {
+                "triggers": {"tr": "before insert on items begin select 1; end"}}}}},
+            # a table-level driver block can replace the columns and indexes of the table
+            {"where": "tables.items.driver", "desc": b + {"tables": {"items": b.tables.items + {
+                "driver": {"pgsql": {"triggers": {"tr": "x"}}}}}}},
+            {"where": "tables.items.driver", "desc": b + {"tables": {"items": b.tables.items + {
+                "driver": {"pgsql": {"columns": {"id": {"qore_type": "integer"}}}}}}}},
+            # a table key that SqlUtil takes as SQL text
+            {"where": "tables.items.functions", "desc": b + {"tables": {"items": b.tables.items + {
+                "functions": {"f": "x"}}}}},
+            # the tables or columns of a driver, which SqlUtil adds
+            {"where": "tables.driver", "desc": b + {"tables": b.tables + {"driver": {"pgsql": {"t2": {
+                "columns": {"id": {"qore_type": "integer"}}, "triggers": {"tr": "x"}}}}}}},
+            {"where": "tables.items.columns.driver", "desc": b + {"tables": {"items":
+                b.tables.items + {"columns": b.tables.items.columns + {"driver": {"qore_type": "integer",
+                "sqlite3": {"evil": {"qore_type": "string", "default_value": "(41+1)",
+                "default_value_native": True}}}}}}}},
+            {"where": "tables.items.indexes.driver", "desc": b + {"tables": {"items":
+                b.tables.items + {"indexes": {"driver": {"pgsql": {"ix": {"columns": ("lower(name)",)}}}}}}}},
+            # a column option that is not known as a value
+            {"where": "tables.items.columns.name.collate", "desc": b + {"tables": {"items":
+                b.tables.items + {"columns": b.tables.items.columns + {"name": {"qore_type": "string",
+                "size": 40, "collate": "x) ; drop table items; --"}}}}}},
+            {"where": "tables.items.columns.name.default_value_native", "desc": b + {"tables": {"items":
+                b.tables.items + {"columns": b.tables.items.columns + {"name": {"qore_type": "string", "size": 40,
+                "default_value": "current_user", "default_value_native": True}}}}}},
+            {"where": "tables.items.columns.price.native_type", "desc": b + {"tables": {"items":
+                b.tables.items + {"columns": b.tables.items.columns + {"price": {"qore_type": "number",
+                "native_type": "numeric(10,2)) ; drop table items; --"}}}}}},
+            {"where": "tables.items.columns.price.driver.pgsql.native_type", "desc": b + {"tables": {"items":
+                b.tables.items + {"columns": b.tables.items.columns + {"price": {"qore_type": "number",
+                "driver": {"pgsql": {"native_type": "int /* x */"}}}}}}}},
+            {"where": "tables.items.indexes.ix_items_name.columns", "desc": b + {"tables": {"items":
+                b.tables.items + {"indexes": {"ix_items_name": {"columns": ("lower(name)",)}}}}}},
+            {"where": "tables.items.indexes.ix_items_name.where", "desc": b + {"tables": {"items":
+                b.tables.items + {"indexes": {"ix_items_name": {"columns": ("name",), "where": "1=1"}}}}}},
+            {"where": "tables.items.indexes.ix_items_name.method", "desc": b + {"tables": {"items":
+                b.tables.items + {"indexes": {"ix_items_name": {"columns": ("name",), "method": "btree"}}}}}},
+            {"where": "tables.items.indexes.ix_items_name.index_tablespace", "desc": b + {"tables": {"items":
+                b.tables.items + {"indexes": {"ix_items_name": {"columns": ("name",),
+                "index_tablespace": "ts; drop table items"}}}}}},
+            {"where": "tables.items.partitions.p1.bound_sql", "desc": b + {"tables": {"items":
+                b.tables.items + {"partition_strategy": {"method": "range", "columns": ("id",)},
+                "partitions": {"p1": {"bound_sql": "maxvalue"}}}}}},
+            # an interval or expression of an automatic partition strategy is SQL text
+            {"where": "tables.items.partition_strategy.auto", "desc": b + {"tables": {"items":
+                b.tables.items + {"partition_strategy": {"method": "range", "columns": ("id",), "auto": {
+                "interval": "numtoyminterval(1,'MONTH')"}}}}}},
+            {"where": "column_options.data_tablespace", "desc": b + {"column_options": {
+                "data_tablespace": "ts; drop table items"}}},
+        );
+        return cases;
+    }
+
+    private list<hash<auto>> getMigrationCases() {
+        list<hash<auto>> cases = (
+            {"action": "sql", "statements": ("delete from items",)},
+            {"action": "script", "file": "x.q"},
+            {"action": "add_trigger", "table": "items", "name": "tr", "source": "x"},
+            {"action": "add_constraint", "table": "items", "name": "ck", "constraint_type": "check",
+                "expression": "1=1) or (1=1"},
+            {"action": "add_column", "table": "items", "column": "c", "type": {"qore_type": "string",
+                "default_value": "current_user", "default_value_native": True}},
+            {"action": "modify_column", "table": "items", "column": "name", "type": "varchar(40); drop table x"},
+            {"action": "add_index", "table": "items", "name": "ix2", "columns": ("lower(name)",)},
+        );
+        cases += ({"action": ("sql",)},);
+        return cases;
+    }
+
+    #! Runs all 23 description cases and all 8 migration steps through a PO_NO_DATABASE caller at AL_TRUSTED
+    #! plus an unrestricted AL_TRUSTED control (qore#9216 fu3).
+    restrictedCallerTablesTest() {
+        list<hash<auto>> desc_cases = getDescriptionCases();
+        assertEq(23, desc_cases.size(), "23 description cases in table");
+        list<hash<auto>> mig_cases = getMigrationCases();
+        assertEq(8, mig_cases.size(), "8 migration step cases in table");
+
+        string helper_src = "%modern
+            *string sub trySchema(Qore::SQL::AbstractDatasource ds, hash<auto> desc) {
+                try {
+                    new Schema::DataSchema(ds, desc, NOTHING, Schema::AL_TRUSTED);
+                    return NOTHING;
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err;
+                }
+            }
+            *string sub tryStep(Qore::SQL::AbstractDatasource ds, hash<auto> step) {
+                try {
+                    Schema::MigrationExecutor exec(ds, Schema::AL_TRUSTED);
+                    exec.executeStep(step);
+                    return NOTHING;
+                } catch (hash<ExceptionInfo> ex) {
+                    return ex.err;
+                }
+            }
+        ";
+
+        Program restricted(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_DATABASE);
+        restricted.loadModule("Schema");
+        restricted.parse(helper_src, "restricted-9216-tables");
+
+        Program unrestricted(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        unrestricted.loadModule("Schema");
+        unrestricted.parse(helper_src, "unrestricted-9216-tables");
+
+        MockUntrustedDatasource mds();
+        foreach hash<auto> c in (desc_cases) {
+            assertEq("SCHEMA-ACCESS-ERROR", restricted.callFunction("trySchema", mds, c.desc),
+                "PO_NO_DATABASE at AL_TRUSTED refuses description case: " + c.where);
+            assertNeq("SCHEMA-ACCESS-ERROR", unrestricted.callFunction("trySchema", mds, c.desc),
+                "unrestricted control at AL_TRUSTED passes access check for: " + c.where);
+        }
+
+        foreach hash<auto> step in (mig_cases) {
+            string label = step.action.typeCode() == NT_STRING ? step.action : sprintf("%y", step.action);
+            hash<auto> with_step = SchemaUntrustedAccessTest::withStep(step);
+            assertEq("SCHEMA-ACCESS-ERROR", restricted.callFunction("trySchema", mds, with_step),
+                "PO_NO_DATABASE at AL_TRUSTED refuses schema migration step: " + label);
+            assertNeq("SCHEMA-ACCESS-ERROR", unrestricted.callFunction("trySchema", mds, with_step),
+                "unrestricted control at AL_TRUSTED passes schema access check for migration step: " + label);
+            if (step.action.typeCode() == NT_STRING) {
+                assertEq("MIGRATION-ACCESS-ERROR", restricted.callFunction("tryStep", mds, step),
+                    "PO_NO_DATABASE at AL_TRUSTED refuses MigrationExecutor step: " + label);
+                assertNeq("MIGRATION-ACCESS-ERROR", unrestricted.callFunction("tryStep", mds, step),
+                    "unrestricted control at AL_TRUSTED passes MigrationExecutor access check for: " + label);
+            }
+        }
+    }
+
 }

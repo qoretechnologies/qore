@@ -32,7 +32,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.0";
+    version = "1.2";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -96,7 +96,12 @@ module HttpClientIo {
       and 308 redirects, resolving \c Location values according to RFC 3986; \c Authorization, \c Cookie, and
       \c Host request headers are only sent to the origin of the original request, and the response reports the
       effective URL and the redirects followed (see
-      @ref HttpClientIo::HttpClientResponseInfo "HttpClientResponseInfo")
+      @ref HttpClientIo::HttpClientResponseInfo "HttpClientResponseInfo"); a verification opt-out of the manager
+      (\c accept_all_certs, or an \c ssl_verify_mode without \c SSL_VERIFY_PEER) applies only to the origin of the
+      original request: the server of a redirect target of another origin is verified with the trust options of
+      the manager, on connections of its own, and a server that cannot be verified fails the request with the error
+      of its TLS handshake (see
+      @ref HttpClientIo::HttpClientConnectionManager::verifiesRedirectTarget() "verifiesRedirectTarget()")
     - <b>Response decoding</b>: response bodies are decoded once, by the rules shared by all HTTP clients, after
       any content encoding is decompressed; a request can receive a text body as octets instead (the
       \c decode_text argument and
@@ -142,12 +147,16 @@ module HttpClientIo {
     only what the client does anyway, is left out of the request, and \c Upgrade is refused.  A field name that is
     not an HTTP token (or a <tt>:</tt>-prefixed pseudo-header) is refused with an error that gives no character of
     the name, only its length and the offset of its first character that is not allowed (a field given as
-    <tt>"name: value"</tt> would give its value), and a field above that is given more than once (in another case) is
+    <tt>"name: value"</tt> would give its value; an empty name is refused as empty, with no offset), and a field above that is given more than once (in another case) is
     refused too, as is a name that differs from one of them only in characters other than letters and digits (ex:
     \c Transfer_Encoding), which a server that maps them to \c "-" (as CGI and WSGI map \c "_") would read as that
     field.  The value of a field is sent as text: a string, a number, a boolean or date value, or a list of them for a
     field given more than once; another value (a hash, binary value or object), which would be sent as an empty
-    field, is refused with the same error, which gives its type, not the value.
+    field, is refused with the same error, which gives its type, not the value.  Over HTTP/2 and HTTP/3 a string
+    value is sent as UTF-8 text: a string in another encoding is converted to UTF-8, and one that cannot be
+    converted is refused with \c HTTP-HEADER-ERROR; over HTTP/1.1 a string is written in its own encoding, and one
+    that is not valid in its encoding is refused too (see the HTTP header and trailer field rules of
+    @ref Qore::Socket "Socket").
     @ref Qore::HTTPClient "HTTPClient" replaces a caller's \c Content-Length with its own; this client refuses one
     that differs instead, as a silent replacement would hide a request whose declared framing does not match its
     body.  \c Host (sent as \c :authority over HTTP/2 and HTTP/3) and \c Trailer are end-to-end fields and are sent
@@ -159,10 +168,22 @@ module HttpClientIo {
     sent (only \c :protocol is, for an extended \c CONNECT request), and the authority is taken from \c Host or
     the URL; give the target as \c Host to send it on every protocol.  Over HTTP/1.1 they are not sent.
     The trailer fields of a streamed request (\c setTrailers() of a stream handle) are checked when they are set:
-    a name that is not an HTTP token, a field above that frames the message or is specific to the connection,
-    \c Host or \c Trailer (RFC 9110 section 6.5.1), or a value with a control character other than horizontal tab
-    (a CR or LF would end the trailer section and start another request on an HTTP/1.1 connection) is refused with
-    \c HTTPCLIENT-REQUEST-HEADER-ERROR, which gives no value and no character of a name that is not a token.
+    a name that is not an HTTP token, a value with a control character other than horizontal tab (a CR or LF would
+    end the trailer section and start another request on an HTTP/1.1 connection), or a field that a trailer section
+    cannot have is refused with \c HTTPCLIENT-REQUEST-HEADER-ERROR, which gives no value and no character of a name
+    that is not a token.  A sender cannot generate a trailer field unless the definition of the field allows it (RFC
+    9110 section 6.5.1), and a recipient that merges trailer fields into the header section (which RFC 9110 section
+    6.5.2 warns against) would act on these, which are processed before the content, only there:
+    |!Fields|!Why they are refused
+    |\c Content-Length, \c Transfer-Encoding, \c Trailer, \c Host|they frame or route the message
+    |\c Connection, \c Keep-Alive, \c Proxy-Connection, \c TE, \c Upgrade|they are specific to the connection
+    |\c Authorization, \c Proxy-Authorization, \c WWW-Authenticate, \c Proxy-Authenticate, \c Cookie, \c Set-Cookie|authentication, which is checked before the content is processed
+    |\c Expect, \c Max-Forwards, \c Range, \c Cache-Control, \c If-Match, \c If-None-Match, \c If-Modified-Since, \c If-Unmodified-Since, \c If-Range|request modifiers, which decide how the request is handled before its content
+    |\c Content-Type, \c Content-Encoding, \c Content-Range|content metadata, which is needed to read the content
+    A name that differs from one of them only in characters other than letters and digits (ex: \c Content_Length) is
+    refused too, as for request header fields.  The same fields are refused where the HTTP/1.1, HTTP/2 and HTTP/3
+    connections send a trailer section, also when it is given to the connection or to @ref Qore::Socket "Socket"
+    directly.
 
     @section httpclientio_components Components
 
@@ -291,6 +312,45 @@ if (state == HttpClientConnectionState::Draining) {
     creates one (such as a logger that the restricted code created) cannot create a connection itself.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_2 Version 1.2
+    - added the read-only TLS accessors of the connection of a stream
+      (@ref HttpClientIo::HttpClientStreamHandle::getTlsExporter() "HttpClientStreamHandle::getTlsExporter()",
+      @ref HttpClientIo::HttpClientStreamHandle::isSecure() "isSecure()",
+      @ref HttpClientIo::HttpClientStreamHandle::getSSLCipherName() "getSSLCipherName()" and
+      @ref HttpClientIo::HttpClientStreamHandle::getSSLCipherVersion() "getSSLCipherVersion()"; the value of the
+      QUIC session for HTTP/3),
+      @ref HttpClientIo::HttpClientStreamHandle::waitForConnection() "HttpClientStreamHandle::waitForConnection()",
+      @ref HttpClientIo::HttpClientStreamHandle::abandonConnection() "HttpClientStreamHandle::abandonConnection()",
+      the \c connection_ready callback of
+      @ref HttpClientIo::HttpClientConnectionManager::acquireAndStartStreaming() "acquireAndStartStreaming()",
+      @ref HttpClientIo::HttpClientConnectionManager::mergeHeaderFields() "HttpClientConnectionManager::mergeHeaderFields()"
+      and
+      @ref HttpClientIo::HttpClientConnectionManager::checkRequestHeaderFields() "checkRequestHeaderFields()", with
+      which a caller binds its request to the connection that carries it; code that a sandbox restricts and that does
+      not own the connection manager reads and closes the connection of a stream, also with its
+      @ref HttpClientIo::HttpClientConnectionView "HttpClientConnectionView", only while the stream holds it for its
+      own request, and registers a queue or a listener with the view only for the stream of its own request, and
+      @ref HttpClientIo::HttpClientStreamHandle::markReservationHeld() "HttpClientStreamHandle::markReservationHeld()"
+      and
+      @ref HttpClientIo::HttpClientStreamHandle::markReservationReleased() "markReservationReleased()" are reserved
+      for the code of the module (<a href="https://github.com/qoretechnologies/qore/issues/9155">issue 9155</a>)
+
+    @subsection httpclientio_v1_1 Version 1.1
+    - added per-connection CA certificate trust helpers (\c MaxCaTrustSize,
+      \c http_client_has_ca_trust_options(), \c http_client_check_ca_cert_data(),
+      \c http_client_ca_trust_store() and \c http_client_ca_trust_options()) for \c ssl_ca_file and
+      \c ssl_ca_cert_data (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
+    - when the request loops of HttpClientIo::HttpClientConnectionManager and
+      HttpClientIo::HttpClientRequestPollOperation end a request with the error of an attempt after earlier attempts
+      were sent again, the error names the error of each earlier attempt once at the end of its description and gives
+      them as nested \c last_attempt_error keys of its argument, from the last attempt to the first
+      (HttpClientIo::HttpClientConnectionManager::withRetriedError()), and the HTTP connections of the
+      ConnectionProvider module keep them in the \c SOCKET-* errors that they raise in place of such an error
+      (<a href="https://github.com/qoretechnologies/qore/issues/9114">issue 9114</a>)
+    - get_proxy_url_from_environment() selects the proxy by the scheme that the request is made with (a URL without
+      a scheme takes the \c https proxy, as the connection manager requests it over HTTPS), and gives no proxy for a
+      UNIX domain socket target (<a href="https://github.com/qoretechnologies/qore/issues/9036">issue 9036</a>)
 
     @subsection httpclientio_v1_0 Version 1.0
     - initial release
@@ -625,7 +685,14 @@ public namespace HttpClientIo {
         #! The maximum size in bytes of the response body of this request, as received and after its content
         #! encoding is decoded; if not set, the \c max_response_body_size option of the connection manager
         /** 0 means no limit.  A larger body fails the request with \c HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE as soon as
-            the limit is exceeded.  The request is made with a @ref HttpClientRequestPollOperation.
+            the limit is exceeded: the octets received (before the content encoding is decoded) are counted as they
+            arrive, and the decoded body is limited too.  This limit replaces the \c max_response_body_size option of
+            the connection manager for the request, also when it is larger or 0.  The request is made with a
+            @ref HttpClientRequestPollOperation, except in the continuePoll() of a poll operation (see
+            @ref Qore::AsyncIoController::onIoExecutionPath() "AsyncIoController::onIoExecutionPath()"), where it
+            cannot wait for another poll operation: there its response is received as a stream with the same limits
+            (see @ref HttpClientStreamHandle::requestWithBodyLimit(); qore#8896); the body of an authentication
+            challenge that is answered is limited there too, while the poll operation discards it.
         */
         *int max_response_body_size;
 
@@ -688,8 +755,20 @@ public namespace HttpClientIo {
         /** Counts the open connections of the pool of a host that can take requests: neither closed nor draining (a
             draining connection finishes its requests and takes no new one).  When a host has this many, a request
             uses one of them or gets \c HTTPCLIENT-CAPACITY-ERROR if none can take it; a connection that a request or
-            a race created while other connections filled the pool is closed before it carries a request.  0 means
-            no limit
+            a race created while other connections filled the pool is closed before it carries a request.  The
+            requests that need HTTP/1.1 connections create them at the same time, but start no more creations than
+            the pool has room for: a request that finds the rest of the limit taken by such creations in progress
+            waits, in the order of arrival, for a creation that ends without a connection (within the connect timeout
+            and the request's timeout); when none is left in progress, it uses a pooled connection or gets
+            \c HTTPCLIENT-CAPACITY-ERROR, as when it finds the pool full.  The bound that the connect timeout gives
+            (with its grace period; see \c connect_timeout) applies to each such wait, not to the request: a request
+            that queues again (see below) waits again for up to that time, and only the request's timeout bounds all of
+            its waits together.  When the last creation in progress ends without a connection while requests still
+            wait, the requests that it gives no place to are woken all at once and keep no place in the order: each
+            looks at the pool again, and one that finds the places taken by creations that started meanwhile queues
+            again, behind the requests that wait then.  0 means no limit.  The connections of the targets of redirects
+            to another origin, which verify the server whatever the opt-out of the manager, are in a pool of their own,
+            with a limit of their own (qore#9124)
         */
         int max_connections_per_host = DefaultMaxConnectionsPerHost;
 
@@ -741,6 +820,10 @@ public namespace HttpClientIo {
             timeout as well (see @ref HttpClientConnectionManager::request()). When another caller is creating the
             connection, a positive timeout includes a 30-second grace period for the creator to report its result.
             Zero takes over creation immediately. A negative value waits for the creator without a separate limit.
+            A request that needs an HTTP/1.1 connection does not wait for other requests that create HTTP/1.1
+            connections, as such a connection takes only the request of its creator; it waits only for a place of
+            \c max_connections_per_host held by their creations in progress, bounded in the same way for each wait
+            (with zero it does not wait).
 
             It is not a stale-connection detector.  Dead connections where the server sent FIN/RST are detected
             instantly by the async I/O thread (epoll/kqueue + recv(MSG_PEEK)) and evicted before reuse.  A reused
@@ -1160,6 +1243,410 @@ mgr_opts += http_client_tls_manager_options({"ssl_verify_cert": True, "ssl_ca_fi
             "or a certificate in PEM format (string) or DER format (binary); got type %y instead", v.fullType());
     }
 
+    #! The TLS client options of a client, by the names of @ref Qore::HTTPClient "HTTPClient" and RestClientIo
+    /** A client that builds its own HTTP client, WebSocket client or connection manager from a selection of its
+        caller's options takes these options with @ref HttpClientIo::http_client_tls_client_options()
+        "http_client_tls_client_options()", so that none of them is dropped (qore#9124):
+        - \c ssl_verify_cert, \c ssl_verify_mode, \c accept_all_certs: the verification of the server
+        - \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store: the CA certificates that the server is verified against
+        - \c ssl_pinned_cert: the certificate pinned for the server
+        - \c ssl_cert_path, \c ssl_cert_data, \c ssl_cert_der, \c ssl_key_path, \c ssl_key_data, \c ssl_key_der,
+          \c ssl_key_password: the client certificate and its private key
+
+        @since HttpClientIo 1.0
+    */
+    public const HttpClientTlsOptions = ("ssl_verify_cert", "ssl_verify_mode", "accept_all_certs", "ssl_ca_file",
+        "ssl_ca_path", "ssl_trust_store", "ssl_pinned_cert", "ssl_cert_path", "ssl_cert_data", "ssl_cert_der",
+        "ssl_key_path", "ssl_key_data", "ssl_key_der", "ssl_key_password");
+
+    #! Returns the TLS client options of a caller's options, checked
+    /** A client that builds an HTTP client, a WebSocket client or a connection manager from a selection of its
+        caller's options adds the result to the options that it gives it, so that the caller's TLS settings are never
+        dropped (qore#9124); for a connection manager, see
+        @ref HttpClientIo::http_client_tls_manager_options() "http_client_tls_manager_options()" and
+        \c ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions(), which also loads the client certificate
+        and key.
+
+        Each option of @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions" that \a opts gives with a value
+        is returned:
+        - \c ssl_verify_cert, \c accept_all_certs, \c ssl_cert_der and \c ssl_key_der must be boolean values and are
+          returned as \c bool values (see @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
+        - \c ssl_verify_mode must be an \c int
+        - \c ssl_ca_file, \c ssl_ca_path, \c ssl_cert_path and \c ssl_key_path must be strings; an empty string (ex:
+          an empty form field) is no value and is not returned
+        - \c ssl_cert_data and \c ssl_key_data must be strings (PEM) or binary values (DER)
+        - \c ssl_key_password must be a string
+        - \c ssl_trust_store must be an @ref Qore::SSLTrustStore "SSLTrustStore" object
+        - \c ssl_pinned_cert must be a certificate (see
+          @ref HttpClientIo::http_client_ssl_pinned_cert() "http_client_ssl_pinned_cert()") and is returned as an
+          @ref Qore::SSLCertificate "SSLCertificate" object
+
+        Other options are not returned.  The exceptions name the option and, for a value of the wrong type, the type,
+        but never the value, as the value can be a credential (a key or its password).
+
+        The result takes the option names of RestClientIo; a connection manager takes them as
+        @ref HttpClientIo::http_client_tls_manager_options() "http_client_tls_manager_options()" converts them,
+        without the client certificate and key, which \c HttpConnection::getAsyncTlsManagerOptions() of the
+        ConnectionProvider module also loads.  @ref Qore::HTTPClient "HTTPClient" takes neither
+        \c ssl_verify_mode, \c accept_all_certs, \c ssl_cert_der nor \c ssl_key_der: without \c ssl_verify_cert,
+        it verifies its server as the process-wide mode does.
+
+        @param opts the caller's options
+        @param allow_verify_opt_out if @ref False "False", the options that turn the verification of the server
+        off (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True", an \c ssl_verify_mode
+        without @ref Qore::SSL_VERIFY_PEER "SSL_VERIFY_PEER") raise an exception instead of being returned, for a
+        client that always verifies its server; the trust options, the pin and the client certificate are returned
+        as with @ref True "True"
+        @param err the code of the exceptions raised
+
+        @return the TLS client options that \a opts gives, checked
+
+        @throw HTTPCLIENT-OPTION-ERROR (or \a err) an option has a value of the wrong type or that is not a boolean
+        value or a certificate, as described above; with \a allow_verify_opt_out @ref False "False", an option turns
+        the verification of the server off
+
+        @par Example:
+        @code{.py}
+hash<auto> tls = http_client_tls_client_options({"url": url, "ssl_pinned_cert": pem, "timeout": 30s});
+# tls == {"ssl_pinned_cert": <SSLCertificate object>}
+RestClientIo rc({"url": url, "timeout": 30s} + tls);
+# a connection manager takes the options by its own names
+HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connections_per_host": 4}
+    + http_client_tls_manager_options(tls));
+        @endcode
+
+        @since HttpClientIo 1.0
+    */
+    public hash<auto> sub http_client_tls_client_options(*hash<auto> opts, bool allow_verify_opt_out = True,
+            string err = "HTTPCLIENT-OPTION-ERROR") {
+        hash<auto> rv = {};
+        foreach string opt in (HttpClientTlsOptions) {
+            auto v = opts{opt};
+            if (!exists v) {
+                continue;
+            }
+            switch (opt) {
+                case "ssl_verify_cert":
+                case "accept_all_certs":
+                case "ssl_cert_der":
+                case "ssl_key_der":
+                    rv{opt} = http_client_bool_option(opt, v, err);
+                    break;
+
+                case "ssl_verify_mode":
+                    if (v.typeCode() != NT_INT) {
+                        throw err, sprintf("option %y requires an int value; got type %y instead", opt, v.type());
+                    }
+                    rv{opt} = v;
+                    break;
+
+                case "ssl_ca_file":
+                case "ssl_ca_path":
+                case "ssl_cert_path":
+                case "ssl_key_path":
+                    if (v.typeCode() != NT_STRING) {
+                        throw err, sprintf("option %y requires a string value; got type %y instead", opt, v.type());
+                    }
+                    # an empty string (ex: an empty form field) gives no location
+                    if (v !== "") {
+                        rv{opt} = v;
+                    }
+                    break;
+
+                case "ssl_cert_data":
+                case "ssl_key_data":
+                    if (v.typeCode() != NT_STRING && v.typeCode() != NT_BINARY) {
+                        throw err, sprintf("option %y requires a string (PEM) or binary (DER) value; got type %y "
+                            "instead", opt, v.type());
+                    }
+                    rv{opt} = v;
+                    break;
+
+                case "ssl_key_password":
+                    if (v.typeCode() != NT_STRING) {
+                        throw err, sprintf("option %y requires a string value; got type %y instead", opt, v.type());
+                    }
+                    rv{opt} = v;
+                    break;
+
+                case "ssl_trust_store":
+                    if (!(v instanceof SSLTrustStore)) {
+                        throw err, sprintf("option %y requires an SSLTrustStore object; got type %y instead", opt,
+                            v.fullType());
+                    }
+                    rv{opt} = v;
+                    break;
+
+                case "ssl_pinned_cert":
+                    try {
+                        rv{opt} = http_client_ssl_pinned_cert(v);
+                    } catch (hash<ExceptionInfo> ex) {
+                        # the description names the option and the type only
+                        throw err, ex.desc;
+                    }
+                    break;
+            }
+        }
+        # CA certificate data and locations are converted into a trust store (qore#8969)
+        # (a hashdecl of options that does not declare the option has no such member)
+        if (opts.hasKey("ssl_ca_cert_data")) {
+            rv.ssl_ca_cert_data = opts{"ssl_ca_cert_data"};
+        }
+        rv = http_client_ca_trust_options(rv, err);
+        if (!allow_verify_opt_out) {
+            *string opt_out;
+            if (exists rv.ssl_verify_cert && !rv.ssl_verify_cert) {
+                opt_out = "ssl_verify_cert";
+            } else if (rv.accept_all_certs) {
+                opt_out = "accept_all_certs";
+            } else if (exists rv.ssl_verify_mode && !(rv.ssl_verify_mode & SSL_VERIFY_PEER)) {
+                opt_out = "ssl_verify_mode";
+            }
+            if (opt_out) {
+                throw err, sprintf("option %y turns the verification of the server's TLS certificate off, which "
+                    "this client does not allow", opt_out);
+            }
+        }
+        return rv;
+    }
+
+    #! The maximum size in bytes of the content of each CA certificate option (\c ssl_ca_file and \c ssl_ca_cert_data)
+    /** @since HttpClientIo 1.1
+    */
+    public const MaxCaTrustSize = 8 * 1024 * 1024;
+
+    #! Returns @ref True if the options give CA certificates with a non-empty \c ssl_ca_file or \c ssl_ca_cert_data
+    /** @param opts the options of a client
+
+        @return @ref True if \c ssl_ca_file is a non-empty string or \c ssl_ca_cert_data a non-empty string or
+        binary value
+
+        @since HttpClientIo 1.1
+    */
+    public bool sub http_client_has_ca_trust_options(*hash<auto> opts) {
+        auto ca_data = opts.hasKey("ssl_ca_cert_data") ? opts{"ssl_ca_cert_data"} : NOTHING;
+        return (opts.ssl_ca_file.typeCode() == NT_STRING && opts.ssl_ca_file != "")
+            || ((ca_data.typeCode() == NT_STRING || ca_data.typeCode() == NT_BINARY) && ca_data.size());
+    }
+
+    #! Checks the value of an \c ssl_ca_cert_data option
+    /** @param v the value of the option
+        @param err the code of the exceptions raised
+
+        @return the value if it has content (a string or binary value that is not empty), or @ref nothing if the
+        option is not set or empty (an empty value, ex: an empty form field, counts as not set)
+
+        @throw err the value is not a string or a binary value, is larger than
+        @ref HttpClientIo::MaxCaTrustSize "MaxCaTrustSize", or holds a private key, no certificate in PEM format (or,
+        for a binary value, in DER format) or a malformed certificate; the description names the option, but never
+        the content
+
+        @since HttpClientIo 1.1
+    */
+    public *data sub http_client_check_ca_cert_data(auto v, string err = "HTTPCLIENT-OPTION-ERROR") {
+        *data rv = ca_cert_data_value(v, err);
+        if (exists rv) {
+            ca_certificates("ssl_ca_cert_data", rv, err);
+        }
+        return rv;
+    }
+
+    #! Returns the value of an \c ssl_ca_cert_data option, or @ref nothing if it is not set or empty
+    *data sub ca_cert_data_value(auto v, string err) {
+        if (!exists v) {
+            return;
+        }
+        if (v.typeCode() != NT_STRING && v.typeCode() != NT_BINARY) {
+            throw err, sprintf("option \"ssl_ca_cert_data\" requires a string (PEM) or binary (DER) value; got type "
+                "%y instead", v.type());
+        }
+        if (v.size()) {
+            return v;
+        }
+    }
+
+    #! Returns the value of an \c ssl_ca_file option, or @ref nothing if it is not set or empty
+    *string sub ca_file_value(auto v, string err) {
+        if (!exists v) {
+            return;
+        }
+        if (v.typeCode() != NT_STRING) {
+            throw err, sprintf("option \"ssl_ca_file\" requires a string value; got type %y instead", v.type());
+        }
+        # an empty string (ex: an empty form field) gives no location
+        if (v != "") {
+            return v;
+        }
+    }
+
+    #! Returns @ref True if the value of an \c ssl_ca_file option is a location with a scheme (ex: \c file:// or \c https://)
+    bool sub ca_file_is_location(auto v) {
+        return v.typeCode() == NT_STRING && v =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\//;
+    }
+
+    #! Reads the text of the location of an \c ssl_ca_file option with the FileLocationHandler module
+    /** The module is loaded dynamically, as it requires the ConnectionProvider module, which requires this one.  The
+        calling code reads the location, so the sandbox restrictions of the calling code apply to it.
+
+        @throw an error of the read; its description names the option and the cause, but not the location, which is a
+        path of the system that runs the client
+    */
+    string sub read_ca_location(string location) {
+        load_module("FileLocationHandler");
+        try {
+            return call_static_method("FileLocationHandler", "getTextFileFromLocation", location);
+        } catch (hash<ExceptionInfo> ex) {
+            # the cause is given by the error number of a system error, and by the error code otherwise
+            throw ex.err, sprintf("the location of the \"ssl_ca_file\" option cannot be read: %s",
+                ex.arg.typeCode() == NT_INT ? strerror(ex.arg) : ex.err);
+        }
+    }
+
+    #! Returns the certificates of the content of a CA certificate option
+    /** @param opt the name of the option, for the errors
+        @param content the content: PEM text, or binary (DER, or PEM text as binary)
+        @param err the code of the exceptions raised
+
+        @throw err the content is larger than 8 MiB, holds a private key, no certificate or a malformed certificate;
+        the description names the option, but not the content
+    */
+    list<SSLCertificate> sub ca_certificates(string opt, data content, string err) {
+        if (content.size() > MaxCaTrustSize) {
+            throw err, sprintf("option %y holds more than 8 MiB; it must hold only the CA certificates that the "
+                "server is verified against", opt);
+        }
+        string pem;
+        if (content.typeCode() == NT_BINARY) {
+            # PEM text given as binary data, or one certificate in DER format
+            string text = content.toString("ISO-8859-1");
+            if (text !~ /-----BEGIN /) {
+                try {
+                    return (new SSLCertificate(content),);
+                } catch (hash<ExceptionInfo> ex) {
+                    throw err, sprintf("option %y holds no certificate in PEM or DER format", opt);
+                }
+            }
+            pem = text;
+        } else {
+            pem = content;
+        }
+        if (pem =~ /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/) {
+            throw err, sprintf("option %y holds a private key; it must hold only the CA certificates that the "
+                "server is verified against", opt);
+        }
+        # the PEM certificate blocks that OpenSSL loads as trust (for a TRUSTED CERTIFICATE, the certificate at the
+        # start of its content, which its trust settings follow): every one must be complete and valid
+        int begins = elements (pem =~ x/(-----BEGIN (?:X509 |TRUSTED )?CERTIFICATE-----)/g);
+        *list<string> blocks = (pem =~ x/-----BEGIN ((?:X509 |TRUSTED )?CERTIFICATE)-----([^-]*)-----END \1-----/gs);
+        if (!begins || elements blocks != 2 * begins) {
+            throw err, sprintf("option %y holds no certificate in PEM format, or an incomplete one", opt);
+        }
+        list<SSLCertificate> rv;
+        for (int i = 1; i < elements blocks; i += 2) {
+            try {
+                rv += new SSLCertificate(parse_base64_string(blocks[i]));
+            } catch (hash<ExceptionInfo> ex) {
+                throw err, sprintf("option %y holds a malformed certificate", opt);
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the trust store of the CA certificate options of a client or connection (qore#8969)
+    /** The options give the CA certificates that verify the server of a TLS connection:
+        - \c ssl_ca_file: a location of a file of CA certificates in PEM format, read with the \c FileLocationHandler
+          module (a bare path or any registered scheme), as the \c ssl_cert_path option of a connection is
+        - \c ssl_ca_cert_data: CA certificates in PEM format (string) or one in DER format (binary)
+
+        An empty value (ex: an empty form field) counts as not set.  If both options are set, the trust store has the
+        certificates of both.  A client verifies the server against the trust store only: it does not add to the CA
+        certificates of the system, and the verification of the host name and the verification mode are not changed.
+        The in-memory store is shared by every object made from the same set of certificates.
+
+        This is the one processing of the options for every client and connection scheme that takes them, so that all
+        of them give the same results and errors.  An exception names the option, but neither a location nor any
+        content, as a file given by mistake can hold a secret.
+
+        @param opts the options of the client or connection; only \c ssl_ca_file and \c ssl_ca_cert_data are used
+        @param err the code of the exceptions raised for an invalid option or content (a location that cannot be read
+        raises the error of the read, with a description that names the option)
+
+        @return the trust store, or @ref nothing if neither option has a value
+
+        @throw err an option has a value of the wrong type, or a file or data holds a private key, no certificate in
+        PEM format (or, for binary data, in DER format), a malformed certificate, or is larger than
+        @ref HttpClientIo::MaxCaTrustSize "MaxCaTrustSize"
+        @throw FILE-OPEN2-ERROR (or another error of the read) the location of \c ssl_ca_file cannot be read
+        @throw PERMISSION-DENIED the calling code may not read the location (a sandbox restriction of the calling code)
+
+        @par Example:
+        @code{.py}
+*SSLTrustStore store = http_client_ca_trust_store({"ssl_ca_file": "/etc/pki/internal-ca.pem"});
+        @endcode
+
+        @since HttpClientIo 1.1
+    */
+    public *SSLTrustStore sub http_client_ca_trust_store(*hash<auto> opts, string err = "HTTPCLIENT-OPTION-ERROR") {
+        *string location = ca_file_value(opts.ssl_ca_file, err);
+        *data pem = ca_cert_data_value(opts.hasKey("ssl_ca_cert_data") ? opts{"ssl_ca_cert_data"} : NOTHING, err);
+        if (!location && !exists pem) {
+            return;
+        }
+        list<SSLCertificate> certs;
+        if (location) {
+            certs += ca_certificates("ssl_ca_file", read_ca_location(location), err);
+        }
+        if (exists pem) {
+            certs += ca_certificates("ssl_ca_cert_data", pem, err);
+        }
+        return new SSLTrustStore(certs);
+    }
+
+    #! Returns client options with the CA certificate options converted into a trust store (qore#8969)
+    /** The \c ssl_ca_cert_data option, and an \c ssl_ca_file option that is a location with a scheme (ex:
+        \c file:// or \c https://), which no client reads by itself, are replaced by an \c ssl_trust_store option with
+        the certificates of both (see @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()");
+        an \c ssl_ca_file that is a path (with no scheme) is returned as it is, as clients read it themselves when
+        they connect, as they always did: such a path is not read or checked here, and it can be combined with
+        \c ssl_ca_path and \c ssl_trust_store as before.  An empty value counts as not set and is removed.  The trust
+        store replaces \c ssl_ca_path and the default CA certificates, as an \c ssl_trust_store option does, and it
+        implies server verification as such an option does (unless \c ssl_verify_cert is @ref False "False"); so
+        \c ssl_ca_cert_data and an \c ssl_ca_file location with a scheme cannot be combined with a non-empty
+        \c ssl_ca_path or \c ssl_trust_store.
+
+        @param opts the options of a client
+        @param err the code of the exceptions raised
+
+        @return the options without \c ssl_ca_cert_data, with \c ssl_trust_store given the CA certificates if they
+        are options that a client cannot read
+
+        @throw err \c ssl_ca_cert_data or an \c ssl_ca_file location with a scheme is given with a non-empty
+        \c ssl_ca_path or \c ssl_trust_store; see also http_client_ca_trust_store()
+
+        @since HttpClientIo 1.1
+    */
+    public hash<auto> sub http_client_ca_trust_options(hash<auto> opts, string err = "HTTPCLIENT-OPTION-ERROR") {
+        *data pem = ca_cert_data_value(opts.hasKey("ssl_ca_cert_data") ? opts{"ssl_ca_cert_data"} : NOTHING, err);
+        *string file = ca_file_value(opts.ssl_ca_file, err);
+        if (!exists pem && !file) {
+            # an empty ssl_ca_file counts as not set
+            return opts - ("ssl_ca_cert_data", "ssl_ca_file");
+        }
+        if (!exists pem && !ca_file_is_location(file)) {
+            # a path that a client reads itself when it connects (as it always did); its errors are the client's
+            return opts - "ssl_ca_cert_data";
+        }
+        bool has_path = opts.ssl_ca_path.typeCode() == NT_STRING && opts.ssl_ca_path != "";
+        bool has_store = exists opts.ssl_trust_store && opts.ssl_trust_store !== "";
+        if (has_path || has_store) {
+            throw err, sprintf("option %y cannot be combined with option %y, which the CA certificates would "
+                "replace; give the CA certificates with \"ssl_ca_file\" and \"ssl_ca_cert_data\" only",
+                exists pem ? "ssl_ca_cert_data" : "ssl_ca_file", has_store ? "ssl_trust_store" : "ssl_ca_path");
+        }
+        SSLTrustStore store = cast<SSLTrustStore>(http_client_ca_trust_store(opts, err));
+        return (opts - ("ssl_ca_cert_data", "ssl_ca_file")) + {"ssl_trust_store": store};
+    }
+
     #! Returns the given request target (a path with an optional query) with the characters percent-encoded that it may not contain
     /** A request target may only contain the characters of a URI (RFC 3986, RFC 9112 section 3.2); the following are
         percent-encoded:
@@ -1197,7 +1684,8 @@ string target = encode_http_request_target("/files/my report.txt?q=a|b");
         }
         hash<string, bool> extra = map {$1: True}, (encode_chars ?? "").split("");
         binary octets = target.toBinary();
-        string rv;
+        # an empty target with characters to encode is returned empty
+        string rv = "";
         for (int i = 0; i < octets.size(); ++i) {
             int c = octets[i];
             bool encode;
@@ -1230,6 +1718,12 @@ string target = encode_http_request_target("/files/my report.txt?q=a|b");
         - for an \c https URL: \c https_proxy or \c HTTPS_PROXY
         - otherwise, and if the variables above are not set: \c all_proxy or \c ALL_PROXY
 
+        A URL without a scheme takes the proxy of the scheme that it is requested with, the \c https proxy (see
+        @ref HttpClientIo::HttpClientConnectionManager::getRequestScheme() "getRequestScheme()"); a UNIX domain
+        socket target (see
+        @ref HttpClientIo::HttpClientConnectionManager::isUnixSocketTarget() "isUnixSocketTarget()") takes no proxy,
+        as a connection manager with a proxy refuses it (qore#9036).
+
         No proxy is used for a host matched by \c no_proxy or \c NO_PROXY, a comma-separated list of host names,
         domain names (matching the domain and any host in it, with or without a leading \c "."), and IP addresses;
         any port given with an entry is ignored, and \c "*" matches all hosts.
@@ -1259,7 +1753,12 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
             return;
         }
         hash<UrlInfo> info = parse_url(url);
-        string scheme = (info.protocol ?? "http").lwr();
+        # a UNIX domain socket target is not reached through a proxy: a manager with one refuses it (qore#9036)
+        if (HttpClientConnectionManager::isUnixSocketTarget(info)) {
+            return;
+        }
+        # the scheme that the request is made with: a URL without one is requested over https (qore#9036)
+        string scheme = HttpClientConnectionManager::getRequestScheme(info).lwr();
         *string proxy;
         if (scheme == "http") {
             proxy = getenv("http_proxy");
@@ -1411,13 +1910,18 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a field is refused, or a value is not sent as text (a hash, binary value
         or object, or a list with one); the error names a field that is an HTTP token, never its value; for a name
         that is not a token, it gives only the name's length and the offset of its first character that is not
-        allowed
+        allowed (for an empty name, that it is empty)
     */
     sub check_http_request_headers(*hash<auto> headers, bool http1, *data body, bool body_streaming = False) {
         # the fields named as options by Connection, and the lower-case names already seen
         hash<string, bool> present;
         foreach string key in (keys headers) {
             # a name that is not a token (or a pseudo-header) would be sent with characters that a server may trim
+            # an empty name has no character that is not allowed, so no offset is given (as by the C++ writers)
+            if (key == "") {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", "an HTTP header field name is empty (0 bytes); a name is an "
+                    "HTTP token";
+            }
             if (key !~ /^:?[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
                 # no character of the name is given, as a value or a secret can be in it (a field given as
                 # "name: value"): only its length and the offset of its first character that is not allowed
@@ -1513,18 +2017,39 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
     }
 
     #! The lower-case names of the fields that a request trailer section cannot have (qore#9020)
-    /** They frame or route the message or are specific to the connection (RFC 9110 section 6.5.1)
+    /** A sender cannot generate a trailer field unless the definition of the field allows it (RFC 9110 section
+        6.5.1); these fields frame or route the message, are specific to the connection, or carry authentication, a
+        request modifier or content metadata, which are processed before the content; see
+        @ref httpclientio_request_headers
     */
     const TrailerRefusedFields = {
+        "authorization": True,
+        "cache-control": True,
         "connection": True,
+        "content-encoding": True,
         "content-length": True,
+        "content-range": True,
+        "content-type": True,
+        "cookie": True,
+        "expect": True,
         "host": True,
+        "if-match": True,
+        "if-modified-since": True,
+        "if-none-match": True,
+        "if-range": True,
+        "if-unmodified-since": True,
         "keep-alive": True,
+        "max-forwards": True,
+        "proxy-authenticate": True,
+        "proxy-authorization": True,
         "proxy-connection": True,
+        "range": True,
+        "set-cookie": True,
         "te": True,
         "trailer": True,
         "transfer-encoding": True,
         "upgrade": True,
+        "www-authenticate": True,
     };
 
     #! Refuses request trailer fields that cannot be sent in a trailer section (qore#9020)
@@ -1536,25 +2061,38 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
 
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a field is refused; the error names a field that is an HTTP token, never
         its value; for a name that is not a token, it gives only the name's length and the offset of its first
-        character that is not allowed
+        character that is not allowed (for an empty name, that it is empty)
     */
     sub check_http_request_trailers(*hash<string, string> trailers) {
         foreach hash<auto> i in (trailers.pairIterator()) {
+            # an empty name has no character that is not allowed, so no offset is given (as by the C++ writers)
+            if (i.key == "") {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", "an HTTP trailer field name is empty (0 bytes); a name is "
+                    "an HTTP token";
+            }
             if (i.key !~ /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
                 *string prefix = (i.key =~ x/^([!#$%&'*+.^_`|~0-9A-Za-z-]*)/)[0];
                 throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("a request trailer field name is not an HTTP "
                     "token (length %d, first character that is not allowed at offset %d)", i.key.length(),
                     (prefix ?? "").length());
             }
-            if (TrailerRefusedFields{i.key.lwr()}) {
-                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request trailer field %y frames or routes the "
-                    "message or is specific to the connection, and cannot be sent in a trailer section", i.key);
+            # a server that maps other characters of a name to "-" (as CGI and WSGI map "_") reads a variant of a
+            # field as that field
+            string fkey = i.key.lwr();
+            fkey =~ s/[^a-z0-9]/-/g;
+            if (TrailerRefusedFields{fkey}) {
+                throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("request trailer field %y%s cannot be sent in a "
+                    "trailer section, as it frames or routes the message, is specific to the connection, or is "
+                    "processed before the content (RFC 9110 section 6.5.1)", i.key,
+                    fkey == i.key.lwr() ? "" : sprintf(" (a variant of %y)", fkey));
             }
-            # no control character but horizontal tab (RFC 9110 section 5.5)
-            if (i.value =~ /[\x00-\x08\x0a-\x1f\x7f]/) {
+            # no control character but horizontal tab (RFC 9110 section 5.5), and no NEL character (U+0085), which
+            # some parsers read as a line end, as by the text rule of the C++ writers (qore#9022); the value is
+            # matched as text, in UTF-8
+            if (i.value =~ /[\x00-\x08\x0a-\x1f\x7f\x{85}]/) {
                 throw "HTTPCLIENT-REQUEST-HEADER-ERROR", sprintf("the value of request trailer field %y contains a "
                     "control character; trailer field values cannot contain control characters other than "
-                    "horizontal tab", i.key);
+                    "horizontal tab, or NEL characters", i.key);
             }
         }
     }

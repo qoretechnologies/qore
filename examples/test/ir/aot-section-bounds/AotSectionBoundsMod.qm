@@ -3,7 +3,8 @@
 
 # a small module with a section of every kind for aot-section-bounds.qtest (qore#6265): namespaces, classes with
 # members, static members, constants, base classes and a constructor with base class arguments, a hashdecl, an enum,
-# a typedef, global variables, constants, functions and methods with default arguments
+# a typedef, global variables, constants, functions and methods with default arguments; a hashdecl, an enum and a
+# class with two members, static variables and constants each, whose names are repeated by a patch (qore#9129)
 %modern
 
 module AotSectionBoundsMod {
@@ -33,7 +34,15 @@ public namespace AotSectionBoundsMod {
         Green = 2,
     }
 
+    # an enum of string values, whose refusal discards the values of the members before it (qore#9129); the
+    # values are longer than a short string, so that each is an allocated string that a refusal must release
+    public enum Mood {
+        Calm = "calm and quiet",
+        Glad = "glad and cheerful",
+    }
+
     public typedef IntList = list<int>;
+    public typedef StrList = list<string>;
 
     public class Base {
         public {
@@ -48,13 +57,20 @@ public namespace AotSectionBoundsMod {
     public class Shape inherits Base {
         public {
             string name = "shape";
+            int corners = 4;
             static int count = 0;
+            static int made = 0;
+            # a member and a static variable may have the same name (qore#9129)
+            int tag = 1;
+            static int tag = 2;
             const Sides = 4;
+            const Corners = 4;
         }
 
         constructor(string name = "shape") : Base(name.size()) {
             self.name = name;
             ++count;
+            ++made;
         }
 
         int area(int w = 2, int h = 3) {

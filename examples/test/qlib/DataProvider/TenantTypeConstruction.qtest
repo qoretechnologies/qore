@@ -1,0 +1,273 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires Mapper
+%requires SqlUtil
+%requires reflection
+%append-module-path "${SCRIPT_DIR}"
+%requires TenantTypeConstructionFixture
+%exec-class TenantTypeConstructionTest
+
+#! A sandbox tenant constructs the types of the library for its own use (qore#9189): a Mapper builds the types of its
+#! output fields with options, and SqlUtil builds the types of a table's columns with options.  The Mapper and
+#! SqlUtil modules build them in a tenant build scope (DataProvider's TenantBuildModules), so that the tenant of an
+#! isolation domain owns them and the constructors can set their options; the qore#8966 rules stay: a type that
+#! another module builds with options for the tenant, outside of a scope, is refused, a shared type cannot be
+#! changed, the tenant cannot open a scope itself, and what a module keeps for every caller is never the tenant's
+public class TenantTypeConstructionTest inherits QUnit::Test {
+    private {
+        const TenantSource = "
+%requires Mapper
+%requires SqlUtil
+
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err + ': ' + ex.desc;
+    }
+}
+
+const Output = {
+    'a': {'type': 'int', 'mand': True},
+    'b': {'type': 'string', 'maxlen': 5},
+    'c': {'type': 'number', 'maxlen': 8},
+};
+
+# a Mapper with typed output fields that have options
+string sub make_mapper() {
+    return run(auto sub () {
+        Mapper m({'a': 'x', 'b': 'y'}, {'name': 'm', 'output': Output});
+        hash<auto> r = m.mapData({'x': '3', 'y': 'abc'});
+        return r.a;
+    });
+}
+
+# the output fields that a public static method of the module builds for the tenant
+hash<string, AbstractDataField> sub output_fields() {
+    return Mapper::getOutputFromHash(Output);
+}
+
+hash<string, AbstractDataField> sub input_fields() {
+    return Mapper::getInputFromHash({'a': {'type': 'int'}, 'b': 'text'});
+}
+
+# a type of the tenant's own code with options
+string sub make_sqlutil_type() {
+    return run(auto sub () {
+        SqlUtilIntType t('int4', False, {'number.format': ','});
+        return t.getOptionValue('number.format');
+    });
+}
+
+string sub make_qore_type() {
+    return run(auto sub () {
+        return new QoreSoftStringDataType({'string.max_size_chars': 5}).getOptionValue('string.max_size_chars');
+    });
+}
+
+# types that a static method of another module creates for the tenant, outside of a scope
+string sub make_static_types() {
+    return run(auto sub () {
+        SqlUtilIntType t = TypeMaker::column('int4', False, {'number.format': ','});
+        QoreSoftStringDataType q = TypeMaker::simple({'string.max_size_chars': 4});
+        return (t.getOptionValue('number.format'), q.getOptionValue('string.max_size_chars'));
+    });
+}
+
+auto sub get_kept(string key) {
+    return TypeMaker::getKept(key);
+}
+
+# fields that another module builds with the Mapper module and keeps for every caller
+string sub keep_output(string key, hash<auto> output) {
+    return run(auto sub () { return keys TypeMaker::keepOutput(key, output); });
+}
+
+string sub change_options(AbstractDataProviderType t) {
+    return run(auto sub () {
+        t.setOptions({'string.max_size_chars': 3});
+        return t.getOptionValue('string.max_size_chars');
+    });
+}
+
+string sub change_any_type() {
+    return change_options(AbstractDataProviderType::anyDataType);
+}
+
+string sub change_module_type() {
+    return change_options(TypeMaker::shared());
+}
+
+auto sub shared_max_size() {
+    return TypeMaker::shared().getOptionValue('string.max_size_chars');
+}
+
+string sub change_own() {
+    return run(auto sub () {
+        SqlUtilIntType t('int4', False, {'number.format': ','});
+        t.setOptions({'number.format': '.'});
+        return t.getOptionValue('number.format');
+    });
+}
+
+string sub freeze_obj(object o) {
+    return run(auto sub () { o.freeze(); return 'frozen'; });
+}
+
+# the tenant cannot open a tenant build scope itself
+string sub direct_build() {
+    return run(auto sub () { return AbstractDataProviderType::runTenantTypeBuild(int sub () { return 1; }); });
+}
+
+# trusted code that the tenant's code calls, such as a closure of the host
+auto sub call_code(code c) {
+    return c();
+}
+";
+    }
+
+    constructor() : Test("TenantTypeConstructionTest", "1.0") {
+        addTestCase("non-strict tenant", \nonStrictTest());
+        addTestCase("strict tenant", \strictTest());
+        addTestCase("isolation domain tenant", \domainTest());
+        addTestCase("the types of the Mapper module belong to the tenant", \ownershipTest());
+        addTestCase("a module's kept types are never the tenant's", \keptTypesTest());
+        addTestCase("the tenant cannot open a build scope", \directBuildTest());
+        addTestCase("a build that the host runs for the tenant is not the tenant's", \hostBuildTest());
+        addTestCase("shared types stay protected", \sharedTest());
+        set_return_value(main());
+    }
+
+    private Program getProgram(bool trusting, *string domain) {
+        SandboxManager mgr();
+        mgr.setFilesystemDefaultPolicy(True);
+        mgr.setNetworkDefaultPolicy(True);
+        if (trusting) {
+            mgr.setUncontrolledApiPolicy(True);
+        }
+        if (domain) {
+            mgr.setIsolationDomain(domain);
+        }
+        Program p(PO_NEW_STYLE);
+        p.loadModule("DataProvider");
+        p.loadModule(get_script_dir() + "TenantTypeConstructionFixture.qm");
+        p.setSandboxManager(mgr);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! the DataProvider classification of a type or field (private members)
+    private static auto member(object o, string name) {
+        string cls = o instanceof AbstractDataField ? "DataProvider::AbstractDataField"
+            : "DataProvider::AbstractDataProviderType";
+        return cast<Reflection::NormalMember>(Reflection::Class::forName(cls).getMember(name)).getValue(o);
+    }
+
+    private checkTenant(Program p) {
+        assertEq("3", p.callFunction("make_mapper"));
+        assertEq("\",\"", p.callFunction("make_sqlutil_type"));
+        assertEq("5", p.callFunction("make_qore_type"));
+        assertEq("\".\"", p.callFunction("change_own"));
+        assertEq((1, 2, 3).size(), p.callFunction("output_fields").size());
+        assertEq(2, p.callFunction("input_fields").size());
+    }
+
+    nonStrictTest() {
+        Program p = getProgram(True);
+        checkTenant(p);
+        assertEq("[\",\", 4]", p.callFunction("make_static_types"));
+    }
+
+    strictTest() {
+        Program p = getProgram(False);
+        checkTenant(p);
+        assertEq("[\",\", 4]", p.callFunction("make_static_types"));
+    }
+
+    domainTest() {
+        checkTenant(getProgram(True, "q9189-a"));
+        checkTenant(getProgram(False, "q9189-b"));
+    }
+
+    #! the types that the Mapper module builds for a tenant of an isolation domain are the tenant's: not shared, and
+    #! they cannot be frozen or published; a strict tenant (restricted code) never has a shared one
+    ownershipTest() {
+        Program strict = getProgram(False, "q9189-o-strict");
+        foreach AbstractDataField f in (strict.callFunction("output_fields").iterator()) {
+            assertFalse(member(f.getType(), "shared_object"), "strict: type of " + f.getName());
+        }
+        Program p = getProgram(True, "q9189-o");
+        hash<string, AbstractDataField> fields = p.callFunction("output_fields");
+        foreach AbstractDataField f in (fields.iterator()) {
+            assertTrue(member(f, "tenant_owned"), "field " + f.getName());
+            assertTrue(member(f.getType(), "tenant_owned"), "type of " + f.getName());
+            assertFalse(member(f.getType(), "shared_object"));
+        }
+        assertEq(5, fields.b.getType().getOptionValue("string.max_size_chars"));
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("freeze_obj", fields.b.getType()));
+        assertRegex("^DATA-PROVIDER-REGISTRATION-DENIED", p.callFunction("freeze_obj", fields.b));
+        string path = sprintf("q9189/%s/type", get_random_string(8));
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", \DataProvider::registerType(), (path, fields.b.getType()));
+        assertNothing(DataProvider::getType(path));
+        foreach AbstractDataField f in (p.callFunction("input_fields").iterator()) {
+            assertTrue(member(f, "tenant_owned"));
+        }
+        # code that no isolation domain governs: the types are classified as before (shared if trusted code makes them)
+        fields = getProgram(True).callFunction("output_fields");
+        assertFalse(member(fields.b.getType(), "tenant_owned"));
+    }
+
+    #! another module that builds fields with the Mapper module for every caller: the Mapper module's code is not
+    #! called by the tenant's own code alone, so it opens no scope and the fields are not the tenant's: a type with
+    #! options is refused, a type without options is not tenant-owned
+    keptTypesTest() {
+        Program p = getProgram(True, "q9189-k");
+        string key = get_random_string(8);
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("keep_output", key,
+            {"b": {"type": "string", "maxlen": 5}}));
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("keep_output", key, {"a": {"type": "string"}}));
+        assertNothing(p.callFunction("get_kept", key));
+        # the host keeps its own fields: not the tenant's
+        hash<string, AbstractDataField> kept = TypeMaker::keepOutput(key + "h", {"a": {"type": "string"}});
+        assertFalse(member(kept.a, "tenant_owned"));
+        assertFalse(member(kept.a.getType(), "tenant_owned"));
+    }
+
+    directBuildTest() {
+        foreach hash<auto> h in (("trusting": True, "domain": "q9189-d1"), ("trusting": False, "domain": "q9189-d2"),
+                                 ("trusting": False, "domain": NOTHING)) {
+            assertRegex("^DATA-PROVIDER-TENANT-BUILD-ERROR: ", getProgram(h.trusting, h.domain).callFunction("direct_build"));
+        }
+    }
+
+    #! trusted code that the tenant's code calls is not the tenant's own code: what the Mapper module builds in
+    #! that call is not handed to the tenant, so a type with options is refused (fail closed)
+    hostBuildTest() {
+        Program p = getProgram(True, "q9189-h");
+        code host_build = auto sub () {
+            return Mapper::getOutputFromHash({"b": {"type": "string", "maxlen": 5}});
+        };
+        hash<auto> h;
+        try {
+            p.callFunction("call_code", host_build);
+        } catch (hash<ExceptionInfo> ex) {
+            h = ex;
+        }
+        assertEq("SANDBOX-REGISTRATION-ERROR", h.err);
+    }
+
+    sharedTest() {
+        foreach hash<auto> h in (("trusting": True, "domain": "q9189-c"), ("trusting": False, "domain": "q9189-d"),
+                                 ("trusting": False, "domain": NOTHING)) {
+            Program p = getProgram(h.trusting, h.domain);
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("change_any_type"));
+            assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("change_module_type"));
+            assertEq(7, p.callFunction("shared_max_size"));
+        }
+    }
+}

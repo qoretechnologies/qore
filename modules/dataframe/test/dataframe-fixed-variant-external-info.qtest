@@ -1,0 +1,57 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - the checks run in worker processes started with each execution mode
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires Util
+%requires ../../../examples/test/TestInterpreter.qm
+%requires ../../../examples/test/ExecModeHarness.qm
+%requires dataframe
+
+%exec-class DataFrameFixedVariantExternalInfoTest
+
+#! Each builtin variant of the dataframe module of a functional domain that calls fixed at parse time check against the
+#! calling code is refused to a restricted, sandboxed caller of library module code, and runs for an unrestricted one
+#! (qore#9153)
+/** The library module fixed-variant-external-info/FixedVariantInventoryDataFrame.qm calls each variant, and
+    examples/test/runner/test_fixed_variant_domain_inventory.py checks that it calls every one; the checks are in
+    examples/test/qore/security/fixed-variant-external-info/fixed-variant-inventory-worker.q, which runs in a child
+    process so that the directory of the module is a directory of the module path, from which library code is loaded
+*/
+class DataFrameFixedVariantExternalInfoTest inherits QUnit::Test {
+    private {
+        string dir = normalize_dir(get_script_dir()) + DirSep;
+        string prefix;
+    }
+
+    constructor() : QUnit::Test("DataFrameFixedVariantExternalInfoTest", "1.0", \ARGV) {
+        prefix = sprintf("QORE_MODULE_DIR=%s ", quote((dir + "fixed-variant-external-info", ENV.QORE_MODULE_DIR)
+            .join(PathSep)));
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            # a variable of its own for each closure: the loop variable is one variable for all of them
+            string m = mode;
+            addTestCase(m, sub () { testMode(m); });
+        }
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    testMode(string mode) {
+        string worker = dir + "../../../examples/test/qore/security/fixed-variant-external-info/"
+            "fixed-variant-inventory-worker.q";
+        string out = ExecModeHarness::run_stdout(prefix + quote(TestInterpreter::qore_interpreter())
+            + " -b --enable-debug --exec-mode=" + mode + " " + quote(worker) + " FixedVariantInventoryDataFrame");
+        list<string> lines = select out.split("\n"), $1 =~ /^(sandboxed|lockdown|unrestricted)\/[^=]+=/;
+        assertEq((), (select lines, $1 !~ /=ok$/), mode + ": failed checks");
+        # three kinds of callers, each with one check per variant and one of the number of variants
+        assertEq(12, lines.size(), mode + ": number of checks");
+    }
+}

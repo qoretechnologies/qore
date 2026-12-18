@@ -1,0 +1,234 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  dataframe-typed-kernels.qtest Copyright 2026 Qore Technologies, s.r.o.
+    MIT License
+*/
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+
+%requires dataframe
+
+%exec-class DataFrameTypedKernelsTest
+
+#! The loops over the cells of a typed column work in blocks of rows, and give the results of the generic loop
+/** A filter of a typed column with a core operator and a value of the column's type runs a loop for each type and
+    operator in blocks of 65536 rows, the row mask operations run in the same blocks, the value counts of an int
+    column with a small range count in an array, and toMatrix() and toVector() return the types that they document.
+    The columns here are longer than one block, with nulls at its edges, so that each loop crosses a block boundary.
+*/
+class DataFrameTypedKernelsTest inherits QUnit::Test {
+    public {
+        #! one block of rows and some more
+        const N = 65536 + 300;
+
+        #! the rows with a null cell: the first, both sides of the block boundary and the last
+        const NullRows = (0, 7, 65535, 65536, 65537, N - 1);
+
+        const Ops = ("==", "!=", "<", "<=", ">", ">=");
+    }
+
+    private {
+        hash<string, code> core = {
+            "==": bool sub (auto x, auto y) { return x == y; },
+            "!=": bool sub (auto x, auto y) { return x != y; },
+            "<": bool sub (auto x, auto y) { return x < y; },
+            "<=": bool sub (auto x, auto y) { return x <= y; },
+            ">": bool sub (auto x, auto y) { return x > y; },
+            ">=": bool sub (auto x, auto y) { return x >= y; },
+        };
+    }
+
+    constructor() : Test("DataFrameTypedKernelsTest", "1.0") {
+        addTestCase("filters of typed columns across blocks", \typedFilters());
+        addTestCase("filters with NaN cells and values", \nanFilters());
+        addTestCase("filters of strings across blocks", \stringFilters());
+        addTestCase("row mask operations across blocks", \maskOperations());
+        addTestCase("value counts of a small range", \smallRangeCounts());
+        addTestCase("value counts at the limit of the small range", \rangeLimitCounts());
+        addTestCase("value counts of the full int range", \fullRangeCounts());
+        addTestCase("value counts of nulls and of no rows", \nullCounts());
+        addTestCase("toMatrix() and toVector() types", \matrixTypes());
+        set_return_value(main());
+    }
+
+    #! the values of a column of N rows, with nulls at NullRows
+    static list<auto> column(code gen) {
+        # an untyped list, which takes the nulls
+        list<auto> rv = ();
+        foreach int i in (xrange(N)) {
+            push rv, (NullRows.contains(i) ? NOTHING : gen(i));
+        }
+        return rv;
+    }
+
+    #! checks each core operator with each value against the core operator on the cells
+    private checkFilters(string label, list<auto> cells, list<auto> values, string dtype) {
+        DataFrame::DataFrame df({"v": cells});
+        assertEq(dtype, df.dtypes()[0], label + ": column type");
+        foreach auto value in (values) {
+            foreach string op in (Ops) {
+                code cmp = core{op};
+                list<bool> expected = map exists $1 ? cmp($1, value) : False, cells;
+                RowMask mask = df.column("v").compare(op, value);
+                list<bool> got = mask.toList();
+                if (got != expected) {
+                    # one assertion for the first row that differs
+                    int row = 0;
+                    while (got[row] == expected[row]) {
+                        ++row;
+                    }
+                    assertEq(expected[row], got[row], sprintf("%s: %y %s %y at row %d", label, cells[row], op,
+                        value, row));
+                    continue;
+                }
+                assertEq(expected.lsize(), got.lsize(), sprintf("%s: %s %y", label, op, value));
+                assertEq((select expected, $1).lsize(), df.filter(mask).numRows(),
+                    sprintf("%s: rows of %s %y", label, op, value));
+            }
+        }
+    }
+
+    typedFilters() {
+        checkFilters("int", column(int sub (int i) { return i % 1000 - 500; }), (-500, 0, 17, 499, 1000), "int64");
+        checkFilters("float", column(float sub (int i) { return (i % 997) / 4.0 - 100.0; }),
+            (-100.0, 0.0, 12.25, 3, 1e300), "float64");
+        checkFilters("date", column(date sub (int i) { return 2026-01-01T00:00:00Z + seconds(i % 5000); }),
+            (2026-01-01T00:00:00Z, 2026-01-01T00:20:00Z, 2026-01-01T01:00:00+01:00), "date");
+        checkFilters("bool", column(bool sub (int i) { return boolean(i % 3); }), (True, False), "bool");
+    }
+
+    nanFilters() {
+        list<auto> cells = column(float sub (int i) { return (i % 11) ? float(i % 7) : @nan@; });
+        checkFilters("float with NaN", cells, (3.0, @nan@), "float64");
+    }
+
+    stringFilters() {
+        list<auto> cells = column(string sub (int i) {
+            switch (i % 6) {
+                case 0: return "";
+                case 1: return "a";
+                case 2: return "ab";
+                case 3: return "b";
+                case 4: return "a\x00b";
+                default: return "é";
+            }
+        });
+        checkFilters("string", cells, ("", "a", "ab", "a\x00", "é", "zz"), "string");
+    }
+
+    maskOperations() {
+        DataFrame::DataFrame df({"a": (map $1 % 3, xrange(N)), "b": (map $1 % 5, xrange(N))});
+        RowMask x = df.column("a").compare("==", 0);
+        RowMask y = df.column("b").compare("<", 2);
+        list<bool> xl = x.toList();
+        list<bool> yl = y.toList();
+        assertEq((map xl[$1] && yl[$1], xrange(N)), x.intersect(y).toList(), "intersect");
+        assertEq((map xl[$1] || yl[$1], xrange(N)), x.unionWith(y).toList(), "unionWith");
+        assertEq((map xl[$1] != yl[$1], xrange(N)), x.symmetricDifference(y).toList(), "symmetricDifference");
+        assertEq((map !xl[$1], xrange(N)), x.invert().toList(), "invert");
+        assertEq(N, x.invert().size());
+    }
+
+    #! the expected value counts, in the order in which each value first appears
+    static hash<auto> expectedCounts(list<auto> cells, bool dropna) {
+        list<auto> order;
+        hash<string, int> counts;
+        foreach auto v in (cells) {
+            if (!exists v && dropna) {
+                continue;
+            }
+            string key = exists v ? string(v) : "null";
+            if (!exists counts{key}) {
+                push order, v;
+                counts{key} = 0;
+            }
+            ++counts{key};
+        }
+        return {
+            "values": order,
+            "counts": (map counts{exists $1 ? string($1) : "null"}, order),
+        };
+    }
+
+    private checkCounts(string label, list<auto> cells) {
+        DataFrame::DataFrame df({"v": cells});
+        assertEq("int64", df.dtypes()[0], label + ": column type");
+        foreach bool dropna in (True, False) {
+            hash<auto> exp = expectedCounts(cells, dropna);
+            DataFrame::DataFrame vc = df.valueCounts("v", dropna: dropna);
+            assertEq(exp.values, vc.getColumn("v") ?? (), sprintf("%s: values, dropna %y", label, dropna));
+            assertEq(exp.counts, vc.getColumn("count") ?? (), sprintf("%s: counts, dropna %y", label, dropna));
+            # descending counts; equal counts keep the order of first appearance
+            DataFrame::DataFrame sorted = df.valueCounts("v", dropna: dropna, sort_desc: True);
+            list<int> counts = exp.counts;
+            list<auto> idx = sort((map $1, xrange(counts.lsize())), int sub (int a, int b) {
+                int c = counts[b] <=> counts[a];
+                return c ? c : a <=> b;
+            });
+            assertEq((map exp.values[$1], idx), sorted.getColumn("v") ?? (),
+                sprintf("%s: sorted values, dropna %y", label, dropna));
+        }
+    }
+
+    smallRangeCounts() {
+        checkCounts("small range", column(int sub (int i) { return (i * 7919) % 1000 - 500; }));
+        checkCounts("one value", column(int sub (int i) { return 42; }));
+        checkCounts("negative", (-3, -1, -3, NOTHING, -2, -1, -3));
+    }
+
+    rangeLimitCounts() {
+        # a range of 8191 is counted in slots and one of 8192 in a map, whatever the number of rows
+        checkCounts("range 8191", (0, 8191, 5, 8191, NOTHING, 0));
+        checkCounts("range 8192", (0, 8192, 5, 8192, NOTHING, 0));
+        checkCounts("range of the rows", column(int sub (int i) { return i * 2 % N; }));
+    }
+
+    fullRangeCounts() {
+        checkCounts("full range", (MININT, MAXINT, 0, MININT, NOTHING, MAXINT, -1, 1));
+        checkCounts("wide range", column(int sub (int i) { return (i % 10) * 1000000007; }));
+    }
+
+    nullCounts() {
+        DataFrame::DataFrame df({"v": (1, NOTHING, NOTHING)});
+        df = df.filter(df.column("v").compare("is_null", NOTHING));
+        assertEq("int64", df.dtypes()[0]);
+        DataFrame::DataFrame vc = df.valueCounts("v");
+        assertEq(0, vc.numRows(), "only nulls, dropped");
+        vc = df.valueCounts("v", dropna: False);
+        assertEq((NOTHING,), vc.getColumn("v"), "only nulls, counted");
+        assertEq((2,), vc.getColumn("count"));
+        DataFrame::DataFrame empty = df.filter(df.column("v").compare("not_null", NOTHING));
+        assertEq(0, empty.numRows());
+        assertEq(0, empty.valueCounts("v", dropna: False).numRows(), "no rows");
+    }
+
+    matrixTypes() {
+        DataFrame::DataFrame df({"i": (1, 2, NOTHING), "f": (1.5, NOTHING, 3.5), "s": ("a", "b", "c")});
+        auto m = df.toMatrix(("i", "f"));
+        assertEq("list<list<float>>", m.fullType(), "toMatrix() type");
+        assertEq("list<float>", m[0].fullType(), "row type");
+        assertEq((1.0, 1.5), m[0]);
+        assertTrue(m[1][1].nanp(), "a null cell is NaN");
+        assertTrue(m[2][0].nanp(), "a null int cell is NaN");
+        assertEq((3, 2), (m.lsize(), m[0].lsize()));
+        assertEq("list<list<float>>", df.toMatrix().fullType(), "toMatrix() of all numeric columns");
+        assertEq((1.0, 1.5), df.toMatrix()[0], "all numeric columns");
+        DataFrame::DataFrame strings({"s": ("a",)});
+        auto em = strings.toMatrix();
+        assertEq("list<list<float>>", em.fullType(), "a matrix of no numeric columns");
+        assertEq(0, em.lsize());
+        auto v = df.toVector("i");
+        assertEq("list<float>", v.fullType(), "toVector() type");
+        assertEq((1.0, 2.0), v[0..1]);
+        assertTrue(v[2].nanp());
+        # a row of the matrix takes only floats
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { m[0][0] = "x"; });
+        # the typed matrix needs no conversion where list<list<float>> is expected
+        list<list<float>> typed = m;
+        assertEq(m, typed);
+    }
+}

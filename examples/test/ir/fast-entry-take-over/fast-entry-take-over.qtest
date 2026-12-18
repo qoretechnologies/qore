@@ -187,6 +187,26 @@ class FastEntryTakeOverTest inherits QUnit::Test {
         }
     }
 
+    #! returns true if \a body is the body of a standard entry that calls its fast entry (qore#8304)
+    /** A standard entry whose function has a fast entry calls the fast entry, which has the function's code: such a
+        standard entry calls nothing else than the fast entry and the helpers that bind its arguments, publish a
+        method's native entry and box its result
+    */
+    private static bool isStandardEntryWrapper(string body) {
+        # the function's own symbol, from its definition: the only fast entry that it calls is its own
+        *string own = (body.substr(0, body.find("\n")) =~ x/@"?([^"( \n]+)"?\(/)[0];
+        if (!own) {
+            return False;
+        }
+        list<string> callees = map ($1 =~ x/\bcall [^@\n]*@"?([^"( \n]+)"?\(/)[0], body.split("\n"),
+            $1 =~ /\bcall [^@\n]*@/;
+        list<string> fast = select callees, $1 =~ /_fast/;
+        return fast.size() == 1 && (fast[0].find(own + "_fast") == 0 || fast[0].find(own + "_direct_fast") == 0)
+            && !(select callees, $1 !~ /_fast/
+                && $1 !~ /^qore_rt_(load_local|take_param|to_(int|float|bool)|decref|box_|bind_method_)/
+                && $1 != "qore_rt_object_slot_release" && $1 !~ /^qore_aot_(object_param_mark|take_param_raw)$/);
+    }
+
     testModuleCall() {
         string compiler = qcc();
         TmpDir tmp("qore-owned-method-module-");
@@ -199,7 +219,9 @@ class FastEntryTakeOverTest inherits QUnit::Test {
         string ir = ReadOnlyFile::readTextFile(dump);
         assertTrue(ir =~ /call [^@\n]*@"?[^ ("\n]*Box__length_[^ ("]*\.own\.1"?\(/,
             "the call in the module hands its temporary to the method");
-        list<string> bodies = ir =~ x/^define [^\n@]*@"?[^ ("\n]*FinalBox__nested_[^\n]*\n([\s\S]*?)^\}/gm;
+        # the bodies with the caller's code: a standard entry that calls its fast entry has none (qore#8304)
+        list<string> bodies = select (ir =~ x/^(define [^\n@]*@"?[^ ("\n]*FinalBox__nested_[^\n]*\n[\s\S]*?)^\}/gm)
+            ?? (), !FastEntryTakeOverTest::isStandardEntryWrapper($1);
         assertTrue(bodies.size() > 0, "the module contains the caller");
         foreach string body in (bodies) {
             list<string> calls = body =~ x/\b(call [^@\n]*@"?[^ ("\n]*FinalBox__replaceArg_[^ ("]*\.own\.1"?\()/g;

@@ -52,12 +52,30 @@ typedef std::vector<std::pair<std::string, std::string>> qore_http_header_pairs_
 
 //! Appends the header fields of a %Qore header hash
 /** A list value gives one field per element; string, integer, float, number, and boolean values are formatted as
-    for HTTP/1.x messages, and values of other types are ignored, also as for HTTP/1.x messages.
+    for HTTP/1.x messages, a string as UTF-8 text (converted from its encoding, so that the fields can be checked as
+    text when they are submitted: q_check_http_fields()), a date value as the HTTP/1.1 client writes it (its string
+    form), and values of other types are ignored, as for HTTP/1.x messages.  A string in UTF-8 is given as its bytes,
+    also bytes that are not valid UTF-8 (obs-text), as over HTTP/1.1.
 
     @param headers the header hash; may be nullptr
     @param out the fields are appended here
+    @param text_error set to the error of the first string value that cannot be converted to UTF-8 (which is given
+    as its bytes), if any; the caller raises it (qore_raise_http_header_text_error()) before anything is sent
 */
-DLLLOCAL void qore_get_http_header_pairs(const QoreHashNode* headers, qore_http_header_pairs_t& out);
+DLLLOCAL void qore_get_http_header_pairs(const QoreHashNode* headers, qore_http_header_pairs_t& out,
+        std::string& text_error);
+
+//! Appends the header fields of a %Qore header hash; raises the error of a string that cannot be converted to UTF-8
+/** @return 0 if every field was appended, -1 if a string value cannot be converted, and an exception was raised
+    (\c HTTP-HEADER-ERROR); the fields are then not to be sent
+*/
+DLLLOCAL int qore_get_http_header_pairs(const QoreHashNode* headers, qore_http_header_pairs_t& out,
+        ExceptionSink* xsink);
+
+//! Raises the error that qore_get_http_header_pairs() gave in \a text_error, if any
+/** @return 0 if \a text_error is empty, -1 if not and an exception was raised (\c HTTP-HEADER-ERROR)
+*/
+DLLLOCAL int qore_raise_http_header_text_error(const std::string& text_error, ExceptionSink* xsink);
 
 //! Builds an HTTP/2 request header block and extracts the required method and path; returns -1 on error.
 DLLLOCAL int qore_get_http2_request_headers(const QoreHashNode* headers, std::string& method, std::string& path,
@@ -113,7 +131,7 @@ public:
 
     //! Adds a header field; the name is compared case-insensitively
     DLLLOCAL void add(const char* name, size_t nlen, const char* value, size_t vlen) {
-        if (nlen != 14 || strncasecmp(name, "content-length", 14)) {
+        if (nlen != 14 || qore_ascii_strncasecmp(name, "content-length", 14)) {
             return;
         }
         ++count;
@@ -171,7 +189,7 @@ private:
 DLLLOCAL inline const std::string* qore_find_http_header(const qore_http_header_pairs_t& headers,
         const char* name) {
     for (const auto& h : headers) {
-        if (!strcasecmp(h.first.c_str(), name)) {
+        if (!qore_ascii_strcasecmp(h.first.c_str(), name)) {
             return &h.second;
         }
     }
@@ -223,7 +241,7 @@ DLLLOCAL inline std::string qore_http_media_type(const char* content_type) {
         rv.erase(0, 1);
     }
     for (char& c : rv) {
-        c = static_cast<char>(qore_tolower(c));
+        c = static_cast<char>(qore_ascii_tolower(c));
     }
     return rv;
 }

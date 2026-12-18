@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -35,10 +35,13 @@
 #include "qore/intern/qore_program_private.h"
 
 //! Expression objects represent a single executable expression
-/**
+/** An Expression is created in a @ref Qore::Program "Program" and parses code in it, so its methods, except
+    @ref Qore::Expression::eval() "Expression::eval()", which runs the expression for the code that created it, as a
+    call reference does, are refused to code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+
     @since Qore 0.9.5
 */
-qclass Expression [arg=QoreExpression* e];
+qclass Expression [arg=QoreExpression* e; method_dom=EMBEDDED_LOGIC; delete_dom=EMBEDDED_LOGIC];
 
 //! Creates the expression object
 /** @param program The @ref Qore::Program "Program" object where the expression will be created
@@ -78,6 +81,7 @@ Expression::constructor(Program[QoreProgram] program, string source, string labe
     a %Program that is not (a closure, a call reference or an object, also in a hash or a list), which would answer
     for the host (see @ref sandbox_lent_program_information)
 */
-auto Expression::eval() {
+auto Expression::eval()
+        [dom_exempt=EMBEDDED_LOGIC: runs the code that the creator of the expression parsed, as a call reference does] {
     return e->eval(xsink);
 }

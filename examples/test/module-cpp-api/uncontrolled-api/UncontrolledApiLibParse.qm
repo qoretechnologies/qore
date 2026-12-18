@@ -1,0 +1,37 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A library module that declares the uncontrolled-API functional domain and parses the code of its callers in its own
+# Program and in an evaluation Program of it (qore#7832); see uncontrolled-api-restriction-classes.qtest
+
+%modern
+%allow-debugger
+%allow-reparse
+
+%requires uncontrolledprobe
+
+module UncontrolledApiLibParse {
+    version = "1.0";
+    desc = "test library module that parses the code of its callers";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    domains = "UNCONTROLLED_API";
+}
+
+#! a counter for unique function names
+our int uncontrolled_lib_parse_seq;
+
+#! parses a function returning the expression in the module's own Program and returns its value
+public auto sub uncontrolled_lib_parse_own(string expr) {
+    string name = sprintf("uncontrolled_lib_parsed_%d", ++uncontrolled_lib_parse_seq);
+    return UncontrolledProbe::parseInCurrentProgram(sprintf("auto sub %s() { return %s; }", name, expr), name);
+}
+
+#! parses a function returning the expression in an evaluation Program of the module's Program and returns its value
+public auto sub uncontrolled_lib_parse_eval(string expr) {
+    Program p = ProgramControl::getProgram().createEvalProgram(PO_NEW_STYLE);
+    p.parse(sprintf("auto sub f() { return %s; }", expr), "uncontrolled-lib-eval");
+    return p.callFunction("f");
+}

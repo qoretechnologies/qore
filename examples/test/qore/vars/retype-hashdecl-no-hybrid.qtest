@@ -1,0 +1,214 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+%modern
+
+%requires QUnit
+
+%exec-class RetypeHashdeclNoHybridTest
+
+hashdecl Foo {
+    int a = 1;
+}
+
+list<auto> sub make_untyped_list(list<auto> src) {
+    list<auto> rv = ();
+    foreach auto e in (src) {
+        push rv, e;
+    }
+    return rv;
+}
+
+hash<auto> sub make_untyped_hash(hash<auto> src) {
+    hash<auto> rv = {};
+    foreach hash<auto> p in (src.pairIterator()) {
+        rv{p.key} = p.value;
+    }
+    return rv;
+}
+
+class RetypeHashdeclNoHybridTest inherits QUnit::Test {
+    constructor() : Test("RetypeHashdeclNoHybridTest", "1.0") {
+        addTestCase("typed complex hash rejects hashdecl across all retypeValueImpl routes", \rejectTypedComplexHashTest());
+        addTestCase("hash<auto!> strips hashdecl cleanly without creating hybrid hashes", \autoNoNarrowStripTest());
+        addTestCase("positive controls: direct cast, plain hash folding, hash<auto>", \positiveControlsTest());
+        set_return_value(main());
+    }
+
+    rejectTypedComplexHashTest() {
+        hash<Foo> f();
+        list<hash<Foo>> lf = (f,);
+        auto af = f;
+        auto alf = lf;
+        list<auto> uf = make_untyped_list((f,));
+        list<auto> uuf = make_untyped_list((uf,));
+        hash<auto> uh = make_untyped_hash({"k": f});
+
+        # Precondition checks
+        assertEq("hash<Foo>", f.fullType());
+        assertEq("list<hash<Foo>>", lf.fullType());
+        assertEq("list<auto>", uf.fullType());
+        assertEq("hash<auto>", uh.fullType());
+
+        # Every route into QoreTypeInfo::retypeValueImpl() with a hashdecl and a typed complex hash
+        # (hash<string, int>) must raise RUNTIME-TYPE-ERROR and never produce a hybrid hash
+        foreach hash<auto> tc in ((
+            {"name": "cast<list<hash<string,int>>>(alf)", "fn": auto sub () { return cast<list<hash<string, int>>>(alf); }},
+            {"name": "cast<softlist<hash<string,int>>>(alf)", "fn": auto sub () { return cast<softlist<hash<string, int>>>(alf); }},
+            {"name": "new list<hash<string,int>>(f)", "fn": auto sub () { return new list<hash<string, int>>(f); }},
+            {"name": "new list<hash<string,int>>(af)", "fn": auto sub () { return new list<hash<string, int>>(af); }},
+            {"name": "cast<hash<string,hash<string,int>>>(uh)", "fn": auto sub () { return cast<hash<string, hash<string, int>>>(uh); }},
+            {"name": "new hash<string,hash<string,int>>(uh)", "fn": auto sub () { return new hash<string, hash<string, int>>(uh); }},
+            {"name": "list<hash<string,int>> = uf", "fn": auto sub () { list<hash<string, int>> x = uf; return x; }},
+            {"name": "softlist<hash<string,int>> = uf", "fn": auto sub () { softlist<hash<string, int>> x = uf; return x; }},
+            {"name": "hash<string,hash<string,int>> = uh", "fn": auto sub () { hash<string, hash<string, int>> x = uh; return x; }},
+            {"name": "list<list<hash<string,int>>> = uuf", "fn": auto sub () { list<list<hash<string, int>>> x = uuf; return x; }},
+            {"name": "cast<list<list<hash<string,int>>>>(uuf)", "fn": auto sub () { return cast<list<list<hash<string, int>>>>(uuf); }},
+        )) {
+            string err_code = "";
+            try {
+                auto r = tc.fn();
+                delete r;
+            } catch (hash<ExceptionInfo> ex) {
+                err_code = ex.err;
+            }
+            assertEq("RUNTIME-TYPE-ERROR", err_code, tc.name);
+        }
+
+        # ConstantList route: const hash<string, int> initialized from a runtime auto expression returning hash<Foo>
+        {
+            Program p(PO_MODERN);
+            string err_code = "";
+            try {
+                p.parse("hashdecl Foo { int a = 1; }\n"
+                    "auto sub mk() { return <Foo>{}; }\n"
+                    "const hash<string, int> C = mk();\n"
+                    "auto sub go() { return C; }\n", "const-hd-route");
+                p.callFunction("go");
+            } catch (hash<ExceptionInfo> ex) {
+                err_code = ex.err;
+            }
+            assertEq("RUNTIME-TYPE-ERROR", err_code, "const hash<string, int> from runtime hash<Foo>");
+        }
+
+        # Original hash<Foo> must remain intact and uncorrupted
+        assertEq("hash<Foo>", f.fullType());
+        assertTrue(af instanceof hash<Foo>);
+        assertFalse(af instanceof hash<string, int>);
+    }
+
+    autoNoNarrowStripTest() {
+        hash<Foo> f();
+        list<hash<Foo>> lf = (f,);
+        auto alf = lf;
+        hash<auto> uh = make_untyped_hash({"k": f});
+
+        # cast<list<hash<auto!>>>(alf) must strip hashdecl cleanly (never leave a hybrid hash<Foo>)
+        auto r1 = cast<list<hash<auto!>>>(alf);
+        assertFalse(r1[0] instanceof hash<Foo>);
+        assertEq("hash<auto>", r1[0].fullType());
+        r1[0].b = 2;
+        assertEq(2, r1[0].b);
+
+        # cast<hash<string, hash<auto!>>>(uh) must strip hashdecl cleanly
+        auto r2 = cast<hash<string, hash<auto!>>>(uh);
+        assertFalse(r2.k instanceof hash<Foo>);
+        assertEq("hash<auto>", r2.k.fullType());
+        r2.k.b = 2;
+        assertEq(2, r2.k.b);
+
+        # const hash<auto!> initialized from hash<Foo> must strip hashdecl cleanly
+        {
+            Program p(PO_MODERN);
+            p.parse("hashdecl Foo { int a = 1; }\n"
+                "const hash<auto!> C = <Foo>{};\n"
+                "hash<auto> sub go() { auto c = C; return {\"t\": c.fullType(), \"is_foo\": (c instanceof hash<Foo>)}; }\n",
+                "const-auto-no-narrow");
+            hash<auto> cr = p.callFunction("go");
+            assertEq("hash<auto>", cr.t);
+            assertFalse(cr.is_foo);
+        }
+
+        # Original shared hash<Foo> must still be a hash<Foo> and reject unknown members
+        assertEq("hash<Foo>", f.fullType());
+        assertTrue(f instanceof hash<Foo>);
+        string orig_err = "";
+        auto f_rt = f;
+        try {
+            f_rt.b = 2;
+        } catch (hash<ExceptionInfo> ex) {
+            orig_err = ex.err;
+        }
+        assertEq("INVALID-MEMBER", orig_err);
+    }
+
+    positiveControlsTest() {
+        hash<Foo> f();
+        auto af = f;
+
+        # Direct top-level cast<hash<string, int>> explicitly strips hashdecl via newComplexHashFromHash()
+        hash<string, int> c1 = cast<hash<string, int>>(f);
+        auto ac1 = c1;
+        assertEq("hash<string, int>", c1.fullType());
+        assertTrue(ac1 instanceof hash<string, int>);
+        assertFalse(ac1 instanceof hash<Foo>);
+        c1.b = 2;
+        assertEq({"a": 1, "b": 2}, c1);
+
+        hash<string, int> c2 = cast<hash<string, int>>(af);
+        auto ac2 = c2;
+        assertEq("hash<string, int>", c2.fullType());
+        assertTrue(ac2 instanceof hash<string, int>);
+        assertFalse(ac2 instanceof hash<Foo>);
+        c2.b = 3;
+        assertEq({"a": 1, "b": 3}, c2);
+
+        # Plain untyped hashes still fold cleanly into list<hash<string, int>> and hash<string, hash<string, int>>
+        list<auto> up = make_untyped_list((make_untyped_hash({"a": 1}),));
+        list<hash<string, int>> lp = up;
+        assertEq("list<hash<string, int>>", lp.fullType());
+        assertEq("hash<string, int>", lp[0].fullType());
+        lp[0].b = 4;
+        assertEq({"a": 1, "b": 4}, lp[0]);
+
+        # hash<auto> and union<hash<auto>, int> / union<hash<auto!>, hash<Foo>> preserve hashdecl cleanly
+        list<hash<Foo>> lf = (f,);
+        auto alf = lf;
+        list<hash<auto>> la = cast<list<hash<auto>>>(alf);
+        assertTrue(la[0] instanceof hash<Foo>);
+        assertEq("hash<Foo>", la[0].fullType());
+
+        auto lu1 = cast<list<union<hash<auto>, int>>>(alf);
+        assertTrue(lu1[0] instanceof hash<Foo>);
+        assertEq("hash<Foo>", lu1[0].fullType());
+
+        auto lu2 = cast<list<union<hash<auto!>, hash<Foo>>>>(alf);
+        assertTrue(lu2[0] instanceof hash<Foo>);
+        assertEq("hash<Foo>", lu2[0].fullType());
+
+        auto lu3 = cast<list<union<hash<string, int>, hash<Foo>>>>(alf);
+        assertTrue(lu3[0] instanceof hash<Foo>);
+        assertEq("hash<Foo>", lu3[0].fullType());
+
+        auto lp_an = cast<list<*hash<auto!>>>(alf);
+        assertFalse(lp_an[0] instanceof hash<Foo>);
+        assertEq("hash<auto>", lp_an[0].fullType());
+
+        {
+            Program p(PO_MODERN);
+            p.parse("hashdecl Foo { int a = 1; }\n"
+                "const union<hash<auto>, int> C1 = <Foo>{};\n"
+                "const union<hash<auto!>, hash<Foo>> C2 = <Foo>{};\n"
+                "hash<auto> sub go() {\n"
+                "    auto c1 = C1; auto c2 = C2;\n"
+                "    return {\"t1\": c1.fullType(), \"f1\": (c1 instanceof hash<Foo>),\n"
+                "            \"t2\": c2.fullType(), \"f2\": (c2 instanceof hash<Foo>)};\n"
+                "}\n", "const-union-hd");
+            hash<auto> ur = p.callFunction("go");
+            assertEq("hash<Foo>", ur.t1);
+            assertTrue(ur.f1);
+            assertEq("hash<Foo>", ur.t2);
+            assertTrue(ur.f2);
+        }
+    }
+}

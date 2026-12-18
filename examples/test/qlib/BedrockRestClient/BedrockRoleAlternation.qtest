@@ -307,6 +307,45 @@ class BedrockRoleAlternationTest inherits QUnit::Test {
         ));
         assertEq(("reasoningContent", "text"), map (keys $1)[0], msgs[1].content);
         assertEq("hello", msgs[1].content[1].text);
+        # assistant message with text, unsupported content_parts, and tool_calls keeps its text (kills M5)
+        msgs = send((
+            user("hi"),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "assistant",
+                "content": "calling tool",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+                "tool_calls": (<QoreLlmUtils::ChatToolCall>{"id": "t1", "name": "get_weather",
+                    "arguments": {"city": "Prague"}},),
+            },
+        ));
+        assertEq(("text", "toolUse"), map (keys $1)[0], msgs[1].content);
+        assertEq("calling tool", msgs[1].content[0].text);
+        assertEq("t1", msgs[1].content[1].toolUse.toolUseId);
+        # same with reasoning_blocks leading the assistant turn
+        msgs = send((
+            user("hi"),
+            <QoreLlmUtils::ChatMessage>{
+                "role": "assistant",
+                "content": "calling tool",
+                "reasoning_blocks": ({"type": "thinking", "thinking": "t1", "signature": "s1"},),
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+                "tool_calls": (<QoreLlmUtils::ChatToolCall>{"id": "t2", "name": "get_weather",
+                    "arguments": {"city": "Prague"}},),
+            },
+        ));
+        assertEq(("reasoningContent", "text", "toolUse"), map (keys $1)[0], msgs[1].content);
+        assertEq("calling tool", msgs[1].content[1].text);
+        assertEq("t2", msgs[1].content[2].toolUse.toolUseId);
+        # system message with text and unsupported content_parts falls back to text
+        hash<auto> sys_body = sendBody((
+            <QoreLlmUtils::ChatMessage>{
+                "role": "system",
+                "content": "sys fallback",
+                "content_parts": (<QoreLlmUtils::ContentPart>{"type": "audio"},),
+            },
+            user("hi"),
+        ));
+        assertEq(({"text": "sys fallback"},), sys_body.system);
         # when content_parts gives a block, content is not appended
         hash<QoreLlmUtils::ChatMessage> with_part = <QoreLlmUtils::ChatMessage>{
             "role": "user",

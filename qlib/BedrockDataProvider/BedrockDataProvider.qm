@@ -26,8 +26,8 @@
 %modern
 
 %requires(reexport) DataProvider
-%requires(reexport) AwsRestClient
-%requires(reexport) BedrockRestClient
+%requires(reexport) AwsRestClient >= 1.5
+%requires(reexport) BedrockRestClient >= 1.3
 %requires RestClientIo
 %requires RestSchemaActions
 %requires OpenApi3
@@ -36,7 +36,7 @@
 module BedrockDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "typed AWS Bedrock inference, guardrail, model, evaluation, and administration actions";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -108,6 +108,28 @@ module BedrockDataProvider {
     };
 }
 
+#! Sets the masked chain of the exception being handled, or drops it if it cannot be set (qoretechnologies/qore#8755)
+/** A value that the masking rewrote can be invalid in an @ref Qore::ExceptionInfo "ExceptionInfo" hash; the masked
+    exception is then handed on with no chained exceptions, instead of with the error of the invalid chain, which
+    would replace it
+*/
+sub set_masked_chain(*hash<auto> next) {
+    bool chained;
+    try {
+        if (next) {
+            set_exception_chain(next);
+        } else {
+            set_exception_chain();
+        }
+        chained = True;
+    } catch () {
+        # the chain is unchanged: it is dropped below, as it may not be masked
+    }
+    if (!chained) {
+        set_exception_chain();
+    }
+}
+
 /** @mainpage BedrockDataProvider Module
 
     @tableofcontents
@@ -123,15 +145,17 @@ module BedrockDataProvider {
     profiles; missing, null, empty, union, list, and document values are passed through as given. Control-plane
     and runtime calls are sent to the regional endpoint of the connection's AWS region with the same SigV4
     credentials. A certificate pinned with \c ssl_pinned_cert for the runtime endpoint (by the client or by its
-    shared connection manager) is not applied to the control-plane endpoint, which is another server: control-plane
-    calls then use a copy of the runtime's connection manager, with its proxy, timeouts, limits, redirect and other
-    settings, without the pin and the verification opt-outs given with it, which rely on the pin; they are always
+    shared connection manager), or a verification opt-out of the runtime's connection manager (\c accept_all_certs
+    or a \c ssl_verify_mode without \c SSL_VERIFY_PEER), is not applied to the control-plane endpoint, which is
+    another server: control-plane calls then use a copy of the runtime's connection manager, with its proxy,
+    timeouts, limits, redirect and other settings, without the pin and without a verification opt-out; they are always
     verified, whatever the process-wide TLS verification mode, with the trust options of the runtime's connection
     manager or, when it has none, with those of the client, else with the system's CA certificates (see the TLS
     verification section of the BedrockRestClient module). The copy is made once, when the routing client is created,
     by the code that creates it; code that may not copy the runtime's connection manager, such as code that a sandbox
     restricts or that is restricted from the network and that the client was lent to, creates a routing client whose
-    control-plane calls are checked with the runtime's manager instead. The close() method of the routing client
+    control-plane calls are checked with the runtime's manager instead when it pins a certificate, and cannot create
+    one when it does not verify its server (\c PERMISSION-DENIED). The close() method of the routing client
     closes the idle connections of the control plane without shutting its connection manager down. The logger
     and the URL path mask set on the routing client apply to its control-plane calls too. Action names and
     descriptions are provided in English, Czech, German, Spanish, French, Italian, Japanese, Korean, Polish, Slovak,
@@ -168,6 +192,16 @@ qdp 'bedrock{aws_region=us-east-1}/converse' \
     @endcode
 
     @section bedrockdataproviderrelnotes Release Notes
+
+    @subsection bedrockdataprovider_v1_1 BedrockDataProvider v1.1
+    - the region of a connection is checked as a region name before it builds the host that the signed requests
+      go to (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
+    - added the \c tls_options constructor option accepting the standard TLS client options validated by
+      \c HttpClientIo::http_client_tls_client_options() (\c ssl_verify_cert, \c ssl_verify_mode, \c accept_all_certs, \c ssl_ca_file, \c ssl_ca_path,
+      \c ssl_trust_store, \c ssl_pinned_cert, \c ssl_cert_path, \c ssl_cert_data, \c ssl_cert_der,
+      \c ssl_key_path, \c ssl_key_data, \c ssl_key_der, and \c ssl_key_password), enforcing
+      @ref Qore::DOM_FILESYSTEM "FILESYSTEM" restrictions on file-path TLS options when creating the
+      underlying HTTP client (<a href="https://github.com/qoretechnologies/qore/issues/9130">issue 9130</a>)
 
     @subsection bedrockdataprovider_v1_0 BedrockDataProvider v1.0
     - initial release

@@ -145,8 +145,9 @@ public class FirecrawlDataProviderBase inherits DataProvider::AbstractDataProvid
         "keys": [...]}.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
-        *string formatted = formatFirecrawlBody(ex.arg.body);
+        *string formatted = formatFirecrawlBody(arg.body);
         if (formatted.val()) {
             desc += ": " + formatted;
         }

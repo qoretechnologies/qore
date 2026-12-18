@@ -36,9 +36,11 @@
 #include "qore/intern/ConstantList.h"
 #include "qore/intern/QoreNamespaceIntern.h"
 #include "qore/intern/typed_hash_decl_private.h"
+#include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/QoreSandboxManager.h"
 #include "qore/intern/QoreSandboxProvenance.h"
+#include "qore/intern/QoreStatementTemps.h"
 
 const char* get_access_string(ClassAccess access) {
     switch (access) {
@@ -355,28 +357,124 @@ const QoreTypeInfo* QoreExternalMemberBase::getTypeInfo() const {
     return reinterpret_cast<const QoreMemberInfoBase*>(this)->getTypeInfo();
 }
 
+//! raises the exception for the default value of a member whose initialization expression needs an object (qore#8987)
+/** @param cls the class whose member list has \a mi, if known
+*/
+static int qore_raise_member_default_needs_object(const QoreMemberInfoBase* mi, const qore_class_private* cls,
+        ExceptionSink* xsink) {
+    const char* mname = nullptr;
+    if (cls) {
+        for (auto& i : cls->members.getList()) {
+            if (i.second == mi) {
+                mname = i.first;
+                break;
+            }
+        }
+    }
+    QoreStringNode* desc = new QoreStringNode("the initialization expression of member ");
+    if (mname) {
+        desc->sprintf("'%s::%s' ", cls->name.c_str(), mname);
+    }
+    if (mi->loc && mi->loc->getFile()) {
+        desc->sprintf("declared at %s:%d ", mi->loc->getFile(), mi->loc->start_line);
+    }
+    desc->concat("needs an object of the class: it refers to self, to a member or a method of the object, or starts "
+        "a background expression in the object's context, so it cannot be evaluated without an object");
+    xsink->raiseException("MEMBER-INITIALIZER-ERROR", desc);
+    return -1;
+}
+
+//! keeps the source Program of the class \a cls with \a keep and enters it with \a entry for the evaluation of a
+//! member's default value: the initializer is code of the class's Program, as when an object of the class is created
+//! (qore#9153)
+/** @return 0 for OK, -1 if an exception was raised (the Program has been deleted)
+*/
+static int qore_enter_member_default_program(const qore_class_private& cls, QoreDeclaringProgramHelper& keep,
+        QoreMemberInitProgramHolder& entry, ExceptionSink* xsink) {
+    if (cls.enterSourceProgramForInit(keep, xsink)) {
+        return -1;
+    }
+    return cls.enterProgramForMemberInit(entry, xsink);
+}
+
+//! evaluates the initialization expression of a member for its default value without an object (qore#8987)
+/** The caller's object, such as a reflection object, is not an object of the class: the expression is evaluated with
+    no object, in the context of the class that declares the member (nullptr for a hashdecl member).  A caller's
+    closure needs no detaching: closure variables are found by their declaration, and the expression can use only its
+    own local variables and the top-level ones, which a caller's closure holds only as the same variables
+*/
+static QoreValue qore_eval_member_default(const QoreMemberInfoBase* mi, const qore_class_private* cls_ctx,
+        ExceptionSink* xsink) {
+    assert(mi->initIsCode());
+    ObjectSubstitutionHelper osh(nullptr, cls_ctx);
+    // the expression is evaluated as a statement of its own, as when an object is created (see
+    // qore_class_private::initMember())
+    QoreScopedEvalHolder val(mi->exp, true, xsink);
+    return *xsink ? QoreValue() : val.takeReferencedValue();
+}
+
 QoreValue QoreExternalMemberBase::getDefaultValue(ExceptionSink* xsink) const {
-    return reinterpret_cast<const QoreMemberInfoBase*>(this)->exp.eval(xsink);
+    const QoreMemberInfoBase* mi = reinterpret_cast<const QoreMemberInfoBase*>(this);
+    if (!mi->initIsCode()) {
+        return mi->exp.refSelf();
+    }
+    if (mi->initNeedsObject()) {
+        qore_raise_member_default_needs_object(mi, mi->getDeclaringClass(), xsink);
+        return QoreValue();
+    }
+    const qore_class_private* decl_cls = mi->getDeclaringClass();
+    // the initializer is code of the Program of the class that declares it (see qore_enter_member_default_program())
+    QoreDeclaringProgramHelper src_pgm_helper;
+    QoreMemberInitProgramHolder entry;
+    if (decl_cls && qore_enter_member_default_program(*decl_cls, src_pgm_helper, entry, xsink)) {
+        return QoreValue();
+    }
+    return qore_eval_member_default(mi, decl_cls, xsink);
 }
 
 QoreValue QoreExternalMemberBase::getDefaultValue(const QoreClass& cls, ExceptionSink* xsink) const {
     const QoreMemberInfoBase* mi = reinterpret_cast<const QoreMemberInfoBase*>(this);
-    // the initializer is code of the class's source Program (see QoreDeclaringProgramHelper)
-    QoreDeclaringProgramHelper src_pgm_helper;
-    if (mi->initIsCode() && qore_class_private::get(cls)->enterSourceProgramForInit(src_pgm_helper, xsink)) {
+    if (!mi->initIsCode()) {
+        return mi->exp.refSelf();
+    }
+    const qore_class_private* qc = qore_class_private::get(cls);
+    if (mi->initNeedsObject()) {
+        qore_raise_member_default_needs_object(mi, qc, xsink);
         return QoreValue();
     }
-    return mi->exp.eval(xsink);
+    // the initializer of a normal member is code of the class that declares it, which is a parent class for a member
+    // that the class inherits; that of a static variable is code of the class
+    const qore_class_private* eval_cls = mi->getDeclaringClass();
+    if (!eval_cls) {
+        eval_cls = qc;
+    }
+    // the initializer is code of the class's source Program (see qore_enter_member_default_program())
+    QoreDeclaringProgramHelper src_pgm_helper;
+    QoreMemberInitProgramHolder entry;
+    if (qore_enter_member_default_program(*eval_cls, src_pgm_helper, entry, xsink)) {
+        return QoreValue();
+    }
+    return qore_eval_member_default(mi, eval_cls, xsink);
 }
 
 QoreValue QoreExternalMemberBase::getDefaultValue(const TypedHashDecl& hd, ExceptionSink* xsink) const {
     const QoreMemberInfoBase* mi = reinterpret_cast<const QoreMemberInfoBase*>(this);
-    // the initializer is code of the Program that declared the hashdecl (see QoreDeclaringProgramHelper)
+    if (!mi->initIsCode()) {
+        return mi->exp.refSelf();
+    }
+    // the initializer is code of the Program that declared the hashdecl, which is kept (QoreDeclaringProgramHelper)
+    // and entered as a call of its code (qore#9153)
+    const typed_hash_decl_private* hdp = typed_hash_decl_private::get(hd);
     QoreDeclaringProgramHelper src_pgm_helper;
-    if (mi->initIsCode() && typed_hash_decl_private::get(hd)->enterSourceProgram(src_pgm_helper, xsink)) {
+    if (hdp->enterSourceProgram(src_pgm_helper, xsink)) {
         return QoreValue();
     }
-    return mi->exp.eval(xsink);
+    QoreMemberInitProgramHolder entry;
+    if (QoreProgram* pgm = hdp->getSourceProgram(); pgm && qore_enter_program_for_member_init(entry, pgm, xsink)) {
+        return QoreValue();
+    }
+    // a hashdecl member's initializer has no object and runs in no class context
+    return qore_eval_member_default(mi, nullptr, xsink);
 }
 
 const QoreExternalProgramLocation* QoreExternalMemberBase::getSourceLocation() const {
@@ -552,8 +650,7 @@ QoreValue QoreExternalFunction::evalFunction(const QoreExternalVariant* variant,
     );
 }
 
-//! returns the functional domains of \a dom that the caller or the target Program does not allow
-static int64 qore_reflection_denied_domains(const QoreReflectionCaller& caller, int64 dom, const QoreProgram* target) {
+int64 qore_reflection_denied_domains(const QoreReflectionCaller& caller, int64 dom, const QoreProgram* target) {
     int64 denied = 0;
     for (int i = 0; i < 64; ++i) {
         int64 bit = static_cast<int64>(1ULL << i);
@@ -609,11 +706,30 @@ static QORE_INTERN_ALWAYS_INLINE QoreValue qore_reflection_function_impl(Lexical
     // Keep domain errors ahead of the Program-access error for a builtin that the caller already cannot use.
     bool caller_refused = false;
     int64 dom = variant ? variant->getDomain() : external.getDomain();
-    if (!caller.allowsDomain(dom, pgm, &caller_refused)) {
+    // a fixed variant of an uncontrolled API is refused for the restriction classes that its runtime does not enforce,
+    // as in a call (the evaluation does not check it again; a variant resolved at run time is checked when it is
+    // resolved, qore#7832): by the caller's options, and by the target Program as the builtins check the code of a
+    // Program (a library module's Program trusted with uncontrolled APIs does not refuse its own classes)
+    const int64 implied = variant ? qore_variant_uncontrolled_api_refused_classes(*variant) : 0;
+    bool allowed = caller.allowsDomain(dom, pgm, &caller_refused);
+    if (allowed && implied) {
+        if (!caller.allowsDomain(implied, nullptr)) {
+            allowed = false;
+            caller_refused = true;
+        } else if (pgm && qore_program_refuses_uncontrolled_apis(pgm,
+                QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS & ~implied)) {
+            allowed = false;
+            caller_refused = false;
+        }
+    }
+    dom |= implied;
+    if (!allowed) {
+        const int64 denied = qore_reflection_denied_domains(caller, dom, pgm);
         xsink->raiseException("INVALID-FUNCTION-ACCESS", "%s do not allow access to function '%s(%s)'; "
-            "functional domain: %s", caller_refused ? "parse options" : "the parse options of the Program it was "
+            "functional domain: %s%s", caller_refused ? "parse options" : "the parse options of the Program it was "
             "found in", external.getName(), variant ? variant->getSignatureText() : "...",
-            qore_describe_source_domains(qore_reflection_denied_domains(caller, dom, pgm)).c_str());
+            qore_describe_source_domains(denied).c_str(),
+            qore_uncontrolled_api_denial_note(variant ? denied & ~variant->getDomain() : 0).c_str());
         return QoreValue();
     }
     // Builtins can enter user code or construct Programs as well (for example create_object()), so every call
@@ -860,7 +976,7 @@ int qore_class_check_deleted_owner(const QoreClass& cls, int64 domain, Exception
     const qore_class_private* qc = qore_class_private::get(cls);
     // as qore_class_private::getMethodForEval(): no source Program, not released by one, and the namespace that
     // declared the class destroyed with the namespace tree of the Program that owned it
-    if (qc->spgm.load() || qc->released_spgm_id.load() || qc->hasNamespace() || !qc->namespaceIsDeleted()) {
+    if (!qc->ownerDeleted()) {
         return 0;
     }
     xsink->raiseException("PROGRAM-ERROR", "cannot call code of class '%s'; the Program object that owns the class "
@@ -869,6 +985,10 @@ int qore_class_check_deleted_owner(const QoreClass& cls, int64 domain, Exception
 }
 
 const QoreNamespace* qore_program_find_namespace(const QoreProgram& pgm, const QoreNamespace& ns) {
+#ifdef DEBUG
+    // the namespace is walked next (qore#8591)
+    qore_decl_path_test_hook(ns.getName(), 12);
+#endif
     const RootQoreNamespace* root = pgm.getRootNS();
     // a namespace in the Program's tree is its own
     const QoreNamespace* top = &ns;
@@ -887,6 +1007,53 @@ const QoreNamespace* qore_program_find_namespace(const QoreProgram& pgm, const Q
     }
     QoreString path(ns.getPath());
     return pgm.findNamespace(path);
+}
+
+//! looks up the namespace \a n of a declaration, entered with \a ns_entry, in \a pgm (see
+//! qore_program_find_decl_namespace())
+/** The read lock of the runtime namespace of the root namespace of \a n is taken first, unless \a ns_entry holds it
+    already (a namespace of another Program), as the class callers in QoreClass.cpp do
+    (QoreNamespaceEntry::lockRootOf()): a namespace of the current Program is otherwise not fenced against a runtime
+    merge into that Program (a module loaded or declarations imported at run time, under RuntimeNamespaceMergeLocker),
+    which adds namespaces and declarations to the containers that the walk reads; a merge keeps the namespaces that it
+    merges into and deletes none of them
+*/
+static const QoreNamespace* find_decl_namespace(const QoreProgram& pgm, QoreNamespaceEntry& ns_entry,
+        const qore_ns_private* n, std::string& missing_path) {
+    if (!n) {
+        return nullptr;
+    }
+    ns_entry.lockRootOf(n);
+    const QoreNamespace* rv = qore_program_find_namespace(pgm, *n->ns);
+    if (!rv) {
+        missing_path = n->ns->getPath(true);
+    }
+    return rv;
+}
+
+const QoreNamespace* qore_program_find_decl_namespace(const QoreProgram& pgm, const QoreClass& cls,
+        std::string& missing_path) {
+    // the namespace that declared the class is walked while it cannot be destroyed: it can belong to another Program
+    // (qore#8591)
+    QoreNamespaceEntry ns_entry;
+    const qore_ns_private* n = qore_class_private::get(cls)->enterNamespace(ns_entry, &pgm);
+    return find_decl_namespace(pgm, ns_entry, n, missing_path);
+}
+
+const QoreNamespace* qore_program_find_decl_namespace(const QoreProgram& pgm, const TypedHashDecl& th,
+        std::string& missing_path) {
+    // as for a class
+    QoreNamespaceEntry ns_entry;
+    const qore_ns_private* n = typed_hash_decl_private::get(th)->enterNamespace(ns_entry);
+    return find_decl_namespace(pgm, ns_entry, n, missing_path);
+}
+
+const QoreNamespace* qore_program_find_decl_namespace(const QoreProgram& pgm, const QoreEnumDecl& ed,
+        std::string& missing_path) {
+    // as for a class
+    QoreNamespaceEntry ns_entry;
+    const qore_ns_private* n = qore_enum_decl_private::get(ed)->enterNamespace(ns_entry);
+    return find_decl_namespace(pgm, ns_entry, n, missing_path);
 }
 
 // the functional domains that a Program restricts, and the ones it must allow explicitly
@@ -1042,6 +1209,15 @@ int QoreReflectionCaller::checkProgramAccess(const QoreProgram* target, const ch
         && pgm->getParseOptions().hasAny(QoreParseOptions(PO_IN_MODULE));
     bool privileged = !((po & compared) & ~tpo)
         && (access == Access::Structural || default_module || !((tpo & qore_positive_domains) & ~po));
+    // code restricted from embedded logic may inspect the declarations of another Program, but not reach its code or
+    // data, whatever the options of that Program: only those of a module's Program and of a Program that it created
+    // (above), and, for library code, those of its caller (below) (qore#9125)
+    bool embedded_logic_refused = false;
+    if (privileged && access != Access::Structural && po.hasAny(QoreParseOptions(PO_NO_EMBEDDED_LOGIC))
+            && !tpo.hasAny(QoreParseOptions(PO_IN_MODULE))) {
+        privileged = false;
+        embedded_logic_refused = true;
+    }
     if (!privileged && !((po & compared) & ~tpo) && pgm
             && pgm->getParseOptions().hasAny(QoreParseOptions(PO_IN_MODULE))) {
         // A library can reflect back into its active caller (for example, to construct an application subclass).
@@ -1086,6 +1262,12 @@ int QoreReflectionCaller::checkProgramAccess(const QoreProgram* target, const ch
     }
     if (privileged) {
         return 0;
+    }
+    if (embedded_logic_refused) {
+        xsink->raiseException("REFLECTION-ACCESS-ERROR", "code in Program " QLLD " cannot %s Program " QLLD ": it is "
+            "restricted from the EMBEDDED_LOGIC functional domain (PO_NO_EMBEDDED_LOGIC), which allows it only to "
+            "inspect the declarations of another Program", (int64)pgm_id, what, (int64)target->getProgramId());
+        return -1;
     }
     xsink->raiseException("REFLECTION-ACCESS-ERROR", "code in Program " QLLD " cannot %s Program " QLLD ": it is not "
         "that Program, did not create it, and has fewer privileges than it", (int64)pgm_id, what,
@@ -1198,20 +1380,26 @@ bool QoreReflectionCaller::appliesModuleExports(const QoreProgram* target) const
     return !(pgm_id && qore_program_private::programCreatedBy(*target, pgm_id));
 }
 
-bool QoreReflectionCaller::canSeeNamespace(const QoreProgram* target, const QoreNamespace* ns) const {
-    if (!ns || !appliesModuleExports(target)) {
-        return true;
-    }
-    // as when the module is imported (qore_ns_private::copyMergeCommittedNamespace()): a namespace that the module
-    // declares without "public" is not exported, nor is anything in it; a namespace that the module imported was
-    // exported by the module that declares it
-    for (const QoreNamespace* i = ns; i; i = i->getParent()) {
+//! Returns true if a module exports the namespace \a ns and the namespaces that contain it
+/** As when the module is imported (qore_ns_private::copyMergeCommittedNamespace()): a namespace that the module
+    declares without "public" is not exported, nor is anything in it; a namespace that the module imported was
+    exported by the module that declares it.  The caller keeps the namespace tree from being destroyed.
+*/
+static bool qore_reflection_ns_exported(const QoreNamespace& ns) {
+    for (const QoreNamespace* i = &ns; i; i = i->getParent()) {
         const qore_ns_private* p = qore_ns_private::get(*i);
         if (!p->root && !p->builtin && !p->pub && !p->imported) {
             return false;
         }
     }
     return true;
+}
+
+bool QoreReflectionCaller::canSeeNamespace(const QoreProgram* target, const QoreNamespace* ns) const {
+    if (!ns || !appliesModuleExports(target)) {
+        return true;
+    }
+    return qore_reflection_ns_exported(*ns);
 }
 
 bool QoreReflectionCaller::canSeeDeclaration(const QoreProgram* target, const QoreNamespace* ns,
@@ -1235,10 +1423,35 @@ bool QoreReflectionCaller::canSeeClass(const QoreProgram* target, const QoreClas
     if (!cls || cls->isSystem()) {
         return true;
     }
+    const qore_class_private* priv = qore_class_private::get(*cls);
     // an imported class shares its declaration with the original: the Program and namespace that declare it, and
-    // its public flag
-    const QoreProgram* spgm = cls->getSourceProgram();
-    return canSeeDeclaration(spgm ? spgm : target, cls->getNamespace(), cls->isModulePublic());
+    // its public flag; the source Program, which another thread can delete, is read under the lock of the class,
+    // under which it is cleared before it can be freed (as in qore_class_code_restricts_lent_domain()): its options
+    // and creators are read without a lock, so the boundary of a source Program that is being deleted is decided as
+    // for a live one (qore#8591); a released source Program, or none, leaves it to the target
+    bool applies;
+    {
+        std::lock_guard<std::mutex> al(priv->dataLock());
+        const QoreProgram* src = priv->spgm.load(std::memory_order_acquire);
+        applies = appliesModuleExports(src ? src : target);
+    }
+    if (!applies) {
+        return true;
+    }
+    if (!cls->isModulePublic()) {
+        return false;
+    }
+    // the namespace that declares the class is walked while the Program that owns it cannot destroy it, as for the
+    // other reflection lookups of the namespace of a declaration (qore_program_find_decl_namespace(), qore#8591)
+    QoreNamespaceEntry ns_entry;
+    if (const qore_ns_private* n = priv->enterNamespace(ns_entry)) {
+        return qore_reflection_ns_exported(*n->ns);
+    }
+    // a public class whose namespace has been cleared has none to hide it (a destroyed root namespace has cleared
+    // the namespaces of its classes first); a namespace that the calling thread cannot enter hides the class (fails
+    // closed): only a thread unknown to Qore cannot, on which no QoreReflectionCaller can be made (its constructor
+    // reads the thread's data), so the line is a defense in depth
+    return !priv->hasNamespace();
 }
 
 int QoreReflectionCaller::checkModuleExport(bool visible, const char* kind, const char* name,

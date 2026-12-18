@@ -1,0 +1,193 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../../qlib"
+%requires QUnit
+%requires ../../../../ExecModeHarness.qm
+%requires ../../../../TestInterpreter.qm
+
+%exec-class EnumRedeclarationExpressionsTest
+
+#! Tests an enum of another module declared again with member values that are expressions (qore#9159, qore#9207)
+/** A module that requires another module can declare a public enum of that module again if it is the same enum; the
+    redeclaration is compared with the other module's enum once the enums of the parse are initialized, so that its
+    member values (builtin functions of a functional domain and constants) are resolved with the declarations of the
+    whole parse; a member value that calls a user function of the module, also one declared after the enum, is refused
+    as a use of user code, as in an enum declared new (qore#9207).  A redeclaration whose
+    values cannot be initialized reports its own error and is not compared, and none is evaluated in a parse that has
+    already failed, when it was parsed or when its other enums were initialized.  Its references to the members of
+    the enum, also by their bare names, are checked as those of an enum declared new are: a member not declared
+    before it, its own member or a member it does not declare is an error, and a bare member name names its own
+    member, also when another enum of the module declared again has a member of that name.  Before, the
+    redeclaration was compared when its namespace was merged, with its member values not resolved: a user function
+    call crashed and a builtin call aborted a debug build.
+    The checks are in enum-redeclaration-expressions-worker.qr, which is run in each execution mode; every run must
+    give the results below.
+*/
+class EnumRedeclarationExpressionsTest inherits QUnit::Test {
+    public {
+        #! the result of every check the worker makes
+        const Expected = {
+            "user-function-equal":
+                "PARSE-EXCEPTION: enum member 'X::A': value calls user function 'one()'; enum member values "
+                + "must be constant expressions, which cannot use user code (while loading user module "
+                + "\"UserfunctionequalMod\" from path \"<tmp>/UserfunctionequalMod.qm\") | PARSE-EXCEPTION: enum "
+                + "member 'X::B': value calls user function 'one()'; enum member values must be constant "
+                + "expressions, which cannot use user code",
+            "user-function-other":
+                "PARSE-EXCEPTION: enum member 'X::A': value calls user function 'one()'; enum member values "
+                + "must be constant expressions, which cannot use user code (while loading user module "
+                + "\"UserfunctionotherMod\" from path \"<tmp>/UserfunctionotherMod.qm\") | PARSE-EXCEPTION: enum "
+                + "member 'X::B': value calls user function 'one()'; enum member values must be constant "
+                + "expressions, which cannot use user code",
+            "builtin-equal": "2",
+            "builtin-equal-ran": "True",
+            "builtin-other":
+                "PARSE-EXCEPTION: enum \"X\" has already been defined in namespace \"::BuiltinotherNs\" by "
+                + "module \"BuiltinotherBase\"; module \"BuiltinotherMod\" cannot declare it again with another "
+                + "base type or other members or values (while loading user module \"BuiltinotherMod\" from "
+                + "path \"<tmp>/BuiltinotherMod.qm\")",
+            "builtin-unresolved":
+                "PARSE-EXCEPTION: cannot resolve bareword 'x' to any reachable object; did you mean 'A' or "
+                + "'B'? (while initializing enum member 'X::B') (while loading user module "
+                + "\"BuiltinunresolvedMod\" from path \"<tmp>/BuiltinunresolvedMod.qm\")",
+            "function-declared-after":
+                "PARSE-EXCEPTION: enum member 'X::B': value calls user function 'two()'; enum member values "
+                + "must be constant expressions, which cannot use user code (while loading user module "
+                + "\"FunctiondeclaredafterMod\" from path \"<tmp>/FunctiondeclaredafterMod.qm\")",
+            "parse-with-errors": "PARSE-EXCEPTION: constant 'Dup' has already been defined in '::' (while loading user "
+                + "module \"ParsewitherrorsMod\" from path \"<tmp>/ParsewitherrorsMod.qm\")",
+            "parse-with-errors-ran": "False",
+            "enum-with-errors":
+                "PARSE-EXCEPTION: cannot resolve bareword 'nosuch' to any reachable object (while initializing enum "
+                + "member 'Other::A') (while loading user module \"EnumwitherrorsMod\" from path "
+                + "\"<tmp>/EnumwitherrorsMod.qm\")",
+            "enum-with-errors-ran": "False",
+            "constant-equal": "2",
+            "forward-reference":
+                "PARSE-EXCEPTION: enum member 'X::B' is referenced before its value is initialized; the value of an "
+                + "enum member can reference only the members of its enum declared before it (while initializing "
+                + "enum member 'X::A') (while loading user module \"ForwardreferenceMod\" from path "
+                + "\"<tmp>/ForwardreferenceMod.qm\")",
+            "forward-reference-new":
+                "PARSE-EXCEPTION: enum member 'X::B' is referenced before its value is initialized; the value of an "
+                + "enum member can reference only the members of its enum declared before it (while initializing "
+                + "enum member 'X::A') (while loading user module \"ForwardreferencenewMod\" from path "
+                + "\"<tmp>/ForwardreferencenewMod.qm\")",
+            "forward-reference-bare":
+                "PARSE-EXCEPTION: enum member 'X::B' is referenced before its value is initialized; the value of an "
+                + "enum member can reference only the members of its enum declared before it (while initializing "
+                + "enum member 'X::A') (while loading user module \"ForwardreferencebareMod\" from path "
+                + "\"<tmp>/ForwardreferencebareMod.qm\")",
+            "forward-reference-bare-new":
+                "PARSE-EXCEPTION: enum member 'X::B' is referenced before its value is initialized; the value of an "
+                + "enum member can reference only the members of its enum declared before it (while initializing "
+                + "enum member 'X::A') (while loading user module \"ForwardreferencebarenewMod\" from path "
+                + "\"<tmp>/ForwardreferencebarenewMod.qm\")",
+            "self-reference":
+                "PARSE-EXCEPTION: recursive reference to enum member 'X::B' in the initialization of its own value "
+                + "(while initializing enum member 'X::B') (while loading user module \"SelfreferenceMod\" from path "
+                + "\"<tmp>/SelfreferenceMod.qm\")",
+            "self-reference-new":
+                "PARSE-EXCEPTION: recursive reference to enum member 'X::B' in the initialization of its own value "
+                + "(while initializing enum member 'X::B') (while loading user module \"SelfreferencenewMod\" from "
+                + "path \"<tmp>/SelfreferencenewMod.qm\")",
+            "missing-member":
+                "PARSE-EXCEPTION: enum member 'X::B' is referenced, but the declaration of enum 'X' being "
+                + "initialized has no member 'B' (while initializing enum member 'X::C') (while loading user "
+                + "module \"MissingmemberMod\" from path \"<tmp>/MissingmemberMod.qm\")",
+            "backward-reference": "2",
+            "nested-equal": "2",
+            "nested-other":
+                "PARSE-EXCEPTION: enum \"X\" has already been defined in namespace \"::NestedotherNs::Inner\" by "
+                + "module \"NestedotherBase\"; module \"NestedotherMod\" cannot declare it again with another base "
+                + "type or other members or values (while loading user module \"NestedotherMod\" from path "
+                + "\"<tmp>/NestedotherMod.qm\")",
+            "two-equal": "6",
+            "two-one-other":
+                "PARSE-EXCEPTION: enum \"Y\" has already been defined in namespace \"::TwooneotherNs\" by module "
+                + "\"TwooneotherBase\"; module \"TwooneotherMod\" cannot declare it again with another base type or "
+                + "other members or values (while loading user module \"TwooneotherMod\" from path "
+                + "\"<tmp>/TwooneotherMod.qm\")",
+            "collide-equal": "4",
+            "collide-equal-reverse": "4",
+            "collide-other":
+                "PARSE-EXCEPTION: enum \"Y\" has already been defined in namespace \"::CollideotherNs\" by module "
+                + "\"CollideotherBase\"; module \"CollideotherMod\" cannot declare it again with another base type or "
+                + "other members or values (while loading user module \"CollideotherMod\" from path "
+                + "\"<tmp>/CollideotherMod.qm\")",
+            "collide-other-reverse":
+                "PARSE-EXCEPTION: enum \"Y\" has already been defined in namespace \"::CollideotherreverseNs\" by "
+                + "module \"CollideotherreverseBase\"; module \"CollideotherreverseMod\" cannot declare it again with "
+                + "another base type or other members or values (while loading user module \"CollideotherreverseMod\" "
+                + "from path \"<tmp>/CollideotherreverseMod.qm\")",
+            "collide-namespace-equal": "4",
+            "collide-namespace-equal-reverse": "4",
+            "collide-namespace-other":
+                "PARSE-EXCEPTION: enum \"Y\" has already been defined in namespace \"::CollidenamespaceotherNs\" by "
+                + "module \"CollidenamespaceotherBase\"; module \"CollidenamespaceotherMod\" cannot declare it again "
+                + "with another base type or other members or values (while loading user module "
+                + "\"CollidenamespaceotherMod\" from path \"<tmp>/CollidenamespaceotherMod.qm\")",
+            "collide-namespace-other-reverse":
+                "PARSE-EXCEPTION: enum \"Y\" has already been defined in namespace "
+                + "\"::CollidenamespaceotherreverseNs\" by module \"CollidenamespaceotherreverseBase\"; module "
+                + "\"CollidenamespaceotherreverseMod\" cannot declare it again with another base type or other "
+                + "members or values (while loading user module \"CollidenamespaceotherreverseMod\" from path "
+                + "\"<tmp>/CollidenamespaceotherreverseMod.qm\")",
+            "bare-member-typed-argument":
+                "PARSE-EXCEPTION: enum member 'Y::B': value calls user function 'next()'; enum member values "
+                + "must be constant expressions, which cannot use user code (while loading user module "
+                + "\"BaremembertypedargumentMod\" from path \"<tmp>/BaremembertypedargumentMod.qm\")",
+        };
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("EnumRedeclarationExpressionsTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+
+        addTestCase("each execution mode", \testExecModes());
+
+        set_return_value(main());
+    }
+
+    testExecModes() {
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            string out = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --enable-debug --exec-mode=%s %s",
+                libqore_dir, qore_bin, mode, getWorker()));
+            checkWorkerOutput(mode, out);
+        }
+    }
+
+    private string getWorker() {
+        return get_script_dir() + DirSep + "enum-redeclaration-expressions-worker.qr";
+    }
+
+    #! parses the "name=result" lines printed by the worker and checks them; any other output fails
+    private checkWorkerOutput(string label, string out) {
+        hash<string, string> results = {};
+        foreach string line in (out.split("\n")) {
+            *list<*string> parts = (line =~ x/^([-a-z0-9]+)=(.*)$/);
+            if (!parts) {
+                if (line.val()) {
+                    fail(sprintf("%s: unexpected worker output: %y", label, out));
+                }
+                continue;
+            }
+            results{parts[0]} = parts[1];
+        }
+        assertEq(sort(keys Expected), sort(keys results), label + ": checks run");
+        foreach hash<auto> i in (Expected.pairIterator()) {
+            assertEq(i.value, results{i.key}, sprintf("%s: %s", label, i.key));
+        }
+    }
+}

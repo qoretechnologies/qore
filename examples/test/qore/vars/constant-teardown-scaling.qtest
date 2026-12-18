@@ -1,0 +1,92 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ConstantTeardownScalingTest
+
+#! qore#8792: the teardown of a Program deletes the objects that a constant's closure captures in a bounded number of
+#! rounds
+/** At its teardown, a Program deletes the objects that only its constants hold before it releases its variables
+    (qore_program_private::deleteConstantOnlyObjects()); each round searches all of the constants' values.  An object
+    that a captured variable of a constant's closure holds can be moved out of the variable by a destructor without a
+    change of its reference count, so a round deletes such objects only while no destructor has run since its search.
+    A round that deleted one of them and then stopped made the teardown quadratic in their number; deleting an object
+    without a destructor runs no code, so a round now deletes all such objects, and a deletion that runs a destructor
+    ends the round.  The rounds are counted by a debug build (dbg_program_constant_only_rounds()), so the test is
+    deterministic and skips in a release build.
+*/
+class ConstantTeardownScalingTest inherits QUnit::Test {
+    public {
+        #! the code of the child Programs: a constant closure that captures a list of objects
+        const Code = "%%new-style
+class Plain {
+    public {
+        int i;
+    }
+    constructor(int i) {
+        self.i = i;
+    }
+}
+class WithDestructor {
+    public {
+        int i;
+    }
+    constructor(int i) {
+        self.i = i;
+    }
+    destructor() {
+        ++i;
+    }
+}
+code sub mk(int n, bool dtor) {
+    list<object> l = map dtor ? new WithDestructor($1) : new Plain($1), xrange(n);
+    return int sub () { return l.size(); };
+}
+const C = mk(%d, %s);
+# reads the constant, which initializes it
+int sub size() {
+    return C();
+}
+";
+    }
+
+    constructor() : Test("ConstantTeardownScalingTest", "1.0") {
+        addTestCase("rounds", \roundsTest());
+        set_return_value(main());
+    }
+
+    #! creates a Program whose constant's closure captures \a n objects, deletes it and returns the number of rounds
+    #! that its teardown made to delete the objects
+    static int rounds(int n, bool dtor) {
+        Program p(PO_NEW_STYLE);
+        p.parse(sprintf(Code, n, dtor ? "True" : "False"), "constant-teardown-scaling");
+        # reads the constant, so that the teardown has its objects to delete
+        if (p.callFunction("size") != n) {
+            throw "TEST-ERROR", sprintf("the constant holds %d objects, expecting %d", p.callFunction("size"), n);
+        }
+        int before = call_function("dbg_program_constant_only_rounds");
+        delete p;
+        return call_function("dbg_program_constant_only_rounds") - before;
+    }
+
+    roundsTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the rounds are counted only by a debug build");
+        }
+        # objects without a destructor: one round deletes them all, whatever their number (each took a round of its
+        # own before)
+        foreach int n in (1, 10, 1000, 4000) {
+            assertEq(1, rounds(n, False), sprintf("%d objects without a destructor", n));
+        }
+        # each deletion of an object with a destructor runs code, which ends the round
+        foreach int n in (1, 3, 10) {
+            assertEq(n, rounds(n, True), sprintf("%d objects with a destructor", n));
+        }
+    }
+}

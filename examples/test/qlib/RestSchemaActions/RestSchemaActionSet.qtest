@@ -333,6 +333,7 @@ public class RestSchemaActionSetTest inherits QUnit::Test {
         addTestCase("a request host resolved per object", \hostRoutingTest());
         addTestCase("a resolved host is checked before it is used", \hostSuffixTest());
         addTestCase("host source manifest errors", \hostSourceManifestTest());
+        addTestCase("option names that are not valid in their encodings (#9006)", \invalidEncodingTest());
         addTestCase("host routing under the drift report", \hostRoutingDriftTest());
         addTestCase("concurrent use of a host source", \hostRoutingConcurrencyTest());
 
@@ -2264,6 +2265,65 @@ public class RestSchemaActionSetTest inherits QUnit::Test {
         RoutingFakeClient::log.responses = {"GET /api/shards/s1": {"body": {"name": "s1"}}};
         assertThrows("REST-SCHEMA-HOST-ERROR", "expected a non-empty string",
             \q.doRequest(), ({"shard": "s1", "query": "x"},));
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+
+    #! checks that the code raises the error with a message that is valid in its encoding and matches the regex
+    private checkInvalidEncodingError(string label, code c, string regex) {
+        try {
+            c();
+            assertTrue(False, label + ": no error");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-SCHEMA-ACTION-ERROR", ex.err, label);
+            assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+            if (ex.desc.isEncodingValid()) {
+                assertRegex(regex, ex.desc, label);
+            }
+        }
+    }
+
+    #! an option name that is not valid in its encoding was written with "%y" (raw bytes, or
+    #! ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate)
+    invalidEncodingTest() {
+        string Name = "a name that is not valid in its encoding";
+        RestSchemaActionOperation op = makeOp(entry("get-widget", "GET", "/widgets/{widget_id}"));
+        foreach string str in (invalidStrings()) {
+            string enc = str.encoding();
+            checkInvalidEncodingError("checkOptionValue " + enc, sub () { op.checkOptionValue(str, 1); },
+                "has no option " + Name + "; options: ");
+            checkInvalidEncodingError("field_order " + enc, sub () {
+                makeOp(entry("get-widget", "GET", "/widgets/{widget_id}", {"field_order": (str,)}));
+            }, "\"field_order\" names option " + Name + ", which the action does not have; options: ");
+            checkInvalidEncodingError("lookup_option " + enc, sub () {
+                makeSet(shardManifest(), ShardRefData,
+                    {"shard_host": cast<hash<RestSchemaHostSourceInfo>>(ShardHostSources.shard_host
+                        + {"lookup_option": str})});
+            }, "passes the lookup key to option " + Name + " of action ");
+        }
+        # a name in a hash key can only be invalid UTF-8
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkInvalidEncodingError("unflatten key", sub () { op.unflatten({"widget_id": "w_1", key: 1}); },
+            "has no option " + Name + "; known options: ");
+        checkInvalidEncodingError("host source option key", sub () {
+            makeSet(shardManifest(), ShardRefData,
+                {"shard_host": cast<hash<RestSchemaHostSourceInfo>>(ShardHostSources.shard_host
+                    + {"options": {key: 1}})});
+        }, "passes option " + Name + " to action ");
+        # a valid name is described as before
+        checkInvalidEncodingError("checkOptionValue valid", sub () { op.checkOptionValue("zz", 1); },
+            "has no option \"zz\"; options: ");
+        checkInvalidEncodingError("lookup_option valid", sub () {
+            makeSet(shardManifest(), ShardRefData,
+                {"shard_host": cast<hash<RestSchemaHostSourceInfo>>(ShardHostSources.shard_host
+                    + {"lookup_option": "zz"})});
+        }, "passes the lookup key to option \"zz\" of action ");
     }
 
     hostSourceManifestTest() {

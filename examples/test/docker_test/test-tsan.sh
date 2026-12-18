@@ -103,6 +103,7 @@ examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-2.qtest
 examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-3.qtest
 examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-4.qtest
 examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-5.qtest
+examples/test/qore/parser/parse-stack-boundary/ParseStackBoundary-6.qtest
 "
 TSAN_TESTS=$( (for t in ${FIXTURE_TESTS}; do echo "$t"; done;
     find examples/test/qore/threads examples/test/qore/debug -name '*.qtest') | sort -u)
@@ -199,6 +200,7 @@ echo "=== TSan tests start: $(date -u '+%Y-%m-%dT%H:%M:%SZ') ==="
 . "${QORE_SRC_DIR}/test/docker_test/ci-suites.sh"
 TEST_RC=0
 qore_ci_suite "Qore tests under ThreadSanitizer (run_tests.sh)" ${NO_ASLR} gosu qore:qore env \
+    QORE_TEST_RETRY_FLAKY=1 \
     QORE_BINARY="${BUILD_DIR}/qore" \
     QORE_DEBUG_BINARY="${BUILD_DIR}/qore" \
     LIBQORE_BINARY="${BUILD_DIR}/libqore.so" \

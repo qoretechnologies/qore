@@ -4432,7 +4432,9 @@ typedef void (*root_ns_hook_setter_t)(void (*)(const QoreProgram*, int));
 //! has a copy of; a thread outside the declaring Program looks up a static method of the copy, which takes the read
 //! lock of the runtime namespace of the declaring Program's root namespace, and waits in the test hook of the readers
 //! (\c qore_dbg_set_class_ns_hook(), point 4) while another thread destroys the Program: the root namespace must wait
-//! for the reader (point 6) before it is destroyed (qore#8155); nothing in a release build
+//! for the reader (point 6) before it is destroyed (qore#8155); it clears the namespace of the class before it waits,
+//! so the reader finds the namespace gone when it continues and, as the Program has been deleted, no static method
+//! (qore#8592); nothing in a release build
 QoreValue f_class_namespace_entered(const QoreListNode* args, RuntimeConfig&, ExceptionSink* xsink) {
     class_ns_hook_setter_t setter = reinterpret_cast<class_ns_hook_setter_t>(dlsym(RTLD_DEFAULT,
         "qore_dbg_set_class_ns_hook"));

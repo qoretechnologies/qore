@@ -1,0 +1,20 @@
+%modern
+%requires(reexport) EnumIdentityA
+
+module EnumIdentityB {
+    version = "1.0";
+    desc = "qore#8633 test module: re-exports the enum of EnumIdentityA";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace EnumIdentity {
+    public E sub get_b_a() {
+        return E::A;
+    }
+
+    public hashdecl HB {
+        E e = E::A;
+    }
+}

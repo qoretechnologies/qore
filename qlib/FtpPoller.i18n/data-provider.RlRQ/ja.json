@@ -36,8 +36,8 @@
           "message": "ポーリング対象のファイルにマッチさせるために使用するGlobマスク"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.desc": {
-          "source": "The glob mask to use to match files to poll; will be treated as a regex if `regex` is `true`",
-          "message": "ポーリング対象のファイルにマッチさせるために使用するGlobマスク。`regex` が `true` の場合は正規表現として扱われます"
+          "source": "The glob mask for files to poll. Backslash is literal in a glob, and `*` matches dotfiles. Set `regex` to `true` for a regular expression.",
+          "message": "ポーリング対象のファイルのGlobマスク。Globマスクではバックスラッシュはリテラル文字として扱われ、`*` はドットで始まるファイル（ドットファイル）にも一致します。正規表現を使用するには `regex` を `true` に設定します。"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
           "source": "Atomic file transfer",
@@ -50,6 +50,30 @@
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.desc": {
           "source": "Use an atomic transfer mechanism with `local_dir` where remote files are first moved to a temporary location (specified by `tempfile_template`) and then moved to the final location when they have been fully transferred.\n\nThis ensures that files will never be read until they are fully transferred",
           "message": "`local_dir` を使用したアトミック転送メカニズムを使用します。リモートファイルはまず一時的な場所（`tempfile_template` で指定）に移動され、完全に転送された後に最終的な場所に移動されます。\n\nこれにより、完全に転送されるまでファイルが読み取られないことが保証されます"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.display_name": {
+          "source": "Binary mode",
+          "message": "バイナリモード"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.short_desc": {
+          "source": "Deliver polled file contents as binary data",
+          "message": "ポーリングしたファイルの内容をバイナリデータとして配信する"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.desc": {
+          "source": "If `true` (the default for `FtpPoller`), polled file contents are delivered in the event `data` field as `binary` data with the exact bytes from the server; if `false`, file contents are delivered as a `string` (using `encoding` if set). Note that `SftpPoller` defaults to `false`",
+          "message": "`true`（`FtpPoller` の既定値）の場合、ポーリングしたファイルの内容はサーバー上の正確なバイト列の `binary` としてイベントの `data` フィールドに配信されます。`false` の場合、ファイルの内容は `string` として配信されます（`encoding` が指定されている場合はそれを使用）。なお、`SftpPoller` の既定値は `false` です"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.display_name": {
+          "source": "Text encoding",
+          "message": "テキストエンコーディング"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.short_desc": {
+          "source": "The character encoding for text files when binary mode is disabled",
+          "message": "バイナリモードが無効な場合のテキストファイルの文字エンコーディング"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.desc": {
+          "source": "The character encoding to tag file `data` strings with when `binary` is `false`; ignored when `binary` is `true` (the default)",
+          "message": "`binary` が `false` のときにファイルの `data` 文字列に付与する文字エンコーディング。`binary` が `true`（既定値）の場合は無視されます"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.display_name": {
           "source": "Local directory",

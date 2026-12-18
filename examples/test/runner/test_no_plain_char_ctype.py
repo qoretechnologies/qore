@@ -5,6 +5,8 @@ Also verifies that examples/test/runner/strict_ctype.c compiles cleanly and abor
 on a negative plain char while accepting EOF and unsigned char values 0..255.
 """
 
+from __future__ import annotations
+
 import os
 import pathlib
 import re

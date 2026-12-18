@@ -34,6 +34,7 @@
 #include <qore/QoreSocketObject.h>
 #include <qore/InputStream.h>
 #include <qore/SocketPollOperation.h>
+#include "qore/intern/QoreTlsExporter.h"
 #include "qore/intern/WeakReferenceNode.h"
 #include "qore/intern/AsyncIoControllerPriv.h"
 #include "qore/intern/qore_socket_private.h"
@@ -109,7 +110,7 @@ static int qore_socket_object_exec_check_canceled(const QoreHashNode* result, co
 // would cost a scan for recursive references when the member is set and again when the operation's object is deleted
 static QoreHashNode* qore_socket_object_exec_poll_operation(QoreSocketObject* s, QoreObject* sock_obj,
         QoreObject* op_obj, int timeout_ms, const char* owner_name, ExceptionSink* xsink,
-        QoreHashNode** ex_out = nullptr) {
+        QoreHashNode** ex_out = nullptr, const char* timeout_warn_op = nullptr) {
     SocketSyncPoll::assertNotOnIoThread("Socket", owner_name, xsink);
     if (*xsink) {
         return nullptr;
@@ -152,6 +153,7 @@ static QoreHashNode* qore_socket_object_exec_poll_operation(QoreSocketObject* s,
         return nullptr;
     }
 
+    int64 start_us = (timeout_warn_op && timeout_ms >= 0) ? q_get_monotonic_us() : 0;
     ReferenceHolder<QoreHashNode> result(ctrl->exec(*ctl_obj, info.release(), false, xsink), xsink);
     if (*xsink || !result) {
         return nullptr;
@@ -159,11 +161,20 @@ static QoreHashNode* qore_socket_object_exec_poll_operation(QoreSocketObject* s,
 
     QoreValue ex = result->getKeyValue("ex");
     if (ex.getType() == NT_HASH) {
+        const QoreHashNode* exh = ex.get<const QoreHashNode>();
+        if (timeout_warn_op && timeout_ms >= 0 && QoreStringDataHelper(exh->getKeyValue("err")) == "SOCKET-TIMEOUT") {
+            int64 dt = q_get_monotonic_us() - start_us;
+            my_socket_priv* priv = my_socket_priv::getPriv(*s);
+            AutoLocker al(priv->m);
+            if (priv->socket) {
+                qore_socket_private::get(*priv->socket)->recordOperationWarning(timeout_warn_op, dt > 0 ? dt : 0);
+            }
+        }
         if (ex_out) {
-            *ex_out = ex.get<const QoreHashNode>()->hashRefSelf();
+            *ex_out = exh->hashRefSelf();
             return nullptr;
         }
-        qore_socket_object_raise_poll_result_exception(ex.get<const QoreHashNode>(), xsink);
+        qore_socket_object_raise_poll_result_exception(exh, xsink);
         return nullptr;
     }
     return result.release();
@@ -1134,6 +1145,8 @@ public:
         StreamAcked,
         SetInputStreamSendBound,
         CheckStreamSendRate,
+        //! an exporter value of the session's TLS connection (qore#9152)
+        TlsExporter,
         //! the number of actions, not an action: every action is declared before it (see actionName() and
         //! dbgQuicQueryAbortValues())
         Count,
@@ -1157,6 +1170,7 @@ public:
             case Action::StreamAcked: return "StreamAcked";
             case Action::SetInputStreamSendBound: return "SetInputStreamSendBound";
             case Action::CheckStreamSendRate: return "CheckStreamSendRate";
+            case Action::TlsExporter: return "TlsExporter";
             case Action::Count: break;
         }
         return nullptr;
@@ -1185,6 +1199,11 @@ public:
         min_rate = n_min_rate;
         window_ms = n_window_ms;
         stall_ms = n_stall_ms;
+    }
+
+    //! Sets the arguments of the TlsExporter action (qore#9152)
+    DLLLOCAL void setExporterArgs(QoreTlsExporterArgs&& args) {
+        exporter_args = std::move(args);
     }
 
     //! Sets the arguments of the CheckStreamSendRate action (qore#7280)
@@ -1303,6 +1322,10 @@ public:
                 break;
             }
 
+            case Action::TlsExporter:
+                setTlsExporter(xsink);
+                break;
+
             // not an action
             case Action::Count:
                 assert(false);
@@ -1331,6 +1354,8 @@ private:
     int64_t window_ms = 0;
     int64_t stall_ms = 0;
     bool waiting = false;
+    //! the arguments of the TlsExporter action
+    QoreTlsExporterArgs exporter_args;
 
     DLLLOCAL QoreValue defaultValue() const {
         switch (action) {
@@ -1354,6 +1379,7 @@ private:
             case Action::CipherName:
             case Action::CipherVersion:
             case Action::StreamTrailers:
+            case Action::TlsExporter:
                 return QoreValue();
             // not an action
             case Action::Count:
@@ -1445,6 +1471,18 @@ private:
             return;
         }
         setStringValue(session->getCipherVersion());
+    }
+
+    DLLLOCAL void setTlsExporter(ExceptionSink* xsink) {
+        std::shared_ptr<QuicSession> session = getSession(xsink, "QUIC-SESSION-ERROR",
+            "no QUIC session with id %lld on this socket");
+        if (*xsink) {
+            return;
+        }
+        BinaryNode* b = session->exportKeyingMaterial(exporter_args, "Socket::getQuicTlsExporter", xsink);
+        if (b) {
+            output = b;
+        }
     }
 
     DLLLOCAL void setStringValue(const std::string& str) {
@@ -1784,13 +1822,17 @@ private:
     bool done = false;
 };
 
-// a header with several values is one field per value, and non-string values are formatted as for HTTP/1.x
-static void qore_socket_object_set_h2_headers(qore_http_header_pairs_t& out, const QoreHashNode* headers) {
-    qore_get_http_header_pairs(headers, out);
+// a header with several values is one field per value, and non-string values are formatted as for HTTP/1.x; the
+// error of a string value that cannot be converted to UTF-8 is given in text_error, which the operation raises before
+// anything is sent
+static void qore_socket_object_set_h2_headers(qore_http_header_pairs_t& out, const QoreHashNode* headers,
+        std::string& text_error) {
+    qore_get_http_header_pairs(headers, out, text_error);
 }
 
-static void qore_socket_object_set_quic_headers(qore_http_header_pairs_t& out, const QoreHashNode* headers) {
-    qore_get_http_header_pairs(headers, out);
+static void qore_socket_object_set_quic_headers(qore_http_header_pairs_t& out, const QoreHashNode* headers,
+        std::string& text_error) {
+    qore_get_http_header_pairs(headers, out, text_error);
 }
 
 static QoreHashNode* qore_socket_object_make_sockaddr_output(const struct sockaddr_storage& addr, socklen_t len,
@@ -1835,7 +1877,7 @@ public:
             int32_t stream_id, const char* path, const QoreHashNode* headers)
             : sock(sock), action(action), stream_id(stream_id), path(path ? path : "") {
         sock->ref();
-        qore_socket_object_set_h2_headers(header_map, headers);
+        qore_socket_object_set_h2_headers(header_map, headers, text_error);
     }
 
     DLLLOCAL QoreSocketObjectHttp2EnqueuePollOperation(QoreSocketObject* sock, Action action,
@@ -1843,7 +1885,7 @@ public:
             size_t body_len = 0)
             : sock(sock), action(action), stream_id(stream_id), status_code(status_code) {
         sock->ref();
-        qore_socket_object_set_h2_headers(header_map, headers);
+        qore_socket_object_set_h2_headers(header_map, headers, text_error);
         if (body_ptr && body_len) {
             body = new BinaryNode;
             body->append(body_ptr, body_len);
@@ -1891,7 +1933,7 @@ public:
             : sock(sock), action(Action::StreamingResponseWithStream), stream_id(stream_id),
             status_code(status_code), input_stream(input_stream), content_length(content_length) {
         sock->ref();
-        qore_socket_object_set_h2_headers(header_map, headers);
+        qore_socket_object_set_h2_headers(header_map, headers, text_error);
     }
 
     DLLLOCAL void deref(ExceptionSink* xsink) override {
@@ -1902,12 +1944,19 @@ public:
     }
 
     DLLLOCAL virtual bool goalReached() const override {
-        return done;
+        return completed.load(std::memory_order_acquire);
     }
 
     DLLLOCAL virtual void abort(ExceptionSink*) override {
-        output = -1;
+        if (!completed.load(std::memory_order_acquire)) {
+            output = -1;
+        }
         done = true;
+    }
+
+    DLLLOCAL bool canceledIsOk() const {
+        return action == Action::Cleanup || action == Action::Reset
+            || action == Action::Goaway || action == Action::Drain;
     }
 
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override {
@@ -1915,11 +1964,18 @@ public:
             return nullptr;
         }
 
+        // a header value that cannot be converted to UTF-8 is refused before anything is sent
+        if (qore_raise_http_header_text_error(text_error, xsink)) {
+            output = -1;
+            done = true;
+            return nullptr;
+        }
+
         Http2SessionPtr h2 = qore_socket_object_get_h2_session(sock);
         if (!h2) {
-            if (action == Action::Cleanup || action == Action::Reset || action == Action::Goaway
-                    || action == Action::Drain) {
+            if (canceledIsOk()) {
                 output = 0;
+                completed.store(true, std::memory_order_release);
                 done = true;
                 return nullptr;
             }
@@ -2066,6 +2122,8 @@ public:
         }
         if (*xsink) {
             output = -1;
+        } else {
+            completed.store(true, std::memory_order_release);
         }
         done = true;
         return nullptr;
@@ -2082,6 +2140,8 @@ public:
 private:
     QoreSocketObject* sock;
     Action action;
+    //! the error of a header value that cannot be converted to UTF-8, raised when the operation runs
+    std::string text_error;
     int32_t stream_id = 0;
     int status_code = 0;
     uint32_t h2_error_code = NGHTTP2_CANCEL;
@@ -2099,6 +2159,7 @@ private:
     bool wake_controller = true;
     int64 output = -1;
     bool done = false;
+    std::atomic<bool> completed{false};
 };
 
 class QoreSocketObjectQuicEnqueuePollOperation : public SocketPollOperationBase {
@@ -2136,7 +2197,7 @@ public:
             method(method ? method : ""), path(path ? path : ""), use_first_session(true),
             wake_controller(wake_controller) {
         sock->ref();
-        qore_socket_object_set_quic_headers(header_map, headers);
+        qore_socket_object_set_quic_headers(header_map, headers, text_error);
         setBody(body_ptr, body_len);
     }
 
@@ -2161,7 +2222,7 @@ public:
             || action == Action::ConnectResponse || action == Action::Trailers);
         sock->ref();
         use_first_session = action == Action::Trailers;
-        qore_socket_object_set_quic_headers(header_map, headers);
+        qore_socket_object_set_quic_headers(header_map, headers, text_error);
         setBody(body_ptr, body_len);
     }
 
@@ -2196,7 +2257,7 @@ public:
             : sock(sock), action(Action::StreamingResponseWithStream), session_id(session_id),
             stream_id(stream_id), status_code(status_code) {
         sock->ref();
-        qore_socket_object_set_quic_headers(header_map, headers);
+        qore_socket_object_set_quic_headers(header_map, headers, text_error);
         setInputStream(input_stream, ref_input_stream);
     }
 
@@ -2212,12 +2273,18 @@ public:
     }
 
     DLLLOCAL virtual bool goalReached() const override {
-        return done;
+        return completed.load(std::memory_order_acquire);
     }
 
     DLLLOCAL virtual void abort(ExceptionSink*) override {
-        output = -1;
+        if (!completed.load(std::memory_order_acquire)) {
+            output = -1;
+        }
         done = true;
+    }
+
+    DLLLOCAL bool canceledIsOk() const {
+        return sessionMissingIsOk();
     }
 
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override {
@@ -2225,9 +2292,21 @@ public:
             return nullptr;
         }
 
+        // a header value that cannot be converted to UTF-8 is refused before anything is sent
+        if (qore_raise_http_header_text_error(text_error, xsink)) {
+            output = -1;
+            done = true;
+            return nullptr;
+        }
+
         std::shared_ptr<QuicSession> session = getSession(xsink);
         if (*xsink || !session) {
-            output = sessionMissingIsOk() ? 0 : -1;
+            if (!*xsink && sessionMissingIsOk()) {
+                output = 0;
+                completed.store(true, std::memory_order_release);
+            } else {
+                output = -1;
+            }
             done = true;
             return nullptr;
         }
@@ -2372,8 +2451,18 @@ public:
         }
         if (*xsink) {
             output = -1;
+        } else {
+            completed.store(true, std::memory_order_release);
         }
         done = true;
+#ifdef DEBUG
+        if (qore_dbg_sync_exec_hold_armed.load(std::memory_order_relaxed)
+                && completed.load(std::memory_order_acquire)
+                && (action == Action::Request || action == Action::RequestStreaming)) {
+            qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicEnqueueCompleted,
+                static_cast<const AbstractPollableIoObjectBase*>(sock));
+        }
+#endif
         return nullptr;
     }
 
@@ -2386,6 +2475,9 @@ public:
     }
 
 private:
+    //! the error of a header value that cannot be converted to UTF-8, raised when the operation runs
+    std::string text_error;
+
     DLLLOCAL void setBody(const void* body_ptr, size_t body_len) {
         if (body_ptr && body_len) {
             body = new BinaryNode;
@@ -2494,6 +2586,7 @@ private:
     bool wake_controller = true;
     int64 output = -1;
     bool done = false;
+    std::atomic<bool> completed{false};
 };
 
 static int64_t qore_socket_object_get_content_length(const QoreHashNode* headers) {
@@ -2503,7 +2596,7 @@ static int64_t qore_socket_object_get_content_length(const QoreHashNode* headers
 
     ConstHashIterator hi(headers);
     while (hi.next()) {
-        if (!strcasecmp(hi.getKey(), "content-length")) {
+        if (!qore_ascii_strcasecmp(hi.getKey(), "content-length")) {
             QoreValue v = hi.get();
             if (v.getType() == NT_STRING) {
                 QoreStringValueHelper str(v);
@@ -2652,10 +2745,18 @@ public:
         GetRemoteCertificate,
         SetPinnedCert,
         GetPinnedCert,
+        //! an exporter value of the connection (qore#9152)
+        GetTlsExporter,
     };
 
     DLLLOCAL QoreSocketObjectTlsStatePollOperation(QoreSocketObject* sock, Action action)
             : sock(sock), action(action) {
+        sock->ref();
+    }
+
+    //! Returns an exporter value of the connection (qore#9152)
+    DLLLOCAL QoreSocketObjectTlsStatePollOperation(QoreSocketObject* sock, QoreTlsExporterArgs&& args)
+            : sock(sock), action(Action::GetTlsExporter), exporter_args(std::move(args)) {
         sock->ref();
     }
 
@@ -2808,6 +2909,15 @@ public:
                     output = b.release();
                 }
                 break;
+
+            case Action::GetTlsExporter: {
+                BinaryNode* b = ssl ? ssl->exportKeyingMaterial(exporter_args, "Socket::getTlsExporter", xsink)
+                    : qore_tls_export_keying_material(nullptr, exporter_args, "Socket::getTlsExporter", xsink);
+                if (b) {
+                    output = b;
+                }
+                break;
+            }
         }
 
         done = true;
@@ -2841,6 +2951,7 @@ private:
             case Action::GetCipherVersion:
             case Action::GetAlpnProtocol:
             case Action::GetRemoteCertificate:
+            case Action::GetTlsExporter:
                 return QoreValue();
         }
         return QoreValue();
@@ -2874,6 +2985,8 @@ private:
     QoreSSLTrustStore* trust_store = nullptr;
     //! the DER bytes of the certificate for Action::SetPinnedCert
     std::string pinned_der;
+    //! the arguments of Action::GetTlsExporter
+    QoreTlsExporterArgs exporter_args;
     bool done = false;
 };
 
@@ -2910,8 +3023,13 @@ static int qore_socket_object_exec_poll_no_output(QoreSocketObject* s, SocketPol
         return -1;
     }
 
+    const char* timeout_warn_op = nullptr;
+    if (!strcmp(goal, "connect") || !strcmp(goal, "connect-ssl") || !strcmp(goal, "upgrade-client-ssl")) {
+        timeout_warn_op = "connect";
+    }
     ReferenceHolder<QoreHashNode> result(
-        qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, timeout_ms, owner_name, xsink), xsink);
+        qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, timeout_ms, owner_name, xsink, nullptr,
+            timeout_warn_op), xsink);
     // the operation is held by its object until the end of the function
     if (*xsink || (closed_if_canceled && qore_socket_object_exec_check_canceled(*result, poller, owner_name,
             xsink))) {
@@ -2962,6 +3080,14 @@ static QoreValue qore_socket_object_exec_http2_enqueue(QoreSocketObject* s,
         qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, -1, owner_name, xsink), xsink);
     if (*xsink) {
         return QoreValue();
+    }
+    if (!poller->canceledIsOk()
+            && qore_socket_object_exec_check_canceled(*result, poller, owner_name, xsink)) {
+        return QoreValue();
+    }
+    if (poller->canceledIsOk() && *result && result->getKeyValue("canceled").getAsBool()
+            && !poller->goalReached()) {
+        return 0;
     }
     return poller->getOutput();
 }
@@ -3031,6 +3157,14 @@ static QoreValue qore_socket_object_exec_quic_enqueue(QoreSocketObject* s,
         qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, -1, owner_name, xsink), xsink);
     if (*xsink) {
         return QoreValue();
+    }
+    if (!poller->canceledIsOk()
+            && qore_socket_object_exec_check_canceled(*result, poller, owner_name, xsink)) {
+        return QoreValue();
+    }
+    if (poller->canceledIsOk() && *result && result->getKeyValue("canceled").getAsBool()
+            && !poller->goalReached()) {
+        return 0;
     }
     return poller->getOutput();
 }
@@ -3668,7 +3802,8 @@ static int qore_socket_object_exec_send_poll(QoreSocketObject* s, SocketPollOper
     }
 
     ReferenceHolder<QoreHashNode> result(
-        qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, timeout_ms, "send", xsink), xsink);
+        qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, timeout_ms, "send", xsink, nullptr, "send"),
+        xsink);
     if (*xsink || qore_socket_object_exec_check_canceled(*result, poller, "send", xsink)) {
         return -1;
     }
@@ -3976,7 +4111,8 @@ static QoreValue qore_socket_object_exec_recv_poll(QoreSocketObject* s, SocketRe
     }
 
     ReferenceHolder<QoreHashNode> result(
-        qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, timeout_ms, owner_name, xsink), xsink);
+        qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, timeout_ms, owner_name, xsink, nullptr, "recv"),
+        xsink);
     if (*xsink || qore_socket_object_exec_check_canceled(*result, recv_poller, owner_name, xsink)) {
         return QoreValue();
     }
@@ -4075,7 +4211,8 @@ static QoreHashNode* qore_socket_object_exec_read_http_header(QoreSocketObject* 
     }
 
     ReferenceHolder<QoreHashNode> result(
-        qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, timeout_ms, "readHTTPHeader", xsink), xsink);
+        qore_socket_object_exec_poll_operation(s, *sock_obj, *op_obj, timeout_ms, "readHTTPHeader", xsink, nullptr,
+            "recv"), xsink);
     if (*xsink || qore_socket_object_exec_check_canceled(*result, header_poller, "readHTTPHeader", xsink)) {
         return nullptr;
     }
@@ -4508,8 +4645,10 @@ static int qore_socket_object_exec_send_http_response(QoreSocketObject* s, QoreH
 
 static int qore_socket_object_exec_send_http_chunked_body_trailer(QoreSocketObject* s,
         const QoreHashNode* trailer, int source, int timeout_ms, ExceptionSink* xsink) {
-    // the values are written to the message as C strings, which would be cut at a NUL character
-    if (q_check_http_header_values(trailer, "SOCKET-SEND-ERROR", xsink)) {
+    // a trailer section is checked as over HTTP/2 and HTTP/3 (q_check_http_trailers()): a name that is not a token
+    // or a value with a CR or LF would end it and start another message, and a field that frames or routes the
+    // message, is specific to the connection, or is processed before the content cannot be in it
+    if (q_check_http_trailers(trailer, "SOCKET-SEND-ERROR", xsink)) {
         return -1;
     }
     my_socket_priv* priv = my_socket_priv::getPriv(*s);
@@ -6181,10 +6320,42 @@ void qore_socket_object_private::setHttp2RecordResponseHeaderEvents(bool v) {
     }
 }
 
+void qore_socket_object_private::setHttp2TrackClientSendProgress(bool v) {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    if (h2) {
+        h2->setTrackClientSendProgress(v);
+    }
+}
+
+bool qore_socket_object_private::getHttp2ClientStreamSendProgress(int32_t stream_id, bool& headers_sent,
+        int64_t& body_bytes_sent, bool& end_stream_sent, int64_t& end_stream_us, bool erase,
+        int64_t* rx_bytes) {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(so);
+    if (!h2) {
+        headers_sent = false;
+        body_bytes_sent = 0;
+        end_stream_sent = false;
+        end_stream_us = 0;
+        if (rx_bytes) {
+            *rx_bytes = 0;
+        }
+        return false;
+    }
+    return h2->getClientStreamSendProgress(stream_id, headers_sent, body_bytes_sent,
+        end_stream_sent, end_stream_us, erase, rx_bytes);
+}
+
 void qore_socket_object_private::setQuicRecordResponseHeaderEvents(bool v) {
     std::shared_ptr<QuicSession> quic = qore_socket_object_get_first_quic_session(so);
     if (quic) {
         quic->setRecordResponseHeaderEvents(v);
+    }
+}
+
+void qore_socket_object_private::setQuicTrackClientSendProgress(bool v) {
+    std::shared_ptr<QuicSession> quic = qore_socket_object_get_first_quic_session(so);
+    if (quic) {
+        quic->setTrackClientSendProgress(v);
     }
 }
 
@@ -7225,6 +7396,46 @@ QoreObject* qore_socket_object_private::getRemoteCertificate(ExceptionSink* xsin
     return rv->take<QoreObject>();
 }
 
+BinaryNode* qore_socket_object_private::getTlsExporter(QoreTlsExporterArgs&& args, ExceptionSink* xsink) {
+    if (qore_on_async_io_thread()) {
+        AutoLocker al(priv->m);
+        qore_socket_private::SslRef ssl = qore_socket_private::get(*priv->socket)->getSsl();
+        return ssl ? ssl->exportKeyingMaterial(args, "Socket::getTlsExporter", xsink)
+            : qore_tls_export_keying_material(nullptr, args, "Socket::getTlsExporter", xsink);
+    }
+
+    ValueHolder rv(qore_socket_object_exec_poll_output(so,
+        new QoreSocketObjectTlsStatePollOperation(so, std::move(args)), -1, "getTlsExporter", "tls-state", xsink),
+        xsink);
+    if (*xsink) {
+        return nullptr;
+    }
+    if (rv->getType() != NT_BINARY) {
+        // the operation was aborted, as the socket was closed
+        xsink->raiseException("TLS-EXPORTER-ERROR", "Socket::getTlsExporter(): the socket has no TLS connection");
+        return nullptr;
+    }
+    return rv.release().get<BinaryNode>();
+}
+
+BinaryNode* qore_socket_object_private::getQuicTlsExporter(int64_t session_id, QoreTlsExporterArgs&& args,
+        ExceptionSink* xsink) {
+    QoreSocketObjectQuicQueryPollOperation* op = new QoreSocketObjectQuicQueryPollOperation(so,
+        QoreSocketObjectQuicQueryPollOperation::Action::TlsExporter, session_id);
+    op->setExporterArgs(std::move(args));
+    ValueHolder rv(qore_socket_object_exec_quic_query(so, op, "getQuicTlsExporter", xsink), xsink);
+    if (*xsink) {
+        return nullptr;
+    }
+    if (rv->getType() != NT_BINARY) {
+        // the operation was aborted, as the socket was closed
+        xsink->raiseException("TLS-EXPORTER-ERROR", "Socket::getQuicTlsExporter(): the QUIC session %lld has no "
+            "TLS connection", static_cast<long long>(session_id));
+        return nullptr;
+    }
+    return rv.release().get<BinaryNode>();
+}
+
 int64 QoreSocketObject::getConnectionId() const {
     AutoLocker al(priv->m);
     return priv->socket->getConnectionId();
@@ -7383,7 +7594,10 @@ static int64_t qore_socket_object_submit_quic_request(QoreSocketObject* s, const
             return -1;
         }
         qore_http_header_pairs_t header_map;
-        qore_socket_object_set_quic_headers(header_map, headers);
+        // a header value that cannot be converted to UTF-8 is refused before anything is sent
+        if (qore_get_http_header_pairs(headers, header_map, xsink)) {
+            return -1;
+        }
         int64_t stream_id;
         if (streaming) {
             stream_id = session->submitRequestStreaming(method, path, header_map, xsink);

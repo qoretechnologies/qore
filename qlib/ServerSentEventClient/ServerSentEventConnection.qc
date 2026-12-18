@@ -238,7 +238,7 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
         }
         date delta = now_us() - start;
         # issue #7236: a successful ping marks the connection up
-        handlePingSuccess(delta);
+        handlePingSuccessIntern(delta);
         return rv += {
             "ok": True,
             "time": delta,
@@ -298,7 +298,10 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
     }
 
     #! returns an ServerSentEventClientDataProvider object for this connection
-    /** @param constructor_options any additional constructor options for the data provider
+    /** The provider's client is created with every option of the connection, also its TLS options (the CA
+        certificates, the trust store, the pinned certificate, the client certificate and the verification options)
+
+        @param constructor_options any additional constructor options for the data provider
 
         @return an ServerSentEventClientDataProvider object for this connection
 
@@ -308,10 +311,9 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
         # the provider's client is created from the connection's members: for restricted code that was lent the
         # connection, from a private copy with its creator's target (qore#7327)
         AbstractConnection src = getLentDataProviderSource(constructor_options);
-        return new ServerSentEventClientDataProvider({
-            "url": src.url,
-        } + src.opts{"token", "token_type", "username", "password", "method", "body", "asyncapi",
-            "asyncapi_channel"});
+        # the provider's client is the connection's asynchronous client, with every option of the connection, also
+        # its TLS client options, which a selection of its options dropped (qore#9124)
+        return new ServerSentEventClientDataProvider(cast<ServerSentEventConnection>(src).getAsyncImpl(False));
     }
 
     #! returns @ref True, as the connection returns a data provider with the \c getDataProvider() method
@@ -433,7 +435,9 @@ public class SseConnectPollOperation inherits ConnectionProvider::HttpClientIoPo
                 HttpClientIoPollOperation::getOptions("sse-connect", http_opts, 0), logger) {
         opts.headers_only = True;
         if (logger) {
-            logger.logArgs("INFO", "SSE async connect start: url=%y method=%y", (get_masked_url(base_url), sse_method));
+            # the query of the URL can hold a credential (qore#9192)
+            logger.logArgs("INFO", "SSE async connect start: url=%y method=%y",
+                (http_mask_url(get_masked_url(base_url)), sse_method));
         }
     }
 
@@ -464,15 +468,16 @@ public class SseConnectPollOperation inherits ConnectionProvider::HttpClientIoPo
     private validateResponse(hash<auto> output) {
         if (output.code != 200) {
             throw "SSE-CONNECT-ERROR", sprintf("expected status 200, got %d %s", output.code,
-                output.status_message ?? ""), output - "info";
+                output.status_message ?? ""), getMaskedErrorArg(output - "info");
         }
         auto ct = output.headers."content-type";
         if (ct.typeCode() != NT_STRING) {
-            throw "SSE-CONNECT-ERROR", "missing required response header 'content-type'", output - "info";
+            throw "SSE-CONNECT-ERROR", "missing required response header 'content-type'",
+                getMaskedErrorArg(output - "info");
         }
         if (ct.lwr().find(MimeTypeSse) != 0) {
             throw "SSE-CONNECT-ERROR", sprintf("expected header 'content-type' to start with '%s', got '%s'",
-                MimeTypeSse, ct), output - "info";
+                MimeTypeSse, ct), getMaskedErrorArg(output - "info");
         }
     }
 

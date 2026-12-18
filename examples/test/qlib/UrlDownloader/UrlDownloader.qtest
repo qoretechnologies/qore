@@ -20,6 +20,7 @@
 %requires UrlDownloader
 %requires reflection
 %requires ../../LoaderWarnings.qm
+%requires ../../RefusedQuicPort.qm
 
 %exec-class UrlDownloaderTest
 
@@ -470,6 +471,10 @@ public class UrlDownloaderTest inherits QUnit::Test {
         assertEq("secret-at", ReadOnlyFile::readTextFile(out));
         assertEq(-1, res.effective_url.find("@ss"), res.effective_url);
         assertEq(url + "/auth-at?q=a@c", res.effective_url);
+        # percent-encoded user information is sent decoded (qore#9200)
+        dl = getDownloader("1.1", {"output": out});
+        res = dl.download(regex_subst(url, "://", "://u%40x:p%40ss@") + "/auth-at?q=a@c");
+        assertEq("secret-at", ReadOnlyFile::readTextFile(out));
 
         # the user information is removed from the URL of the request as parse_url() reads it, also with a raw '@' in
         # the user name or the password, so that no part of it is left in the URL, from which the HTTP client would
@@ -977,12 +982,10 @@ try {
         assertThrows("DOWNLOAD-URL-ERROR", \dl.download(), "not a url");
 
         # nothing is listening on the port
-        Socket s();
-        s.bindINET("127.0.0.1", 0);
-        int port = s.getSocketInfo().port;
-        s.close();
+        RefusedTcpPort refused();
+        on_exit refused.close();
         try {
-            dl.download(sprintf("http://127.0.0.1:%d/x", port));
+            dl.download(sprintf("http://127.0.0.1:%d/x", refused.port));
             assertTrue(False, "a download without a server succeeded");
         } catch (hash<ExceptionInfo> ex) {
             assertEq("DOWNLOAD-NETWORK-ERROR", ex.err);

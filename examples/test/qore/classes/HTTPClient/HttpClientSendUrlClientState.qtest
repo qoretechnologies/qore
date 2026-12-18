@@ -65,8 +65,11 @@ class HttpClientSendUrlClientStateTest inherits QUnit::Test {
         server_b.stop();
     }
 
+    #! a client of origin A that trusts the certificate of B: B is another origin, whose server is verified, which the
+    #! client's opt-out of verification (for its own origin) does not change (qore#9281)
     private HTTPClient client() {
-        return new HTTPClient({"url": url_a, "timeout": 30s, "connect_timeout": 30s, "ssl_verify_cert": False});
+        return new HTTPClient({"url": url_a, "timeout": 30s, "connect_timeout": 30s, "ssl_verify_cert": False,
+            "ssl_trust_store": new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem))});
     }
 
     #! the client keeps its connection manager, and so the connection of its own requests

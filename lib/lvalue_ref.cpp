@@ -36,10 +36,75 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/QoreClassIntern.h"
 
+static bool compute_has_member_path(QoreValue n, QoreObject* self, const qore_class_private* cls) {
+    if (self || cls) {
+        return true;
+    }
+    while (true) {
+        qore_type_t ntype = n.getType();
+        if (ntype == NT_OPERATOR) {
+            const AbstractQoreNode* node = n.getInternalNode();
+            if (qore_exact_node_cast<QoreHashObjectDereferenceOperatorNode>(node)) {
+                return true;
+            }
+            if (auto* sb = qore_exact_node_cast<QoreSquareBracketsOperatorNode>(node)) {
+                n = sb->getLeft();
+                continue;
+            }
+            return false;
+        }
+        return ntype == NT_SELF_VARREF;
+    }
+}
+
+thread_local constinit bool QoreReferenceParamBindHelper::active = false;
+
+const qore_class_private* lvalue_ref::getUseClass(const qore_class_private* use_cls) const {
+    return (cls_own_use_only && (use_cls != cls || QoreReferenceParamBindHelper::active)) ? nullptr : cls;
+}
+
+//! returns true if the class context \a cls of a reference may only be applied where it is used in code of \a cls
+/** For a path of another object's member (no \c self) whose first member step names no member that \a cls declares
+    itself: a member that \a cls only inherits, or one that is not known when the reference is made (a list of keys,
+    or a key that is not a string), whatever it resolves to
+*/
+static bool compute_cls_own_use_only(QoreValue n, QoreObject* self, const qore_class_private* cls) {
+    if (self || !cls) {
+        return false;
+    }
+    // the dereference closest to the root is the first member step
+    const QoreHashObjectDereferenceOperatorNode* first = nullptr;
+    while (n.getType() == NT_OPERATOR) {
+        const AbstractQoreNode* node = n.getInternalNode();
+        if (auto* hd = qore_exact_node_cast<QoreHashObjectDereferenceOperatorNode>(node)) {
+            first = hd;
+            n = hd->getLeft();
+            continue;
+        }
+        if (auto* sb = qore_exact_node_cast<QoreSquareBracketsOperatorNode>(node)) {
+            n = sb->getLeft();
+            continue;
+        }
+        break;
+    }
+    if (!first) {
+        return false;
+    }
+    // the key can be an inline short string: read it in either representation (qore#7038)
+    QoreStringDataHelper key(first->getRight());
+    if (!key) {
+        return true;
+    }
+    const QoreMemberInfo* info = cls->members.find(key.c_str());
+    return !info || info->getClass() != cls;
+}
+
 lvalue_ref::lvalue_ref(QoreValue lvexp, const QoreTypeInfo* typeInfo, QoreObject* self, const void* lvid,
         const qore_class_private* cls) : vexp(lvexp),
         typeInfo(QoreTypeInfo::hasType(typeInfo) ? qore_get_complex_reference_type(typeInfo) : nullptr), self(self),
-        pgm(getProgram()), lvalue_id(lvid), cls(cls) {
+        pgm(getProgram()), lvalue_id(lvid), cls(cls),
+        has_member_path(compute_has_member_path(lvexp, self, cls)),
+        cls_own_use_only(compute_cls_own_use_only(lvexp, self, cls)) {
     //printd(5, "lvalue_ref::lvalue_ref() this: %p vexp: %p self: %p pgm: %p\n", this, vexp, self, pgm);
     if (self)
         self->tRef();
@@ -49,7 +114,8 @@ lvalue_ref::lvalue_ref(QoreValue lvexp, const QoreTypeInfo* typeInfo, QoreObject
 }
 
 lvalue_ref::lvalue_ref(const lvalue_ref& old) : vexp(old.vexp.refSelf()), typeInfo(old.typeInfo.get()), self(old.self),
-        pgm(old.pgm), lvalue_id(old.lvalue_id), cls(old.cls) {
+        pgm(old.pgm), lvalue_id(old.lvalue_id), cls(old.cls), has_member_path(old.has_member_path),
+        cls_own_use_only(old.cls_own_use_only) {
     //printd(5, "lvalue_ref::lvalue_ref() this: %p vexp: %p self: %p pgm: %p\n", this, vexp, self, pgm);
     if (self)
         self->tRef();

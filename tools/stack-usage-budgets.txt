@@ -4,9 +4,14 @@
 # Every level of a recursion of interpreted code puts one frame of each function of its call path on the thread's
 # stack, so a frame that grows by N bytes costs N bytes per level: a deep recursion that fits in an 8 MB thread stack
 # on Alpine (musl) today fails after such growth.  The budgets are the frames measured with the compiler, flags and
-# target below (a single-compilation-unit build, as CI builds libqore), plus a small margin (about 5%, at least 32
-# bytes) for code changes that do not matter; QoreIRInterpreter::execute, the largest frame by far, has 160 bytes
-# (4%), less than the 528 bytes that one array in its frame costs (13281fbbd7 added an 880 byte one).
+# target below (a single-compilation-unit build, as CI builds libqore), plus a small margin for code changes that do not
+# matter.  The margin rule (recalibrated for qore#8725 on 6b372700ec): 5% of the measured frame rounded up to 16 bytes,
+# at least 32 bytes; QoreIRInterpreter::execute, the largest frame by far, has 64 bytes, so that a growth of 64 bytes
+# fails recursion-frame-budget.qtest and a larger one fails here as well (see below), and the two inline calls
+# (tryExecuteInterpreterInlineIR*) have the minimum, 32 bytes, not the rule's 48, as their frames are on every level of
+# a recursion of inline calls.  A recalibration never raises a budget: a frame that is closer to its budget than the
+# rule's margin keeps that budget (on 6b372700ec: 0 bytes for both evalMethodTmpArgs() and the dispatch entry of exec(),
+# 16 bytes for exec(), evalTiered() and AbstractStatement::exec()).
 #
 # A budget that is exceeded is a frame to shrink: move the large locals of rarely-used paths into QORE_INTERN_NOINLINE
 # helpers.  If the growth is needed, raise the budget here and give the reason and the measured bytes per level
@@ -16,9 +21,15 @@
 # function that is MISSING was renamed or inlined into its callers: update its name here, or move its budget to the
 # caller that its frame is now part of.
 #
+# Checked in CI by build-perf (the x86_64 gcc Release build of the performance tests); the aarch64 budget files:
+# tools/stack-usage-budgets-aarch64-alpine-linux-musl.txt is checked by build-alpine-arm64, and
+# tools/stack-usage-budgets-aarch64-linux-gnu.txt is not checked in CI (qore#8725); those of macOS are checked by
+# test-macos.
+#
 # The budgets are for Release builds only; debug builds are not checked here (their per-level growth is covered by
-# examples/test/qore/stack/recursion-frame-budget.qtest, which CI's debug test jobs run on every target, and its
-# performance job on its x86_64 release build).
+# examples/test/qore/stack/recursion-frame-budget.qtest in CI's debug test jobs; its release budgets are checked by
+# test-alpine-arm64, which tests the aarch64 musl Release build, and by the performance job on its x86_64 release build;
+# there is no aarch64 musl debug test job since qore#8725).
 #
 # Format: "@setting value" lines, then "<budget bytes> <qualified function name>"; a name matches every overload of
 # the function, not the lambdas and local classes inside it.  Its frame is the largest of its records (GCC records its
@@ -41,8 +52,12 @@
 # the hardening macros that Ubuntu's GCC predefines; no link-time optimization
 @hardening _FORTIFY_SOURCE=3 __CET__=3 __SSP_STRONG__=3
 @ipo 0
-# glibc (the Ubuntu image of the CI's release build); musl (Alpine) gives the same frames on this path since
-# toBits() and fromBits() convert with std::bit_cast instead of a memcpy() that musl's fortify-headers check
+# build-perf.sh compiles libqore as one single compilation unit, not split (SINGLE_COMPILATION_UNIT_SPLIT)
+@single-compilation-unit-split 0
+# glibc (the Ubuntu image of the CI's release build); musl (Alpine) gives nearly the same frames on this path since
+# toBits() and fromBits() convert with std::bit_cast instead of a memcpy() that musl's fortify-headers check (on
+# 6b372700ec, in CI's Alpine amd64 image: the same but for six functions, four 16 B larger, such as 240 B for the
+# dispatch entry of exec(), and two 32 B smaller; no CI job checks them, as the x86_64 release build is CI's Ubuntu one)
 @target x86_64-linux-gnu
 
 # IR execution: every call of a function or method from the IR interpreter
@@ -81,8 +96,12 @@
 # 56 bytes per level over the measured 5071 / 5343 / 5071 (5121 / 5398 / 5121 and 4336 B without #7355).  The ir method
 # recursion is about 780 bytes per level shorter than on AT bc77c48cc6 (6177 without #7355), as #7267 (129e0bdea9) gives
 # its unqualified self call the fast method call path
-4352 QoreIRInterpreter::execute
-928 tryExecuteInterpreterInlineIRFunction
+# qore#8725: 3664 B on 6b372700ec (glibc, GCC 15.2, in CI's build-perf image), 688 B under the budget of 4352 B since
+# the frame shrank (the closures of the debugger lambdas and the parent-slot vectors of the call frame are no longer
+# in it); the budget is 64 B over it (3728 B), and the x86_64 release ir budgets of recursion-frame-budget.qtest are
+# 56 bytes per level over the measured 4495 / 4686 / 4476
+3728 QoreIRInterpreter::execute
+880 tryExecuteInterpreterInlineIRFunction
 880 tryExecuteInterpreterInlineIRStaticMethod
 96 evalAndRef
 
@@ -97,22 +116,22 @@
 224 AbstractMethodCallNode::execByNameTmpArgsDispatchEntry
 832 NormalMethodFunction::evalMethodTmpArgs
 832 StaticMethodFunction::evalMethodTmpArgs
-880 qore_method_private::evalNormalVariant
-96 UserMethodVariant::evalMethod
+848 qore_method_private::evalNormalVariant
+80 UserMethodVariant::evalMethod
 
 # the evaluation of a user variant
 432 UserVariantBase::eval
-480 UserClosureVariant::evalClosure
+464 UserClosureVariant::evalClosure
 320 UserVariantBase::evalTiered
-160 UserVariantBase::evalIntern
+144 UserVariantBase::evalIntern
 
 # AST execution: function calls and the statements of a function body
-1088 QoreFunction::evalFunction
-1104 QoreFunction::evalFunctionTmpArgs
+1056 QoreFunction::evalFunction
+1072 QoreFunction::evalFunctionTmpArgs
 64 UserFunctionVariant::evalFunction
-176 FunctionCallNode::evalImpl
+128 FunctionCallNode::evalImpl
 224 StaticMethodCallNode::evalImpl
-304 StatementBlock::execIntern
-208 StatementBlock::execImpl
+144 StatementBlock::execIntern
+176 StatementBlock::execImpl
 336 AbstractStatement::exec
 176 ReturnStatement::execImpl

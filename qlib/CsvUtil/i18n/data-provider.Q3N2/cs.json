@@ -403,6 +403,18 @@
           "source": "Vertical bar (`|`)",
           "message": "Svislá čára (`|`)"
         },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.display_name": {
+          "source": "Include source row number",
+          "message": "Zahrnout číslo zdrojového řádku"
+        },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.short_desc": {
+          "source": "Add a source_row int field with each record's 1-based physical starting line",
+          "message": "Přidá pole source_row typu int s fyzickým počátečním řádkem každého záznamu (číslováno od 1)"
+        },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.desc": {
+          "source": "If `true` (default `false`), adds an `int` field named `source_row` to every returned record and to the provider's record type, holding the 1-based physical line number on which the record starts in the input (counting title, header, blank, and any other physical lines).\n\nBecause a quoted field can contain newlines, a record may span multiple physical lines; `source_row` always reports the first physical line on which the record starts, which differs from the record's sequence number.\n\nIf the input already defines an output field named `source_row` when this option is enabled, an `ABSTRACTCSVITERATOR-ERROR` exception is raised (the existing column is never overwritten or silently renamed): at construction when `headers`, `fields`, or a multi-type spec come from options, and at the first `getRecordType()` or `searchRecords()` call on the provider when headers are read from the input via `header_names`. The collision check is case-sensitive on output field names: `tolwr` lowercases headers from `headers` or `header_names` (so `Source_Row` there collides when `tolwr` is `true`), whereas keys of the `fields` option are not lowercased by `tolwr` (so `Source_Row` in `fields` is not a collision even with `tolwr`).",
+          "message": "Pokud je `true` (výchozí `false`), přidá ke každému vrácenému záznamu a k typu záznamu poskytovatele pole typu `int` s názvem `source_row`, které obsahuje fyzické číslo řádku (číslováno od 1), na kterém záznam ve vstupu začíná (počítají se řádky s titulkem, záhlavím, prázdné řádky i všechny ostatní fyzické řádky).\n\nProtože pole v uvozovkách může obsahovat konce řádků, může se záznam rozprostírat přes více fyzických řádků; `source_row` vždy uvádí první fyzický řádek, na kterém záznam začíná, a liší se tak od pořadového čísla záznamu.\n\nPokud vstup při povolené možnosti již definuje výstupní pole s názvem `source_row`, vyvolá se výjimka `ABSTRACTCSVITERATOR-ERROR` (existující sloupec se nikdy nepřepíše ani tiše nepřejmenuje): při vytváření, pokud `headers`, `fields` nebo specifikace více typů pocházejí z možností, a při prvním volání `getRecordType()` nebo `searchRecords()` na poskytovateli, pokud se záhlaví čtou ze vstupu pomocí `header_names`. Kontrola kolizí rozlišuje u názvů výstupních polí velká a malá písmena: `tolwr` převádí záhlaví z `headers` nebo `header_names` na malá písmena (proto tam `Source_Row` koliduje, pokud je `tolwr` `true`), zatímco klíče možnosti `fields` `tolwr` na malá písmena nepřevádí (proto `Source_Row` ve `fields` není kolizí ani s `tolwr`)."
+        },
         "app.Q3N2.action.cmVhZA.option.dGltZXpvbmU.display_name": {
           "source": "Timezone region",
           "message": "Oblast časového pásma"
@@ -826,6 +838,18 @@
         "app.Q3N2.action.cmVhZC1kYXRh.option.c2VwYXJhdG9y.allowed-value.c3RyaW5nOnw.desc": {
           "source": "Vertical bar (`|`)",
           "message": "Svislá čára (`|`)"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.display_name": {
+          "source": "Include source row number",
+          "message": "Zahrnout číslo zdrojového řádku"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.short_desc": {
+          "source": "Add a source_row int field with each record's 1-based physical starting line",
+          "message": "Přidá pole source_row typu int s fyzickým počátečním řádkem každého záznamu (číslováno od 1)"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.desc": {
+          "source": "If `true` (default `false`), adds an `int` field named `source_row` to every returned record and to the provider's record type, holding the 1-based physical line number on which the record starts in the input (counting title, header, blank, and any other physical lines).\n\nBecause a quoted field can contain newlines, a record may span multiple physical lines; `source_row` always reports the first physical line on which the record starts, which differs from the record's sequence number.\n\nIf the input already defines an output field named `source_row` when this option is enabled, an `ABSTRACTCSVITERATOR-ERROR` exception is raised (the existing column is never overwritten or silently renamed): at construction when `headers`, `fields`, or a multi-type spec come from options, and at the first `getRecordType()` or `searchRecords()` call on the provider when headers are read from the input via `header_names`. The collision check is case-sensitive on output field names: `tolwr` lowercases headers from `headers` or `header_names` (so `Source_Row` there collides when `tolwr` is `true`), whereas keys of the `fields` option are not lowercased by `tolwr` (so `Source_Row` in `fields` is not a collision even with `tolwr`).",
+          "message": "Pokud je `true` (výchozí `false`), přidá ke každému vrácenému záznamu a k typu záznamu poskytovatele pole typu `int` s názvem `source_row`, které obsahuje fyzické číslo řádku (číslováno od 1), na kterém záznam ve vstupu začíná (počítají se řádky s titulkem, záhlavím, prázdné řádky i všechny ostatní fyzické řádky).\n\nProtože pole v uvozovkách může obsahovat konce řádků, může se záznam rozprostírat přes více fyzických řádků; `source_row` vždy uvádí první fyzický řádek, na kterém záznam začíná, a liší se tak od pořadového čísla záznamu.\n\nPokud vstup při povolené možnosti již definuje výstupní pole s názvem `source_row`, vyvolá se výjimka `ABSTRACTCSVITERATOR-ERROR` (existující sloupec se nikdy nepřepíše ani tiše nepřejmenuje): při vytváření, pokud `headers`, `fields` nebo specifikace více typů pocházejí z možností, a při prvním volání `getRecordType()` nebo `searchRecords()` na poskytovateli, pokud se záhlaví čtou ze vstupu pomocí `header_names`. Kontrola kolizí rozlišuje u názvů výstupních polí velká a malá písmena: `tolwr` převádí záhlaví z `headers` nebo `header_names` na malá písmena (proto tam `Source_Row` koliduje, pokud je `tolwr` `true`), zatímco klíče možnosti `fields` `tolwr` na malá písmena nepřevádí (proto `Source_Row` ve `fields` není kolizí ani s `tolwr`)."
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dGltZXpvbmU.display_name": {
           "source": "Timezone region",

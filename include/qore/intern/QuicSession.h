@@ -33,6 +33,7 @@
 #define _QORE_INTERN_QUICSESSION_H
 
 #include "qore/common.h"
+#include "qore/intern/HttpClientEventSink.h"
 #include "qore/intern/QuicCommon.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
 #include "qore/intern/SendRateWindow.h"
@@ -72,6 +73,7 @@ class QoreEventNotifier;
 class QoreQueueRoomListener;
 class QoreSSLCertificate;
 class QoreSSLPrivateKey;
+struct QoreTlsExporterArgs;
 
 //! QUIC stream state (parallel to Http2StreamState)
 enum class QuicStreamState {
@@ -93,6 +95,14 @@ struct QuicStreamInfo {
     uint64_t acked_bytes = 0;
     //! Client: true once the request's FIN was handed to ngtcp2
     bool fin_written = false;
+    //! Client: monotonic timestamp (us) when the request's FIN was handed to ngtcp2
+    int64_t fin_written_us = 0;
+    //! Client: true once send progress was consumed and erased by the client poll operation
+    bool send_progress_consumed = false;
+    //! Client: estimated uncompressed response header + trailer bytes received
+    int64_t client_recv_header_bytes = 0;
+    //! Client: cumulative response DATA payload bytes received (non-CONNECT)
+    int64_t client_recv_body_bytes = 0;
     QuicStreamState state = QuicStreamState::Idle;
     std::string method;
     std::string path;
@@ -102,6 +112,15 @@ struct QuicStreamInfo {
     std::map<std::string, std::vector<std::string>, ltstrcase> headers;
     //! The trailers received after the body (RFC 9114 section 4.1)
     std::map<std::string, std::vector<std::string>, ltstrcase> trailers;
+
+    //! Returns cumulative received response bytes (headers + trailers + non-CONNECT DATA) matching measureHttpResponseBytes()
+    DLLLOCAL int64_t getClientRecvBytes() const {
+        int64_t live_hdr = (status_code >= 200
+            ? HttpClientEventSink::estimateHttpHeaderMapBytes(headers) : 0)
+            + HttpClientEventSink::estimateHttpHeaderMapBytes(trailers);
+        int64_t hdr_bytes = client_recv_header_bytes > live_hdr ? client_recv_header_bytes : live_hdr;
+        return hdr_bytes + client_recv_body_bytes;
+    }
     std::vector<char> body;
     bool headers_complete = false;
     bool body_complete = false;
@@ -822,6 +841,17 @@ public:
     */
     DLLLOCAL void takeResponseHeaderEvents(std::vector<QuicResponseHeaderEvent>& out);
 
+    //! Enables saving client stream send progress snapshots across stream erasure
+    DLLLOCAL void setTrackClientSendProgress(bool v) {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        track_client_send_progress_ = v;
+    }
+
+    //! Returns actual QUIC-packet-written send progress (and optional received bytes) for a client stream
+    DLLLOCAL bool getClientStreamSendProgress(int64_t stream_id, int64_t& tx_bytes_out,
+        bool& fin_written_out, int64_t& fin_written_us_out, bool erase = false,
+        int64_t* rx_bytes_out = nullptr);
+
     //! Records the response header of a stream if recording is enabled; called on the I/O thread
     DLLLOCAL void recordResponseHeaderEvent(const QuicStreamInfo& stream);
 
@@ -1054,6 +1084,14 @@ private:
     }
 
 public:
+#ifdef DEBUG
+    //! Debug-only: true if a request waits for the peer to show that it received it (see setPeerResponseTimeout());
+    //! a test holds only a read pass of a connection with a request in flight with it (qore#9267)
+    DLLLOCAL bool dbgAwaitsPeerResponse() const {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        return peerResponseDeadlineLocked() != 0;
+    }
+#endif
 
     //! Returns the close cause; @ref CloseReason::Open if still open.
     DLLLOCAL CloseReason getCloseReason() const;
@@ -1152,6 +1190,24 @@ public:
 
     //! Get the connection close error (if any)
     DLLLOCAL ngtcp2_ccerr getCloseError() const;
+
+    //! Describes the connection close error received from the peer, for the text of an error (qore#8896)
+    /** See describeCloseError(const ngtcp2_ccerr&); the reason phrase is read under the session's lock, as it is
+        kept by the connection
+    */
+    DLLLOCAL std::string describeCloseError() const;
+
+    //! Describes a connection close error, for the text of an error (qore#8896)
+    /** Gives the kind of the error (transport, application, or the ngtcp2 types of a close without a CONNECTION_CLOSE
+        frame: version negotiation, idle close, connection dropped, retry) and its code, with the name of a QUIC
+        transport or HTTP/3 error code, the TLS
+        alert of a QUIC \c CRYPTO_ERROR (such as \c certificate \c required when the server refuses the connection
+        without a client certificate), and the reason phrase of the peer, if any, quoted, with each character that is
+        not printable ASCII (and each quote and backslash) replaced by \c ?, and cut to 256 bytes
+
+        @param ccerr the close error
+    */
+    DLLLOCAL static std::string describeCloseError(const ngtcp2_ccerr& ccerr);
 
     //! Get the ngtcp2 connection handle
     /** @note Caller must hold the socket lock (priv->m) or be on the exclusive
@@ -1323,6 +1379,13 @@ public:
     //! Get the negotiated TLS cipher version for this QUIC session
     /** @return the OpenSSL cipher version, or an empty string if no TLS cipher is available */
     DLLLOCAL std::string getCipherVersion() const;
+
+    //! Returns an exporter value of the session's TLS connection (RFC 5705, RFC 8446 section 7.5; qore#9152)
+    /** @return the value, or nullptr if it cannot be returned (TLS-EXPORTER-ERROR raised); see
+        qore_tls_export_keying_material()
+    */
+    DLLLOCAL BinaryNode* exportKeyingMaterial(const QoreTlsExporterArgs& args, const char* mname,
+            ExceptionSink* xsink) const;
 
     //! Get unique session ID (assigned at creation)
     DLLLOCAL int64_t getSessionId() const { return session_id_; }
@@ -1587,6 +1650,16 @@ public:
     //! Returns true if any application-visible request or response stream is active
     DLLLOCAL bool hasActiveApplicationStreams() const;
 
+    //! Returns true if a request stream of the peer is still open in the QUIC layer
+    /** A request stream stays open until ngtcp2 closes it (streamCloseCallback()): once the response sent on it,
+        with its FIN, has been acknowledged by the peer and the peer's side has ended.  The application is done with
+        the stream before that (cleanupStream() removes its record when the handler has submitted the response), so a
+        draining server keeps the session open while this returns true: a CONNECTION_CLOSE sent before then would
+        discard a response that has not been sent or acknowledged yet (see
+        SocketQuicServerPollOperation::drainSessions())
+    */
+    DLLLOCAL bool hasOpenRequestStreams() const;
+
     //! Clear the stored qore_socket_private pointer
     /** Called after session creation to avoid dangling pointer,
         since sock_ is only needed during initialization for TLS context.
@@ -1772,8 +1845,11 @@ public:
     //! Reads and sends the next chunk of one stream's InputStream; an error is the stream's alone (qore#7434)
     DLLLOCAL void processStreamInputStream(int64_t stream_id, StreamInputStreamInfo& info, ExceptionSink* xsink);
 
-    //! Clean up all InputStreams (called on session destruction; qore#8547)
-    /** @since %Qore 3.0
+    //! Clean up all InputStreams (thread-safe and idempotent; qore#8547, qore#9115)
+    /** Called on session close/abort/reap so half-read body InputStreams are released immediately even if another
+        thread still holds a @c std::shared_ptr<QuicSession>, and as a backstop from @c ~QuicSession().
+
+        @since %Qore 3.0
     */
     DLLLOCAL void cleanupStreamInputStreams();
 
@@ -2132,6 +2208,13 @@ private:
     */
     DLLLOCAL static int clientVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx);
 
+    //! Verify callback of a client whose expected host name OpenSSL refused (qore#9190)
+    /** Refuses every certificate, so that the handshake fails closed instead of accepting a certificate that was not
+        checked against the host connected to; records the reason in @ref verify_error_.  Called by OpenSSL: no C++
+        exception propagates from it.
+    */
+    DLLLOCAL static int rejectHostSetupVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx);
+
     //! The certificate verification callback of a client with a pinned certificate (qore#8723)
     /** Replaces the verification of the certificate chain and of the host name: the server is accepted if and only
         if its leaf certificate is the pinned certificate (see q_ssl_check_pinned_cert()); records the reason of a
@@ -2364,6 +2447,30 @@ private:
 
     //! The response headers recorded and not yet taken; see takeResponseHeaderEvents()
     std::vector<QuicResponseHeaderEvent> pending_header_events_;
+
+    struct ClientSendSnapshot {
+        int64_t tx_bytes = 0;
+        int64_t rx_bytes = 0;
+        bool fin_written = false;
+        int64_t fin_written_us = 0;
+    };
+    bool track_client_send_progress_{false};
+    std::unordered_map<int64_t, ClientSendSnapshot> client_send_snapshots_;
+
+    //! Saves a client stream's wire-written send and received byte progress before erasing it from streams_; caller holds mtx_
+    DLLLOCAL void saveClientSendSnapshotLocked(const QuicStreamInfo& stream) {
+        if (!is_server_ && track_client_send_progress_ && !stream.send_progress_consumed) {
+            int64_t rx = stream.getClientRecvBytes();
+            if (stream.tx_bytes > 0 || stream.fin_written || rx > 0) {
+                client_send_snapshots_[stream.stream_id] = {
+                    static_cast<int64_t>(stream.tx_bytes),
+                    rx,
+                    stream.fin_written,
+                    stream.fin_written_us,
+                };
+            }
+        }
+    }
 
     bool headers_only_mode_{false};                  //!< when true, markStreamComplete() keeps undispatched headers-complete streams in map
     std::atomic<bool> attempting_0rtt_{false};          //!< true when attempting 0-RTT connection
@@ -3019,6 +3126,16 @@ DLLLOCAL int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink);
 //! test reads to see whether an advance has happened (qore#8472)
 DLLLOCAL int64_t qore_quic_test_clock_advance_ms();
 
+//! Debug-only: moves the QUIC test clock forward by the given number of milliseconds at once (qore#9267)
+/** Unlike qore_quic_test_advance_clock(), it does not wait for the connections to be quiet and does not wake their
+    operations: a test that holds a step of an operation (with dbg_http_hold_at()) moves the clock, and the step sees
+    the new clock when it is released.  The test must make sure that no other connection of the process depends on
+    the clock then.
+
+    @return the total advance in milliseconds
+*/
+DLLLOCAL int64_t qore_quic_test_shift_clock(int64_t ms);
+
 //! Debug-only: the number of QUIC packets that client and server connections of the process have processed
 DLLLOCAL void qore_quic_test_packets_received(int64_t& client, int64_t& server);
 
@@ -3073,6 +3190,13 @@ DLLLOCAL int64_t qore_quic_test_idle_close_held_client_sessions();
 //! Debug-only: waits until \a count threads of the process wait in QuicSession::waitForRemoteSettings(); returns
 //! false on timeout
 DLLLOCAL bool qore_quic_test_wait_settings_waiters(int64_t count, int64_t timeout_ms);
+
+//! Debug-only: waits until \a count client sessions of the process hold the server's SETTINGS (see
+//! qore_quic_test_hold_client_settings()); returns false on timeout
+/** A client session is recorded when the server's SETTINGS arrive, which can be after its first request was sent: the
+    server sends them once its side of the handshake is complete
+*/
+DLLLOCAL bool qore_quic_test_wait_held_client_settings(int64_t count, int64_t timeout_ms);
 
 //! Debug-only: records a UDP socket that QUIC connections of the process receive packets on
 /** qore_quic_test_advance_clock() advances the clock only when none of these sockets has a packet waiting to be

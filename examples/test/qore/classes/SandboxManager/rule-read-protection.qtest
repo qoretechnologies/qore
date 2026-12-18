@@ -235,6 +235,7 @@ string sub composed(Program governed, string path) {
         # the default policy denies: the allowed path, the denied path and an unlisted path
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.addFilesystemAllowedPath(dir, QSEC_READ);
         sm.addFilesystemDeniedPath(dir + DirSep + "denied");
         Program p = getProgram(sm);
@@ -456,6 +457,7 @@ string sub composed(Program governed, string path) {
     private SandboxManager getManager() {
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.setFilesystemDefaultPolicy(True);
         sm.addFilesystemDeniedPath(dir + DirSep + "denied");
         sm.addNetworkDeniedIPRange("192.0.2.0/24");

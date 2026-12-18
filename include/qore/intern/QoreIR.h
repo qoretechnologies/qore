@@ -2612,6 +2612,8 @@ public:
     bool foreach_assignment = false;
     bool is_closure = false;       // Pre-computed from local->closureUse() during IR analysis
     bool is_ref = false;           // Pre-computed from local->isRef() during IR analysis
+    //! The interpreter must not keep a second reference past the release of this size() receiver (qore#9053)
+    bool uncached_size_read = false;
     //! Prepared by interpreter analysis. A paired mutation or iterator can borrow a cached plain source.
     enum class Borrow : uint8_t { None, Mutation, Iterator };
     Borrow interpreter_borrow = Borrow::None;
@@ -6143,6 +6145,15 @@ public:
         statement ends (QoreStatementTempScope::holdRead(), qore#5638) and does not keep the others (qore#8702).  A
         read of a closure-bound local or of a local of a reference type is not released.
 
+        The receiver of a method call can also be used by the checks of the call's target (CheckCallTarget) and by
+        the pin of the code of a member that the call can call (PinMemberCallTarget, qore#8419), which a call whose
+        arguments can have side effects makes; the read is then released after the call that the pin's result is the
+        base of, as the AST interpreter holds a receiver borrowed from a variable while the call runs, and these uses
+        can be in later blocks of the statement: where a ?:, ??, && or || in the call's arguments merges, or where a
+        call made as an Invoke continues (qore#8730).  The read is released there only if its block dominates the
+        release and the blocks of the statement after it have no cycle (see design/temporary-lifetime.md); otherwise
+        it is kept until the statement ends.
+
         In a function that creates no reference, the release that a map-select or a hash map-select makes of such a
         read whose value its predicate borrows (the predicate itself, or under an object cast or a Phi) right after
         the predicate's conversion to a bool (elidable_predicate_reads) is removed when the statement does not write
@@ -6157,7 +6168,9 @@ public:
         while the AST interpreter changes the value that the variable holds alone (qore#8695).  The same applies to a
         read of a top-level list whose elements hold no other values (list<int>, list<string>, ...), whose release
         cannot be observed either; and the size of a list (ListSize, as in <tt>splice l, l.size(), 0, x</tt>) is a use
-        that only takes a value from the read (qore#5578).
+        that only takes a value from the read (qore#5578).  For a top-level list with other element types, the
+        read can also be released if its only use is the immediately following size query, including a call by
+        name on an untyped local: the list remains in the local during the query (qore#9053).
 
         Must run after computeIROnlyLocals(), except for top-level code (\a top_level), whose locals are all on the
         thread-local stack and for which only the reads of the last paragraph are released; there, the read of a

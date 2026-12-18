@@ -153,9 +153,11 @@ global a = 1@endverbatim
 
     @subsection variable_implicit_construction Variable Implicit Construction
     Variables with supported type declarations can be instantiated with a special syntax as follows:
-    [@ref my "my"|@ref our "our"] <em>@ref data_type_declarations "var_type" var_name</em><tt>(</tt>[<em>@ref expressions "arg_expression"</em><tt>, ...]);</tt>
+    [@ref my "my"|@ref our "our"|@ref thread_local "thread_local"] <em>@ref data_type_declarations "var_type" var_name</em><tt>(</tt>[<em>@ref expressions "arg_expression"</em><tt>, ...]);</tt>
 
-    This allows a variable to be declared with a specific type and initialized at the same time.
+    This allows a variable to be declared with a specific type and initialized at the same time. Only a single
+    constructor argument list is allowed; chaining a second call argument list on the declaration (for example,
+    <tt>MyClass x(1)(2);</tt>) raises \c INVALID-CODE-REFERENCE-CALL at parse time.
 
     The following types can be used for <em>@ref data_type_declarations "var_type"</em>:
     - a @ref qore_classes "class name" or <tt>@ref object_type "object"&lt;</tt><em>@ref qore_classes "class_name"</em><tt>&gt;</tt> for object instantiation (the class name may have a namespace-prefixed path)

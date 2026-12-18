@@ -67,6 +67,40 @@ static inline bool qore_parse_in_constant_init() {
     return qore_constant_init_depth != 0;
 }
 
+//! Lets the declarations of the build group that are already loaded satisfy source-symbol manifest matches
+/** Used where a value declared in source is evaluated at parse time, which must evaluate the real provider if it is
+    available: the initializer of a constant and the value of an enum member (see
+    qore_aot_set_allow_preloaded_source_symbols())
+*/
+class AOTPreloadedSourceSymbolResolutionHelper {
+public:
+    DLLLOCAL AOTPreloadedSourceSymbolResolutionHelper()
+            : old(qore_aot_set_allow_preloaded_source_symbols(true)) {
+    }
+
+    DLLLOCAL ~AOTPreloadedSourceSymbolResolutionHelper() {
+        qore_aot_set_allow_preloaded_source_symbols(old);
+    }
+
+    AOTPreloadedSourceSymbolResolutionHelper(const AOTPreloadedSourceSymbolResolutionHelper&) = delete;
+    AOTPreloadedSourceSymbolResolutionHelper& operator=(const AOTPreloadedSourceSymbolResolutionHelper&) = delete;
+
+private:
+    bool old;
+};
+
+class QoreException;
+
+//! Returns the last exception of the parse exception sink of the current Program, or nullptr
+DLLLOCAL const QoreException* qore_parse_exception_tail();
+
+//! Describes the exceptions in \a xsink after \a prev_tail as raised while initializing the declaration \a name
+/** Each description gets " (while initializing <what> '<name>')", and an exception without a location is located at
+    \a loc
+*/
+DLLLOCAL void qore_describe_init_exceptions(ExceptionSink& xsink, const QoreException* prev_tail, const char* what,
+        const char* name, const QoreProgramLocation* loc);
+
 // tricky structure that holds 2 types of pointers and a flag in the space of 1 pointer
 // the flag is in the low bit since memory has to be aligned anyway we have at a few bits of space for flags
 struct ClassNs {
@@ -228,6 +262,12 @@ public:
     // deferral that type inference already gets); nullptr once resolved or for built-in/already-resolved types
     QoreParseTypeInfo* parseTypeInfo = nullptr;
     QoreValue val{};
+    //! The description of the first use of user code in the initialization expression, if any (qore#9207)
+    /** Set when the constant is initialized at parse time (QoreParseContext::user_code), so that the value of a member
+        of an enum, which cannot use user code, can refuse a reference to the constant while its value is still to be
+        computed (RuntimeConstantRefNode::parseInitImpl())
+    */
+    std::string user_code;
     //! The flags that are set while a Program is parsed and do not change once it runs
     bool in_init : 1,     // being initialized
         pub : 1,          // public constant (modules only)
@@ -665,10 +705,196 @@ public:
     }
 };
 
+//! The redeclarations of public constants of other modules that a parse makes in an imported namespace (qore#9159)
+/** The constant of the namespace is kept in place of each, and each is compared with it once the constants are
+    initialized (qore_ns_private::parseCheckConstantRedeclarations()); the list holds a reference to each entry, which
+    it releases when it is cleared or destroyed
+*/
+class ConstantRedeclarationList {
+public:
+    DLLLOCAL ConstantRedeclarationList() = default;
+    ConstantRedeclarationList(const ConstantRedeclarationList&) = delete;
+    ConstantRedeclarationList& operator=(const ConstantRedeclarationList&) = delete;
+
+    DLLLOCAL ~ConstantRedeclarationList() {
+        // the redeclarations of a parse that was neither initialized nor rolled back; their values are parse
+        // expressions or plain values, which release no object
+        clear(nullptr);
+    }
+
+    //! Makes room for one more redeclaration, so that add() cannot fail
+    DLLLOCAL void reserveOne() {
+        if (entries.size() == entries.capacity()) {
+            entries.reserve(entries.empty() ? 4 : entries.size() * 2);
+        }
+    }
+
+    //! Takes the reference of the caller to the entry; reserveOne() must have been called first
+    DLLLOCAL void add(ConstantEntry* ce) {
+        assert(ce);
+        assert(entries.size() < entries.capacity());
+        entries.push_back(ce);
+    }
+
+    //! Releases the redeclarations
+    DLLLOCAL void clear(ExceptionSink* xsink) {
+        // the list is emptied first, so that it does not refer to an entry that is released
+        std::vector<ConstantEntry*> old;
+        old.swap(entries);
+        for (ConstantEntry* ce : old) {
+            ce->deref(xsink);
+        }
+    }
+
+    DLLLOCAL bool empty() const {
+        return entries.empty();
+    }
+
+    DLLLOCAL std::vector<ConstantEntry*>::const_iterator begin() const {
+        return entries.begin();
+    }
+
+    DLLLOCAL std::vector<ConstantEntry*>::const_iterator end() const {
+        return entries.end();
+    }
+
+private:
+    std::vector<ConstantEntry*> entries;
+};
+
 // we use a vector map as the number of constants is generally relatively small
 // and lookups are only performed during parsing
 #include <qore/vector_map>
-typedef vector_map_t<const char*, ConstantEntry*> cnemap_t;
+#include "qore/intern/xxhash.h"
+#include <unordered_map>
+
+//! The name map of a ConstantList: a vector map, with a name index for lists with many constants
+/** The vector keeps the order of the constants (it is the only thing that is iterated), and the index maps a name to
+    the position of its constant in the vector, so that a lookup in a list with many constants (the builtin namespaces
+    have hundreds) is not a linear scan.  The index is built and kept only by the functions that change the map, which
+    run under the parse lock, never by a lookup, so that lookups never write, as before.  Every erase drops the index
+    (the run-time merge ConstantList::assimilate(ConstantList&) and the rollback of a failed parse
+    ConstantList::parseRemove() erase), and the lookups scan the vector until the next append rebuilds it.  A failure
+    to allocate the index leaves the map with no index, not inconsistent.
+
+    The key of a value is the name inside its ConstantEntry, which must live as long as the value is in the map.  The
+    class hides the lookup and the changes of vector_map_t with its own (they are not virtual): do not use a cnemap_t
+    through a vector_map_t reference or pointer, which would change or search the vector behind the index.
+*/
+class cnemap_t : public vector_map_t<const char*, ConstantEntry*> {
+public:
+    typedef vector_map_t<const char*, ConstantEntry*> base_t;
+
+    //! the size from which the map keeps an index
+    static constexpr size_t IndexMinSize = 16;
+
+    DLLLOCAL iterator find(const char* key) {
+        assert(!index_valid || index.size() <= size());
+        if (index_valid) {
+            auto i = index.find(key);
+            return i == index.end() ? end() : begin() + i->second;
+        }
+        return base_t::find(key);
+    }
+
+    DLLLOCAL const_iterator find(const char* key) const {
+        assert(!index_valid || index.size() <= size());
+        if (index_valid) {
+            auto i = index.find(key);
+            return i == index.end() ? end() : begin() + i->second;
+        }
+        return base_t::find(key);
+    }
+
+    DLLLOCAL iterator lower_bound(const char* key) {
+        return find(key);
+    }
+
+    DLLLOCAL const_iterator lower_bound(const char* key) const {
+        return find(key);
+    }
+
+    DLLLOCAL void clear() {
+        dropIndex();
+        base_t::clear();
+    }
+
+    //! Erases the value at \a i
+    /** The index is dropped, as the positions of the values after \a i shift, and the next append rebuilds it.  The
+        function does not read the key of the value.
+    */
+    DLLLOCAL void erase(iterator i) {
+        dropIndex();
+        base_t::erase(i);
+    }
+
+    //! Appends a value whose key is known not to exist in the map
+    DLLLOCAL iterator append(value_type vt) {
+        iterator i = base_t::append(std::move(vt));
+        indexAppended(i);
+        return i;
+    }
+
+    DLLLOCAL iterator insert(iterator /*hint*/, value_type vt) {
+        return insert(vt).first;
+    }
+
+    DLLLOCAL std::pair<iterator, bool> insert(value_type vt) {
+        iterator i = find(vt.first);
+        if (i != end()) {
+            i->second = vt.second;
+            return std::pair<iterator, bool>(i, false);
+        }
+        return std::pair<iterator, bool>(append(std::move(vt)), true);
+    }
+
+    //! Returns the entry of \a key; appends a value with a null entry if the map has none (as vector_map_t does)
+    DLLLOCAL ConstantEntry*& operator[](const char* key) {
+        iterator i = find(key);
+        if (i == end()) {
+            i = append(value_type(key, nullptr));
+        }
+        return i->second;
+    }
+
+private:
+    // the keys point into the names of the entries, which live as long as the entries, as the keys of the vector do
+    typedef std::unordered_map<const char*, size_t, qore_hash_str, eqstr> index_t;
+
+    DLLLOCAL void dropIndex() noexcept {
+        if (index_valid || !index.empty()) {
+            // swapped with an empty map, so that the memory of the buckets is released too
+            index_t().swap(index);
+            index_valid = false;
+        }
+    }
+
+    // called after an append; keeps the index up to date, or builds it when the map has become large enough
+    DLLLOCAL void indexAppended(iterator i) noexcept {
+        try {
+            if (index_valid) {
+                assert(index.size() <= size());
+                // an existing key keeps the first position, as a scan does
+                index.emplace(i->first, static_cast<size_t>(i - begin()));
+            } else if (size() >= IndexMinSize) {
+                index_t idx;
+                idx.reserve(size() * 2);
+                size_t pos = 0;
+                for (const auto& e : *this) {
+                    idx.emplace(e.first, pos++);
+                }
+                index.swap(idx);
+                index_valid = true;
+            }
+        } catch (...) {
+            // out of memory: the lookups scan the vector
+            dropIndex();
+        }
+    }
+
+    index_t index;
+    bool index_valid = false;
+};
 /*
 #ifdef HAVE_QORE_HASH_MAP
 //#warning compiling with hash_map
@@ -954,6 +1180,24 @@ protected:
         parse_context.typeInfo = ce->getParseTypeInfo();
         if (ce->external_stub) {
             parse_context.external_stub_constant_ref = true;
+        }
+        // a reference to a constant whose value is computed by user code that has not run yet is a use of that user
+        // code (qore#9207): a reference from the value of a member of an enum would run it while the Program is
+        // parsed
+        if (ce->delayed_eval && !ce->user_code.empty() && parse_context.user_code
+            && parse_context.user_code->empty()) {
+            parse_context.recordUserCode("references constant", ce->getName());
+            parse_context.user_code->append(", whose initialization expression ");
+            parse_context.user_code->append(ce->user_code);
+        }
+        // a constant whose value is a call reference, a closure or an object of a user class gives the value access to
+        // user code that the member of an enum cannot enter (qore#9207); a delayed constant has no value yet
+        if (parse_context.user_code && parse_context.user_code->empty() && (!ce->delayed_eval || ce->saved_val_set)) {
+            if (const char* access = qore_value_user_code_access(ce->saved_val_set ? ce->saved_val : ce->val)) {
+                parse_context.recordUserCode("references constant", ce->getName());
+                parse_context.user_code->append(", whose value is ");
+                parse_context.user_code->append(access);
+            }
         }
         return 0;
     }

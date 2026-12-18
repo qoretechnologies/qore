@@ -403,6 +403,18 @@
           "source": "Vertical bar (`|`)",
           "message": "Pionowa kreska (`|`)"
         },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.display_name": {
+          "source": "Include source row number",
+          "message": "Dołącz numer wiersza źródłowego"
+        },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.short_desc": {
+          "source": "Add a source_row int field with each record's 1-based physical starting line",
+          "message": "Dodaje pole source_row typu int z fizycznym wierszem początkowym każdego rekordu (liczonym od 1)"
+        },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.desc": {
+          "source": "If `true` (default `false`), adds an `int` field named `source_row` to every returned record and to the provider's record type, holding the 1-based physical line number on which the record starts in the input (counting title, header, blank, and any other physical lines).\n\nBecause a quoted field can contain newlines, a record may span multiple physical lines; `source_row` always reports the first physical line on which the record starts, which differs from the record's sequence number.\n\nIf the input already defines an output field named `source_row` when this option is enabled, an `ABSTRACTCSVITERATOR-ERROR` exception is raised (the existing column is never overwritten or silently renamed): at construction when `headers`, `fields`, or a multi-type spec come from options, and at the first `getRecordType()` or `searchRecords()` call on the provider when headers are read from the input via `header_names`. The collision check is case-sensitive on output field names: `tolwr` lowercases headers from `headers` or `header_names` (so `Source_Row` there collides when `tolwr` is `true`), whereas keys of the `fields` option are not lowercased by `tolwr` (so `Source_Row` in `fields` is not a collision even with `tolwr`).",
+          "message": "Jeśli `true` (domyślnie `false`), dodaje pole `int` o nazwie `source_row` do każdego zwracanego rekordu i do typu rekordu dostawcy, zawierające fizyczny numer wiersza (liczony od 1), w którym rekord zaczyna się na wejściu (liczone są wiersze tytułu, nagłówka, puste i wszystkie inne wiersze fizyczne).\n\nPonieważ pole w cudzysłowie może zawierać znaki nowego wiersza, rekord może obejmować wiele wierszy fizycznych; `source_row` zawsze podaje pierwszy wiersz fizyczny, w którym rekord się zaczyna, co różni się od numeru kolejnego rekordu.\n\nJeśli przy włączonej opcji dane wejściowe już definiują pole wyjściowe o nazwie `source_row`, zgłaszany jest wyjątek `ABSTRACTCSVITERATOR-ERROR` (istniejąca kolumna nigdy nie jest nadpisywana ani po cichu zmieniana jej nazwa): podczas tworzenia, gdy `headers`, `fields` lub specyfikacja wielu typów pochodzą z opcji, oraz przy pierwszym wywołaniu `getRecordType()` lub `searchRecords()` na dostawcy, gdy nagłówki są odczytywane z wejścia przez `header_names`. Sprawdzanie kolizji rozróżnia wielkość liter w nazwach pól wyjściowych: `tolwr` zamienia na małe litery nagłówki z `headers` lub `header_names` (więc `Source_Row` koliduje tam, gdy `tolwr` to `true`), natomiast `tolwr` nie zamienia na małe litery kluczy opcji `fields` (więc `Source_Row` w `fields` nie jest kolizją nawet z `tolwr`)."
+        },
         "app.Q3N2.action.cmVhZA.option.dGltZXpvbmU.display_name": {
           "source": "Timezone region",
           "message": "Region strefy czasowej"
@@ -826,6 +838,18 @@
         "app.Q3N2.action.cmVhZC1kYXRh.option.c2VwYXJhdG9y.allowed-value.c3RyaW5nOnw.desc": {
           "source": "Vertical bar (`|`)",
           "message": "Pionowa kreska (`|`)"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.display_name": {
+          "source": "Include source row number",
+          "message": "Dołącz numer wiersza źródłowego"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.short_desc": {
+          "source": "Add a source_row int field with each record's 1-based physical starting line",
+          "message": "Dodaje pole source_row typu int z fizycznym wierszem początkowym każdego rekordu (liczonym od 1)"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.desc": {
+          "source": "If `true` (default `false`), adds an `int` field named `source_row` to every returned record and to the provider's record type, holding the 1-based physical line number on which the record starts in the input (counting title, header, blank, and any other physical lines).\n\nBecause a quoted field can contain newlines, a record may span multiple physical lines; `source_row` always reports the first physical line on which the record starts, which differs from the record's sequence number.\n\nIf the input already defines an output field named `source_row` when this option is enabled, an `ABSTRACTCSVITERATOR-ERROR` exception is raised (the existing column is never overwritten or silently renamed): at construction when `headers`, `fields`, or a multi-type spec come from options, and at the first `getRecordType()` or `searchRecords()` call on the provider when headers are read from the input via `header_names`. The collision check is case-sensitive on output field names: `tolwr` lowercases headers from `headers` or `header_names` (so `Source_Row` there collides when `tolwr` is `true`), whereas keys of the `fields` option are not lowercased by `tolwr` (so `Source_Row` in `fields` is not a collision even with `tolwr`).",
+          "message": "Jeśli `true` (domyślnie `false`), dodaje pole `int` o nazwie `source_row` do każdego zwracanego rekordu i do typu rekordu dostawcy, zawierające fizyczny numer wiersza (liczony od 1), w którym rekord zaczyna się na wejściu (liczone są wiersze tytułu, nagłówka, puste i wszystkie inne wiersze fizyczne).\n\nPonieważ pole w cudzysłowie może zawierać znaki nowego wiersza, rekord może obejmować wiele wierszy fizycznych; `source_row` zawsze podaje pierwszy wiersz fizyczny, w którym rekord się zaczyna, co różni się od numeru kolejnego rekordu.\n\nJeśli przy włączonej opcji dane wejściowe już definiują pole wyjściowe o nazwie `source_row`, zgłaszany jest wyjątek `ABSTRACTCSVITERATOR-ERROR` (istniejąca kolumna nigdy nie jest nadpisywana ani po cichu zmieniana jej nazwa): podczas tworzenia, gdy `headers`, `fields` lub specyfikacja wielu typów pochodzą z opcji, oraz przy pierwszym wywołaniu `getRecordType()` lub `searchRecords()` na dostawcy, gdy nagłówki są odczytywane z wejścia przez `header_names`. Sprawdzanie kolizji rozróżnia wielkość liter w nazwach pól wyjściowych: `tolwr` zamienia na małe litery nagłówki z `headers` lub `header_names` (więc `Source_Row` koliduje tam, gdy `tolwr` to `true`), natomiast `tolwr` nie zamienia na małe litery kluczy opcji `fields` (więc `Source_Row` w `fields` nie jest kolizją nawet z `tolwr`)."
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dGltZXpvbmU.display_name": {
           "source": "Timezone region",

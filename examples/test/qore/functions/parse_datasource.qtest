@@ -45,6 +45,41 @@ public class ParseDatasourceTest inherits QUnit::Test {
             "type": "sqlite3",
             "db": ":memory:",
         }, parse_datasource("sqlite3:@:memory:"));
+        # a database name with a '/' and a user name without a password (qore#9425)
+        assertEq({
+            "type": "sqlite3",
+            "user": "x",
+            "db": "a/shop.db",
+        }, parse_datasource("sqlite3:x@a/shop.db"));
+        assertEq({
+            "type": "sqlite3",
+            "user": "x",
+            "db": "/tmp/a/shop.db",
+        }, parse_datasource("sqlite3:x@/tmp/a/shop.db"));
+        assertEq({
+            "type": "sqlite3",
+            "user": "x",
+            "pass": "y",
+            "db": "/tmp/a/shop.db",
+        }, parse_datasource("sqlite3:x/y@/tmp/a/shop.db"));
+        assertEq({
+            "type": "sqlite3",
+            "db": "a/b/shop.db",
+        }, parse_datasource("sqlite3:@a/b/shop.db"));
+        assertEq({
+            "type": "pgsql",
+            "user": "x",
+            "db": "a/b",
+            "host": "h",
+            "port": 5432,
+        }, parse_datasource("pgsql:x@a/b%h:5432"));
+        # a password with a '/' after the user name's separator keeps its '@' rule
+        assertEq({
+            "type": "d",
+            "user": "u",
+            "pass": "p/q",
+            "db": "dbn",
+        }, parse_datasource("d:u/p/q@dbn"));
         # a database name can have colons
         assertEq({
             "type": "test",

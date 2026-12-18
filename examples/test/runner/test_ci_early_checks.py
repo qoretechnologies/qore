@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Tests for the early fail-fast CI stage and whole-tree check list (qore#9395).
+
+Verifies:
+1. .gitlab-ci.yml defines the early-checks stage between build and test.
+2. The early-checks job runs on build-perf's Release build, once, in the default execution mode,
+   extends .not-nightly, uses the resolved Ubuntu amd64 digest image, and is
+   gated into pipeline-passed.
+3. Every non-nightly test job in the test stage depends on early-checks via
+   needs (with artifacts: false), while nightly-security does not.
+4. examples/test/docker_test/whole-tree-checks.txt contains valid, unique repo
+   paths including all initial required checks.
+5. examples/test/docker_test/test-early-checks.sh runs .qtest (default execution mode), .py,
+   i18n, and release-notes checks via ci-suites.sh, reports failures without
+   short-circuiting remaining checks, and rejects missing or unsupported entries.
+
+Copyright (C) 2026 Qore Technologies, s.r.o.
+"""
+
+import os
+from pathlib import Path
+import re
+import shutil
+import stat
+import subprocess
+import sys
+import tempfile
+import unittest
+
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+from test_ci_required_status import ci_blocks, needs, NOT_JOBS, NIGHTLY_JOBS, WARNING_JOBS  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[3]
+DOCKER = ROOT / "examples" / "test" / "docker_test"
+CHECKS_FILE = DOCKER / "whole-tree-checks.txt"
+SCRIPT = DOCKER / "test-early-checks.sh"
+
+INITIAL_REQUIRED_CHECKS = (
+    "examples/test/qlib/PrivilegedClassMembers/privileged-class-members.qtest",
+    "examples/test/qore/misc/debug-builtin-guards.qtest",
+    "examples/test/qore/misc/qlib-requires-by-name.qtest",
+    "examples/test/qlib/DebugCredentials/DebugCredentials.qtest",
+    "examples/test/qore/security/sandbox-bind-policy.qtest",
+    "examples/test/qlib/RestSchemaActions/RestSchemaTypeDigests.qtest",
+    "examples/test/module-cpp-api/uncontrolled-api/member-accessor-domains.qtest",
+    "examples/test/runner/test_program_state_domains.py",
+    "examples/test/runner/test_libqore_exports.py",
+)
+
+
+def parse_checks_file(path):
+    entries = []
+    for raw in path.read_text().splitlines():
+        line = re.sub(r"#.*", "", raw).strip()
+        if line:
+            entries.append(line)
+    return entries
+
+
+def make_executable(path, content):
+    path.write_text(content)
+    path.chmod(path.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+
+
+class CiEarlyChecksConfigTest(unittest.TestCase):
+    def setUp(self):
+        self.text, self.blocks = ci_blocks()
+
+    def test_stages_order(self):
+        stages_block = self.blocks["stages"]
+        stages = re.findall(r"(?m)^  - (\S+)$", stages_block)
+        self.assertIn("build", stages)
+        self.assertIn("early-checks", stages)
+        self.assertIn("test", stages)
+        self.assertLess(stages.index("build"), stages.index("early-checks"))
+        self.assertLess(stages.index("early-checks"), stages.index("test"))
+
+    def test_early_checks_job_definition(self):
+        self.assertIn("early-checks", self.blocks)
+        block = self.blocks["early-checks"]
+        self.assertRegex(block, r"(?m)^  extends: \.not-nightly$")
+        self.assertRegex(block, r"(?m)^  stage: early-checks$")
+        self.assertRegex(block, r"(?m)^  image: \$QORE_TEST_BASE_UBUNTU_AMD64_IMAGE$")
+        self.assertRegex(block, r"(?m)^  services: \[\]$")
+        self.assertRegex(block, r"(?m)^    QORE_EARLY_CHECKS_TEST_OPTS: '-penable-debug'$")
+        self.assertIn("test/docker_test/test-early-checks.sh", block)
+        job_needs = needs(block)
+        self.assertIn("resolve-qore-test-base-images", job_needs)
+        self.assertIn("build-perf", job_needs)
+        self.assertIn("tree-already-tested", job_needs)
+        self.assertTrue(job_needs["tree-already-tested"]["optional"])
+
+    def test_later_test_stage_jobs_depend_on_early_checks(self):
+        non_nightly_test_jobs = []
+        for name, body in self.blocks.items():
+            if name.startswith(".") or name in NOT_JOBS:
+                continue
+            if name in NIGHTLY_JOBS or name in WARNING_JOBS:
+                continue
+            match = re.search(r"(?m)^  stage:\s*(\S+)$", body)
+            if match and match.group(1) == "test":
+                non_nightly_test_jobs.append(name)
+        self.assertGreaterEqual(len(non_nightly_test_jobs), 13)
+        for job in non_nightly_test_jobs:
+            with self.subTest(job=job):
+                job_needs = needs(self.blocks[job])
+                self.assertIn("early-checks", job_needs, f"{job} must depend on early-checks via needs")
+                self.assertFalse(job_needs["early-checks"]["artifacts"],
+                                 f"{job} should not download artifacts from early-checks")
+        # nightly-security runs when early-checks is excluded and must not depend on it
+        self.assertNotIn("early-checks", needs(self.blocks["nightly-security"]))
+        # pipeline-passed must gate on early-checks
+        passed_needs = needs(self.blocks["pipeline-passed"])
+        self.assertIn("early-checks", passed_needs)
+        self.assertTrue(passed_needs["early-checks"]["optional"])
+        self.assertFalse(passed_needs["early-checks"]["artifacts"])
+
+    def test_whole_tree_checks_list(self):
+        self.assertTrue(CHECKS_FILE.is_file(), f"missing {CHECKS_FILE}")
+        entries = parse_checks_file(CHECKS_FILE)
+        self.assertEqual(len(entries), len(set(entries)), "duplicate entries in whole-tree-checks.txt")
+        for entry in entries:
+            self.assertTrue((ROOT / entry).is_file(), f"missing check file listed in whole-tree-checks.txt: {entry}")
+            self.assertTrue(entry.endswith((".qtest", ".py")), f"unsupported check extension: {entry}")
+        for required in INITIAL_REQUIRED_CHECKS:
+            self.assertIn(required, entries)
+
+
+class CiEarlyChecksScriptTest(unittest.TestCase):
+    def _make_fixture(self, tmpdir, *, checks_text, qtest_rc=0, py_rc=0, i18n_rc=0, rn_rc=0, hdr_rc=0):
+        root = Path(tmpdir)
+        (root / "examples" / "test" / "docker_test").mkdir(parents=True)
+        (root / "test").symlink_to(root / "examples" / "test")
+        (root / "qlib").mkdir()
+        (root / "bin").mkdir()
+        (root / "doxygen").mkdir()
+        (root / "tools").mkdir()
+        (root / "build" / "qlib-qmod").mkdir(parents=True)
+        (root / "build" / "modules" / "i18n").mkdir(parents=True)
+        (root / "build" / "CMakeCache.txt").write_text("CMAKE_BUILD_TYPE:STRING=Release\n")
+        (root / "build" / "qore-ci-build-artifact-info").write_text("qore_ci_build_artifact_info_version=1\n")
+
+        # copy real script and ci-suites.sh / ci-job-processes.sh / ci-core-capture.sh
+        for name in ("test-early-checks.sh", "ci-suites.sh", "ci-job-processes.sh", "ci-core-capture.sh"):
+            dst = root / "examples" / "test" / "docker_test" / name
+            shutil.copy2(DOCKER / name, dst)
+        make_executable(root / "examples" / "test" / "docker_test" / "print-ci-provenance.sh", "#!/bin/sh\nexit 0\n")
+        make_executable(root / "examples" / "test" / "docker_test" / "ci-build-image-check.sh", "#!/bin/sh\nexit 0\n")
+
+        log_file = root / "invocations.log"
+        make_executable(
+            root / "run_tests.sh",
+            f"#!/bin/sh\necho \"run_tests:$QORE_TEST_OPTS:$*\" >> \"{log_file}\"\nexit {qtest_rc}\n",
+        )
+        make_executable(
+            root / "build" / "qore",
+            f"#!/bin/sh\necho \"qore:$*\" >> \"{log_file}\"\nexit {i18n_rc}\n",
+        )
+        (root / "bin" / "qore-data-provider-i18n").write_text("# stub\n")
+        (root / "doxygen" / "check-release-notes.py").write_text(
+            f"import pathlib, sys\n"
+            f"with open({str(log_file)!r}, 'a') as f: f.write('release_notes\\n')\n"
+            f"sys.exit({rn_rc})\n"
+        )
+        (root / "tools" / "qore-module-api-headers.py").write_text(
+            f"import sys\n"
+            f"with open({str(log_file)!r}, 'a') as f: f.write('module_api_headers\\n')\n"
+            f"sys.exit({hdr_rc})\n"
+        )
+        (root / "examples" / "test" / "a.qtest").write_text("# stub qtest\n")
+        (root / "examples" / "test" / "b.py").write_text(
+            f"import os, sys\n"
+            f"with open({str(log_file)!r}, 'a') as f: f.write('py:' + os.environ.get('QORE_TEST_BUILD_DIR', '') + '\\n')\n"
+            f"sys.exit({py_rc})\n"
+        )
+        checks_file = root / "examples" / "test" / "docker_test" / "whole-tree-checks.txt"
+        checks_file.write_text(checks_text)
+        return root, log_file
+
+    def _run_script(self, root):
+        env = {
+            "PATH": str(root / "bin") + os.pathsep + os.environ.get("PATH", "/usr/bin:/bin"),
+            "QORE_SRC_DIR": str(root),
+            "QORE_EARLY_CHECKS_BUILD_DIR": str(root / "build"),
+            "ENV_FILE": str(root / "no-env.sh"),
+            "QORE_TEST_OPTS": "-penable-debug",
+            "QORE_EXCLUDE_PERF_TESTS": "1",
+            "TMPDIR": str(root),
+        }
+        return subprocess.run(
+            ["sh", str(root / "examples" / "test" / "docker_test" / "test-early-checks.sh")],
+            cwd=root,
+            env=env,
+            capture_output=True,
+            text=True,
+        )
+
+    def test_root_hands_crash_directory_to_runner_before_gosu(self):
+        with tempfile.TemporaryDirectory(prefix="qore-early-checks-") as tmpdir:
+            root, log_file = self._make_fixture(tmpdir, checks_text="examples/test/a.qtest\n")
+            # Exercise the CI branch without requiring root or a system qore account.
+            make_executable(root / "bin/id", '#!/bin/sh\ncase "$1" in -u) echo 0;; qore) exit 0;; esac\n')
+            make_executable(root / "bin/chown", """#!/bin/sh
+[ "$#" = 2 ] && [ "$1" = qore:qore ] && [ "$2" = "$QORE_SRC_DIR/crash-dumps" ] && [ -d "$2" ] || exit 1
+touch "$2/.owned-by-qore"
+""")
+            make_executable(root / "bin/gosu", """#!/bin/sh
+[ "$1" = qore:qore ] && [ -f "$QORE_SRC_DIR/crash-dumps/.owned-by-qore" ] || exit 1
+shift
+exec "$@"
+""")
+            res = self._run_script(root)
+            self.assertEqual(0, res.returncode, res.stdout + res.stderr)
+            self.assertTrue((root / "crash-dumps/.owned-by-qore").exists())
+            self.assertIn("run_tests:", log_file.read_text())
+
+    def test_all_checks_pass(self):
+        with tempfile.TemporaryDirectory(prefix="qore-early-checks-") as tmpdir:
+            root, log_file = self._make_fixture(
+                tmpdir,
+                checks_text="# comment\n\nexamples/test/a.qtest\nexamples/test/b.py  # inline\n",
+            )
+            res = self._run_script(root)
+            self.assertEqual(0, res.returncode, res.stdout + "\n" + res.stderr)
+            lines = log_file.read_text().splitlines()
+            self.assertTrue(any(line == "run_tests:-penable-debug:-t examples/test/a.qtest"
+                                for line in lines), lines)
+            self.assertIn(f"py:{root / 'build'}", lines)
+            self.assertTrue(any("--check-source-tree" in line and "--enable-debug" in line
+                                for line in lines), lines)
+            self.assertFalse(any("--exec-mode" in line for line in lines), lines)
+            self.assertIn("release_notes", lines)
+            self.assertIn("module_api_headers", lines)
+
+    def test_failure_still_runs_remaining_suites(self):
+        with tempfile.TemporaryDirectory(prefix="qore-early-checks-") as tmpdir:
+            root, log_file = self._make_fixture(
+                tmpdir,
+                checks_text="examples/test/a.qtest\nexamples/test/b.py\n",
+                qtest_rc=1,
+            )
+            res = self._run_script(root)
+            self.assertNotEqual(0, res.returncode)
+            lines = log_file.read_text().splitlines()
+            # Python check, i18n check, and release notes still ran even though qtest failed
+            self.assertIn(f"py:{root / 'build'}", lines)
+            self.assertTrue(any("--check-source-tree" in line for line in lines), lines)
+            self.assertFalse(any("--exec-mode" in line for line in lines), lines)
+            self.assertIn("release_notes", lines)
+            self.assertIn("module_api_headers", lines)
+
+    def test_missing_check_entry_fails_fast(self):
+        with tempfile.TemporaryDirectory(prefix="qore-early-checks-") as tmpdir:
+            root, _ = self._make_fixture(tmpdir, checks_text="examples/test/does-not-exist.qtest\n")
+            res = self._run_script(root)
+            self.assertNotEqual(0, res.returncode)
+            self.assertIn("does not exist", res.stderr)
+
+
+if __name__ == "__main__":
+    unittest.main()

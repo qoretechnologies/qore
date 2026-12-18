@@ -314,6 +314,24 @@ public class HttpRedirectFollowerTest inherits QUnit::Test {
         # a socket path is case-sensitive
         assertFalse(HttpRedirectFollower::isSameOrigin("http://socket=%2Ftmp%2Fa", "http://socket=%2FTMP%2Fa"));
         assertTrue(HttpRedirectFollower::isSameOrigin("http://socket=%2Ftmp%2Fa", "socket=%2Ftmp%2Fa"));
+        # the schemes of HTTP over TLS have the default port 443, the others 80 (qore#9124)
+        foreach string scheme in (keys HttpRedirectFollower::TlsSchemes) {
+            assertTrue(HttpRedirectFollower::isSameOrigin(scheme + "://h", scheme + "://h:443"), scheme);
+            assertFalse(HttpRedirectFollower::isSameOrigin(scheme + "://h", scheme + "://h:80"), scheme);
+            assertEq(443, HttpRedirectFollower::parseOrigin(scheme.upr() + "://h").port, scheme);
+            assertEq(scheme + "://h", HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(scheme
+                + "://h:443")), scheme);
+            assertEq(scheme + "://h:80", HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(scheme
+                + "://h:80")), scheme);
+        }
+        assertTrue(HttpRedirectFollower::isSameOrigin("rests://h", "rests://h:443"));
+        assertFalse(HttpRedirectFollower::isSameOrigin("rests://h", "rests://h:80"));
+        assertTrue(HttpRedirectFollower::isSameOrigin("wss://h", "WSS://h:443/x"));
+        assertFalse(HttpRedirectFollower::isSameOrigin("wss://h", "wss://h:80"));
+        foreach string scheme in (("http", "ws", "rest")) {
+            assertTrue(HttpRedirectFollower::isSameOrigin(scheme + "://h", scheme + "://h:80"), scheme);
+            assertFalse(HttpRedirectFollower::isSameOrigin(scheme + "://h", scheme + "://h:443"), scheme);
+        }
 
         hash<UrlInfo> info = HttpRedirectFollower::parseOrigin("HTTPS://u:p@Ex.com/path?q");
         assertEq({"protocol": "https", "host": "Ex.com", "port": 443}, info);

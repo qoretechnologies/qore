@@ -1021,8 +1021,21 @@ inline bool extractPktinfoAddr(const void* cmsg_buf, size_t cmsg_len,
         if (family == AF_INET && cmsg->cmsg_level == IPPROTO_IP && cmsg->cmsg_type == IP_PKTINFO) {
             auto* pi = reinterpret_cast<struct in_pktinfo*>(CMSG_DATA(cmsg));
             auto* sin = reinterpret_cast<struct sockaddr_in*>(dest_addr);
-            sin->sin_addr = pi->ipi_spec_dst;
-            return true;
+            // On macOS a datagram queued before IP_PKTINFO was enabled has no packet info. Later
+            // packets can report an unspecified ipi_spec_dst. Keep the bound address in both cases.
+            if (pi->ipi_spec_dst.s_addr != INADDR_ANY) {
+                sin->sin_addr = pi->ipi_spec_dst;
+                return true;
+            }
+#ifdef __linux__
+            // Linux supplies the packet destination even for an already queued datagram. Use it so
+            // the Initial and later handshake packets agree even on a wildcard listener.
+            if (pi->ipi_addr.s_addr != INADDR_ANY) {
+                sin->sin_addr = pi->ipi_addr;
+                return true;
+            }
+#endif
+            return false;
         }
 #elif defined(IP_RECVDSTADDR)
         if (family == AF_INET && cmsg->cmsg_level == IPPROTO_IP && cmsg->cmsg_type == IP_RECVDSTADDR) {

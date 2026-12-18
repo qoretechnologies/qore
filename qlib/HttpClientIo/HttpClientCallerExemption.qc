@@ -86,8 +86,8 @@ class HttpClientIoSocketAccess {
         this module's code acquires the connection for the request that such code makes with the manager, and keeps it
     */
     static *EventNotifier acquireConnectionAsync(HttpClientConnectionManager mgr, string url,
-            reference<*HttpClientConnection> conn_out) {
-        return mgr.acquireConnectionAsyncFor(token, url, \conn_out);
+            reference<*HttpClientConnection> conn_out, *bool verify_tls) {
+        return mgr.acquireConnectionAsyncFor(token, url, \conn_out, verify_tls);
     }
 
     #! Processes the proxy challenge of a connection error for the code of this module (qore#7830)
@@ -124,6 +124,28 @@ class HttpClientIoSocketAccess {
         conn.setRaceOutcomeFor(token, error);
     }
 
+    #! Records the close of a connection that the code of this module closes with its manager (qore#9137)
+    /** @param mgr the connection manager of the connection
+        @param conn the connection that is closed
+        @param reason why it is closed
+    */
+    static recordClose(HttpClientConnectionManager mgr, HttpClientConnection conn, string reason) {
+        mgr.recordCloseFor(token, conn, reason);
+    }
+
+    #! Records the close of a connection with its manager and closes it, for the code of this module (qore#9155)
+    /** @param conn the connection that is closed
+        @param reason why it is closed
+    */
+    static closeWithReason(HttpClientConnection conn, string reason) {
+        conn.closeWithReasonFor(token, reason);
+    }
+
+    #! Marks the reservation that the connection manager took for a new stream as held by the stream (qore#9155)
+    static markReservationHeld(HttpClientStreamHandle stream) {
+        stream.markReservationHeld(token);
+    }
+
     #! Creates the status of a pooled connection for the code that waits for it (qore#7813)
     static HttpClientConnectionStatus newStatus(HttpClientConnection conn) {
         return new HttpClientConnectionStatus(token, conn);
@@ -143,6 +165,13 @@ class HttpClientIoSocketAccess {
     /** (qore#7570) */
     static bool streamEnded(HttpClientStreamHandle stream) {
         return stream.isEndedFor(token);
+    }
+
+    #! Returns @ref True if a stream gave up the reservation of its connection before it sent a request (qore#9155)
+    /** The connection may then serve other requests; see HttpClientStreamHandle::releasedUnsentFor()
+    */
+    static bool streamReleasedUnsent(HttpClientStreamHandle stream) {
+        return stream.releasedUnsentFor(token);
     }
 
     #! Records that the request of a stream has ended (qore#7570)

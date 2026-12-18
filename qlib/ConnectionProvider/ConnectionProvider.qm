@@ -32,7 +32,7 @@
 %requires(reexport) DataProvider >= 3.14
 %requires AsyncSocketIo
 %requires FtpClientIo
-%requires HttpClientIo
+%requires HttpClientIo >= 1.1
 %requires HttpUtil
 %requires reflection
 %requires ProviderIndexUtil
@@ -47,7 +47,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.1";
+    version = "3.5";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -277,6 +277,78 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_5 ConnectionProvider 3.5
+    - @ref ConnectionProvider::HttpConnection "HttpConnection" and the connections based on its options take the new
+      \c ssl_ca_cert_data option (CA certificates in PEM or DER format that the server is verified against, and only
+      those), and the \c ssl_ca_file option is processed like \c ssl_cert_path (a location of any scheme of the
+      \c FileLocationHandler module, with environment variables substituted, and an empty value counts as not set);
+      with both options the server is verified against the certificates of both; the protocol connection schemes that
+      take \c ssl_verify_cert (\c imap, \c pop3, \c smtp, \c redis, \c memcached and \c mllp) take them too (see
+      @ref ConnectionProvider::HttpConnection::ProtocolTrustOptionNames), and
+      @ref ConnectionProvider::AbstractConnection::getCaTrustStore() "AbstractConnection::getCaTrustStore()" gives
+      their \c SSLTrustStore; the \c ftp and \c ftps schemes do not take them, as \c FtpClient takes no CA
+      certificates (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
+    - when @ref ConnectionProvider::HttpClientIoPollOperation "HttpClientIoPollOperation" reports the
+      \c SOCKET-* cause of an \c HTTPCLIENT-CONNECT-ERROR that carries a \c last_attempt_error hash,
+      the socket error description now includes the previous attempt's error code and description, and the
+      argument preserves the chain of earlier errors under \c last_attempt_error (an existing non-hash
+      argument is kept under \c original_arg, <a href="https://github.com/qoretechnologies/qore/issues/9114">issue 9114</a>)
+
+    @section connectionprovider_3_4 ConnectionProvider 3.4
+    - single-URL log and error-masking sites in @ref ConnectionProvider::HttpClientIoPollOperation
+      "HttpClientIoPollOperation", @ref ConnectionProvider::HttpPingPollOperation "HttpPingPollOperation", and
+      @ref ConnectionProvider::HttpRequestPollOperation "HttpRequestPollOperation" now mask URLs with
+      @ref Qore::get_masked_url() "get_masked_url()" before @ref HttpServer::http_mask_url() "http_mask_url()" so
+      passwords containing whitespace, quotes, or angle brackets cannot leak into logs (the user name is shown, as by
+      @ref Qore::get_masked_url() "get_masked_url()";
+      <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+
+    @section connectionprovider_3_3 ConnectionProvider 3.3
+    - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" logs the errors of pings and the
+      URLs of connections masked (also in a \c MONITOR-ADD-ERROR exception), and the argument of the exception of a
+      failed HTTP ping has the request and response headers and the URL masked and the response body described
+      without its data
+      (@ref ConnectionProvider::HttpClientIoPollOperation::getMaskedErrorArg()
+      "HttpClientIoPollOperation::getMaskedErrorArg()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
+    - @ref ConnectionProvider::AbstractConnection::getRealUrl() "AbstractConnection::getRealUrl()" does not look at the
+      case of a URL's scheme: \c "RESTS://", \c "HTTPS://" and \c "<TYPE>S://" keep their TLS, where they were sent
+      over plain http by the 2.x modules (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
+    - the \c proxy option of @ref ConnectionProvider::HttpConnection "HttpConnection", which can carry credentials, is
+      declared sensitive, so it is not shown in the information and ping results of a connection without passwords;
+      two keys of a hash in an option value that are masked to the same text are both kept, the second with the suffix
+      \c " (2)" (<a href="https://github.com/qoretechnologies/qore/issues/9299">issue 9299</a>)
+
+    @section connectionprovider_3_2 ConnectionProvider 3.2
+    - security fix: connection information without passwords and ping results show the URLs of the connection's option
+      values (as \c proxy) with their passwords masked, as the URL of the connection is (see
+      @ref ConnectionProvider::AbstractConnection::getInfo() "AbstractConnection::getInfo()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9299">issue 9299</a>)
+    - @ref ConnectionProvider::AbstractConnection::handlePingSuccess() "AbstractConnection::handlePingSuccess()" and
+      @ref ConnectionProvider::AbstractConnection::handlePingFailed() "AbstractConnection::handlePingFailed()" now
+      raise \c PERMISSION-DENIED when called directly by restricted or tenant code that does not own the connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/9213">issue 9213</a>)
+    - the user name and password of the URL of an HTTP connection are sent percent-decoded, and the file location
+      of an HTTP connection percent-encodes its \c username and \c password options
+      (<a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>)
+    - scheme lookups of code that a sandbox governs load no module: a scheme whose module the host has not loaded
+      is unknown to it, and @ref ConnectionProvider::ConnectionSchemeCache::getSchemeEx() "getSchemeEx()" raises
+      \c SCHEME-ERROR for it (see @ref sandbox_process_wide_registries;
+      <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+    - a lookup of a pending scheme by code that a sandbox governs no longer consumes or replaces the host's pending
+      initialization, the initialization runs without the lock of the registry, a change of the scheme that the host
+      makes while it runs stands, and a wait for another thread's initialization is seen by deadlock detection (see
+      @ref sandbox_process_wide_registries;
+      <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+    - @ref ConnectionProvider::HttpConnection "HttpConnection" and the connections based on its options take the
+      \c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store options (except the connections whose client does not take
+      them, as \c ftp and \c ftps, and \c smtp and \c smtps of SmtpClient; see
+      @ref ConnectionProvider::HttpConnection::TrustOptionNames), and the new
+      @ref ConnectionProvider::HttpConnection::getAsyncTlsManagerOptions() "HttpConnection::getAsyncTlsManagerOptions()"
+      gives all of a client's TLS client options to the connection manager that it creates; the managers of
+      @ref ConnectionProvider::HttpConnection::getAsyncConnectionManager() "HttpConnection::getAsyncConnectionManager()"
+      take the CA locations and the trust store too (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 
     @section connectionprovider_3_1 ConnectionProvider 3.1
     - errors and logs give connection identifiers and URLs with any password masked, and the scheme of a URL only
@@ -533,9 +605,18 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
       \c fixed_opts member of @ref ConnectionProvider::FileLocationRedirect "FileLocationRedirect" declares
       (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>)
     - the errors of a connection option of type \c date, or of an option with allowed values or allowed element
-      values, given a string that is not valid in its encoding, raise \c CONNECTION-OPTION-ERROR and describe the
-      string without its value; they raised \c ENCODING-CONVERSION-ERROR or gave its invalid bytes; the module
-      requires DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+      values, given a string that is not valid in its encoding, or a list or a hash that holds one, raise
+      \c CONNECTION-OPTION-ERROR and describe it without its value; they raised \c ENCODING-CONVERSION-ERROR (also
+      when a list or a hash was compared with an allowed one) or gave its invalid bytes; the module requires
+      DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the errors of ConnectionSchemeCache::validateConnectionOptions() name a connection name or an option key that is
+      not valid in its encoding without its bytes (they gave the invalid bytes of UTF-8, and a UTF-16 connection name
+      raised \c ENCODING-CONVERSION-ERROR instead of the option error)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the \c HTTPCLIENT-OPTION-ERROR of @ref ConnectionProvider::HttpConnection::getAsyncConnectionManager()
+      "HttpConnection::getAsyncConnectionManager()" for an invalid \c http_version describes a string that is not valid
+      in its encoding instead of giving its invalid bytes or raising \c ENCODING-CONVERSION-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section connectionprovider_2_0_1 ConnectionProvider 2.0.1
     - make the original connection status available when pings are made so that status changes can be detected

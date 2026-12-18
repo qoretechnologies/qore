@@ -229,7 +229,7 @@ static bool is_zone_start(const char* p) {
     if (*p == ' ') {
         ++p;
     }
-    return is_utc_designator(*p) || *p == '+' || *p == '-' || !strncasecmp(p, "UTC", 3) || !strncasecmp(p, "GMT", 3);
+    return is_utc_designator(*p) || *p == '+' || *p == '-' || !qore_ascii_strncasecmp(p, "UTC", 3) || !qore_ascii_strncasecmp(p, "GMT", 3);
 }
 
 //! Reads the UTC offset of a date/time string: "+" or "-" and the hours, optionally followed by the minutes and the
@@ -319,7 +319,7 @@ static int read_utc_offset(const char* str, const char*& p, bool allow_seconds, 
 //! Returns true if a weekday name abbreviation as Qore writes it ("Thu", in any case) starts at the position
 static bool is_weekday_abbr(const char* p) {
     for (const auto& day : days) {
-        if (!strncasecmp(p, day.abbr, 3)) {
+        if (!qore_ascii_strncasecmp(p, day.abbr, 3)) {
             return true;
         }
     }
@@ -359,7 +359,7 @@ static int read_date_suffix(const char* str, const char* p, bool after_time, con
         zone = nullptr;
         p = q + 1;
         have_zone = true;
-    } else if ((!strncasecmp(q, "UTC", 3) || !strncasecmp(q, "GMT", 3)) && !qore_isalpha(*(q + 3))) {
+    } else if ((!qore_ascii_strncasecmp(q, "UTC", 3) || !qore_ascii_strncasecmp(q, "GMT", 3)) && !qore_isalpha(*(q + 3))) {
         zone = nullptr;
         p = q + 3;
         have_zone = true;
@@ -570,7 +570,7 @@ bool qore_date_info::isLeapYear(int64 year) {
 
 int qore_date_info::getMonthIxFromAbbr(const char* abbr) {
    for (int i = 0; i < 12; ++i) {
-      if (!strcasecmp(months[i].abbr, abbr))
+      if (!qore_ascii_strcasecmp(months[i].abbr, abbr))
          return i;
    }
    // not found
@@ -838,7 +838,7 @@ static bool try_parse_rfc7231(const char* str, qore_absolute_time& target, Excep
 
     // Parse optional timezone: "GMT", "+HHMM", "-HHMM", or end of string
     int utc_offset = 0;
-    if (*p && strncasecmp(p, "GMT", 3) != 0 && strncasecmp(p, "UTC", 3) != 0) {
+    if (*p && qore_ascii_strncasecmp(p, "GMT", 3) != 0 && qore_ascii_strncasecmp(p, "UTC", 3) != 0) {
         // Try RFC 2822 numeric offset: +HHMM or -HHMM
         if (*p == '+' || *p == '-') {
             int sign = (*p == '-') ? -1 : 1;
@@ -864,7 +864,7 @@ static bool try_parse_rfc7231(const char* str, qore_absolute_time& target, Excep
                 {"MST", -7}, {"MDT", -6}, {"PST", -8}, {"PDT", -7},
             };
             for (const auto& zone : obs_zones) {
-                if (!strncasecmp(p, zone.name, 3) && !qore_isalpha(p[3])) {
+                if (!qore_ascii_strncasecmp(p, zone.name, 3) && !qore_isalpha(p[3])) {
                     utc_offset = zone.offset * 3600;
                     break;
                 }

@@ -39,9 +39,9 @@
 %requires(reexport) Mime >= 1.8
 %requires(reexport) Util >= 1.3
 %requires(reexport) HttpServerUtil >= 0.3.12
-%requires(reexport) RestSchemaValidator >= 2.5
+%requires(reexport) RestSchemaValidator >= 2.6
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.5.1
+%requires(reexport) DataProvider >= 3.15
 
 %allow-weak-references
 # a schema object holds the type it caches as a union alternative through an opaque reference while its document
@@ -49,7 +49,10 @@
 %allow-opaque-references
 
 module OpenApi3 {
-    version = "1.0";
+    # OpenApi3Schema::setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
+    # the public entry points on AbstractRestSchemaValidator declare [dom=LOCALE_CONTROL]
+    domains = "LOCALE_CONTROL";
+    version = "1.2";
     desc = "OpenApi3 module providing functionality for OpenApi 3 schema definitions";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -61,6 +64,8 @@ module OpenApi3 {
     @tableofcontents
 
     @section openapi3intro OpenApi3 Module Introduction
+
+    <img src="openapi-logo.svg" width="96" alt="OpenAPI logo"/>
 
     The %OpenApi3 module provides an <a href="https://swagger.io/">OpenApi 3 REST API validation API</a> to %Qore.
 
@@ -204,6 +209,35 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
     header and no body. An explicitly annotated HEAD response also has no body. Without \c \@status, POST uses 201, DELETE without \c \@return uses 204,
     and other operations use 200.
 
+    @par Error response body
+    Field lines under an \c \@error, in the syntax of \c \@return (<tt>- name (type): text</tt>, a leading
+    \c * for an optional type, indentation for the fields of a nested named hash and a trailing backslash to
+    continue a description), give the \c application/json body of that error. A type after the status, as in
+    <tt>\@error (409, hash<MyError>): text</tt>, names the body's type: with field lines, a named hash is
+    registered as a component schema, as for \c \@return; without them, the type is mapped as given. An
+    \c \@error without a type or field lines keeps the default body, an object with \c error and \c message
+    strings. A status's \c application/json body cannot be given both this way and with \c \@error_content,
+    which gives its other media types.
+    @verbatim
+    @error (409): the workspace cannot be entered yet (a browser gets an HTML page instead)
+    - error (string): the machine-readable code
+    - error_description (string): what happened, in words
+    @error (404, hash<NotFoundError>): no such workspace
+    - error (string): the machine-readable code
+    @endverbatim
+
+    @par Error response content
+    Use \c \@error_content after or before an \c \@error declaration to specify the schema of a
+    response body. Give its status, media type and a one-line JSON OpenAPI Schema Object. Repeat for
+    each representation. Write media types and their parameters without spaces (for example,
+    \c text/plain;charset=utf-8). The tokenizer checks that the schema parses as a JSON object.
+    Errors without an explicit representation keep the default JSON error body.
+    @verbatim
+    @error (409): Resource conflict
+    @error_content (409 text/html): {"type":"string"}
+    @error_content (409 application/json): {"type":"object","required":["reason"],"properties":{"reason":{"type":"string"}}}
+    @endverbatim
+
     @par Parameter Location Prefixes
     - No prefix: body parameter (for POST/PUT/PATCH)
     - \c Q: query parameter
@@ -343,6 +377,20 @@ or a date, and a \c date-time string property of an object alternative a date
 */
 /** @page openapi3_relnotes OpenApi3 Module Release Notes
 
+
+    @section openapi3_1_2 OpenApi3 v1.2
+    - Generated OpenAPI specifications can describe each media type and body schema of an error response
+      with \c \@error_content (<a href="https://github.com/qoretechnologies/qore/issues/9334">issue 9334</a>).
+    - The JSON body of an error response can be given with field lines and a type on its \c \@error in a
+      @ref openapi3_schema_block "schema block"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9074">issue 9074</a>).
+
+    @section openapi3_1_1 OpenApi3 v1.1
+    - a deserialized schema reads the files of its external references only if trusted code of the same process
+      serialized and deserializes its data, and only those of the references of its document, from its directory;
+      other data reads none (see
+      @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences";
+      <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
 
     @section openapi3_1_0 OpenApi3 v1.0
     - initial release
@@ -887,18 +935,25 @@ public hashdecl ComponentInfo {
 }
 
 #! This is the root document object for the API specification. It combines what previously was the Resource Listing and API Declaration (version 1.2 and earlier) together into one document.
+/** @note A deserialized schema reads the files of its external references only if trusted code of the same process
+    serialized and deserializes its data; data persisted and deserialized in another process reads none, and such a
+    schema must be built again from its document (see
+    @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences")
+
+    @note A deserialized schema, and a copy of it, reads only the files of the references of its document, from the
+    directory that it was built with: another reference that it resolves raises \c PERMISSION-DENIED, also one that
+    the calling code gives; resolve such a reference with a schema built from its document
+*/
 public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
     private:internal {
-        #! True if the code that created the schema may read local files (qore#6980): the files of the external
-        #! references of the schema are read only then, also when a reference is resolved later for other code, such
-        #! as the code that the host lends the schema to; transient: the code that deserializes the schema decides
-        transient bool ext_files_allowed = !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
-
-        #! The external references that the document itself names (qore#6980), also in the files of its external
-        #! references: only they are read with the access of the code that created the schema; a reference that
-        #! other code gives to a method of the schema is read only if that code may read the file itself; serialized
-        #! with the document, which a deserialized schema does not parse again
-        hash<string, bool> own_ext_refs = {};
+        #! The external references that the document itself names, also in the files of its external references,
+        #! and whether the code that created the schema may read local files (qore#6980): only they are read, and
+        #! only with the access of the code that created the schema, also when a reference is resolved later for
+        #! other code, such as the code that the host lends the schema to; a reference that other code gives to a
+        #! method of the schema is read only if that code may read the file itself; serialized with the document,
+        #! which a deserialized schema does not parse again, and restored only from trusted data (qore#9182; see
+        #! @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences")
+        *RestSchemaValidator::RestSchemaExternalReferences ext_refs;
     }
 
     #! Adds the external references and discriminator mappings that a parsed document names (qore#6980)
@@ -1169,11 +1224,6 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
 
     #! common constructor implementation
     private constructorIntern(string schema_source, hash<auto> oh, *hash<auto> opts) {
-        {
-            hash<string, bool> refs = {};
-            OpenApi3Schema::addExtRefs(oh, \refs);
-            own_ext_refs = refs;
-        }
         hash_str = schema_source.toSHA256();
 
         # process options
@@ -1183,9 +1233,18 @@ public class OpenApi3Schema inherits ObjectBase, AbstractRestSchemaValidator {
         opt_flags = remove opts.parse_flags;
         utc_dates = remove opts.utc_dates;
         query_date_format = remove opts.query_date_format;
+
+        # the files of the document's references are read only through these, with the directory of the document
+        # (qore#9182)
+        {
+            hash<string, bool> refs = {};
+            OpenApi3Schema::addExtRefs(oh, \refs);
+            ext_refs = new RestSchemaValidator::RestSchemaExternalReferences("OpenApi3", hash_str, refs, def_path);
+        }
         if (opts) {
-            throw "OPENAPI3-OPTION-ERROR", sprintf("unknown options in OpenApi3Schema constructor: %y; known "
-                "options: %y", keys opts, keys OpenApi3Options);
+            # an option key that is not valid in its encoding cannot be written (qore#9006)
+            throw "OPENAPI3-OPTION-ERROR", sprintf("unknown options in OpenApi3Schema constructor: %s; known "
+                "options: %y", DataProvider::AbstractDataProvider::getErrorNames(keys opts), keys OpenApi3Options);
         }
 
         string obj_type = "OpenApi";
@@ -2002,8 +2061,10 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
 
         # a reference that the document does not name is the calling code's input (qore#6980), also for an
         # import callback, which reads it with the access of the code that gave the callback
-        bool own_ref = own_ext_refs{refstr} ?? False;
+        bool own_ref = ext_refs.isOwn(refstr);
         if (!own_ref) {
+            # a schema restored from serialized data reads only the sealed references of its document (qore#9182)
+            ext_refs.checkOtherReference(refstr);
             check_caller_file_access(sprintf("the external reference %y", refstr));
         }
 
@@ -2015,14 +2076,14 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
             # (an empty value for each variable, as in the caller's own environment)
             bool env_allowed = SandboxManager::callerMayReadExternalInfo();
             map ext_ref = replace(ext_ref, "\$" + $1, env_allowed ? ENV.$1 : ""), (ext_ref =~ x/\$(\w+)/g);
-            # derive target file name if def_path is set and the reference is not an absolute path
-            if (def_path && !absolute_path(ext_ref))
-                ext_ref = def_path + DirSep + ext_ref;
+            # the directory of the document's references, which serialized data restores only with them (qore#9182)
+            ext_ref = ext_refs.getFilePath(ext_ref);
             # the code that created the schema decides (qore#6980): its content may come from the calling code
             # through other library code, and a schema that the host created and lent reads its own references
-            if (!ext_files_allowed) {
-                throw "PERMISSION-DENIED", sprintf("the file %y of the external reference cannot be read: the code "
-                    "that created the schema is restricted from the FILESYSTEM functional domain", ext_ref);
+            # serialized data restores the references and the permission only if it is trusted (qore#9182)
+            if (!ext_refs.filesAllowed()) {
+                throw "PERMISSION-DENIED", sprintf("the file %y of the external reference cannot be read: %s",
+                    ext_ref, ext_refs.getFileRefusalReason());
             }
             content = ReadOnlyFile::readTextFile(ext_ref);
         }
@@ -2032,8 +2093,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         if (own_ref) {
             hash<string, bool> refs = {};
             OpenApi3Schema::addExtRefs(h, \refs);
-            # one key at a time: a concurrent resolution adds its own
-            map own_ext_refs{$1} = True, keys refs;
+            ext_refs.addOwn(refs);
         }
         if (int_ref) {
             if (!h.hasKey(int_ref))
@@ -2066,7 +2126,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
 
         @since OpenApi3 1.0
     */
-    private setTimeZoneLocaleImpl(*TimeZone tz) {
+    private setTimeZoneLocaleImpl(*TimeZone tz) [dom=LOCALE_CONTROL] {
         set_thread_tz(tz);
     }
 
@@ -2075,7 +2135,7 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
 
         @since OpenApi3 1.0
     */
-    private *TimeZone getTimeZoneLocaleImpl() {
+    private *TimeZone getTimeZoneLocaleImpl() [dom=LOCALE_CONTROL] {
         return get_thread_tz();
     }
 
@@ -2106,14 +2166,22 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         @ref RestSchemaValidator::AbstractRestSchemaValidator::runTypeBuild() "AbstractRestSchemaValidator::runTypeBuild()"):
         a type asked for outside a type build of the document is taken from its type cache if it is there, and
         otherwise built with no type build and no cache write, and kept in the per-Program cache of the calling code
-        (qore#6843)
+        (qore#6843); the types that the tenant of an isolation domain asks for in a document that it owns are built in
+        a type build, so that they belong to the tenant, and are kept in the per-Program cache under a key of
+        the tenant, never in the document's type cache, which every caller of the document reads (qore#8966; see
+        @ref RestSchemaValidator::AbstractRestSchemaValidator::buildsTenantTypes() "buildsTenantTypes()")
     */
     AbstractDataProviderType getType(string path, string typestr, *string format, *SchemaObject arrayItems,
             bool required = True, *bool strict) {
-        if (!isTypeBuildActive() && SandboxManager::isSharedObject(self)) {
-            return getCallerType(path, typestr, format, arrayItems, required, strict);
-        }
         if (!isTypeBuildActive()) {
+            if (buildsTenantTypes()) {
+                return getTenantType(path, typestr, format, arrayItems, required, strict);
+            }
+            if (SandboxManager::isSharedObject(self)) {
+                return getCallerType(path, typestr, format, arrayItems, required, strict);
+            }
+        }
+        if (needsTypeBuild()) {
             return runTypeBuild(AbstractDataProviderType sub () {
                 return getType(path, typestr, format, arrayItems, required, strict);
             });
@@ -2127,6 +2195,27 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         return rv;
     }
 
+    #! Returns a type that the tenant of an isolation domain asks for in a document that it owns; see getType()
+    /** The tenant's type build writes its types into the document's caches only until it ends (see
+        @ref RestSchemaValidator::AbstractRestSchemaValidator::runTypeBuild() "AbstractRestSchemaValidator::runTypeBuild()"),
+        so the type is kept in the per-Program cache under a key of the tenant (see
+        @ref RestSchemaValidator::AbstractRestSchemaValidator::getTenantCacheKey() "AbstractRestSchemaValidator::getTenantCacheKey()";
+        qore#8966)
+    */
+    private AbstractDataProviderType getTenantType(string path, string typestr, *string format,
+            *SchemaObject arrayItems, bool required, *bool strict) {
+        string key = getTenantCacheKey(sprintf("type-%s-%s-%s-%s-%s%s", required ? "Y" : "N", path, typestr,
+            format ?? "x", arrayItems ? arrayItems.uniqueHash() : "x", strict ? "-strict" : ""));
+        if (*AbstractDataProviderType rv = SandboxManager::getProgramCacheValue(self, key)) {
+            return rv;
+        }
+        AbstractDataProviderType rv = runTypeBuild(AbstractDataProviderType sub () {
+            return getType(path, typestr, format, arrayItems, required, strict);
+        });
+        SandboxManager::setProgramCacheValue(self, key, rv, CallerTypeCacheSize);
+        return rv;
+    }
+
     #! Returns a type asked for outside a type build of a shared document; see getType()
     private AbstractDataProviderType getCallerType(string path, string typestr, *string format,
             *SchemaObject arrayItems, bool required, *bool strict) {
@@ -2134,23 +2223,59 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
         bool own_items = !arrayItems || SandboxManager::isSharedObject(arrayItems);
         string id;
         if (own_items) {
-            if (*AbstractDataProviderType rv = checkType(path, typestr, format, arrayItems, required, \id, strict)) {
+            if (*AbstractDataProviderType rv = checkBuiltType(path, typestr, format, arrayItems, required, \id,
+                    strict)) {
                 return rv;
             }
         } else {
             id = sprintf("%s-%s-%s-%s%s", path, typestr, format ?? "x", arrayItems.uniqueHash(),
                 strict ? "-strict" : "");
         }
+        # the per-Program cache can be the one of trusted code that called the code of a tenant, which reads it too:
+        # a type that the tenant's own code gets is the tenant's, built for it, kept under a key of the tenant, which
+        # no other caller reads, and left to it; any other type, also one that trusted code acting for the tenant
+        # gets, is kept for every caller of the cache, so it is built outside of the tenant build scope of a build in
+        # a document that a tenant owns, which reached this document, and frozen (qore#8966)
+        bool tenant = AbstractDataProviderType::buildsForCallerTenant();
         string key = "type-" + (required ? "Y" : "N") + "-" + id;
+        if (tenant) {
+            key = getTenantCacheKey(key);
+        }
         if (*AbstractDataProviderType rv = SandboxManager::getProgramCacheValue(self, key)) {
             return rv;
         }
-        AbstractDataProviderType rv = getTypeIntern(path, typestr, format, arrayItems, required, strict);
-        # a value of a per-Program cache can be given to other code of the Program, also to trusted code that
-        # sandboxed code calls, so it cannot be changed (qore#6843)
-        rv.freeze();
+        code build = AbstractDataProviderType sub () {
+            return getTypeIntern(path, typestr, format, arrayItems, required, strict);
+        };
+        AbstractDataProviderType rv;
+        if (tenant) {
+            rv = runCallerTenantBuild(build);
+            rv.freezeForCaller();
+        } else {
+            # with no tenant, buildsForCallerTenant() and takeForCallerTenant() decide with the same walk, so
+            # suspending a tenant build scope here is defence in depth for that walk; the freeze below is required
+            # (qore#6843)
+            rv = runNonTenantBuild(build);
+            # a value of a per-Program cache can be given to other code of the Program, also to trusted code that
+            # sandboxed code calls, so it cannot be changed (qore#6843)
+            rv.freeze();
+        }
         SandboxManager::setProgramCacheValue(self, key, rv, CallerTypeCacheSize);
         return rv;
+    }
+
+    #! Checks the type cache outside of a type build of the calling thread, with the type build lock held
+    /** The type build of the tenant of an isolation domain writes its types into the type cache only until it ends
+        (see @ref RestSchemaValidator::AbstractRestSchemaValidator::runTypeBuild() "AbstractRestSchemaValidator::runTypeBuild()"),
+        so a type read outside of a build is never one of a build in progress (qore#8966)
+    */
+    private *AbstractDataProviderType checkBuiltType(string path, string typestr, *string format,
+            *SchemaObject arrayItems, bool required, reference<string> id, *bool strict) {
+        *Mutex build_lock = lockTypeCaches();
+        on_exit if (build_lock) {
+            build_lock.unlock();
+        }
+        return checkType(path, typestr, format, arrayItems, required, \id, strict);
     }
 
     #! Checks the type cache
@@ -2295,9 +2420,12 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     */
     private:internal deserializeMembers(*hash<auto> members) {
         self += members;
-        # a transient member is initialized here, after the members, as this method is defined: the code that
-        # deserializes the schema decides whether the files of its references are read (qore#6980)
-        ext_files_allowed = !SandboxManager::isCallerRestricted(DOM_FILESYSTEM);
+        # the references of the document, the directory that their files are read from and the permission to read
+        # them are restored only from trusted data of this document; other data reads no files (qore#6980,
+        # qore#9182)
+        if (!ext_refs || !ext_refs.isForDocument("OpenApi3", hash_str, def_path)) {
+            ext_refs = RestSchemaValidator::RestSchemaExternalReferences::getUntrusted("OpenApi3", hash_str ?? "");
+        }
         if (SandboxManager::createsSharedObjects()) {
             remove typemap;
         }
@@ -2311,6 +2439,8 @@ SchemaObject op = schema.getSchemaObjectAt("#/components/schemas/FilterCondition
     */
     copy() {
         remove typemap;
+        # the copy reads the files of the references only if the copying code may (qore#9182)
+        ext_refs = ext_refs.copy();
     }
 
     #! Returns the reusable schema object for the given reference name or @ref nothing if there is none
@@ -6794,7 +6924,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             return isPlainAlternative() ? getAlternativeDataType() : getDataType(True, rest);
         }
         *RestSchemaValidator::AbstractRestSchemaValidator schema = getTypeBuildSchema();
-        if (schema && !schema.isTypeBuildActive()) {
+        if (schema && schema.needsTypeBuild()) {
             return schema.runTypeBuild(AbstractDataProviderType sub () {
                 return getAlternativeDataType(rest);
             });
@@ -6904,32 +7034,21 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
         return RestSchemaValidator::AbstractRestSchemaObject::getCachedDataType(required && !nullable);
     }
 
-    #! Returns the data type for the schema
-    /** @see @ref RestSchemaValidator::AbstractRestSchemaObject::getDataType() "AbstractRestSchemaObject::getDataType()"
+    #! Returns @ref False for a nullable schema, whose variants are the same type
+    /** @see @ref RestSchemaValidator::AbstractRestSchemaObject::getTypeRequired() "AbstractRestSchemaObject::getTypeRequired()"
+
+        @since OpenApi3 1.1
     */
-    AbstractDataProviderType getDataType(bool required = True, *object rest) {
-        # the defaults that a REST client gives never reach the caches of a shared schema (qore#6843)
-        if (rest && SandboxManager::isSharedObject(self)) {
-            return getRestDefaultsType(required, rest);
-        }
-        *RestSchemaValidator::AbstractRestSchemaValidator schema = getTypeBuildSchema();
-        if (schema) {
-            # a cached type is read without a build; a build runs only if it is not cached
-            if (*AbstractDataProviderType t = schema.getBuiltDataType(self, required)) {
-                return t;
-            }
-            if (!schema.isTypeBuildActive()) {
-                return schema.runTypeBuild(AbstractDataProviderType sub () {
-                    return getDataType(required, rest);
-                });
-            }
-        } else if (isOrphanedSharedObject()) {
-            # its caches are read, never written (qore#6843)
-            if (*AbstractDataProviderType t = getCachedDataType(required)) {
-                return t;
-            }
-            checkCacheWrite();
-        }
+    private bool getTypeRequired(bool required) {
+        return required && !nullable;
+    }
+
+    #! Returns the data type for the schema from its caches, or builds it into them
+    /** getDataType() applies the rules of the caches of a shared schema, also for the tenant of an isolation domain
+        (qore#8966); see
+        @ref RestSchemaValidator::AbstractRestSchemaObject::buildDataType() "AbstractRestSchemaObject::buildDataType()"
+    */
+    private AbstractDataProviderType buildDataType(bool required, *object rest) {
         required = required && !nullable;
         if (*AbstractDataProviderType t = getReplacedDataType(required)) {
             return t;
@@ -7045,7 +7164,7 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
             }
             return orNothingDataType;
         }
-        return RestSchemaValidator::AbstractRestSchemaObject::getDataType(required, rest);
+        return RestSchemaValidator::AbstractRestSchemaObject::buildDataType(required, rest);
     }
 
     #! Returns the local reference named by a discriminator mapping value
@@ -7780,8 +7899,9 @@ public class SchemaObject inherits ObjectBase, SchemaBase, RestSchemaValidator::
                             nv{key} += value{key};
                             continue;
                         }
-                        throw "SCHEMA-VALIDATION-ERROR", sprintf("Property %y is not valid for object %y "
-                            "(value: %y); valid properties: %y",  key, name, value, keys properties);
+                        # the value is not given, as it can hold a credential (qore#9192)
+                        throw "SCHEMA-VALIDATION-ERROR", sprintf("Property %y is not valid for object %y; valid "
+                            "properties: %y", key, name, keys properties);
                     }
                 }
                 if (exists value{key} || required{key} || prop.nullable) {
@@ -8572,6 +8692,12 @@ public hashdecl SchemaBlockInfo {
     *int success_status;
     #! Error responses: HTTP code -> description
     *hash<string, string> errors;
+    #! Explicit error content by status, then media type
+    #! @since OpenApi3 1.2
+    *hash<string, hash<auto>> error_content;
+    #! JSON error response bodies by status, from the type and field lines of an \@error
+    #! @since OpenApi3 1.2
+    *hash<string, hash<ReturnInfo>> error_bodies;
     #! Required permissions
     *list<string> perms;
     #! Since version
@@ -8647,6 +8773,10 @@ public class OpenApi3SchemaTokenizer {
         *list<hash<FieldInfo>> current_fields;
         int base_depth = 0;
         int params_base_depth = 0;
+        # the status of the \@error whose field lines follow, and the field lines given for it
+        *string error_code;
+        list<hash<FieldInfo>> error_fields = ();
+        int error_base_depth = 0;
 
         # Normalize line endings and split
         text =~ s/\r\n/\n/g;
@@ -8662,6 +8792,13 @@ public class OpenApi3SchemaTokenizer {
             # Calculate depth based on indentation (2 spaces = 1 level)
             int leading_spaces = line.length() - ltrim(line).length();
             int depth = leading_spaces / 2;
+
+            # an annotation ends the field lines of an @error
+            if (error_code && trimmed =~ /^@/ && trimmed !~ /^@error\s+/) {
+                flushErrorBody(\rv, error_code, \error_fields);
+                error_code = NOTHING;
+                state = "";
+            }
 
             # Check for annotation tokens
             if (trimmed =~ /^@summary\s+/) {
@@ -8698,15 +8835,60 @@ public class OpenApi3SchemaTokenizer {
                 state = "";
                 continue;
             }
+            if (trimmed =~ /^@error_content\b/) {
+                *list<string> parts = trimmed =~ x/^@error_content\s+\(\s*([45][0-9]{2})\s+([^\s()\/]+\/[^\s()\/]+)\s*\)\s*:\s*(.+)$/;
+                if (!parts) {
+                    throw "OPENAPI3-SCHEMA-ERROR", "expected @error_content (status media/type): JSON schema";
+                }
+                string code = parts[0];
+                string media = parts[1].lwr();
+                if (exists rv.error_content{code}{media}) {
+                    throw "OPENAPI3-SCHEMA-ERROR", sprintf("duplicate @error_content for %s %s", code, media);
+                }
+                auto content_schema;
+                try {
+                    content_schema = parse_json(parts[2]);
+                } catch (hash<ExceptionInfo> ex) {
+                    throw "OPENAPI3-SCHEMA-ERROR", sprintf("invalid JSON schema for %s %s: %s", code, media, ex.desc);
+                }
+                if (content_schema.typeCode() != NT_HASH) {
+                    throw "OPENAPI3-SCHEMA-ERROR", sprintf("expected a schema object for %s %s", code, media);
+                }
+                rv.error_content{code}{media} = {"schema": content_schema};
+                state = "";
+                continue;
+            }
             if (trimmed =~ /^@error\s+/) {
+                flushErrorBody(\rv, error_code, \error_fields);
+                error_code = NOTHING;
                 string val = regex_subst(trimmed, "^@error\\s+", "");
                 if (!rv.errors) {
                     rv.errors = {};
                 }
-                # Parse error code and description: (404): description (flexible whitespace)
-                *list<string> parts = (val =~ x/\(\s*([0-9]+)\s*\)\s*:\s*(.*)$/);
-                if (parts && parts.size() >= 2) {
-                    rv.errors{parts[0]} = parts[1];
+                # Parse error code, optional body type and description: (404): description or
+                # (409, hash<MyError>): description (flexible whitespace)
+                *list<auto> parts = (val =~ x/\(\s*([0-9]+)\s*(,[^)]*)?\)\s*:\s*(.*)$/);
+                if (parts && parts.size() >= 3) {
+                    string code = parts[0];
+                    *string type_str;
+                    if (exists parts[1]) {
+                        type_str = trim(parts[1].substr(1));
+                        if (!type_str.val()) {
+                            throw "OPENAPI3-SCHEMA-ERROR", sprintf("@error (%s, type) has no type", code);
+                        }
+                    }
+                    # a status has one body: it cannot be declared again once it has one
+                    if (exists rv.error_bodies{code}) {
+                        throw "OPENAPI3-SCHEMA-ERROR", sprintf("@error %s is declared again after it has a body",
+                            code);
+                    }
+                    if (exists type_str) {
+                        rv.error_bodies{code} = <ReturnInfo>{"type_str": type_str};
+                    }
+                    error_code = code;
+                    error_base_depth = depth;
+                    state = "error";
+                    rv.errors{code} = parts[2];
                 }
                 continue;
             }
@@ -8806,6 +8988,27 @@ public class OpenApi3SchemaTokenizer {
                     }
                     break;
 
+                case "error":
+                    # Parse a field of the error's JSON body: - name (type): description
+                    if (trimmed =~ /^-\s+/) {
+                        *hash<FieldInfo> field = parseFieldLine(trimmed, depth - error_base_depth);
+                        if (!field) {
+                            throw "OPENAPI3-SCHEMA-ERROR", sprintf("expected a field of @error %s as "
+                                "- name (type): description; got: %s", error_code, trimmed);
+                        }
+                        error_fields += field;
+                    } else if (error_fields) {
+                        # Continue description with backslash continuation
+                        int last_idx = error_fields.size() - 1;
+                        if (error_fields[last_idx].description =~ /\\$/) {
+                            error_fields[last_idx].description =
+                                rtrim(error_fields[last_idx].description.substr(0,
+                                    error_fields[last_idx].description.length() - 1))
+                                + " " + trimmed;
+                        }
+                    }
+                    break;
+
                 case "see":
                     if (trimmed =~ /^-\s+/) {
                         string ref = regex_subst(trimmed, "^-\\s+", "");
@@ -8848,8 +9051,55 @@ public class OpenApi3SchemaTokenizer {
         if (current_fields) {
             rv.return_info.fields = current_fields;
         }
+        flushErrorBody(\rv, error_code, \error_fields);
+
+        foreach string code in (keys rv.error_content) {
+            if (!exists rv.errors{code}) {
+                throw "OPENAPI3-SCHEMA-ERROR", sprintf("@error_content for %s has no @error description", code);
+            }
+            if (exists rv.error_bodies{code} && exists rv.error_content{code}."application/json") {
+                throw "OPENAPI3-SCHEMA-ERROR", sprintf("@error %s states its application/json body with a type or "
+                    "field lines and with @error_content", code);
+            }
+        }
 
         return rv;
+    }
+
+    #! Records the field lines of an \@error as its JSON body and clears them
+    /** @param rv the parsed block
+        @param code the status of the \@error, if field lines can follow it
+        @param fields the field lines given for it; emptied
+    */
+    private static flushErrorBody(reference<hash<SchemaBlockInfo>> rv, *string code,
+            reference<list<hash<FieldInfo>>> fields) {
+        if (!code || !fields) {
+            fields = ();
+            return;
+        }
+        # the least indented field lines are the top-level fields of the body
+        int min_depth = fields[0].depth;
+        foreach hash<FieldInfo> f in (fields) {
+            if (f.depth < min_depth) {
+                min_depth = f.depth;
+            }
+        }
+        if (min_depth) {
+            fields = map $1 + {"depth": $1.depth - min_depth}, fields;
+        }
+        *hash<ReturnInfo> body = rv.error_bodies{code};
+        if (body) {
+            string type_str = body.type_str[0] == "*" ? body.type_str.substr(1) : body.type_str;
+            if (type_str != "hash" && !(type_str =~ /^hash[< ]/)) {
+                throw "OPENAPI3-SCHEMA-ERROR", sprintf("@error %s has field lines, but its body type %y is not a "
+                    "hash", code, body.type_str);
+            }
+            body.fields = fields;
+        } else {
+            body = <ReturnInfo>{"type_str": "hash", "fields": fields};
+        }
+        rv.error_bodies{code} = body;
+        fields = ();
     }
 
     #! Parse a parameter line
@@ -9646,6 +9896,26 @@ public class OpenApi3SchemaGenerator {
             return;
         }
 
+        hash<auto> properties = getPropertiesFromFields(fields, depth);
+
+        # Register the component schema
+        if (properties) {
+            hash<auto> schema = {
+                "type": "object",
+                "properties": properties,
+            };
+            if (description) {
+                schema.description = description;
+            }
+            registerSchema(schema_name, schema);
+        }
+    }
+
+    #! Returns the properties of the fields at the given depth, registering the named types of deeper fields
+    /** @param fields the flat list of fields with depth values
+        @param depth the depth level of the properties (0 = top-level fields)
+    */
+    private hash<auto> getPropertiesFromFields(list<hash<FieldInfo>> fields, int depth) {
         hash<auto> properties = {};
         *string child_schema_name;
         list<hash<FieldInfo>> child_fields = ();
@@ -9676,17 +9946,30 @@ public class OpenApi3SchemaGenerator {
             registerSchemasFromFields(child_schema_name, child_fields, depth + 1);
         }
 
-        # Register the component schema
-        if (properties) {
-            hash<auto> schema = {
-                "type": "object",
-                "properties": properties,
-            };
-            if (description) {
-                schema.description = description;
+        return properties;
+    }
+
+    #! Returns the schema of a JSON error body stated with a type or field lines on an \@error
+    /** A named hash type with field lines is registered as a component schema and referenced, as for
+        \@return; field lines without a named type give an inline object schema.
+    */
+    private hash<auto> getErrorBodySchema(hash<ReturnInfo> body) {
+        *string schema_name = extractSchemaName(body.type_str);
+        if (body.fields) {
+            if (schema_name) {
+                registerSchemasFromFields(schema_name, body.fields, 0);
+            } else {
+                hash<auto> rv = {
+                    "type": "object",
+                    "properties": getPropertiesFromFields(body.fields, 0),
+                };
+                if (body.type_str[0] == "*") {
+                    rv.nullable = True;
+                }
+                return rv;
             }
-            registerSchema(schema_name, schema);
         }
+        return OpenApi3TypeMapper::mapType(body.type_str);
     }
 
     #! Generate responses from method info
@@ -9748,9 +10031,13 @@ public class OpenApi3SchemaGenerator {
                 if (exists method_info.schema.success_status && err.key == status_key) {
                     continue;
                 }
+                *hash<auto> content = method_info.schema.error_content{err.key};
+                if (*hash<ReturnInfo> body = method_info.schema.error_bodies{err.key}) {
+                    content."application/json" = {"schema": getErrorBodySchema(body)};
+                }
                 responses{err.key} = {
                     "description": err.value,
-                    "content": {
+                    "content": content ?? {
                         "application/json": {
                             "schema": {
                                 "type": "object",

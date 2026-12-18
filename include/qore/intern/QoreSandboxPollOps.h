@@ -210,6 +210,12 @@ public:
         releaseThreadSlotImpl(b);
     }
 
+    //! Returns a unique monotonic ID for \a b (0 for nullptr), never reused after destruction (qore#8988)
+    DLLLOCAL static uint64_t getIdImpl(const QoreSandboxManager* b);
+    DLLLOCAL uint64_t getId() const {
+        return getIdImpl(b);
+    }
+
     //! Stops counting a thread counted with acquireThreadSlot() without waking the thread pools waiting for a slot
     /** For a ThreadPool releasing a slot with its lock held, which notifies the waiting pools once it has released
         its lock

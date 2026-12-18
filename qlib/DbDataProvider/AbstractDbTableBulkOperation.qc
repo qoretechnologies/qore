@@ -34,6 +34,8 @@ public class AbstractDbTableBulkOperation inherits AbstractDataProviderBulkOpera
     #! Creates the object
     constructor(DbTableDataProvider provider, AbstractBulkOperation bulk)
             : AbstractDataProviderBulkOperation(provider, bulk.getOperationName(), bulk.getBlockSize()) {
+        # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+        SqlUtil::sqlutil_check_sql_object_class(self);
         self.bulk = bulk;
     }
 

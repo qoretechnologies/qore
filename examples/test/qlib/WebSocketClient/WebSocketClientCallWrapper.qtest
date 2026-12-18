@@ -55,6 +55,24 @@ class EchoHandler inherits WebSocketHandler {
     }
 }
 
+#! A client that reports the ID of each connection opened, so that a test waits for a reconnect without polling
+class OpenReportingClient inherits WebSocketClient {
+    public {
+        #! the ID of each connection reported open, in order
+        Queue opened();
+    }
+
+    constructor(code callback, hash<auto> opts) : WebSocketClient(callback, opts) {
+    }
+
+    #! Called once per connection when it is reported open, also for the connection a reconnect makes
+    /** Runs on whichever thread reports the connection first, so the test waits on the queue for it
+    */
+    private connectionOpened(hash<auto> info) {
+        opened.push(info.cid);
+    }
+}
+
 public class WebSocketClientCallWrapperTest inherits QUnit::Test {
     private {
         HttpServer mServer;
@@ -229,7 +247,7 @@ public class WebSocketClientCallWrapperTest inherits QUnit::Test {
             delivered.push(ctx.get(gettid().toString()) ?? "NO-CONTEXT");
         };
 
-        WebSocketClient wsc(callback, {
+        OpenReportingClient wsc(callback, {
             "url": "ws://localhost:" + port,
             "logger": logger,
             "call_wrapper": wrapper,
@@ -238,6 +256,9 @@ public class WebSocketClientCallWrapperTest inherits QUnit::Test {
         on_exit wsc.disconnect();
         wsc.connect();
         assertTrue(wsc.isOpen());
+        # the first connection's open report is started before connect() returns, and may still be running
+        int first_cid = wsc.opened.get(10s);
+        assertEq(wsc.getConnectionId(), first_cid, "the first connection is reported open");
 
         wsc.send("ECHO pre");
         assertEq("EMBEDDER-CTX", delivered.get(5s), "context present on first connection's delivery");
@@ -245,12 +266,9 @@ public class WebSocketClientCallWrapperTest inherits QUnit::Test {
         # force a reconnect: this is the path that previously bound the delivery closure to a
         # non-embedder Program and lost context (the Discord gateway deafness)
         assertTrue(wsc.reconnect(), "reconnect started");
-        # wait for the connection to come back up
-        int wait_us = 0;
-        while (!wsc.isOpen() && wait_us < 10000000) {
-            usleep(50ms);
-            wait_us += 50000;
-        }
+        # wait for the new connection to be reported open
+        int second_cid = wsc.opened.get(10s);
+        assertNeq(first_cid, second_cid, "the reconnect made a new connection");
         assertTrue(wsc.isOpen(), "reconnected");
 
         wsc.send("ECHO post");

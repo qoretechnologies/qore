@@ -1,0 +1,115 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataStreamClient
+%requires DataStreamClientIo
+
+%exec-class DataStreamErrorArgShapesTest
+
+#! the argument of an exception that is a hashdecl instance without the members of a REST error
+hashdecl DsErrArgOther {
+    string other;
+}
+
+#! the argument of an exception that is a hashdecl instance with a status code
+hashdecl DsErrArgStatus {
+    int status_code;
+}
+
+#! the argument of an exception that is a hashdecl instance with a status code of another type
+hashdecl DsErrArgStringStatus {
+    string status_code;
+}
+
+class DsErrArgObject {
+    public {
+        int x = 1;
+    }
+}
+
+class DataStreamClientProbe inherits DataStreamClient::DataStreamClient {
+    static bool probe(hash<ExceptionInfo> ex) {
+        return DataStreamClient::DataStreamClient::isConnectRejection(ex);
+    }
+}
+
+class DataStreamClientIoProbe inherits DataStreamClient::DataStreamClientIo {
+    static bool rejection(hash<ExceptionInfo> ex) {
+        return DataStreamClient::DataStreamClientIo::isConnectRejectionEx(ex);
+    }
+
+    static bool cache(hash<ExceptionInfo> ex) {
+        return DataStreamClient::DataStreamClientIo::shouldCacheDataStreamFallback(ex);
+    }
+}
+
+#! The classification of an error as the rejection of a Connect request never raises an exception of its own,
+#! whatever the type of the exception's argument (qore#9047)
+/** The classification read the "status_code" member of the argument of any hash-typed exception, so a hashdecl
+    instance without it (the argument of a core RUNTIME-TYPE-ERROR, for example) raised INVALID-MEMBER, which
+    replaced the error that the request raised.
+*/
+class DataStreamErrorArgShapesTest inherits QUnit::Test {
+    constructor() : Test("DataStreamErrorArgShapesTest", "1.0") {
+        addTestCase("the classification of an error", \classification());
+        set_return_value(main());
+    }
+
+    private hash<ExceptionInfo> mkex(string err, auto arg) {
+        try {
+            throw err, "the request failed", arg;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    classification() {
+        # an error that is no rejection, whatever its argument
+        hash<string, auto> others = {
+            "hashdecl": <DsErrArgOther>{"other": "x"},
+            "hash": {"other": "x"},
+            "object": new DsErrArgObject(),
+            "string": "text",
+            "nothing": NOTHING,
+            "status of another type": <DsErrArgStringStatus>{"status_code": "415"},
+            "status of another type in a hash": {"status_code": "415"},
+            "another status": <DsErrArgStatus>{"status_code": 500},
+        };
+        foreach hash<auto> i in (others.pairIterator()) {
+            assertFalse(DataStreamClientProbe::probe(mkex("SOME-ERROR", i.value)), "client: " + i.key);
+            assertFalse(DataStreamClientIoProbe::rejection(mkex("SOME-ERROR", i.value)), "io: " + i.key);
+            assertFalse(DataStreamClientIoProbe::cache(mkex("SOME-ERROR", i.value)), "io cache: " + i.key);
+        }
+
+        # the errors that are a rejection by their code, whatever the argument they carry: the fallback decision is made
+        # (the old read of the status raised INVALID-MEMBER before the code was looked at)
+        foreach hash<auto> i in (others.pairIterator()) {
+            foreach string err in ("CONNECT-FRAMING-ERROR", "CONNECT-MESSAGE-SIZE-ERROR") {
+                assertTrue(DataStreamClientProbe::probe(mkex(err, i.value)), "client: " + err + ": " + i.key);
+                # no rejection of the Io client, which treats them as errors of the request
+                assertFalse(DataStreamClientIoProbe::rejection(mkex(err, i.value)), "io: " + err + ": " + i.key);
+            }
+            assertTrue(DataStreamClientIoProbe::rejection(mkex("CONNECT-PROTOCOL-FALLBACK", i.value)),
+                "io: fallback: " + i.key);
+            # the fallback is cached only for a status of the peer
+            assertFalse(DataStreamClientIoProbe::cache(mkex("CONNECT-PROTOCOL-FALLBACK", i.value)),
+                "io cache: fallback: " + i.key);
+        }
+
+        # the statuses that a server answers a Connect request with when it does not support it
+        foreach int status in (415, 406, 501) {
+            foreach auto arg in (<DsErrArgStatus>{"status_code": status}, {"status_code": status}) {
+                string what = sprintf("%d %s", status, arg.fullType());
+                assertTrue(DataStreamClientProbe::probe(mkex("SOME-ERROR", arg)), "client: " + what);
+                assertTrue(DataStreamClientIoProbe::rejection(mkex("SOME-ERROR", arg)), "io: " + what);
+                assertTrue(DataStreamClientIoProbe::cache(mkex("SOME-ERROR", arg)), "io cache: " + what);
+            }
+        }
+    }
+}

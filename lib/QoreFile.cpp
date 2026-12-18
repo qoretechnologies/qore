@@ -454,6 +454,16 @@ QoreHashNode* FileReadPollOperationBase::continuePoll(ExceptionSink* xsink) {
         return nullptr;
     }
 
+    // resolve the text encoding at the position where the read starts, before the first read sets start_passed
+    // (qore#9025)
+    if (to_string && !text_enc_resolved) {
+        text_enc_resolved = true;
+        bool can_bom = file->priv->canStartWithBom();
+        at_text_start = can_bom && file->priv->atTextStart();
+        text_enc = file->priv->getTextEncoding(at_text_start);
+        name_enc = file->priv->getMessageEncoding(text_enc);
+    }
+
     // see if we are able to continue
     int rc = poll_state->continuePoll(xsink);
     //printd(5, "FileReadPollOperationBase::continuePoll() state: %s rc: %d (exp: %d)\n", getStateImpl(), rc,
@@ -471,10 +481,20 @@ QoreHashNode* FileReadPollOperationBase::continuePoll(ExceptionSink* xsink) {
                 ok = false;
             } else {
                 nbuf[len] = '\0';
-                SimpleRefHolder<QoreStringNode> str(new QoreStringNode(nbuf, len, len + 1, file->getEncoding()));
+                const QoreEncoding* enc = text_enc ? text_enc : file->getEncoding();
+                const QoreEncoding* const read_enc = enc;
+                SimpleRefHolder<QoreStringNode> str(new QoreStringNode(nbuf, len, len + 1, enc));
+                if (at_text_start && len) {
+                    q_remove_bom(*str, enc);
+                    if (enc != read_enc && !qore_encoding_private::get(*read_enc)->iconv_source_code.empty()
+                            && file->priv->charset == read_enc) {
+                        file->priv->line_bom_enc = enc;
+                    }
+                }
                 // a character cut off by the limit of bytes read is not an error
-                if (q_check_read_text(**str, file->priv->encoding_errors, "ReadOnlyFile", "startPollRead",
-                        "text read", xsink, 0, max_bytes > 0 && len == static_cast<size_t>(max_bytes))) {
+                if (q_check_read_text(**str, enc == read_enc ? name_enc : nullptr, file->priv->encoding_errors,
+                        "ReadOnlyFile", "startPollRead", "text read", xsink, 0,
+                        max_bytes > 0 && len == static_cast<size_t>(max_bytes))) {
                     ok = false;
                 } else {
                     data = str.release();
@@ -1380,6 +1400,10 @@ void qore_file_ops::makeSpecialImpl(QoreFile* b, int sfd) {
     b->priv->resetText();
     b->priv->special_file = true;
     b->priv->fd = sfd;
+    if (sfd == STDIN_FILENO) {
+        static QoreNeverDestroyed<QoreFileLookahead> stdin_lookahead;
+        b->priv->lookahead = &stdin_lookahead.value;
+    }
     b->priv->resetReadWait();
 }
 
@@ -2206,19 +2230,58 @@ public:
     }
 
     //! records a descriptor found open, with the file that it refers to; a reopened one stays recorded as such
+    /** A descriptor that cannot be identified was closed after its check by the thread that held it: it is recorded
+        as gone, with no file, and never with the file of an earlier check, which another descriptor on the number
+        referred to (qore#8593)
+    */
     void open(int fd) {
         if (rec.state[fd] == QoreDbgStandardRefillRecord::Reopened) {
             return;
         }
-        rec.state[fd] = QoreDbgStandardRefillRecord::Open;
         struct stat sbuf;
-        if (!fstat(fd, &sbuf)) {
+        if (identify(fd, sbuf)) {
+            rec.state[fd] = QoreDbgStandardRefillRecord::Open;
             rec.dev[fd] = static_cast<int64>(sbuf.st_dev);
             rec.ino[fd] = static_cast<int64>(sbuf.st_ino);
+        } else {
+            set(fd, QoreDbgStandardRefillRecord::Gone);
         }
     }
 
+    //! records a descriptor found closed; no file is recorded for it
+    void closed(int fd) {
+        set(fd, QoreDbgStandardRefillRecord::Closed);
+    }
+
+    //! records a descriptor reopened on the null device; no file is recorded for it
+    void reopened(int fd) {
+        set(fd, QoreDbgStandardRefillRecord::Reopened);
+    }
+
     QoreDbgStandardRefillRecord rec;
+
+private:
+    //! sets the state of a descriptor with no file, also when an earlier check of the number recorded one, as the
+    //! descriptors are checked again after a concurrent change (qore#8593)
+    void set(int fd, QoreDbgStandardRefillRecord::State state) {
+        rec.state[fd] = state;
+        rec.dev[fd] = 0;
+        rec.ino[fd] = 0;
+    }
+
+    //! fstat() of the descriptor, or the failure of the debug plan; returns true if the descriptor was identified
+    static bool identify(int fd, struct stat& sbuf) {
+        QoreDbgStandardRefillPlan* plan = qore_dbg_standard_refill_plan;
+        if (plan && plan->record_gone_fd == fd) {
+            if (plan->record_gone_skip > 0) {
+                --plan->record_gone_skip;
+            } else {
+                plan->record_gone_fd = -1;
+                return false;
+            }
+        }
+        return !fstat(fd, &sbuf);
+    }
 };
 }
 #endif
@@ -2250,6 +2313,12 @@ void q_refill_race(int fd) {
     for (int i = 0; i < 3; ++i) {
         if (plan->race_close_mask & (1 << i)) {
             ::close(i);
+        }
+    }
+    for (int i = 0; i < plan->race_retake; ++i) {
+        int rfd = ::open(plan->race_path, O_RDONLY);
+        if (rfd >= 0 && rfd < 3) {
+            plan->race_retaken_mask |= (1 << rfd);
         }
     }
 #endif
@@ -2327,7 +2396,7 @@ int qore_refill_standard_descriptors(ExceptionSink* xsink) {
             return -1;
         }
 #ifdef DEBUG
-        record.rec.state[fd] = QoreDbgStandardRefillRecord::Closed;
+        record.closed(fd);
 #endif
         q_refill_race(fd);
         // an open takes the lowest free descriptor: fd, as the lower standard descriptors are open (checked or
@@ -2353,7 +2422,7 @@ int qore_refill_standard_descriptors(ExceptionSink* xsink) {
         // the null device is on a standard descriptor that was closed; standard descriptors are inherited by the
         // programs that the process starts (as at startup, qore_ensure_standard_fds())
 #ifdef DEBUG
-        record.rec.state[nfd] = QoreDbgStandardRefillRecord::Reopened;
+        record.reopened(nfd);
 #endif
         if (q_refill_clear_cloexec(nfd) < 0) {
             // the descriptor is left open (close-on-exec), so that the number stays taken
@@ -2792,6 +2861,9 @@ QoreStringNode* QoreFile::getchar() {
 }
 
 int64 QoreFile::write(const void* data, size_t len, ExceptionSink* xsink) {
+    if (priv->inheritedOutput(len, xsink)) {
+        return *xsink ? -1 : 0;
+    }
     AutoLocker al(priv->m);
     if (priv->checkNonBlock(xsink) || priv->checkWriteOpen(xsink)) {
         return -1;
@@ -2805,6 +2877,9 @@ int64 QoreFile::write(const void* data, size_t len, ExceptionSink* xsink) {
 }
 
 int64 QoreFile::write(const QoreString *str, ExceptionSink* xsink) {
+    if (priv->inheritedOutput(str ? str->strlen() : 0, xsink)) {
+        return *xsink ? -1 : 0;
+    }
     AutoLocker al(priv->m);
     if (priv->checkNonBlock(xsink) || priv->checkWriteOpen(xsink)) {
         return -1;
@@ -2824,6 +2899,9 @@ int64 QoreFile::write(const QoreString *str, ExceptionSink* xsink) {
 }
 
 int64 QoreFile::write(const BinaryNode* b, ExceptionSink* xsink) {
+    if (priv->inheritedOutput(b ? b->size() : 0, xsink)) {
+        return *xsink ? -1 : 0;
+    }
     AutoLocker al(priv->m);
     if (priv->checkNonBlock(xsink) || priv->checkWriteOpen(xsink)) {
         return -1;
@@ -2988,42 +3066,35 @@ size_t QoreFile::read(void* ptr, size_t limit, int timeout_ms, ExceptionSink* xs
 }
 
 int QoreFile::writei1(char i, ExceptionSink* xsink) {
-    AutoLocker al(priv->m);
     return priv->writeCheck((char *)&i, 1, xsink);
 }
 
 int QoreFile::writei2(short i, ExceptionSink* xsink) {
-    AutoLocker al(priv->m);
     i = htons(i);
     return priv->writeCheck((char *)&i, 2, xsink);
 }
 
 int QoreFile::writei4(int i, ExceptionSink* xsink) {
-    AutoLocker al(priv->m);
     i = htonl(i);
     return priv->writeCheck((char *)&i, 4, xsink);
 }
 
 int QoreFile::writei8(int64 i, ExceptionSink* xsink) {
-    AutoLocker al(priv->m);
     i = i8MSB(i);
     return priv->writeCheck((char *)&i, 8, xsink);
 }
 
 int QoreFile::writei2LSB(short i, ExceptionSink* xsink) {
-    AutoLocker al(priv->m);
     i = i2LSB(i);
     return priv->writeCheck((char *)&i, 2, xsink);
 }
 
 int QoreFile::writei4LSB(int i, ExceptionSink* xsink) {
-    AutoLocker al(priv->m);
     i = i4LSB(i);
     return priv->writeCheck((char *)&i, 4, xsink);
 }
 
 int QoreFile::writei8LSB(int64 i, ExceptionSink* xsink) {
-    AutoLocker al(priv->m);
     i = i8LSB(i);
     return priv->writeCheck((char *)&i, 8, xsink);
 }

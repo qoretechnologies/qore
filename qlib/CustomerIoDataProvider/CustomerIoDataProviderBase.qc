@@ -218,7 +218,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     auto doGet(string path, *hash<auto> params) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doGet: GET %s with params: %y", path, params));
+        @debug(log(LoggerLevel::DEBUG, "doGet: GET %s with params: %y", path, http_mask_value(params)));
         string url = path;
         if (params) {
             url += "?" + buildQueryString(params);
@@ -239,7 +239,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     hash<auto> doPost(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = rest.restPost(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPost: success, response keys: %y", keys response.body));
@@ -256,7 +256,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     hash<auto> doPut(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPut: PUT %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doPut: PUT %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = rest.restPut(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPut: success, response keys: %y", keys response.body));
@@ -280,7 +280,12 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     }
 
     #! Returns the Track API REST client, creating it lazily if needed
-    /** @return the Track API REST client
+    /** The client takes the TLS options of the App API client for the Track API URL (see
+        RestClientIo::getTlsOptionsForUrl()): the Track API is another server, which gets the trust options of the
+        App API client and is verified with them; a pin or a verification opt-out of the App API client applies
+        only to the App API's origin (qore#9124)
+
+        @return the Track API REST client
 
         @throw CUSTOMERIO-API-ERROR if Track API credentials are not configured
     */
@@ -291,12 +296,15 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
                     "for Track API operations";
             }
             string base_url = TrackApiUrls{region} ?? TrackApiUrls."us";
+            # the TLS options of the App API client for the Track API, another server: its trust options, with which
+            # the server is verified; a pin or a verification opt-out applies only to the App API's origin
+            # (rest_tls_options_for_url(); qore#9124)
             track_rest = new RestClientIo::RestClientIo({
                 "url": base_url,
                 "username": site_id,
                 "password": tracking_api_key,
                 "data": "json",
-            });
+            } + rest.getTlsOptionsForUrl(base_url));
             if (rest) {
                 *LoggerInterface logger = rest.getLogger();
                 if (logger) {
@@ -317,7 +325,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     auto doTrackPost(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         RestClientIo::RestClientIo tc = getTrackRestClient();
-        @debug(log(LoggerLevel::DEBUG, "doTrackPost: POST %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doTrackPost: POST %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = tc.restPost(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doTrackPost: success"));
@@ -334,7 +342,7 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
     auto doTrackPut(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         RestClientIo::RestClientIo tc = getTrackRestClient();
-        @debug(log(LoggerLevel::DEBUG, "doTrackPut: PUT %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doTrackPut: PUT %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = tc.restPut(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doTrackPut: success"));
@@ -357,6 +365,28 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
         return response.body;
     }
 
+    #! Returns a new client of the Track API v2
+    /** The client takes the TLS options of the App API client for the Track API v2 URL, as
+        @ref getTrackRestClient() does
+    */
+    private RestClientIo::RestClientIo getTrackV2RestClient() {
+        string base_url = TrackApiV2Urls{region} ?? TrackApiV2Urls."us";
+        # the TLS options of the App API client for the Track API, another server: its trust options, with which the
+        # server is verified; a pin or a verification opt-out applies only to the App API's origin
+        # (rest_tls_options_for_url(); qore#9124)
+        RestClientIo::RestClientIo v2 = new RestClientIo::RestClientIo({
+            "url": base_url,
+            "username": site_id,
+            "password": tracking_api_key,
+            "data": "json",
+        } + rest.getTlsOptionsForUrl(base_url));
+        *LoggerInterface logger = rest.getLogger();
+        if (logger) {
+            v2.setLogger(logger);
+        }
+        return v2;
+    }
+
     #! Makes a POST request to the Customer.io Track API v2
     auto doTrackV2Post(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
@@ -364,20 +394,8 @@ public class CustomerIoDataProviderBase inherits DataProvider::AbstractDataProvi
             throw "CUSTOMERIO-API-ERROR", "Track API credentials (site_id and tracking_api_key) are required "
                 "for Track API v2 operations";
         }
-        string base_url = TrackApiV2Urls{region} ?? TrackApiV2Urls."us";
-        RestClientIo::RestClientIo v2 = new RestClientIo::RestClientIo({
-            "url": base_url,
-            "username": site_id,
-            "password": tracking_api_key,
-            "data": "json",
-        });
-        if (rest) {
-            *LoggerInterface logger = rest.getLogger();
-            if (logger) {
-                v2.setLogger(logger);
-            }
-        }
-        @debug(log(LoggerLevel::DEBUG, "doTrackV2Post: POST %s with body: %y", path, body));
+        RestClientIo::RestClientIo v2 = getTrackV2RestClient();
+        @debug(log(LoggerLevel::DEBUG, "doTrackV2Post: POST %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = v2.restPost(path, body);
         checkResponse(response);
         return response.body;

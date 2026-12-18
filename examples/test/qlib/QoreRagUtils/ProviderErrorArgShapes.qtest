@@ -163,14 +163,46 @@ class ProviderErrorArgShapesTest inherits QUnit::Test {
             }
         }
 
-        # the response of a REST error is reported in the legacy keys
-        FailingRestClient rest();
-        rest.fail_arg = <ProviderErrArgStatus>{"status_code": 500};
-        try {
-            new ElasticSearchRecordIterator(rest, "idx", {}, {}, {}, {});
-            assertTrue(False, "the search should have failed: 500");
-        } catch (hash<ExceptionInfo> ex) {
-            assertEq(500, ex.arg."response-code");
+        # the response of a REST error is reported in the legacy keys by each iterator: a status code that the
+        # rethrown argument gets whatever the query was (the argument is declared hash<auto!>, as a narrowed type
+        # of a query that was NOTHING or a hash refused the other keys)
+        foreach string kind in ("es", "es-scroll", "os", "os-scroll") {
+            foreach auto fail_arg in (<ProviderErrArgStatus>{"status_code": 500},
+                    {"status_code": 500, "body": {"error": "x"}}) {
+                FailingRestClient rest();
+                rest.fail_arg = fail_arg;
+                try {
+                    switch (kind) {
+                        case "es": new ElasticSearchRecordIterator(rest, "idx", {}, {}, {}, {}); break;
+                        case "es-scroll": new ElasticSearchScrollRecordIterator(rest, "idx", {}, {}, {}, {}); break;
+                        case "os": new OpenSearchRecordIterator(rest, "idx", {}, {}, {}, {}); break;
+                        case "os-scroll": new OpenSearchScrollRecordIterator(rest, "idx", {}, {}, {}, {}); break;
+                    }
+                    assertTrue(False, "the search should have failed: " + kind);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("SOME-ERROR", ex.err, kind);
+                    assertEq(500, ex.arg."response-code", kind);
+                    assertEq(fail_arg.hasKey("body") ? fail_arg.body : NOTHING, ex.arg."response-body", kind);
+                }
+            }
+        }
+
+        # the same for the failure of the next batch of a scroll
+        foreach string kind in ("es", "os") {
+            FailingRestClient r();
+            r.fail_arg = {"status_code": 503, "body": {"error": "y"}};
+            r.posts_ok = 1;
+            auto it = kind == "es" ? new ElasticSearchScrollRecordIterator(r, "idx", {}, {}, {}, {})
+                : new OpenSearchScrollRecordIterator(r, "idx", {}, {}, {}, {});
+            try {
+                while (it.next()) {
+                }
+                assertTrue(False, "the scroll should have failed: " + kind);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SOME-ERROR", ex.err, "scroll " + kind);
+                assertEq(503, ex.arg."response-code", "scroll " + kind);
+                assertEq({"error": "y"}, ex.arg."response-body", "scroll " + kind);
+            }
         }
 
         # the next batch of a scroll

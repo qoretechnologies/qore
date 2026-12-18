@@ -434,14 +434,15 @@ public class ConstantContactDataProviderBase inherits DataProvider::AbstractData
         auth failures. Both shapes are normalised here.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
         list<auto> entries;
-        switch (ex.arg.body.typeCode()) {
+        switch (arg.body.typeCode()) {
             case NT_LIST:
-                entries = ex.arg.body;
+                entries = arg.body;
                 break;
             case NT_HASH:
-                entries = (ex.arg.body,);
+                entries = (arg.body,);
                 break;
             default:
                 return desc;

@@ -126,8 +126,9 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
             has never been checked (then @ref status is \c "not checked" and @ref last_check is @ref nothing, so a
             reader can tell a connection that was never checked from one that is down).
 
-            It is set to @ref True "True" by a successful ping (@ref handlePingSuccess(), called by @ref ping() and by
-            connection monitoring), by a successful connection made with @ref get() with \a connect
+            It is set to @ref True "True" by a successful ping (@ref handlePingSuccessIntern(), called by @ref ping()
+            and subclass \c pingIntern() overrides, or @ref handlePingSuccess(), called by connection monitoring or the
+            connection's owner), by a successful connection made with @ref get() with \a connect
             @ref True "True", and by the first connection that an async HTTP or REST client acquired with
             @ref getAsync() makes (when its first request is submitted on a connection made successfully; see
             \c watchFirstConnection(); <a href="https://github.com/qoretechnologies/qore/issues/7274">issue 7274</a>),
@@ -447,6 +448,13 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
             It is never handed to the connection's class
         */
         transient *HttpClientIo::HttpClientCreatorProof creator_proof;
+
+        #! The program id of the code that created the connection, for owner checks (qore#9213)
+        /** Initialized from @ref Qore::SandboxManager::getCallerProgramId() at construction and reset in
+            @ref deserializeMembers() in lockstep with \c creator_proof (which is only present for HTTP connections);
+            this member tracks ownership for all @ref AbstractConnection subclasses.
+        */
+        transient *int creator_program_id = SandboxManager::getCallerProgramId();
 
         #! The members that the connection's clients are created from, as the code that created it set them (qore#7327)
         /** Taken when the connection is created, also when it is deserialized; see checkLentTarget()
@@ -774,15 +782,16 @@ conn.checkSandboxAccess(True);
         host's own code that restricted code calls answers for itself: a host that hands restricted code such a
         function or method of its own grants what it returns.
 
-        For restricted code, the method returns @ref True after refusing the code that a sandbox does not restrict as
-        @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()" judges it (code that parse options
-        restrict, and code that a sandbox governs that trusts it with uncontrolled APIs), unless its program is the
-        owner, as @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" lets such code through; it
-        fails closed: an object whose owner is unknown refuses such code.  The
-        @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" call that follows decides for the code
-        that a sandbox restricts and for tenants (also for the library code that acts for them, and for a class that
-        they declared, which it refuses): it must be made by the method that returns the secret itself, as its
-        decision reads the frame of the method that calls it, so this method cannot make it.
+        For restricted code, the method returns @ref True after refusing non-owners that
+        @ref Qore::SandboxManager::isRestricted() "isRestricted()" does not catch (code that parse options restrict,
+        such as \c PO_NO_NETWORK, \c PO_NO_FILESYSTEM, \c PO_NO_DATABASE, or \c PO_NO_EXTERNAL_INFO, and code governed
+        by a sandbox that trusts it with uncontrolled APIs) itself, before
+        @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" is reached; it fails closed: an object
+        whose owner is unknown refuses such code.  The @ref Qore::SandboxManager::checkSecretAccess()
+        "checkSecretAccess()" call that follows decides for sandboxed callers and tenants (also for the library code
+        that acts for them, and for a class that they declared, which it refuses): it must be made by the method that
+        returns the secret itself, as its decision reads the frame of the method that calls it, so this method cannot
+        make it.
 
         A copy of the object keeps the owner of the object that it copies, a deserialized object is owned by the code
         that deserializes it (which holds what was serialized), and an object that the object creates to share what it
@@ -916,8 +925,8 @@ class MyDataProvider inherits AbstractDataProvider {
 
         @return a @ref PingInfo hash
 
-        A successful ping marks the connection up (@ref handlePingSuccess()), and a failed ping marks it down
-        (@ref handlePingFailed()), also when @ref PF_THROW_EXCEPTION is set and the error is thrown; see @ref up.
+        A successful ping marks the connection up (@ref handlePingSuccessIntern()), and a failed ping marks it down
+        (@ref handlePingFailedIntern()), also when @ref PF_THROW_EXCEPTION is set and the error is thrown; see @ref up.
 
         An automatic ping (@ref PF_AUTOMATIC_PING) of a connection whose automatic pings are disabled (the
         \c disable_automatic_pings option) checks nothing: it leaves @ref up, @ref status and @ref last_check as they
@@ -975,7 +984,7 @@ class MyDataProvider inherits AbstractDataProvider {
             date delta = now_us() - start;
             # issue #7236: a failed ping marks the connection down, also when the error is thrown; a connection made
             # by the ping before it failed has marked it up
-            handlePingFailed(delta, ex);
+            handlePingFailedIntern(delta, ex);
             if (ping_flags & PF_THROW_EXCEPTION) {
                 rethrow;
             }
@@ -1015,7 +1024,7 @@ class MyDataProvider inherits AbstractDataProvider {
         date start = now_us();
         pingImpl();
         date delta = now_us() - start;
-        handlePingSuccess(delta);
+        handlePingSuccessIntern(delta);
         return rv += {
             "ok": True,
             "time": delta,
@@ -1039,6 +1048,11 @@ class MyDataProvider inherits AbstractDataProvider {
     #! returns a @ref ConnectionInfo hash of information about the connection
     /** @param opts connection information options; options are connection-specific; the only universal option is
         \c with_passwords: if @ref True, then passwords are returned in the info hash
+
+        Without \c with_passwords, the options that the connection scheme declares sensitive are left out of the
+        \c opts of the result, the credentials in its header options are redacted, and the URLs that the option
+        values hold are given with their passwords masked (\c "http://user:<masked>@host"), as the URL of the
+        connection is (qore#9299)
 
         @return a @ref ConnectionInfo hash of information about the connection
 
@@ -1940,7 +1954,9 @@ class MyDataProvider inherits AbstractDataProvider {
         characters that introduce escapes and encodings (or a boolean, integer, float or date, or a list of such
         values) that holds no form of a sensitive value, and only as far as a fixed budget of work covers it; every
         other value is redacted (see redactHeaderOptions()); the forms are built when the sensitive values of the
-        connection change, not on every call (see getHeaderRedactionContext()); a
+        connection change, not on every call (see getHeaderRedactionContext()); then the password of every URL that
+        an option value is, or that a list or hash in it holds, is masked (see maskOptionUrls(); qore#9299), as
+        the password of the connection's own URL is; a
         connection whose options can hold credentials that its scheme does not declare reimplements it, and calls
         the base implementation to remove the declared ones
 
@@ -1963,7 +1979,7 @@ class MyDataProvider inherits AbstractDataProvider {
         # a scheme may have no options
         list<string> sensitive = (select keys scheme.options, scheme.options{$1}.sensitive) ?? ();
         if (!present_hdr_opts) {
-            return opts ? opts - sensitive : opts;
+            return opts ? AbstractConnection::maskOptionUrls(opts - sensitive) : opts;
         }
         hash<auto> hdr_in = opts{present_hdr_opts};
         *hash<auto> red;
@@ -1974,13 +1990,121 @@ class MyDataProvider inherits AbstractDataProvider {
         }
         opts -= sensitive;
         if (red.out) {
-            return opts + red.out;
+            return AbstractConnection::maskOptionUrls(opts + red.out);
         }
         opts = AbstractConnection::redactHeaderOptions(opts, present_hdr_opts, red.ctx);
         if (red.ctx) {
             storeRedactedHeaderOptions(red.sources, hdr_in, opts{present_hdr_opts});
         }
-        return opts;
+        # a header value that holds no form of a sensitive value is shown, and can be a URL with a password
+        return AbstractConnection::maskOptionUrls(opts);
+    }
+
+    #! Returns the options given with the password of every URL in their values masked
+    /** A string that can be a URL with a password (one with a \c ":" before an \c "@", as
+        \c "scheme://user:password@host..." and \c "user:password@host..." have) is returned as
+        @ref Qore::get_masked_url() "get_masked_url()" gives it: \c "http://user:<masked>@host" for a URL, as the URL
+        of the connection is shown, and \c "<masked>" for a value that it cannot read as one; the strings and hash keys
+        of the lists and hashes of an option value are masked in the same way, and a list or hash nested more than 15
+        levels inside an option value is replaced by \c "<masked>", as is a string that cannot be searched because it
+        is not valid in its encoding, and a binary value that holds a \c ":" before an \c "@"; other values, objects
+        among them, are returned as they are; two keys of a hash that are masked to the same text are both kept (see
+        maskUrlHash())
+
+        Only passwords are masked, as in the URL of the connection: a URL with a user name and no password (as
+        \c "http://token@host") is shown as it is; text that is no URL but has a \c ":" before an \c "@" (as
+        \c "mailto:user@example.com") is masked as well (qore#9299)
+
+        @param opts the options to mask
+
+        @return the options given with the password of every URL in their values masked
+
+        @since ConnectionProvider 3.2
+    */
+    private:internal static hash<auto> maskOptionUrls(hash<auto> opts) {
+        return map {$1.key: AbstractConnection::maskUrlUserInfo($1.value, 0)}, opts.pairIterator();
+    }
+
+    #! Returns the string given with the password of the URL that it can be masked, see maskOptionUrls()
+    /** @param str the string to mask
+
+        @return the string given with the password of the URL that it can be masked
+
+        @since ConnectionProvider 3.2
+    */
+    private:internal static string maskUrlString(string str) {
+        try {
+            int colon = str.find(":");
+            return (colon >= 0 && str.find("@", colon + 1) > colon) ? get_masked_url(str) : str;
+        } catch () {
+            # fail closed: a string that cannot be searched (one that is not valid in its encoding) is not shown
+            return "<masked>";
+        }
+    }
+
+    #! Returns the value given with the password of every URL in it masked
+    /** See maskOptionUrls()
+
+        @param v the value to mask
+        @param depth the number of lists and hashes that hold the value inside its option value
+
+        @return the value given with the password of every URL in it masked
+
+        @since ConnectionProvider 3.2
+    */
+    private:internal static auto maskUrlUserInfo(auto v, int depth) {
+        switch (v.typeCode()) {
+            case NT_STRING:
+                return AbstractConnection::maskUrlString(v);
+            case NT_BINARY:
+                {
+                    # every byte is a character in ISO-8859-1; a binary value that can hold a URL with a password is
+                    # not shown
+                    string str = binary_to_string(v, "ISO-8859-1");
+                    int colon = str.find(":");
+                    return (colon >= 0 && str.find("@", colon + 1) > colon) ? "<masked>" : v;
+                }
+            case NT_LIST:
+                if (depth >= 16) {
+                    return "<masked>";
+                }
+                return map AbstractConnection::maskUrlUserInfo($1, depth + 1), v;
+            case NT_HASH:
+                if (depth >= 16) {
+                    return "<masked>";
+                }
+                return AbstractConnection::maskUrlHash(v, depth + 1);
+        }
+        return v;
+    }
+
+    #! Returns the hash given with the password of every URL in its keys and values masked
+    /** Two keys that are masked to the same text are both kept: the second is given the suffix \c " (2)" (\c " (3)",
+        and so on, to the first one that no key of the hash given or of the result has), so that no entry is dropped,
+        and a key that is its own masked form is never renamed
+
+        @param h the hash to mask
+        @param depth the number of lists and hashes that hold the values of the hash inside their option value
+
+        @return the hash given with the password of every URL in its keys and values masked
+
+        @since ConnectionProvider 3.3
+    */
+    private:internal static hash<auto> maskUrlHash(hash<auto> h, int depth) {
+        hash<auto> rv = {};
+        foreach hash<auto> i in (h.pairIterator()) {
+            string key = AbstractConnection::maskUrlString(i.key);
+            # a masked key gives way to a key that the hash has as it is, and to one that the result has already
+            if (key != i.key && h.hasKey(key) || rv.hasKey(key)) {
+                string base = key;
+                int n = 2;
+                do {
+                    key = sprintf("%s (%d)", base, n++);
+                } while (h.hasKey(key) || rv.hasKey(key));
+            }
+            rv{key} = AbstractConnection::maskUrlUserInfo(i.value, depth);
+        }
+        return rv;
     }
 
     #! Returns a @ref ConnectionDataInfo hash of information about the connection
@@ -2186,11 +2310,11 @@ class MyDataProvider inherits AbstractDataProvider {
         to provide the async variant)
         @throw PERMISSION-DENIED the async client is, or creates, an \c HttpClientIo connection manager (the async
         clients of HTTP and REST connections, for example), and the calling code is a restricted borrower of the
-        connection, that is it is restricted from the \c NETWORK functional domain, or a sandbox that refuses
-        uncontrolled APIs governs it and it is not the program of the connection's creator: the manager is the
-        creator's, bound to the creator's target, so the borrower never owns what the connection's options give it
-        (the proxy credentials, the cookies, the client's options), and the connection's current target and proxy must
-        be the creator's (qore#7262, qore#7862)
+        connection -- that is, it is restricted from the \c NETWORK functional domain, or it is sandboxed, a tenant, or
+        restricted from external information (\c PO_NO_EXTERNAL_INFO) and is not the program of the connection's
+        creator (see @ref isRestrictedBorrower()): the manager is the creator's, bound to the creator's target, so the
+        borrower never owns what the connection's options give it (the proxy credentials, the cookies, the client's
+        options), and the connection's current target and proxy must be the creator's (qore#7262, qore#7862, qore#9224)
         @throw PERMISSION-DENIED the connection is an @ref FtpConnection, an @ref HttpConnection or a
         @ref FilesystemConnection, whose clients this module's code creates, and the calling code is restricted from
         the functional domain of its clients (\c NETWORK or \c FILESYSTEM) and was not lent the connection (see
@@ -2471,9 +2595,23 @@ class MyDataProvider inherits AbstractDataProvider {
     /** Marks the connection up: sets @ref up to @ref True "True" and @ref status to \c "OK"
 
         @param delta the duration of the ping
+
+        @throw PERMISSION-DENIED a restricted or tenant borrower called this method directly on a connection that it
+        does not own (qore#9213)
     */
     handlePingSuccess(date delta) {
-        setState(True, "OK", False);
+        if (checkPingStateOwner()) {
+            try {
+                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "PERMISSION-DENIED") {
+                    throw "PERMISSION-DENIED", "restricted or tenant code cannot change the state of a connection "
+                        "that it does not own";
+                }
+                rethrow;
+            }
+        }
+        handlePingSuccessIntern(delta);
     }
 
     #! Handles a failed ping operation on the connection
@@ -2481,9 +2619,23 @@ class MyDataProvider inherits AbstractDataProvider {
 
         @param delta the duration of the ping
         @param ex the exception that the ping raised
+
+        @throw PERMISSION-DENIED a restricted or tenant borrower called this method directly on a connection that it
+        does not own (qore#9213)
     */
     handlePingFailed(date delta, hash<ExceptionInfo> ex) {
-        setState(False, sprintf("%s: %s", ex.err, ex.desc), True);
+        if (checkPingStateOwner()) {
+            try {
+                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
+            } catch (hash<ExceptionInfo> ex1) {
+                if (ex1.err == "PERMISSION-DENIED") {
+                    throw "PERMISSION-DENIED", "restricted or tenant code cannot change the state of a connection "
+                        "that it does not own";
+                }
+                rethrow;
+            }
+        }
+        handlePingFailedIntern(delta, ex);
     }
 
     #! Handles a failed ping operation on the connection
@@ -2491,8 +2643,45 @@ class MyDataProvider inherits AbstractDataProvider {
 
         @param delta the duration of the ping
         @param err the error string
+
+        @throw PERMISSION-DENIED a restricted or tenant borrower called this method directly on a connection that it
+        does not own (qore#9213)
     */
     handlePingFailed(date delta, string err) {
+        if (checkPingStateOwner()) {
+            try {
+                SandboxManager::checkSecretAccess(creator_program_id, "connection state");
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "PERMISSION-DENIED") {
+                    throw "PERMISSION-DENIED", "restricted or tenant code cannot change the state of a connection "
+                        "that it does not own";
+                }
+                rethrow;
+            }
+        }
+        handlePingFailedIntern(delta, err);
+    }
+
+    #! Internal ping-success state update for ping() and subclass pingIntern() overrides (qore#9213)
+    /** Subclasses that override \c pingIntern() should call this method instead of public @ref handlePingSuccess()
+        so pings initiated by restricted or tenant borrowers update connection state without bypassing the owner check
+        on public @ref handlePingSuccess().
+    */
+    private:hierarchy handlePingSuccessIntern(date delta) {
+        setState(True, "OK", False);
+    }
+
+    #! Internal ping-failure state update for ping() and subclass pingIntern() overrides (qore#9213)
+    /** Subclasses that override \c pingIntern() should call this method instead of public @ref handlePingFailed().
+    */
+    private:hierarchy handlePingFailedIntern(date delta, hash<ExceptionInfo> ex) {
+        setState(False, sprintf("%s: %s", ex.err, ex.desc), True);
+    }
+
+    #! Internal ping-failure state update for ping() and subclass pingIntern() overrides (qore#9213)
+    /** Subclasses that override \c pingIntern() should call this method instead of public @ref handlePingFailed().
+    */
+    private:hierarchy handlePingFailedIntern(date delta, string err) {
         setState(False, err, True);
     }
 
@@ -2532,21 +2721,16 @@ class MyDataProvider inherits AbstractDataProvider {
     #! Returns the real URL for a connection URL
     static string getRealUrl(string url, hash<ConnectionSchemeInfo> info, string type) {
         string scheme = (url =~ x/^([^:]+)/)[0];
+        # a scheme is not case sensitive: "DEEPSEEKS://" is the scheme "deepseeks://", and must not be taken for a
+        # scheme without TLS, which would send the credentials of the connection in clear text
+        string lscheme = scheme.lwr();
         *hash<auto> rmap = map {$1.value: $1.key}, info.base_scheme_map.pairIterator();
-        if (*string real_scheme = rmap{scheme}) {
-            return regex_subst(url, "^" + scheme, real_scheme);
+        if (*string real_scheme = rmap{lscheme}) {
+            return real_scheme + url.substr(scheme.length());
         }
-        bool ssl;
-        # remove type if possible
-        if (url.equalPartial(type)) {
-            int len = type.length();
-            # set SSL if the scheme ends in an "s" after the expected scheme
-            ssl = url[len..len+3] == "s://";
-        } else {
-            ssl = (scheme =~ /s$/);
-        }
-        string targ = "http" + (ssl ? "s" : "");
-        return regex_subst(url, "^" + scheme, targ);
+        # a scheme of this type has TLS if it ends in an "s" after the type; any other scheme, if it ends in an "s"
+        bool ssl = lscheme.equalPartial(type) ? lscheme == type + "s" : (lscheme =~ /s$/);
+        return (ssl ? "https" : "http") + url.substr(scheme.length());
     }
 
     #! Called by get() for code restricted from the NETWORK domain before the connection's client is created
@@ -2608,14 +2792,16 @@ class MyDataProvider inherits AbstractDataProvider {
         return hasCreatorBoundClients() && SandboxManager::isLentToRestricted(DOM_FILESYSTEM | DOM_NETWORK);
     }
 
-    #! Returns @ref True if the calling code is a restricted borrower of the connection (qore#7862)
-    /** That is if it is restricted from the \c NETWORK functional domain, or if a sandbox that refuses uncontrolled APIs
-        governs it (see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()") and it is not the
-        program of the connection's creator: restricted code that created the connection uses it as its own.  The client or
-        the connection manager that the connection creates for a restricted borrower is the creator's, bound to the
-        creator's target (see getAsync() and HttpClientIo::HttpClientCreatorProof), so the borrower never becomes the
-        owner of the connection's secrets (the options of its client, the proxy credentials and the cookies of its
-        manager)
+    #! Returns @ref True if the calling code is a restricted borrower of the connection (qore#7862, qore#9224)
+    /** That is if it is restricted from the \c NETWORK functional domain, or if it is sandboxed (including a
+        trusting sandbox), a tenant, or restricted from external information (\c PO_NO_EXTERNAL_INFO) -- i.e.
+        @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()" is @ref True or
+        @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()" is
+        @ref False -- and it is not the program of the connection's creator: restricted code that created the
+        connection uses it as its own.  The client or the connection manager that the connection creates for a
+        restricted borrower is the creator's, bound to the creator's target (see getAsync() and
+        HttpClientIo::HttpClientCreatorProof), so the borrower never becomes the owner of the connection's secrets
+        (the options of its client, the proxy credentials and the cookies of its manager).
 
         @since %ConnectionProvider 3.1
     */
@@ -2623,7 +2809,7 @@ class MyDataProvider inherits AbstractDataProvider {
         if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
             return True;
         }
-        if (!SandboxManager::isRestricted()) {
+        if (!SandboxManager::isRestricted() && SandboxManager::callerMayReceiveHostSecrets()) {
             return False;
         }
         *int caller = SandboxManager::getCallerProgramId();
@@ -3090,9 +3276,13 @@ class MyDataProvider inherits AbstractDataProvider {
         # the origin (TLS or not, canonical host, port; the schemes that are mapped to HTTP, such as ws and rest, as
         # their clients map them) and the proxy are derived as for the proof itself; an invalid URL allows nothing
         if (!creator_proof || !creator_proof.allowsUrl(url, proxy_url)) {
-            throw "PERMISSION-DENIED", sprintf("connection %y: the calling code is restricted from the NETWORK "
-                "functional domain and may connect only to the target of a connection that unrestricted code created "
-                "and lent to it", name);
+            if (SandboxManager::isLentToRestricted(DOM_NETWORK)) {
+                throw "PERMISSION-DENIED", sprintf("connection %y: the calling code is restricted from the NETWORK "
+                    "functional domain and may connect only to the target of a connection that unrestricted code "
+                    "created and lent to it", name);
+            }
+            throw "PERMISSION-DENIED", sprintf("connection %y: a restricted borrower may connect only to the target "
+                "of a connection that its creator created and lent to it", name);
         }
     }
 
@@ -3150,6 +3340,22 @@ class MyDataProvider inherits AbstractDataProvider {
             up = True;
             status = "OK";
         }
+    }
+
+    #! Checks non-sandboxed parse-option-restricted callers; returns @ref True when the public caller must also run
+    #! @ref Qore::SandboxManager::checkSecretAccess() directly in its own frame (qore#9213)
+    private:internal bool checkPingStateOwner() {
+        if (!SandboxManager::isRestricted()
+            && (!SandboxManager::callerMayReceiveHostSecrets()
+                || SandboxManager::isLentToRestricted(DOM_NETWORK | DOM_FILESYSTEM | DOM_DATABASE))) {
+            *int caller = SandboxManager::getCallerProgramId();
+            if (!exists creator_program_id || !exists caller || caller != creator_program_id) {
+                throw "PERMISSION-DENIED", "restricted code cannot change the state of a connection that it does "
+                    "not own";
+            }
+            return False;
+        }
+        return True;
     }
 
     #! Sets the state of the connection atomically
@@ -3351,11 +3557,62 @@ scheme://user:pass@hostname:port/path
 
         This method can be overloaded in connections where are options created dynamically for example
 
+        A \c sensitive_headers option (such as the one of @ref HttpConnection, which the connections that take its
+        options have too) is checked here: a name that is not a non-empty string or that contains a control
+        character is rejected when the connection is created, as the clients and connection managers of the
+        connection would reject it, and as the names are used to redact header options in connection information
+
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
     */
     private hash<auto> validateOptions(hash<auto> options, bool check_required = True) {
-        return ConnectionSchemeCache::validateConnectionOptions(name, getConnectionSchemeInfo(), options,
+        hash<auto> rv = ConnectionSchemeCache::validateConnectionOptions(name, getConnectionSchemeInfo(), options,
             check_required);
+        if (exists rv.sensitive_headers) {
+            try {
+                HttpClientIo::HttpClientConnectionManager::checkSensitiveHeaderNames(rv.sensitive_headers);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SENSITIVE-HEADER-ERROR") {
+                    rethrow;
+                }
+                throw "CONNECTION-OPTION-ERROR", sprintf("connection %y: invalid \"sensitive_headers\" option: %s",
+                    name, ex.desc);
+            }
+        }
+        AbstractConnection::checkCaTrustOptions(name, rv);
+        return rv;
+    }
+
+    #! Checks the CA certificate data of a connection when it is created (qore#8969)
+    /** An \c ssl_ca_cert_data option is parsed now, so that data that holds no CA certificate is refused when the
+        connection is created, not at its first TLS handshake; the data is in the options, so no file is read.  The
+        option cannot be combined with a non-empty \c ssl_ca_path or \c ssl_trust_store option, which would be replaced
+        by it, as a trust store replaces the CA locations (\c ssl_ca_file can be combined, and gives its certificates
+        too).
+
+        @param conn_name the name of the connection
+        @param options the validated options
+
+        @throw CONNECTION-OPTION-ERROR the data holds a private key, no certificate or a malformed certificate, or
+        is larger than 8 MiB, or the option is combined with a non-empty \c ssl_ca_path or \c ssl_trust_store
+        option; the exception names the options but not their content
+    */
+    private:internal static checkCaTrustOptions(string conn_name, hash<auto> options) {
+        try {
+            if (!HttpClientIo::http_client_check_ca_cert_data(options.ssl_ca_cert_data, "CONNECTION-OPTION-ERROR")) {
+                return;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            throw "CONNECTION-OPTION-ERROR", sprintf("connection %s: %s",
+                DataProvider::AbstractDataProvider::getErrorName(conn_name), ex.desc);
+        }
+        foreach string other in (("ssl_ca_path", "ssl_trust_store")) {
+            if (exists options{other} && options{other} !== "") {
+                throw "CONNECTION-OPTION-ERROR", sprintf("connection %s: the \"ssl_ca_cert_data\" option cannot be "
+                    "combined with the %y option, which it would replace; use \"ssl_ca_file\" and "
+                    "\"ssl_ca_cert_data\" to give several CA certificate sources",
+                    DataProvider::AbstractDataProvider::getErrorName(conn_name), other);
+            }
+        }
     }
 
     #! Common construtor implementation
@@ -3428,10 +3685,76 @@ scheme://user:pass@hostname:port/path
         setChildCapabilities();
         setRealUrl(url);
         # the proof of the code that creates the connection, bound to the URL that its clients use (its real URL: the
-        # HTTP URL of an HTTP-based connection, whatever its scheme) and its proxy (qore#7262)
-        creator_proof = HttpClientIo::HttpClientCreatorProof::tryGet(real_url ?? url, {"proxy": opts.proxy});
+        # HTTP URL of an HTTP-based connection, whatever its scheme), its proxy (qore#7262) and its CA locations, which
+        # its clients give their connection managers (qore#9124)
+        creator_proof = HttpClientIo::HttpClientCreatorProof::tryGet(real_url ?? url,
+            AbstractConnection::getCreatorProofOptions(opts));
         # the target that restricted code that is lent the connection is confined to (qore#7327)
         creator_target = getLentTarget();
+    }
+
+    #! Returns the options that the creator proof of a connection is bound to
+    /** @param opts the options of the connection
+
+        @return the \c proxy option, and the \c ssl_ca_file and \c ssl_ca_path options if they are non-empty
+        strings: the CA locations that the clients of the connection give their connection managers (qore#9124)
+    */
+    private:internal static hash<auto> getCreatorProofOptions(*hash<auto> opts) {
+        # "auto!": a literal hash would otherwise be narrowed to the type of its value
+        hash<auto!> rv = {"proxy": opts.proxy};
+        foreach string opt in (("ssl_ca_file", "ssl_ca_path")) {
+            if (opts{opt}.typeCode() == NT_STRING && opts{opt} !== "") {
+                rv{opt} = opts{opt};
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the trust store of the CA trust options of a connection or of a protocol client
+    /** The CA trust options give the CA certificates that verify the server of a TLS connection:
+        - \c ssl_ca_file: a location of a file of CA certificates in PEM format, read with the
+          \c FileLocationHandler module (a bare path or any registered scheme), as the \c ssl_cert_path option is
+        - \c ssl_ca_cert_data: CA certificates in PEM format (string) or one in DER format (binary)
+
+        An empty value (ex: an empty form field) counts as not set.  If both options are set, the trust store has the
+        certificates of both.  The result is the only trust of the client that it is given to: it does not add to the
+        CA certificates of the system, and it does not change the verification of the host name or the verification
+        mode (a client that gives the trust store to a socket sets the verification mode of its \c ssl_verify_cert
+        option, see @ref Qore::Socket::setSslTrustStore() "Socket::setSslTrustStore()").  The in-memory store is
+        shared by every object made from the same set of certificates.
+
+        This is the one processing of the options for every connection scheme and client that takes them (see
+        @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()"), so that they all give the
+        same results and errors.  An error names the option, but neither a location nor any content, as a file given
+        by mistake can hold a secret.
+
+        @param opts the options of the connection or client; only \c ssl_ca_file and \c ssl_ca_cert_data are used
+        @param err the error code of an invalid option or content (a location that cannot be read raises the error
+        of the read, with a description that names the option)
+
+        @return the trust store, or @ref nothing if neither option has a value
+
+        @throw err an option is not a string (\c ssl_ca_file) or a string or binary (\c ssl_ca_cert_data); a file or
+        data holds a private key, no certificate in PEM format (or, for binary data, in DER format), a malformed
+        certificate, or is larger than 8 MiB
+        @throw FILE-OPEN2-ERROR (or another error of the read) the location of \c ssl_ca_file cannot be read
+        @throw PERMISSION-DENIED the calling code may not read the location (a sandbox restriction of the calling code)
+
+        @since ConnectionProvider 3.5
+    */
+    static *SSLTrustStore getCaTrustStore(*hash<auto> opts, string err = "CONNECTION-OPTION-ERROR") {
+        return HttpClientIo::http_client_ca_trust_store(opts, err);
+    }
+
+    #! Returns @ref True if the options give CA certificates with a non-empty \c ssl_ca_file or \c ssl_ca_cert_data
+    /** @param opts the options of the connection or client
+
+        @return @ref True if \c ssl_ca_file is a non-empty string or \c ssl_ca_cert_data a non-empty string or binary
+
+        @since ConnectionProvider 3.5
+    */
+    static bool hasCaTrustOptions(*hash<auto> opts) {
+        return HttpClientIo::http_client_has_ca_trust_options(opts);
     }
 
     #! Called by the constructor to set the real URL
@@ -3613,7 +3936,8 @@ scheme://user:pass@hostname:port/path
         # the deserializing code is the creator of the connection, also of the classes that its options name
         creator_may_load_classes = AbstractConnection::getCreatorMayLoadClasses();
         creator_proof = HttpClientIo::HttpClientCreatorProof::tryGet(members.real_url ?? members.url,
-            {"proxy": members.opts.proxy});
+            AbstractConnection::getCreatorProofOptions(members.opts));
+        creator_program_id = SandboxManager::getCallerProgramId();
         checkCreation(members.name);
         # the transient and internal members are the deserializing process's own, never the serialized data's
         self += members - TransientMembers;
@@ -3628,7 +3952,8 @@ scheme://user:pass@hostname:port/path
 
     #! The members that deserializeMembers() assigns itself
     const TransientMembers = ("transient_info", "sandbox_check", "state_lock", "creator_restrictions",
-        "creator_proof", "creator_target", "creator_may_load_classes", "creator_lent_restrictions");
+        "creator_proof", "creator_program_id", "creator_target", "creator_may_load_classes",
+        "creator_lent_restrictions");
 
     #! The functional domains that a connection's clients can use (see getConnectionDomainsImpl())
     const ConnectionDomains = (DOM_NETWORK, DOM_FILESYSTEM, DOM_DATABASE);

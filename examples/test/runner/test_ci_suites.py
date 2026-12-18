@@ -37,20 +37,31 @@ CI = ROOT / ".gitlab-ci.yml"
 
 # the CI scripts that run test suites, with the suites that each must run through qore_ci_suite
 SUITE_SCRIPTS = {
-    DOCKER / "test-ubuntu.sh": ["./run_tests.sh"],
-    DOCKER / "test-alpine.sh": ["./run_tests.sh"],
+    DOCKER / "test-ubuntu.sh": ['run-mongodb-cpp-tests.sh" "${QORE_SRC_DIR}/build"', "./run_tests.sh"],
+    DOCKER / "test-alpine.sh": ['run-mongodb-cpp-tests.sh" "${QORE_SRC_DIR}/build"', "./run_tests.sh"],
     DOCKER / "test-macos.sh": [
+        "check-stack-usage.py",
         "test_aot_link_config.AotLinkConfigTest.test_pkgconfig_interfaces_and_configuration_specific_imports_link",
-        "test_loaded_libqore.LoadedLibqoreTest", "./run_tests.sh",
+        "test_loaded_libqore.LoadedLibqoreTest", 'run-mongodb-cpp-tests.sh" "${BUILD_DIR}"', "./run_tests.sh",
     ],
-    DOCKER / "test-cmake.sh": ["-s examples/test/cmake", "-s examples/test/runner", "test_call_allocations.py"],
+    DOCKER / "test-cmake.sh": [
+        "-s examples/test/cmake", "-s examples/test/runner", "examples/test/docker_test/runner-shard.py",
+        "test_call_allocations.py",
+    ],
     DOCKER / "test-perf.sh": ["./run_tests.sh -P"],
+    DOCKER / "test-early-checks.sh": [
+        "./run_tests.sh -t",
+        "qore-data-provider-i18n",
+        "check-release-notes.py",
+        "qore-module-api-headers.py",
+    ],
     DOCKER / "test-tsan.sh": ["./run_tests.sh ${TSAN_TESTS}", 'test -z "${REPORTS}"'],
     DOCKER / "check-docs.sh": ["test_module_release_notes.py", "check-module-release-notes.py",
                                "test_release_notes.py", "check-release-notes.py", "test_module_mainpage_layout.py",
                                "check-module-mainpage.py"],
     ROOT / "examples" / "test" / "cpp" / "run-sanitizers.sh": ['"$out/core-$name"'],
     DOCKER / "build-perf.sh": ["check-stack-usage.py", "check-hot-inlining.py"],
+    DOCKER / "build.sh": ["check-stack-usage.py"],
 }
 
 
@@ -126,6 +137,113 @@ class SuiteHelperTest(unittest.TestCase):
         self.assertEqual(0, r.returncode)
         self.assertIn("2 suites, 0 failed", r.stdout)
         self.assertIn("rc=0", r.stdout)
+
+    def test_skipped_suite(self):
+        # a suite run with qore_ci_suite_skippable that exits with 77 is shown as skipped, neither passed nor failed,
+        # and does not fail the job; another non-zero status still fails it
+        for shell in ("sh", "bash"):
+            r = run_shell(shell, f'set -e; . "{SUITES}"; qore_ci_suite one true; '
+                                 "qore_ci_suite_skippable two sh -c 'echo stack usage: SKIPPED; exit 77'; "
+                                 "qore_ci_suites_summary; echo rc=$?")
+            self.assertEqual(0, r.returncode, shell)
+            self.assertIn("SKIPPED (exit code 77)", r.stdout, shell)
+            summary = r.stdout[r.stdout.index("CI suite summary"):]
+            self.assertIn("passed: one", summary, shell)
+            self.assertIn("skipped: two (see its output)", summary, shell)
+            self.assertNotIn("FAILED", summary, shell)
+            self.assertIn("2 suites, 0 failed, 1 skipped", summary, shell)
+            self.assertIn("rc=0", r.stdout, shell)
+            r = run_shell(shell, f'set -e; . "{SUITES}"; qore_ci_suite_skippable one sh -c "exit 78"; '
+                                 "qore_ci_suites_summary; echo not-reached")
+            self.assertNotEqual(0, r.returncode, shell)
+            self.assertIn("FAILED: one (exit code 78)", r.stdout, shell)
+
+    def test_exit_77_fails_a_suite_that_is_not_skippable(self):
+        # skipping is opt-in: run_tests.sh exits with the number of failed tests, so 77 from a suite run with
+        # qore_ci_suite is a failure, also after a skippable suite (whose opt-in does not carry over)
+        for shell in ("sh", "bash"):
+            r = run_shell(shell, f'set -e; . "{SUITES}"; '
+                                 "qore_ci_suite_skippable one sh -c 'exit 77'; "
+                                 "qore_ci_suite two sh -c 'echo 77 tests failed; exit 77'; "
+                                 "qore_ci_suites_summary; echo not-reached")
+            self.assertNotEqual(0, r.returncode, shell)
+            self.assertNotIn("not-reached", r.stdout, shell)
+            summary = r.stdout[r.stdout.index("CI suite summary"):]
+            self.assertIn("skipped: one (see its output)", summary, shell)
+            self.assertIn("FAILED: two (exit code 77)", summary, shell)
+            self.assertIn("2 suites, 1 failed, 1 skipped", summary, shell)
+
+    def test_suite_that_did_not_end_normally_fails_with_255(self):
+        # under set -e, with sh and bash: a suite whose group subshell is killed never writes its status file; reading
+        # the missing file must not end the script, the suite is FAILED with 255, the next suite runs, and the summary
+        # is printed and fails the job (also with dash, the sh of Debian and Ubuntu, where it is installed)
+        for shell in ("sh", "bash") + (("dash",) if shutil.which("dash") else ()):
+            with tempfile.TemporaryDirectory(prefix="qore-ci-suites-test-") as tmp:
+                # the parent of the suite's command is the group subshell of the pipe, which writes the status
+                script = (f'set -e; . "{SUITES}"; '
+                          "qore_ci_suite one sh -c 'echo one-started; kill -9 $PPID'; "
+                          "qore_ci_suite two sh -c 'echo two-ran'; "
+                          "qore_ci_suites_summary; echo not-reached")
+                r = subprocess.run([shell, "-c", script], capture_output=True, text=True,
+                                   env={**os.environ, "TMPDIR": tmp})
+                self.assertNotEqual(0, r.returncode, shell + ": " + r.stdout + r.stderr)
+                self.assertIn("one-started", r.stdout, shell)
+                self.assertIn("suite 1: one FAILED (exit code 255)", r.stdout, shell)
+                self.assertIn("two-ran", r.stdout, shell)
+                self.assertNotIn("not-reached", r.stdout, shell)
+                self.assertIn("CI suite summary", r.stdout, shell + ": " + r.stdout + r.stderr)
+                summary = r.stdout[r.stdout.index("CI suite summary"):]
+                self.assertIn("FAILED: one (exit code 255)", summary, shell)
+                self.assertIn("passed: two", summary, shell)
+                self.assertIn("2 suites, 1 failed, 0 skipped", summary, shell)
+                # the summary removed the suites' directory
+                self.assertEqual([], os.listdir(tmp), shell)
+
+    def test_suite_status_is_not_tee_s(self):
+        # under set -e, with sh, bash and dash (no pipefail): the status of a suite is its command's, never that of the
+        # tee that shows and logs its output; a tee that fails (here a stand-in that tees and exits 1) does not end the
+        # script, a failing suite is FAILED with its own status and a passing one passed
+        for shell in ("sh", "bash") + (("dash",) if shutil.which("dash") else ()):
+            with tempfile.TemporaryDirectory(prefix="qore-ci-suites-test-") as tmp:
+                stub = Path(tmp) / "bin"
+                stub.mkdir()
+                (stub / "tee").write_text('#!/bin/sh\n%s "$@"\nexit 1\n' % shutil.which("tee"))
+                (stub / "tee").chmod(0o755)
+                suites = Path(tmp) / "suites"
+                suites.mkdir()
+                script = (f'set -e; . "{SUITES}"; '
+                          "qore_ci_suite one sh -c 'echo FAIL: test_a \\(m.T\\); exit 3'; "
+                          "qore_ci_suite two sh -c 'echo two-ran'; "
+                          "qore_ci_suites_summary; echo not-reached")
+                r = subprocess.run([shell, "-c", script], capture_output=True, text=True,
+                                   env={**os.environ, "TMPDIR": str(suites),
+                                        "PATH": str(stub) + os.pathsep + os.environ.get("PATH", "")})
+                self.assertNotEqual(0, r.returncode, shell + ": " + r.stdout + r.stderr)
+                self.assertIn("suite 1: one FAILED (exit code 3)", r.stdout, shell + ": " + r.stdout + r.stderr)
+                self.assertIn("two-ran", r.stdout, shell)
+                self.assertNotIn("not-reached", r.stdout, shell)
+                summary = r.stdout[r.stdout.index("CI suite summary"):]
+                self.assertIn("FAILED: one (exit code 3)", summary, shell)
+                self.assertIn("FAIL: test_a (m.T)", summary, shell)
+                self.assertIn("passed: two", summary, shell)
+                self.assertIn("2 suites, 1 failed, 0 skipped", summary, shell)
+                self.assertEqual([], os.listdir(suites), shell)
+                # a log that the real tee cannot open (a directory in its place): the suite's status still counts, and
+                # the summary says that its output was not logged
+                logs = Path(tmp) / "logs"
+                (logs / "1.log").mkdir(parents=True)
+                script = (f'set -e; . "{SUITES}"; qore_ci_suites_dir="{logs}"; '
+                          "qore_ci_suite one sh -c 'echo one-ran; exit 4'; "
+                          "qore_ci_suites_summary; echo not-reached")
+                r = subprocess.run([shell, "-c", script], capture_output=True, text=True,
+                                   env={**os.environ, "TMPDIR": str(suites)})
+                self.assertNotEqual(0, r.returncode, shell + ": " + r.stdout + r.stderr)
+                self.assertIn("one-ran", r.stdout, shell)
+                self.assertNotIn("not-reached", r.stdout, shell)
+                summary = r.stdout[r.stdout.index("CI suite summary"):]
+                self.assertIn("FAILED: one (exit code 4)\n    (its output was not logged: see the output of the suite "
+                              "above)\n", summary, shell)
+                self.assertIn("1 suites, 1 failed, 0 skipped", summary, shell)
 
     def test_suite_output_is_shown(self):
         r = run_shell("sh", f'. "{SUITES}"; qore_ci_suite one sh -c "echo shown; echo err >&2; exit 3"; '
@@ -221,12 +339,15 @@ class JobScriptTest(unittest.TestCase):
                          and re.search(r"(?<!-o )" + re.escape(suite) + r"(\s|$|[\"'])", c)]
                 self.assertTrue(found, f"{script.name} runs {suite}")
                 for c in found:
-                    self.assertTrue(c.startswith("qore_ci_suite "), f"{script.name}: {suite} is a suite: {c}")
+                    self.assertTrue(c.startswith("qore_ci_suite ") or c.startswith("qore_ci_suite_skippable "),
+                                    f"{script.name}: {suite} is a suite: {c}")
             # a suite's status is never left to set -e or kept aside where it would stop or hide the next suite
             self.assertNotRegex(text, r"run_tests\.sh[^\n]*\|\| TEST_RC=", script.name)
             self.assertNotRegex(text, r"unittest discover[^\n]*\|\| TEST_RC=", script.name)
             self.assertIn("qore_ci_suites_summary", text, f"{script.name} ends with the summary")
-            self.assertGreater(text.rindex("qore_ci_suites_summary"), text.rindex("qore_ci_suite "),
+            # the last suite, run with qore_ci_suite or qore_ci_suite_skippable (build.sh runs only a skippable one)
+            last_suite = max(m.start() for m in re.finditer(r"qore_ci_suite(?:_skippable)? ", text))
+            self.assertGreater(text.rindex("qore_ci_suites_summary"), last_suite,
                                f"{script.name}: the summary comes after the last suite")
 
     def test_docs_job_runs_the_script(self):

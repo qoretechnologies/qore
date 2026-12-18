@@ -144,8 +144,13 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
         # the request body (credentials or the refresh token) is not logged, and the request and response headers
         # are logged with their credentials redacted
         on_error debug("Haltian: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
-            url, $1.err, $1.desc, info."request-uri", RestDiagnostics::headers(info.headers), info."response-uri",
-            RestDiagnostics::headers(info."response-headers-raw"), info."response-body");
+            url, $1.err, http_mask_data($1.desc), info."request-uri".typeCode() == NT_STRING
+                ? http_mask_url(info."request-uri")
+                : info."request-uri",
+            RestDiagnostics::headers(info.headers), info."response-uri".typeCode() == NT_STRING
+                ? http_mask_url(info."response-uri")
+                : info."response-uri",
+            RestDiagnostics::headers(info."response-headers-raw"), http_get_masked_excerpt(info."response-body"));
         return doHaltianTokenRequest(url, login, \info);
     }
 
@@ -161,8 +166,13 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
         # the request body (credentials or the refresh token) is not logged, and the request and response headers
         # are logged with their credentials redacted
         on_error debug("Haltian: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
-            url, $1.err, $1.desc, info."request-uri", RestDiagnostics::headers(info.headers), info."response-uri",
-            RestDiagnostics::headers(info."response-headers-raw"), info."response-body");
+            url, $1.err, http_mask_data($1.desc), info."request-uri".typeCode() == NT_STRING
+                ? http_mask_url(info."request-uri")
+                : info."request-uri",
+            RestDiagnostics::headers(info.headers), info."response-uri".typeCode() == NT_STRING
+                ? http_mask_url(info."response-uri")
+                : info."response-uri",
+            RestDiagnostics::headers(info."response-headers-raw"), http_get_masked_excerpt(info."response-body"));
         return doHaltianTokenRequest(url, login, \info);
     }
 
@@ -320,9 +330,10 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         if ((!rv.username.val() || !rv.password.val()) && opts.url.typeCode() == NT_STRING) {
             hash<UrlInfo> url_info = parse_url(opts.url);
             if (url_info.username.val() && url_info.password.val()) {
-                # the user information in a URL is percent-encoded
-                rv.username = decode_url(url_info.username);
-                rv.password = decode_url(url_info.password);
+                # the user information in a URL is percent-decoded with the rules of HTTPClient: credentials that
+                # cannot be sent are refused (qore#9200)
+                rv.username = decode_url_userinfo(url_info.username);
+                rv.password = decode_url_userinfo(url_info.password, True);
             }
         }
         return rv;
@@ -501,7 +512,7 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
             "content-type": MimeTypeFormUrlEncoded,
             "accept": MimeTypeJson,
         };
-        log(LoggerLevel::DEBUG, "Haltian: POST %s%s", get_masked_url(url), path);
+        log(LoggerLevel::DEBUG, "Haltian: POST %s%s", http_mask_url(get_masked_url(url)), http_mask_url(path));
         # a redirect is not followed, as it would send the credentials in the body again to its target
         hash<auto> raw = mgr.request(url, "POST", path, hdr, mime_get_form_urlencoded_string(args), NOTHING, True,
             <HttpClientIo::HttpClientRequestOptions>{"max_redirects": 0});
@@ -520,7 +531,8 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
             throw "REST-RESPONSE-ERROR", sprintf("HTTP %d response received to POST %s", raw.status_code, path),
                 <RestClient::RestResponseInfo>{
                     "status_code": raw.status_code,
-                    "headers": raw.headers,
+                    # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
+                    "headers": RestClient::RestDiagnostics::redact(raw.headers),
                     "body": body,
                     "request_method": "POST",
                     "request_path": path,

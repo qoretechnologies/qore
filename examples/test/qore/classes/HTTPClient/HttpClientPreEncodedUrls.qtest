@@ -1,0 +1,265 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 over TLS and HTTP/3 over QUIC connections of HTTPClient
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# With the HTTPClient option "pre_encoded_urls", a request target is sent as it is given, and one with an octet that
+# must be percent-encoded is refused with URL-ENCODING-ERROR before anything is sent, over HTTP/1.1, HTTP/2 and HTTP/3
+# (issue #9098): every octet <= 0x20 or >= 0x7f, the characters "#<>[\]^`{|}, and a "%" that is not followed by two
+# hex digits.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires ../../../TestCertificates.qm
+
+%exec-class HttpClientPreEncodedUrlsTest
+
+#! a hang guard only, long enough for a run under valgrind
+const Timeout = 120s;
+
+#! the request targets that must be refused with their labels; a target in UTF-8 is sent as its octets
+const Refused = {
+    "space": "/a b",
+    "tab": "/a\tb",
+    "DEL": "/a" + chr(0x7f) + "b",
+    "double quote": "/a\"b",
+    "less-than": "/a<b",
+    "greater-than": "/a>b",
+    "hash": "/a#b",
+    "non-ASCII UTF-8": "/café",
+    "single octet >= 0x80": binary_to_string(<2f61ff62>, "ISO-8859-1"),
+    "percent at the end": "/a%",
+    "percent before a non-hex digit": "/a%G1",
+    "percent with one hex digit at the end": "/a%4",
+    "percent with one hex digit": "/a%4G/b",
+    "percent in the query": "/a?x=%zz",
+    "left square bracket": "/a[b",
+    "right square bracket": "/a]b",
+    "backslash": "/a\\b",
+    "caret": "/a^b",
+    "backquote": "/a`b",
+    "left brace": "/a{b",
+    "vertical bar": "/a|b",
+    "right brace": "/a}b",
+};
+
+#! the request targets that are sent as they are given
+const Accepted = (
+    "/%41",
+    "/a%2fb%2F",
+    "/%c3%a9/%E4%B8%AD",
+    "/~user/catalog.xsd",
+    "/!$&'()*+,;=",
+    "/a:b@c/d?e=f/g?h:i@j",
+    "/q?a=b%2Fc&d=~&e=%25",
+);
+
+#! records the request target of each request
+class TargetHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the raw request target of each request received
+        Queue targets();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        # the raw request target, as received, without URL decoding
+        targets.push(cx.raw_path);
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+class HttpClientPreEncodedUrlsTest inherits QUnit::Test {
+    constructor() : Test("HttpClientPreEncodedUrlsTest", "1.0") {
+        addTestCase("HTTP/1.1", \http1Test());
+        addTestCase("HTTP/2", \http2Test());
+        addTestCase("HTTP/3", \http3Test());
+        addTestCase("error message", \messageTest());
+        addTestCase("default encoding", \defaultEncodingTest());
+        set_return_value(main());
+    }
+
+    http1Test() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("h1", LoggerLevel::getLevelWarn())});
+        on_exit server.stop();
+        TargetHandler handler();
+        server.setDefaultHandler("h1", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+
+        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port), "pre_encoded_urls": True, "timeout": Timeout});
+        on_exit hc.disconnect();
+        checkClient(hc, handler, "HTTP/1.1");
+        assertFalse(hc.isHttp2Active());
+        assertFalse(hc.isHttp3Active());
+
+        # the poll API checks the target in the same way
+        foreach hash<auto> i in (Refused.pairIterator()) {
+            assertThrows("URL-ENCODING-ERROR", \hc.startPollSendRecv(), ("GET", i.value), "poll " + i.key);
+            assertEq(0, handler.targets.size(), "poll " + i.key);
+        }
+        AbstractPollOperation op = hc.startPollSendRecv("GET", "/%41?x=%2f");
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            if (pi) {
+                Socket::poll((pi,), Timeout);
+            }
+        }
+        assertEq("ok", op.getOutput()."response-body".toString());
+        assertEq("/%41?x=%2f", handler.targets.get(Timeout));
+    }
+
+    http2Test() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("h2", LoggerLevel::getLevelWarn())});
+        on_exit server.stop();
+        TargetHandler handler();
+        server.setDefaultHandler("h2", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "2.0",
+            "enable_h3": False,
+        }).port;
+        server.waitForAsyncIo();
+
+        HTTPClient hc({"url": sprintf("https://127.0.0.1:%d", port), "http_version": "2.0",
+            "ssl_verify_cert": False, "pre_encoded_urls": True, "timeout": Timeout});
+        on_exit hc.disconnect();
+        hc.setHttp2Mode("required");
+        checkClient(hc, handler, "HTTP/2");
+        assertTrue(hc.isHttp2Active());
+
+        # the :path of an extended CONNECT request is checked too
+        foreach hash<auto> i in (Refused.pairIterator()) {
+            assertThrows("URL-ENCODING-ERROR", \hc.sendHttp2Connect(), (i.value, NOTHING, "test"),
+                "CONNECT " + i.key);
+        }
+        assertEq(200, hc.send(NOTHING, "GET", "/after-connect").status_code);
+        assertEq("/after-connect", handler.targets.get(Timeout));
+    }
+
+    http3Test() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("h3", LoggerLevel::getLevelWarn())});
+        on_exit server.stop();
+        TargetHandler handler();
+        server.setDefaultHandler("h3", handler);
+        int port;
+        try {
+            port = server.addQuicListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port;
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip(sprintf("QUIC is not available: %s: %s", ex.err, ex.desc));
+        }
+        server.waitForAsyncIo();
+
+        HTTPClient hc({"url": sprintf("https://127.0.0.1:%d", port), "http3_mode": "required",
+            "ssl_verify_cert": False, "pre_encoded_urls": True, "timeout": Timeout});
+        on_exit hc.disconnect();
+        checkClient(hc, handler, "HTTP/3");
+        assertTrue(hc.isHttp3Active());
+
+        # the :path of an extended CONNECT request is checked too
+        foreach hash<auto> i in (Refused.pairIterator()) {
+            assertThrows("URL-ENCODING-ERROR", \hc.sendHttp3Connect(), (i.value, NOTHING, "test"),
+                "CONNECT " + i.key);
+        }
+        assertEq(200, hc.send(NOTHING, "GET", "/after-connect").status_code);
+        assertEq("/after-connect", handler.targets.get(Timeout));
+    }
+
+    #! the message gives the octet unsigned with its offset, and masks the values of the query
+    messageTest() {
+        HTTPClient hc({"url": "http://127.0.0.1:1", "pre_encoded_urls": True, "timeout": Timeout});
+        hash<auto> ex = getException(hc, "/café?token=secret1");
+        assertEq("URL-ENCODING-ERROR", ex.err);
+        assertRegex("\\('%C3'\\) at offset 4,", ex.desc);
+        assertNRegex("FFFFFF", ex.desc);
+        assertRegex("\\?token=<masked>", ex.desc);
+        assertNRegex("secret1", ex.desc);
+
+        ex = getException(hc, "/a/b?token=se%cret2");
+        assertEq("URL-ENCODING-ERROR", ex.err);
+        assertRegex("a '%' at offset 13 that is not followed by two hex digits", ex.desc);
+        assertNRegex("secret2", ex.desc);
+
+        ex = getException(hc, "/a?token=x y");
+        assertRegex("\\('%20'\\) at offset 10,", ex.desc);
+        assertNRegex("x y", ex.desc);
+
+        ex = getException(hc, "/a" + chr(0x7f));
+        assertRegex("\\('%7F'\\) at offset 2,", ex.desc);
+
+        ex = getException(hc, binary_to_string(<2f61ff>, "ISO-8859-1"));
+        assertRegex("\\('%FF'\\) at offset 2,", ex.desc);
+    }
+
+    #! without the option, a target is percent-encoded as before
+    defaultEncodingTest() {
+        HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("h1", LoggerLevel::getLevelWarn())});
+        on_exit server.stop();
+        TargetHandler handler();
+        server.setDefaultHandler("h1", handler);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+
+        HTTPClient hc({"url": sprintf("http://127.0.0.1:%d", port), "timeout": Timeout});
+        on_exit hc.disconnect();
+        assertEq(200, hc.send(NOTHING, "GET", "/a b").status_code);
+        assertEq("/a%20b", handler.targets.get(Timeout));
+        assertEq(200, hc.send(NOTHING, "GET", "/café").status_code);
+        assertEq("/caf%C3%A9", handler.targets.get(Timeout));
+        assertEq(200, hc.send(NOTHING, "GET", "/a" + chr(0x7f) + "b").status_code);
+        assertEq("/a%7Fb", handler.targets.get(Timeout));
+
+        # the option can be set on the client: the same target is refused then
+        assertFalse(hc.setPreEncodedUrls());
+        assertThrows("URL-ENCODING-ERROR", \hc.send(), (NOTHING, "GET", "/a b"));
+        assertEq(0, handler.targets.size());
+        assertTrue(hc.setPreEncodedUrls(False));
+        assertEq(200, hc.send(NOTHING, "GET", "/a b").status_code);
+        assertEq("/a%20b", handler.targets.get(Timeout));
+    }
+
+    #! checks the refused and the accepted targets with the client
+    private checkClient(HTTPClient hc, TargetHandler handler, string proto) {
+        # a request first, so that the refused ones are made on an open connection
+        assertEq(200, hc.send(NOTHING, "GET", "/before").status_code, proto);
+        assertEq("/before", handler.targets.get(Timeout), proto);
+
+        foreach hash<auto> i in (Refused.pairIterator()) {
+            string label = sprintf("%s: %s %y", proto, i.key, i.value);
+            assertThrows("URL-ENCODING-ERROR", \hc.send(), (NOTHING, "GET", i.value), label);
+            # nothing was sent
+            assertEq(0, handler.targets.size(), label);
+        }
+        # nothing was sent: the next request that the server receives is this one
+        assertEq(200, hc.send(NOTHING, "GET", "/after").status_code, proto);
+        assertEq("/after", handler.targets.get(Timeout), proto);
+
+        foreach string target in (Accepted) {
+            string label = sprintf("%s: %y", proto, target);
+            assertEq(200, hc.send(NOTHING, "GET", target).status_code, label);
+            assertEq(target, handler.targets.get(Timeout), label);
+        }
+    }
+
+    #! returns the exception raised by a request with the target, which must be refused before it is sent
+    private static hash<ExceptionInfo> getException(HTTPClient hc, string target) {
+        try {
+            hc.send(NOTHING, "GET", target);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        throw "TEST-ERROR", sprintf("the request with target %y was not refused", target);
+    }
+}

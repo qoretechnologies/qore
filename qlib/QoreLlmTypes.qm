@@ -26,6 +26,7 @@
 %modern
 %allow-weak-references
 
+%requires Util >= 3.0
 %requires reflection
 %requires SandboxPublication
 %requires json
@@ -1342,8 +1343,11 @@ public class AbstractLlmProvider {
         foreach hash<auto> i in (tls_options.pairIterator()) {
             *list<auto> types = LlmTlsOptionTypes{i.key};
             if (!types) {
-                throw "LLM-CONFIG-ERROR", sprintf("unknown TLS option %y in LlmBackendConfig::tls_options; "
-                    "supported options: %y", i.key, keys LlmTlsOptionTypes);
+                # a key that is not valid in its encoding cannot be written; this mirrors
+                # DataProvider::AbstractDataProvider::getErrorName() (qore#9006)
+                throw "LLM-CONFIG-ERROR", sprintf("unknown TLS option %s in LlmBackendConfig::tls_options; "
+                    "supported options: %y", i.key.isEncodingValid() ? sprintf("%y", i.key)
+                        : "a name that is not valid in its encoding", keys LlmTlsOptionTypes);
             }
             bool ok;
             foreach string t in (types) {
@@ -1881,7 +1885,7 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
         }
         # the argument can be a hash of a type that lacks these keys (such as the hash<ExceptionInfo> of a chained
         # error), whose missing members cannot be read: they are read from an untyped copy
-        hash<auto> arg = {} + ex.arg;
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         if (exists arg.status_code) {
             rv.status = arg.status_code.toInt();
         }

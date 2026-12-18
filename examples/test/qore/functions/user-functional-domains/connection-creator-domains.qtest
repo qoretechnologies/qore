@@ -21,7 +21,16 @@
 %requires WebSocketClient
 %requires ConnectDataProvider
 %requires DataStreamClientIo
+%requires ../../../RefusedQuicPort.qm
+
+# the mongodb module is built only when libmongoc is found; without it, the MongoDB connection is not checked
+%try-module mongodb
+%define NoMongoDB
+%endtry
+
+%ifndef NoMongoDB
 %requires MongoDbDataProvider
+%endif
 
 %exec-class ConnectionCreatorDomainsTest
 
@@ -53,7 +62,9 @@ class ConnectionCreatorDomainsTest inherits QUnit::Test {
             "WebSocketConnectionObject get": ("WebSocketClient::WebSocketConnectionObject", "ws", "get"),
             "ConnectConnection get": ("ConnectDataProvider::ConnectConnection", "connect", "get"),
             "DataStreamConnectionIo get": ("DataStreamClient::DataStreamConnectionIo", "dsio", "get"),
+%ifndef NoMongoDB
             "MongoDbConnection get": ("MongoDbDataProvider::MongoDbConnection", "mongodb", "get"),
+%endif
         };
 
         #! the connections whose synchronous client is not given to restricted code, as it is not bound to the target of
@@ -75,6 +86,13 @@ class ConnectionCreatorDomainsTest inherits QUnit::Test {
         #! the classes of the connections that have a constructor that takes a configuration hash
         const HashConfig = ("RestConnection get", "HttpConnection get", "SmtpConnection get", "FtpConnection getAsync",
             "MongoDbConnection get", "DataStreamConnectionIo get");
+
+        #! the module that the restricted code loads for the MongoDB connection
+%ifndef NoMongoDB
+        const MongoDbRequires = "%requires MongoDbDataProvider\n";
+%else
+        const MongoDbRequires = "";
+%endif
     }
 
     constructor() : QUnit::Test("ConnectionCreatorDomains", "1.0", \ARGV) {
@@ -86,13 +104,18 @@ class ConnectionCreatorDomainsTest inherits QUnit::Test {
             addTestCase("a file system connection, " + m, sub () { testFilesystem(m); });
             addTestCase("a connection class that does not declare its domains, " + m, sub () { testUndeclared(m); });
         }
+%ifdef NoMongoDB
+        addTestCase("the MongoDB connection", sub () { testSkip("the mongodb module is not available"); });
+%endif
         set_return_value(main());
     }
 
     #! a connection that the host created gives its clients to restricted code, except the clients that are or create
     #! HttpClientIo connection managers
     private testLent(string mode) {
-        int port = get_free_port();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int port = refused.port;
         Program p = getProgram(mode);
         foreach hash<auto> i in (Connections.pairIterator()) {
             object c = create_object(i.value[0], "c", "d", getUrl(i.value[1], port),
@@ -122,7 +145,9 @@ class ConnectionCreatorDomainsTest inherits QUnit::Test {
 
     #! code restricted from a connection's domain cannot create the connection, nor deserialize it
     private testRestrictedCreator(string mode) {
-        int port = get_free_port();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int port = refused.port;
         Program p = getProgram(mode);
         foreach string key in (Checked) {
             list<string> i = Connections{key};
@@ -230,7 +255,7 @@ class ConnectionCreatorDomainsTest inherits QUnit::Test {
             "%requires Pop3Client\n%requires ImapClient\n%requires TelnetClient\n%requires RedisDataProvider\n"
             "%requires MemcachedDataProvider\n%requires ServerSentEventClient\n%requires MllpUtil\n"
             "%requires WebSocketClient\n%requires ConnectDataProvider\n%requires DataStreamClientIo\n"
-            "%requires MongoDbDataProvider\n"
+            + MongoDbRequires +
             "string sub make_hash(string cls, string url) { try { create_object(cls, {\"name\": \"c\", \"desc\": "
             "\"d\", \"url\": url}); return \"created\"; } catch (hash<ExceptionInfo> ex) { "
             "return ex.err + \": \" + ex.desc; } }\n"

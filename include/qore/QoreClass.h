@@ -208,6 +208,27 @@ using q_member_write_gate_t = QoreValue (*)(QoreObject* self, AbstractPrivateDat
 */
 using q_external_variant_callable_t = bool (*)(const QoreClass& qc, const void* ptr);
 
+//! A callback that tells whether an external builtin variant with QCF_CONDITIONAL_ACCESS can be called for an object
+/** @param qc the class that the variant's method belongs to (the class that registered the callback)
+    @param ptr the module data registered with the variant (the \c ptr argument of QoreClass::addMethod(),
+    addConstMethod(), addStaticMethod() or addConstructor())
+    @param self the object that the call is made for: the object of a normal method call, the new object of a
+    constructor call (also of a subclass, as for a call of a base class constructor); nullptr for a static method call
+
+    @return true if the variant can be called now for \a self; false if the run-time variant search is to take another
+    variant
+
+    @note the same rules as for @ref q_external_variant_callable_t apply: called from any thread and concurrently,
+    without any %Qore lock held, it must be thread safe and cheap, must not call %Qore code, and must not raise an
+    exception.  It may read \a self (for example its Program with QoreObject::getProgram()), which is valid for the
+    call, but must not keep it
+
+    @see QoreClass::setVariantCallableObjectCheck()
+
+    @since %Qore 3.0
+*/
+using q_external_variant_callable_object_t = bool (*)(const QoreClass& qc, const void* ptr, const QoreObject* self);
+
 //! A callback that reads a declared member whose value is held in external storage
 /** @param self the object; borrowed for the duration of the call
     @param data the object's private data for the class that declared the member; referenced for the duration of
@@ -770,6 +791,74 @@ public:
     */
     DLLEXPORT void setReleasePrivateDataAfterDestructors();
 
+    //! makes the builtin constructors of the class run the constructors of its base classes themselves
+    /** By default, the constructors of the base classes of a builtin class run without arguments before a builtin
+        constructor of the class is called.  With this flag, they do not: the builtin constructor runs them itself
+        with QoreObject::execBaseClassConstructors(), which can give arguments to the constructor of one of the base
+        classes, as the base class argument list of a constructor of a %Qore class does (<tt>: Base(args)</tt>).
+
+        A builtin constructor of the class must call QoreObject::execBaseClassConstructors() exactly once for the
+        object that it constructs, unless it raises an exception (also if the class has no base classes: the call runs
+        nothing then): if it returns without an exception and without having called it, or after the call failed
+        (if it cleared the exception of the call), a \c BASE-CLASS-CONSTRUCTOR-ERROR exception is raised and the
+        construction fails (the object is released without running any destructor), so that no object is left whose
+        base classes were not constructed.
+
+        @return 0 if the flag was set, -1 if it was refused: a constructor has been added to the class already (call
+        this before adding its constructors, which are made for a class with the flag), the class has been published
+        already (QoreNamespace::addSystemClass(), finalizeBuiltinWithoutRegistration()), it is a class in a namespace
+        (such as a copy of a class made by Program::importClass()) or one that other threads can reach, or it is a
+        %Qore class (a class of a Program); a debug build asserts in each case; a class created with <tt>new QoreClass()</tt> is a
+        builtin class afterwards, as when a builtin member is added to it
+
+        @note
+        - call it when the class is created, before its constructors are added and before it is published; copies of
+          the class (in other Programs) keep the flag
+        - the flag applies to the builtin constructors of the class only: if the class has no constructor, the
+          constructors of its base classes run as for any class without a constructor; the constructors of a %Qore
+          subclass of the class are not affected, and the base class argument list of such a constructor can give
+          arguments to a base class of the class (see QoreObject::execBaseClassConstructors())
+        - the constructors of the base classes run when the builtin constructor calls
+          QoreObject::execBaseClassConstructors(): code of the constructor that runs before that call must not use
+          the base classes of the object (their private data and members are not set yet)
+
+        @par Example:
+        @code{.cpp}
+// the class is created by the module, before it is published
+QoreClass* cls = new QoreClass("Child");
+cls->addBaseClass(base_cls);
+// before the constructors are added
+cls->setConstructorRunsBaseClassConstructors();
+cls->addConstructor(child_constructor, Public, QCF_NO_FLAGS, QDOM_DEFAULT, 1, autoTypeInfo, QORE_PARAM_NO_ARG,
+    "arg");
+
+// the constructor gives its first argument to the constructor of the base class
+static void child_constructor(QoreObject* self, const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) {
+    ReferenceHolder<QoreListNode> base_args(new QoreListNode(autoTypeInfo), xsink);
+    base_args->push(get_param_value(args, 0).refSelf(), xsink);
+    if (self->execBaseClassConstructors(base_cls, *base_args, xsink)) {
+        return;
+    }
+    self->setPrivate(CID_CHILD, new ChildData);
+}
+        @endcode
+
+        @see
+        - QoreObject::execBaseClassConstructors()
+        - constructorRunsBaseClassConstructors()
+        - the feature macro \c _QORE_HAS_BUILTIN_BASE_CLASS_CONSTRUCTOR_ARGS
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT int setConstructorRunsBaseClassConstructors();
+
+    //! returns true if the builtin constructors of the class run the constructors of its base classes themselves
+    /** @see setConstructorRunsBaseClassConstructors()
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT bool constructorRunsBaseClassConstructors() const;
+
     //! adds a constructor method variant with the access specifier, additional functional domain info, and parameter type info
     DLLEXPORT void addConstructor(q_constructor_t meth, ClassAccess access = Public, int64 n_flags = QCF_NO_FLAGS, int64 n_domain = QDOM_DEFAULT, unsigned num_params = 0, ...);
 
@@ -1159,6 +1248,20 @@ public:
     */
     DLLEXPORT void setVariantCallableCheck(q_external_variant_callable_t f);
 
+    //! Registers the object-aware check of the external builtin variants of the class with QCF_CONDITIONAL_ACCESS
+    /** As setVariantCallableCheck(), but the check also gets the object that the call is made for, so that a module
+        whose answer depends on the object (for example on the Program that the object belongs to, whose state the
+        module's call of the variant uses) can give it for each object; while it is registered, the check that
+        setVariantCallableCheck() registered is not called for the variants of the class
+
+        @param f the check; nullptr removes it, and then the check of setVariantCallableCheck(), if any, is called
+
+        @note the same rules as for setVariantCallableCheck() apply (see @ref q_external_variant_callable_object_t)
+
+        @since %Qore 3.0
+    */
+    DLLEXPORT void setVariantCallableObjectCheck(q_external_variant_callable_object_t f);
+
     //! returns true if the class implements a "memberGate" method
     DLLEXPORT bool hasMemberGate() const;
 
@@ -1173,11 +1276,49 @@ public:
     */
     DLLEXPORT int64 getDomain() const;
 
+    //! Sets the restriction classes that the runtime of the class's uncontrolled-API builtins enforces (qore#7832)
+    /** Overrides the default of the class (the declaration of the module whose init function created it, see
+        qore_module_declare_enforced_domains(), or 0): code restricted from a class of
+        @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that the class's runtime does not enforce is refused the class
+        and its methods of the @ref QDOM_UNCONTROLLED_API domain, as with \c PO_NO_UNCONTROLLED_APIS.  A class that a
+        module creates outside its init function (the Java classes of jni, the Python classes of python) calls it
+        explicitly, before the class is added to a namespace and before any object of the class is created (the call
+        returns -1 only once the class is in a namespace, so a class that is never added to one must set it before its
+        first object).  0 is allowed; the refusal follows the value set.
+
+        A builtin method that another module adds to the class in its own module context (its init function) is that
+        module's code: it enforces what that module declared, at most what the class enforces.  A module must not add
+        methods to another module's class outside a module context (at run time): such a method, and the copy method
+        and destructor of the class, are judged by the class.
+
+        The value belongs to the class's shared private data: the copies of the class (QoreClass(const QoreClass&),
+        copy(), the copy of a class imported into another Program) keep it, and it is set for them all.  A class that
+        inherits the class is refused what the class is refused, in addition to what its own runtime does not enforce.
+
+        @param domains bits of @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS only
+
+        @return 0 for success, -1 if the class has been added to a namespace or \a domains has other bits (nothing is
+        changed)
+
+        @since %Qore 3.0 (module API 2.4)
+    */
+    DLLEXPORT int setEnforcedDomains(int64 domains);
+
+    //! Returns the restriction classes that the runtime of the class's uncontrolled-API builtins enforces (qore#7832)
+    /** @see setEnforcedDomains()
+
+        @since %Qore 3.0 (module API 2.4)
+    */
+    DLLEXPORT int64 getEnforcedDomains() const;
+
     //! returns the class name
     DLLEXPORT const char* getName() const;
 
     //! finds a normal (non-static) method in the class hierarchy
     /** @note used at run-time: will not return inaccessible methods
+
+        @note the normal methods of a class whose owning Program has been deleted are still found, for the objects of
+        the class that outlive the Program: a call of one is refused with \c PROGRAM-ERROR (QoreMethod::execManaged())
 
         @see findLocalMethod()
     */
@@ -1186,6 +1327,8 @@ public:
     //! finds a static method in the class hierarchy
     /** @note used at run-time: will not return inaccessible methods
 
+        @note returns nullptr for a class whose owning Program has been deleted (since %Qore 3.0)
+
         @see findLocalStaticMethod()
     */
     DLLEXPORT const QoreMethod* findStaticMethod(const char* nme) const;
@@ -1193,12 +1336,17 @@ public:
     //! finds a normal (non-static) method in the class hierarchy at runtime and sets the access code
     /** @note used at run-time: will not return inaccessible methods
 
+        @note the normal methods of a class whose owning Program has been deleted are still found, for the objects of
+        the class that outlive the Program: a call of one is refused with \c PROGRAM-ERROR (QoreMethod::execManaged())
+
         @see findLocalMethod()
     */
     DLLEXPORT const QoreMethod* findMethod(const char* nme, ClassAccess& access) const;
 
     //! finds a static method in the class hierarchy and sets the priv flag if it's a private method or not
     /** @note used at run-time: will not return inaccessible methods
+
+        @note returns nullptr for a class whose owning Program has been deleted (since %Qore 3.0)
 
         @see findLocalStaticMethod()
     */

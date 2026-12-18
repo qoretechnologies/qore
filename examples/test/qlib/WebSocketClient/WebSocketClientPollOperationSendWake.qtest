@@ -1,0 +1,343 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - wake-up of the async I/O thread that drives an HTTP/1.1 WebSocket connection
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A frame queued with a send method of the WebSocketClientPollOperation of an HTTP/1.1 connection (sendText(),
+# sendBinary(), sendPing(), sendPong(), sendRawFrame()) is sent at once: the method wakes the I/O thread that drives
+# the operation, which otherwise sends it only at its next event.  The connection here has no other traffic and a
+# heartbeat of an hour, so that no other event comes before the server must have the frame: on a build without the
+# wake-up, the server's wait for the frame ends without it.
+#
+# WebSocketClientPollOperation sends its text and binary messages with sendRawFrame(), after the extensions, so the
+# methods of the C++ base class are also run on an operation of the base class itself, on a connected socket pair whose
+# other end reads the frames.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+
+%exec-class WebSocketClientPollOperationSendWakeTest
+
+#! The longest wait for an event that must come; a frame that is not sent at once comes only at the next heartbeat
+const HangGuard = 20s;
+
+#! The heartbeat of the client (ms) and of the server (s): much longer than the test, so that no ping wakes either side
+const ClientHeartbeatMs = 3600000;
+const ServerHeartbeatS = 3600;
+
+#! Gives every frame the server receives to the test
+class FrameConnection inherits WebSocketConnection {
+    public {
+        #! the frames received, as hash<WsMsgInfo>
+        Queue frames();
+    }
+
+    private {
+        FrameHandler frame_handler;
+    }
+
+    constructor(FrameHandler h) : WebSocketConnection(h) {
+        frame_handler = h;
+    }
+
+    registered() {
+        frame_handler.registered.push(self);
+    }
+
+    int gotRawMessage(hash<WsMsgInfo> msg) {
+        frames.push(msg);
+        return WSC_Process;
+    }
+
+    gotMessage(data msg) {
+    }
+
+    connectionClosed() {
+        frame_handler.closed.push(True);
+    }
+}
+
+class FrameHandler inherits WebSocketHandler {
+    public {
+        #! the server's connections, as they are registered
+        Queue registered();
+        #! one entry for each server connection that has ended
+        Queue closed();
+    }
+
+    constructor(Logger logger) : WebSocketHandler(NOTHING, {"logger": logger, "heartbeat": ServerHeartbeatS}) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new FrameConnection(self);
+    }
+}
+
+public class WebSocketClientPollOperationSendWakeTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        FrameHandler handler;
+        int port;
+    }
+
+    constructor() : QUnit::Test("WebSocketClientPollOperationSendWake", "1.0") {
+        addTestCase("sendText() sends the frame at once", \testSendText());
+        addTestCase("sendBinary() sends the frame at once", \testSendBinary());
+        addTestCase("sendPing() sends the frame at once", \testSendPing());
+        addTestCase("sendPong() sends the frame at once", \testSendPong());
+        addTestCase("sendRawFrame() sends the frame at once", \testSendRawFrame());
+        addTestCase("frames queued one after another are all sent, in order", \testSeveralFrames());
+        addTestCase("a send on a closed operation refuses data frames and queues control frames without an error",
+            \testClosedOperation());
+        addTestCase("the send methods of the C++ base class send the frame at once", \testBaseClass());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("ws-send-wake", LoggerLevel::getLevelError());
+        handler = new FrameHandler(logger);
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        server.setDefaultHandler("ws", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    #! Connects a client with a heartbeat of an hour; returns the client, its operation and the server's connection
+    private hash<auto> connectClient() {
+        WebSocketClient wsc(sub (*data msg) {}, {
+            "url": sprintf("ws://127.0.0.1:%d", port),
+            "http_version": "1.1",
+            "timeout": HangGuard,
+            "heartbeat": ClientHeartbeatMs,
+        });
+        wsc.connect();
+        # the server's connection is taken first, so that a failed check here leaves none for the next case
+        FrameConnection conn = handler.registered.get(HangGuard);
+        assertFalse(wsc.isHttp2() || wsc.isHttp3(), "the connection is HTTP/1.1");
+        object op = wsc.getPollOperation();
+        assertEq("WebSocketClientPollOperation", op.className(), "the operation of an HTTP/1.1 connection");
+        assertEq(ClientHeartbeatMs, wsc.getAsyncHeartbeat(), "the client's heartbeat");
+        return {
+            "wsc": wsc,
+            "op": op,
+            "conn": conn,
+        };
+    }
+
+    #! Disconnects the client, and waits until the server's connection has ended
+    private disconnect(hash<auto> ctx) {
+        ctx.wsc.disconnect();
+        assertTrue(handler.closed.get(HangGuard), "the server's connection ends");
+    }
+
+    #! Returns the next frame that the server receives; fails if none comes within @ref HangGuard
+    private hash<WsMsgInfo> getFrame(FrameConnection conn, string what) {
+        try {
+            return conn.frames.get(HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "QUEUE-TIMEOUT") {
+                throw "FRAME-NOT-SENT", sprintf("%s: the server received no frame within %y: the frame was queued "
+                    "without waking the I/O thread", what, HangGuard);
+            }
+            rethrow;
+        }
+    }
+
+    #! Asserts that the server received no other frame
+    private checkNoOtherFrame(FrameConnection conn, string what) {
+        assertEq(0, conn.frames.size(), what + ": no other frame");
+    }
+
+    testSendText() {
+        hash<auto> ctx = connectClient();
+        on_exit disconnect(ctx);
+        ctx.op.sendText("text-frame");
+        hash<WsMsgInfo> f = getFrame(ctx.conn, "sendText()");
+        assertEq(WSOP_Text, f.op, "a text frame");
+        assertEq("text-frame", f.msg, "the text");
+        assertTrue(f.fin && f.masked, "a final, masked frame");
+        checkNoOtherFrame(ctx.conn, "sendText()");
+    }
+
+    testSendBinary() {
+        hash<auto> ctx = connectClient();
+        on_exit disconnect(ctx);
+        ctx.op.sendBinary(<00ff10>);
+        hash<WsMsgInfo> f = getFrame(ctx.conn, "sendBinary()");
+        assertEq(WSOP_Binary, f.op, "a binary frame");
+        assertEq(<00ff10>, f.msg, "the data");
+        assertTrue(f.fin && f.masked, "a final, masked frame");
+        checkNoOtherFrame(ctx.conn, "sendBinary()");
+    }
+
+    testSendPing() {
+        hash<auto> ctx = connectClient();
+        on_exit disconnect(ctx);
+        ctx.op.sendPing("ping-payload");
+        hash<WsMsgInfo> f = getFrame(ctx.conn, "sendPing()");
+        assertEq(WSOP_Ping, f.op, "a ping frame");
+        assertEq(binary("ping-payload"), f.msg, "the payload");
+        assertTrue(f.masked, "a masked frame");
+        checkNoOtherFrame(ctx.conn, "sendPing()");
+    }
+
+    testSendPong() {
+        hash<auto> ctx = connectClient();
+        on_exit disconnect(ctx);
+        ctx.op.sendPong(<0102>);
+        hash<WsMsgInfo> f = getFrame(ctx.conn, "sendPong()");
+        assertEq(WSOP_Pong, f.op, "a pong frame");
+        assertEq(<0102>, f.msg, "the payload");
+        assertTrue(f.masked, "a masked frame");
+        checkNoOtherFrame(ctx.conn, "sendPong()");
+    }
+
+    testSendRawFrame() {
+        hash<auto> ctx = connectClient();
+        on_exit disconnect(ctx);
+        ctx.op.sendRawFrame(ws_encode_message("raw-frame", WSOP_Text, True));
+        hash<WsMsgInfo> f = getFrame(ctx.conn, "sendRawFrame()");
+        assertEq(WSOP_Text, f.op, "a text frame");
+        assertEq("raw-frame", f.msg, "the text");
+        assertTrue(f.fin && f.masked, "a final, masked frame");
+        checkNoOtherFrame(ctx.conn, "sendRawFrame()");
+    }
+
+    testSeveralFrames() {
+        hash<auto> ctx = connectClient();
+        on_exit disconnect(ctx);
+        list<string> texts = map sprintf("frame-%d", $1), xrange(10);
+        foreach string text in (texts) {
+            if ($# % 2) {
+                ctx.op.sendText(text);
+            } else {
+                ctx.op.sendRawFrame(ws_encode_message(text, WSOP_Text, True));
+            }
+        }
+        foreach string text in (texts) {
+            hash<WsMsgInfo> f = getFrame(ctx.conn, "frame " + $#);
+            assertEq(text, f.msg, "frame " + $# + " in order");
+        }
+        checkNoOtherFrame(ctx.conn, "several frames");
+    }
+
+    #! Returns the next frame that the peer reads from its end of the connection; fails if none comes in time
+    private hash<WsMsgInfo> readPeerFrame(Socket peer, string what) {
+        try {
+            return ws_read_message(peer, HangGuard);
+        } catch (hash<ExceptionInfo> ex) {
+            throw "FRAME-NOT-SENT", sprintf("%s: the peer read no frame within %y (%s: %s): the frame was queued "
+                "without waking the I/O thread", what, HangGuard, ex.err, ex.desc);
+        }
+    }
+
+    #! Returns once the operation has answered a ping of the peer: it has nothing more to send then
+    private syncWithPeer(Socket peer, string what) {
+        string payload = "sync-" + what;
+        peer.send(ws_encode_message(payload, WSOP_Ping));
+        hash<WsMsgInfo> f = readPeerFrame(peer, what + " (sync)");
+        assertEq(WSOP_Pong, f.op, what + ": the operation answers the peer's ping");
+        assertEq(binary(payload), binary(f.msg), what + ": the pong has the ping's payload");
+    }
+
+    testBaseClass() {
+        Socket listener();
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo().port, HangGuard);
+        *Socket accepted = listener.accept(HangGuard);
+        if (!accepted) {
+            throw "TEST-ERROR", "the connection was not accepted";
+        }
+        Socket peer = accepted;
+        on_exit {
+            client.close();
+            peer.close();
+            listener.close();
+        }
+
+        # an operation of the base class, with its default heartbeat (none)
+        WebSocketClientPollOperationBase op(client);
+        string owner = sprintf("ws-send-wake-%d-%s", getpid(), get_random_string(8));
+        Queue<hash<SocketPollResultInfo>> rq();
+        AsyncIoController::submit(<SocketPollOperationInfo>{
+            "sock": client,
+            "spop": op,
+            "owner": owner,
+            "key": owner,
+            "to": -1s,
+            "resultQueue": rq,
+        });
+        on_exit {
+            AsyncIoController::cancelByOwner(owner);
+            # the operation has ended before its socket is closed
+            rq.get(HangGuard);
+        }
+
+        list<hash<auto>> sends = (
+            {"what": "sendText()", "send": sub () { op.sendText("base-text"); }, "op": WSOP_Text,
+                "msg": "base-text"},
+            {"what": "sendBinary()", "send": sub () { op.sendBinary(<0a0b0c>); }, "op": WSOP_Binary,
+                "msg": <0a0b0c>},
+            {"what": "sendPing()", "send": sub () { op.sendPing("base-ping"); }, "op": WSOP_Ping,
+                "msg": binary("base-ping")},
+            {"what": "sendPong()", "send": sub () { op.sendPong("base-pong"); }, "op": WSOP_Pong,
+                "msg": binary("base-pong")},
+            {"what": "sendRawFrame()", "send": sub () {
+                op.sendRawFrame(ws_encode_message("base-raw", WSOP_Text, True));
+            }, "op": WSOP_Text, "msg": "base-raw"},
+        );
+        foreach hash<auto> send in (sends) {
+            syncWithPeer(peer, send.what);
+            send.send();
+            hash<WsMsgInfo> f = readPeerFrame(peer, send.what);
+            assertEq(send.op, f.op, send.what + ": the frame's opcode");
+            assertEq(send.msg, f.msg, send.what + ": the frame's payload");
+            assertTrue(f.masked, send.what + ": a masked frame");
+        }
+    }
+
+    testClosedOperation() {
+        hash<auto> ctx = connectClient();
+        disconnect(ctx);
+        assertEq("closed", ctx.op.getOutput().state, "the operation has ended");
+        # a data frame is refused once the connection has closed, as before
+        object op = ctx.op;
+        assertThrows("WEBSOCKET-CLOSING-ERROR", sub () { op.sendText("late-text"); });
+        assertThrows("WEBSOCKET-CLOSING-ERROR", sub () { op.sendBinary(<01>); });
+        assertThrows("WEBSOCKET-CLOSING-ERROR", sub () {
+            op.sendRawFrame(ws_encode_message("late-raw", WSOP_Text, True));
+        });
+        # a control frame is still queued: the operation has no I/O thread to wake any more, and the wake raises
+        # nothing
+        ctx.op.sendPing("late-ping");
+        ctx.op.sendPong("late-pong");
+        ctx.op.sendRawFrame(ws_encode_message("late-raw-ping", WSOP_Ping, True));
+        assertEq("closed", ctx.op.getOutput().state, "the operation stays closed");
+        # the server received only the close frame of the disconnect
+        hash<WsMsgInfo> f = getFrame(ctx.conn, "disconnect()");
+        assertEq(WSOP_Close, f.op, "the close frame of the disconnect");
+        checkNoOtherFrame(ctx.conn, "a closed operation");
+    }
+}

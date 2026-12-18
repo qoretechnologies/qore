@@ -1,0 +1,41 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# a library module of program-embedded-logic-modules.qtest (qore#9125) that does not declare the EMBEDDED_LOGIC
+# domain: its functions call methods of the domain on a Program that it creates and on one that its caller gives it,
+# with a typed receiver (the variant is fixed when the module is parsed) and an untyped one (resolved at run time)
+
+%new-style
+%require-types
+%strict-args
+
+module PelProbe {
+    version = "1.0";
+    desc = "test module";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace PelProbe {
+public int sub own_typed() {
+    Program p(PO_NEW_STYLE);
+    p.parse("int sub f() { return 1; }", "own");
+    return p.callFunction("f");
+}
+
+public int sub own_untyped() {
+    Program p(PO_NEW_STYLE);
+    auto a = p;
+    a.parse("int sub f() { return 2; }", "own");
+    return a.callFunction("f");
+}
+
+public int sub given_typed(Program p) {
+    return p.callFunction("f");
+}
+
+public int sub given_untyped(auto p) {
+    return p.callFunction("f");
+}
+}

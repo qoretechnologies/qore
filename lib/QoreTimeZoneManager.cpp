@@ -2280,10 +2280,13 @@ bool QoreTimeZoneManager::isRegionName(const char* region, size_t len) {
     return component > 0;
 }
 
-//! returns a string with NUL characters for a message, whole (cut at the first NUL character it would be another name)
+//! returns a string with NUL characters for a message, not cut at its first NUL character (it would be another name)
 /** Each NUL character is shown as \c "\x00" and each backslash as \c "\\", so that a literal \c "\x00" in the string
-    cannot look like a NUL character; the text between them is shown valid in the default encoding (qore#9064), and
-    the result is cut after about 256 bytes, followed by \c "..."
+    cannot look like a NUL character; the text between them is given as qore_msg_text() gives it, valid in the
+    default encoding (qore#9064).  The result is cut only at a NUL character or a backslash: once more than 256 bytes
+    are shown there, the rest is left out and \c "..." follows.  The text between two of them is never cut here, nor
+    by qore_msg_text() when it is valid (it cuts only escaped text, after 256 bytes), so the size of the result is
+    bounded by that of \a text, not by 256 bytes
 */
 static std::string tz_msg_nul_text(const QoreString& text) {
     static constexpr size_t max_out_bytes = 256;

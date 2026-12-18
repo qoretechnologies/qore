@@ -14,9 +14,17 @@
 %requires MllpUtil
 %requires RedisDataProvider
 %requires MemcachedDataProvider
-%requires MongoDbDataProvider
 %requires Pop3ClientDataProvider
 %requires ImapClientDataProvider
+
+# the mongodb module is built only when libmongoc is found; without it, the MongoDB client is not checked
+%try-module mongodb
+%define NoMongoDB
+%endtry
+
+%ifndef NoMongoDB
+%requires MongoDbDataProvider
+%endif
 
 %exec-class NetworkClientsRestrictedTest
 
@@ -37,6 +45,13 @@ class NetworkClientsRestrictedTest inherits QUnit::Test {
     private {
         const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
 
+        #! the module that the restricted code loads for the MongoDB data provider
+%ifndef NoMongoDB
+        const MongoDbRequires = "%requires MongoDbDataProvider\n";
+%else
+        const MongoDbRequires = "";
+%endif
+
         const Source = "%modern
 %requires TelnetClient
 %requires SmtpClient
@@ -45,8 +60,7 @@ class NetworkClientsRestrictedTest inherits QUnit::Test {
 %requires MllpUtil
 %requires RedisDataProvider
 %requires MemcachedDataProvider
-%requires MongoDbDataProvider
-%requires Pop3ClientDataProvider
+" + MongoDbRequires + "%requires Pop3ClientDataProvider
 %requires ImapClientDataProvider
 # the error of a call
 string sub run(code c) {
@@ -88,6 +102,9 @@ string sub lent_connect(object client) {
             addTestCase("deserialization, " + m, sub () { deserializeTest(m); });
             addTestCase("references are refused when parsed, " + m, sub () { parseTest(m); });
         }
+%ifdef NoMongoDB
+        addTestCase("the MongoDB data provider", sub () { testSkip("the mongodb module is not available"); });
+%endif
         set_return_value(main());
     }
 
@@ -133,9 +150,11 @@ string sub lent_connect(object client) {
         # the data provider creates the client of the module, whose constructor is in the NETWORK domain
         assertEq("INVALID-FUNCTION-ACCESS", nonet.callFunction("new_obj", "RedisDataProvider::RedisDataProvider",
             {"url": "redis://127.0.0.1:1"}), "nonet Redis data provider " + mode);
+%ifndef NoMongoDB
         # the MongoDB client is the builtin client of the mongodb module
         assertEq("PERMISSION-DENIED", nonet.callFunction("new_obj", "MongoDbDataProvider::MongoDbDataProvider",
             {"url": "mongodb://127.0.0.1:1"}), "nonet MongoDB data provider " + mode);
+%endif
     }
 
     #! A client that the host created connects for the code that it is lent to

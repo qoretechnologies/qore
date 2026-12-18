@@ -223,6 +223,7 @@ object sub make_deputy() { return new Deputy(); }
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.setUncontrolledApiPolicy(True);
         return sm;
     }

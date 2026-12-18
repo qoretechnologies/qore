@@ -1,0 +1,84 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! library code for fixed-variant-external-info.qtest that declares the external-information domain for its own code
+
+%modern
+
+%requires FixedVariantReader
+
+module FixedVariantDeclared {
+    domains = "EXTERNAL_INFO";
+    version = "1.0";
+    desc = "test module declaring the external-information domain";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace FixedVariantDeclared {
+    #! the variant of getenv() is fixed when the module is parsed
+    public *string sub read_env(string name) {
+        # live-provider-optin: reads the test's planted variable that the caller names; no credential
+        return getenv(name);
+    }
+
+    #! the variant of getenv() is found at run time
+    public *string sub read_env_dyn(auto name) {
+        # live-provider-optin: reads the test's planted variable that the caller names; no credential
+        return getenv(name);
+    }
+
+    #! fixed variant, in a closure of the module's own that the worker thread of FixedVariantReader runs
+    public *string sub read_env_worker(string name) {
+        # live-provider-optin: reads the test's planted variable that the caller names; no credential
+        return FixedVariantReader::run_closure_in_worker(auto sub () { return getenv(name); });
+    }
+
+    #! a builtin call reference created by the module's own code
+    public code sub getenv_ref() {
+        return \getenv();
+    }
+
+    #! calls the reference on the caller's thread
+    public auto sub call_ref(code c, string name) {
+        return c(name);
+    }
+
+    #! the queue of the module's own worker thread, which the host starts: no caller starts it
+    our Queue Work;
+
+    #! starts the module's worker thread
+    public sub start_worker() {
+        Work = new Queue();
+        background sub () {
+            while (True) {
+                *list<auto> job = Work.get();
+                if (!job) {
+                    break;
+                }
+                try {
+                    job[1].push(job[0]());
+                } catch (hash<ExceptionInfo> ex) {
+                    job[1].push(ex);
+                }
+            }
+        }();
+    }
+
+    #! stops the module's worker thread
+    public sub stop_worker() {
+        Work.push();
+    }
+
+    #! calls the reference in the module's worker thread
+    public auto sub call_ref_in_worker(code c, string name) {
+        Queue q();
+        Work.push((auto sub () { return c(name); }, q));
+        auto rv = q.get();
+        if (rv.typeCode() == NT_HASH && rv.err) {
+            throw rv.err, rv.desc;
+        }
+        return rv;
+    }
+}

@@ -19,7 +19,7 @@
 /** The time of LLVM's optimization and code generation of a function grows with the square of its size in LLVM
     instructions, and the cost of a module is the sum of the costs of its functions (the parts of a split function,
     the members of a batch); a module is compiled natively if its cost is at most that of one function of the size of
-    QORE_JIT_MAX_LLVM_INSTRUCTIONS, whose default depends on the JIT optimization level (73000, 64000, 66000 and 52000
+    QORE_JIT_MAX_LLVM_INSTRUCTIONS, whose default depends on the JIT optimization level (780000, 103000, 115000 and 112000
     at levels 0 to 3).  A function of one LLVM function therefore compiles up to the budget exactly, at every level, and
     a split function is checked by the sum over its parts, which is over its largest part: a skipped compile reports
     the effective size of the code (the smallest size of one function whose cost is at least the code's), with which as
@@ -28,14 +28,14 @@
 class JITCompileCostBudgetTest inherits QUnit::Test {
     public {
         #! the default budgets of the optimization levels 0 to 3
-        const DefaultBudgets = (73000, 64000, 66000, 52000);
+        const DefaultBudgets = (780000, 103000, 115000, 112000);
 
         #! the trace line of a compilation of big() skipped for its compile cost: the effective size and the budget
         const SkippedPattern = "^\\[JIT\\] skipped native compilation of 'big@[^']*' \\(LLVM budget exceeded; "
             "(at least )?([0-9]+) LLVM instructions(?: in its split)?; limit ([0-9]+)\\)";
 
         #! the K of the compile cost of each optimization level (design/jit-compile-cost-budget.md)
-        const K = (30101, 32887, 34820, 24636);
+        const K = (930000, 51000, 52000, 56000);
 
         #! the largest budget
         const MaxBudget = 9223372036854775807;
@@ -57,10 +57,10 @@ class JITCompileCostBudgetTest inherits QUnit::Test {
 
     #! a function over every default budget reports the default of its level
     testDefaults() {
-        # 300 statements of untyped locals lower to about 189000 LLVM instructions
-        string code = getCode(300, False);
+        # 1500 statements of untyped locals lower to about 945000 LLVM instructions, over the default of every level
+        string code = getCode(1500, False);
         for (int level = 0; level < 4; ++level) {
-            hash<auto> r = run(code, "QORE_JIT_OPT_LEVEL=" + level);
+            hash<auto> r = run(code, "QORE_JIT_OPT_LEVEL=" + level + " QORE_JIT_MAX_IR_INSTRUCTIONS=1000000");
             *list<int> skipped = skippedSizes(r);
             assertTrue(exists skipped, "level " + level + ": skipped: " + r.trace.join("\n"));
             if (exists skipped) {
@@ -104,12 +104,12 @@ class JITCompileCostBudgetTest inherits QUnit::Test {
         }
         # one function; the parts of a split function; the members of a batch; around a budget
         list<list<int>> cases = (
-            (52000,), (52001,), (51999,), (73000,), (64000,), (66000,),
+            (112000,), (112001,), (111999,), (780000,), (103000,), (115000,),
             (map 19000, xrange(36)),
             (30000, 2000, 500), (40000, 30000), (36000, 36000),
             (1000000000, 1000000000), (4294967295,) + (map 4294967295, xrange(15)),
         );
-        list<int> budgets = (52000, 64000, 66000, 73000, 150000, 1000000);
+        list<int> budgets = (112000, 103000, 115000, 780000, 150000, 1000000);
         for (int level = 0; level < 4; ++level) {
             foreach list<int> sizes in (cases) {
                 number c = cost(sizes, level);

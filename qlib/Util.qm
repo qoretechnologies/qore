@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.0";
+    version = "3.4";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -71,11 +71,13 @@ module Util {
     - @ref Util::flatten()
     - @ref Util::get_bit_string()
     - @ref Util::get_byte_size()
+    - @ref Util::get_exception_arg_hash()
     - @ref Util::get_exception_string()
     - @ref Util::get_free_port()
     - @ref Util::get_http_request_target()
     - @ref Util::get_marketing_byte_size()
     - @ref Util::get_random_string()
+    - @ref Util::filename_glob_to_regex()
     - @ref Util::glob_to_regex()
     - @ref Util::ip_address_type() "ip_address_type()"
     - @ref Util::ip_address_type_ex() "ip_address_type_ex()"
@@ -113,7 +115,53 @@ module Util {
 /** @page utilrelnotes Release Notes
 
 
+    @section util_3_4 Util 3.4
+    - @ref Util::format_url_host() "format_url_host()" writes the zone of an IPv6 address literal after the RFC 6874
+      delimiter \c "%25", as @ref Qore::parse_url() "parse_url()" now reads it, also for a single IPv6 address in
+      brackets (ex: \c "[fe80::1%eth0]", as @ref Qore::parse_url() "parse_url()" gives it with
+      @ref Qore::QURL_KEEP_BRACKETS "QURL_KEEP_BRACKETS"), which was returned as given, brackets only an IPv6
+      address (with the check of @ref Qore::parse_url() "parse_url()"), and raises \c PARSE-URL-ERROR for a zone
+      that is not one or more unreserved characters in an address without brackets (see @ref url_ipv6_zones;
+      <a href="https://github.com/qoretechnologies/qore/issues/8789">issue 8789</a>)
+
+    @section util_3_3 Util 3.3
+    - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of @ref Util::get_file_from_http()
+      "get_file_from_http()" has the response headers masked with @ref HttpServer::http_mask_value()
+      "http_mask_value()", so a URL with credentials in a header such as \c Location and credential headers are not
+      given (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+
+    @section util_3_2 Util 3.2
+    - @ref Util::glob_to_regex() now treats an unmatched opening bracket as a literal and converts
+      the rest of the glob. This also applies to glob patterns used by module-zip. Bracket expressions
+      can contain POSIX character classes such as <tt>[[:digit:]]</tt>; invalid or unsupported bracket
+      constructs (such as bare <tt>[:alpha:]</tt>, unknown <tt>[[:foo:]]</tt>, <tt>[[.a.]]</tt>,
+      <tt>[[=a=]]</tt>, and out-of-order or class-adjacent ranges) are translated safely so
+      @ref Util::glob_to_regex() never emits an invalid regular expression.
+    - added @ref Util::filename_glob_to_regex() for whole-filename matching (<a href="https://github.com/qoretechnologies/qore/issues/9343">issue 9343</a>)
+
+    @section util_3_1 Util 3.1
+    - added @ref Util::decode_url_userinfo() "decode_url_userinfo()", which percent-decodes the user name or the
+      password of a URL with the rules of @ref Qore::HTTPClient "HTTPClient"; it is used by
+      @ref Util::get_file_from_http() "get_file_from_http()", which now refuses a user name with a \c ":" after
+      decoding and credentials with a control character
+      (<a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>)
+    - added @ref Util::parse_uri_query_params() "parse_uri_query_params()", the tokenizer of query strings that
+      @ref Util::parse_uri_query() "parse_uri_query()" and the request filter of the HTTP server use; a query string
+      is now split on both \c "&" and \c ";", also when it has both: before, only on \c ";" if it had one, else
+      on \c "&"; the name of a parameter is the text before its first \c "=", also when it is empty: before,
+      \c "=a=b" gave the name \c "a" (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>)
+
     @section util_3_0 Util 3.0
+    - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an exception
+      as a hash that can be read without an error whatever its type, as a member that a hashdecl instance or an object
+      does not have raises \c INVALID-MEMBER and the error that is handled is lost
+      (<a href="https://github.com/qoretechnologies/qore/issues/9047">issue 9047</a>)
+    - @ref Util::get_exception_string() "get_exception_string()" gives the string, and no longer raises
+      \c INVALID-MEMBER, for an exception, a source exception (the \c ex member of the argument) or a chained
+      exception (\c next) that is a hashdecl instance without the members of an exception or, for the source
+      exception, an object, and a chained exception that is not a hash ends the chain instead of raising
+      \c RUNTIME-TYPE-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9047">issue 9047</a>)
     - @ref Util::get_file_from_url() "get_file_from_url()" gives the scheme of a URL in an error only if it is a
       valid scheme, as the text that @ref Qore::parse_url() "parse_url()" returns as the scheme can hold the
       password of a URL without one (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
@@ -409,9 +457,10 @@ public hashdecl UriQueryInfo {
         separated by ";" characters
         (according to a w3c recommendation:
         http://www.w3.org/TR/1999/REC-html401-19991224/appendix/notes.html#h-B.2.2), however this function supports
-        both \c ";" and \c "&" as argument separators; if the arguments are not key=value, then each element without a
-        value is assigned @ref True "True".  Separators are detected and applied before URL-decoding keys and values,
-        so encoded separators such as \c "%26", \c "%3D", and \c "%3B" are treated as data.
+        both \c ";" and \c "&" as argument separators, also mixed in one query (see parse_uri_query_params()); if the
+        arguments are not key=value, then each element without a value is assigned @ref True "True".  Separators are
+        detected and applied before URL-decoding keys and values, so encoded separators such as \c "%26", \c "%3D", and
+        \c "%3B" are treated as data.
 
         @note Only present if a "?" character is present in the input)
     */
@@ -421,6 +470,23 @@ public hashdecl UriQueryInfo {
     /** @since Util 1.9
     */
     *hash<auto> path_params;
+}
+
+#! One parameter of a URI query string, as parse_uri_query_params() gives it
+/** @since Util 3.1
+*/
+public hashdecl UriQueryParamInfo {
+    #! the parameter as it is in the query string, without its separator
+    string raw;
+
+    #! the separator before the parameter in the query string: \c "&" or \c ";", or an empty string for the first
+    string separator;
+
+    #! the URL-decoded name of the parameter: the text before the first \c "=" character, or the whole parameter
+    string name;
+
+    #! the URL-decoded value of the parameter, or no value if the parameter has no \c "=" character
+    *string value;
 }
 
 #! Returns @ref True "True" if the IP address is a private IP address
@@ -1855,6 +1921,71 @@ bool sub serialize_needs_quotes(string str, bool key) {
     }
 }
 
+#! Splits a URI query string into its parameters
+/** @par Example:
+    @code{.py}
+list<hash<UriQueryParamInfo>> l = parse_uri_query_params("a=1&b=x%20y;c");
+    @endcode
+
+    The one tokenizer of query strings of the Qore library: parse_uri_query() and the request filter of the HTTP
+    server (which removes the query parameters that carry credentials of the platform from the request that the code
+    of a restricted %Program gets) both use it, so that a parameter that one of them finds is the parameter that the
+    other finds.
+
+    @param query the query string, without the \c "?" character before it
+
+    @return the parameters in the order of the query string; empty parameters (as between two separators) are
+    skipped
+
+    @note
+    - the parameters are separated by \c "&" and by \c ";" (a w3c recommendation:
+      http://www.w3.org/TR/1999/REC-html401-19991224/appendix/notes.html#h-B.2.2), also mixed in one query string
+    - the query string is split into parameters before URL-decoding each name and value, so encoded separators such
+      as \c "%26", \c "%3B" and \c "%3D" are data
+    - the name is the text before the first \c "=" and the value the text after it, so \c "=a=b" has an empty name
+      and the value \c "a=b" (the WHATWG URL Standard); a parameter without \c "=" has a name and no value
+    - a \c "#" character is data: a query string has no fragment (a request target cannot have one: RFC 9112
+      section 3.2), and the HTTP server refuses a request target with a \c "#"
+    - the work is linear in the size of the query string
+    - a name or a value that cannot be decoded raises the error of decode_url()
+
+    @since Util 3.1
+*/
+public list<hash<UriQueryParamInfo>> sub parse_uri_query_params(string query) {
+    list<hash<UriQueryParamInfo>> rv = cast<list<hash<UriQueryParamInfo>>>(());
+    *list<*string> tokens = uri_query_tokens(query);
+    # a query in UTF-8 without a "%" decodes to itself (decode_url() gives UTF-8)
+    bool decode = query.encoding() != "UTF-8" || query.find("%") != -1;
+    for (int i = 0; i < tokens.size(); i += 4) {
+        # the name is the text before the first "=", also when it is empty (as in "=a=b": the name is empty and the
+        # value is "a=b"), and the value the text after it (the WHATWG URL Standard,
+        # application/x-www-form-urlencoded parsing)
+        string name = tokens[i + 1] ?? "";
+        string eq = tokens[i + 2] ?? "";
+        string value = tokens[i + 3] ?? "";
+        if (!name.val() && !eq.val() && !value.val()) {
+            continue;
+        }
+        rv += <UriQueryParamInfo>{
+            "raw": name + eq + value,
+            "separator": tokens[i] ?? "",
+            "name": decode ? decode_url(name) : name,
+            "value": eq.val() ? (decode ? decode_url(value) : value) : NOTHING,
+        };
+    }
+    return rv;
+}
+
+# returns the parameters of a query string as tokens: (separator, name, "=", value, separator, name, ...), four for
+# each parameter; the one tokenizer of query strings of parse_uri_query() and parse_uri_query_params() (qore#9161):
+# one match of a regular expression over the query, linear in its size; the separator of a parameter is the
+# character before it ("&" or ";"), or empty for the first one; the name is the text before its first "=", the "="
+# token is empty for a parameter without one, and the value is the text after it, to the next separator; a token of
+# an empty parameter (as between two separators) is empty
+*list<*string> sub uri_query_tokens(string query) {
+    return query =~ x/([&;]?)([^&;=]*)(=?)([^&;]*)/g;
+}
+
 #! parses a URI path for arguments and a method; where the method is the part of the path before the first \c "?" character, and arguments are after
 /** @param path the URI path to parse
 
@@ -1887,35 +2018,40 @@ public hash<UriQueryInfo> sub parse_uri_query(string path) {
     # remove method and "?" char; leave only args in path
     splice path, 0, i + 1;
 
-    # iterate through args
-    # w3c recommends ";" instead of "&" to separate arguments
-    # http://www.w3.org/TR/1999/REC-html401-19991224/appendix/notes.html#h-B.2.2
-    # however we support both
-    string sep = path.find(";") == -1 ? "&" : ";";
-    foreach string arg in (split(sep, path)) {
-        if (arg.val()) {
-            (*string key, *string value) = (arg =~ x/([^=]+)=(.*)$/ms);
-            # a parameter name is a key, which cannot contain a NUL character
-            string name = decode_url(key ?? arg);
-            if (name.contains(chr(0))) {
-                throw "URI-QUERY-ERROR", sprintf("URI query parameter name \"%s\" contains a NUL character",
-                    replace(name, chr(0), "\\x00"));
-            }
-            if (exists key) {
+    # iterate through args, split with the one tokenizer of query strings (as parse_uri_query_params() splits them)
+    *list<*string> tokens = uri_query_tokens(path);
+    # a query in UTF-8 without a "%" decodes to itself (decode_url() gives UTF-8)
+    bool decode = path.encoding() != "UTF-8" || path.find("%") != -1;
+    for (int t = 0; t < tokens.size(); t += 4) {
+        # the name is the text before the first "=" (see parse_uri_query_params())
+        string key = tokens[t + 1] ?? "";
+        bool has_value = (tokens[t + 2] ?? "").val();
+        string value = tokens[t + 3] ?? "";
+        if (!key.val() && !has_value && !value.val()) {
+            continue;
+        }
+        string name = decode ? decode_url(key) : key;
+        # a parameter name is a key, which cannot contain a NUL character
+        if (name.contains(chr(0))) {
+            throw "URI-QUERY-ERROR", sprintf("URI query parameter name \"%s\" contains a NUL character",
+                replace(name, chr(0), "\\x00"));
+        }
+        if (has_value) {
+            if (decode) {
                 value = decode_url(value);
-                reference kv = \h.params{name};
-                if (exists kv) {
-                    if (kv.typeCode() != NT_LIST) {
-                        kv = (kv, value);
-                    } else {
-                        kv += value;
-                    }
+            }
+            reference kv = \h.params{name};
+            if (exists kv) {
+                if (kv.typeCode() != NT_LIST) {
+                    kv = (kv, value);
                 } else {
-                    kv = value;
+                    kv += value;
                 }
             } else {
-                h.params{name} = True;
+                kv = value;
             }
+        } else {
+            h.params{name} = True;
         }
     }
     return h;
@@ -2055,6 +2191,9 @@ public string sub get_random_string(softint len = 15, int level = 3) {
     @return a multi-line string from the exception hash argument suitable for logging or output on the console
 */
 public string sub get_exception_string(hash<auto> ex) {
+    # the exception, a source exception and a chained one are read as a hash copy: each may be a hashdecl instance
+    # without the members of an exception (qore#9047)
+    ex = get_exception_arg_hash(ex);
     string str;
 
     while (True) {
@@ -2064,12 +2203,16 @@ public string sub get_exception_string(hash<auto> ex) {
                 # issue #3304: do not access any potential key of "ex.arg" directly, as it might be an object of a
                 # class with a specific member list or a hashdecl where accessing an invalid key would cause a
                 # runtime exception to be thrown
-                if (ex.arg.typeCode() == NT_HASH
-                    && ex.arg.hasKey("ex")
-                    && (ex.arg.ex instanceof hash<ExceptionInfo>
-                        || (ex.arg.ex.err.typeCode() == NT_STRING
-                            && ex.arg.ex.desc.typeCode() == NT_STRING
-                            && ex.arg.ex.callstack.typeCode() == NT_LIST))) {
+                bool source_ex;
+                if (ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("ex")) {
+                    # "ex.arg.ex" may be a hashdecl instance that has no such member: read a hash copy of it (qore#9047)
+                    hash<auto> src = get_exception_arg_hash(ex.arg.ex);
+                    source_ex = ex.arg.ex instanceof hash<ExceptionInfo>
+                        || (src.err.typeCode() == NT_STRING
+                            && src.desc.typeCode() == NT_STRING
+                            && src.callstack.typeCode() == NT_LIST);
+                }
+                if (source_ex) {
                     if (ex.arg.size() > 1) {
                         str += sprintf(" (arg: %y)", ex.arg - "ex");
                     }
@@ -2111,9 +2254,10 @@ public string sub get_exception_string(hash<auto> ex) {
             }
         }
 
-        if (!ex.next)
+        # the next exception may be a hashdecl instance without the members of an exception (qore#9047)
+        if (ex.next.typeCode() != NT_HASH || !ex.next)
             break;
-        ex = ex.next;
+        ex = get_exception_arg_hash(ex.next);
         str += "\nchained exception:\n";
     }
     return str;
@@ -2612,8 +2756,57 @@ public string sub regex_escape(string text) {
     return rv;
 }
 
+const hash<string, bool> GlobPosixCharClasses = {
+    "alnum": True,
+    "alpha": True,
+    "ascii": True,
+    "blank": True,
+    "cntrl": True,
+    "digit": True,
+    "graph": True,
+    "lower": True,
+    "print": True,
+    "punct": True,
+    "space": True,
+    "upper": True,
+    "word": True,
+    "xdigit": True,
+};
+
+string sub escape_glob_class_char(int cp, string ch, bool is_first, bool negated) {
+    if (cp == 0) {
+        return '\x00';
+    }
+    if (cp == ord('\') || cp == ord('[') || cp == ord(']') || cp == ord('-')) {
+        return '\' + ch;
+    }
+    if (is_first && !negated && (cp == ord('^') || cp == ord(':') || cp == ord('.') || cp == ord('='))) {
+        return '\' + ch;
+    }
+    return ch;
+}
+
 #! Translates a shell pattern to a regular expression.
 /** Returns the shell-style pattern converted to a regular expression.
+
+    Bracket expressions support <tt>[!...]</tt> negation, character ranges, and case-sensitive POSIX character
+    classes (<tt>[:alnum:]</tt>, <tt>[:alpha:]</tt>, <tt>[:ascii:]</tt>, <tt>[:blank:]</tt>, <tt>[:cntrl:]</tt>,
+    <tt>[:digit:]</tt>, <tt>[:graph:]</tt>, <tt>[:lower:]</tt>, <tt>[:print:]</tt>, <tt>[:punct:]</tt>,
+    <tt>[:space:]</tt>, <tt>[:upper:]</tt>, <tt>[:word:]</tt>, <tt>[:xdigit:]</tt>).
+
+    Differences from shell <tt>fnmatch</tt> / <tt>bash [[ == ]]</tt>:
+    - A backslash (<tt>\\</tt>) is literal (not an escape character).
+    - A leading caret in a bracket expression (<tt>[^a]</tt>) is a literal <tt>^</tt>, not negation (use
+      <tt>[!a]</tt> to negate).
+    - Inside a bracket expression, a <tt>[</tt> that does not begin a valid lowercase POSIX character class
+      (including unknown names like <tt>[[:foo:]]</tt>, wrong-case names like <tt>[[:Digit:]]</tt>, and collating
+      or equivalence forms like <tt>[[.a.]]</tt> or <tt>[[=a=]]</tt>) is treated as a literal <tt>[</tt>.
+    - An unmatched opening <tt>[</tt> is treated as literal and the rest of the pattern is still translated; in
+      an unterminated pattern containing a valid POSIX class such as <tt>[[:digit:]</tt> (with no outer closing
+      <tt>]</tt>), the outer <tt>[</tt> and any subsequent <tt>[</tt> (including <tt>[:digit:]</tt>) are matched
+      literally rather than as bracket expressions, while <tt>*</tt> and <tt>?</tt> are still translated.
+
+    This function always produces a syntactically valid regular expression for any input string.
 
     @param  pat the pattern to convert
     @return a converted pattern
@@ -2628,6 +2821,7 @@ string s = glob_to_regex("*.*"); # returns ".*\\..*"
 public string sub glob_to_regex(string pat) {
     string r = '';
     Scanner s(pat);
+    bool no_closing_bracket;
     while (!s.atEnd()) {
         int cp = s.peek();
         char c = cast<char>(cp);
@@ -2636,34 +2830,97 @@ public string sub glob_to_regex(string pat) {
             r += '.';
         } else if (c == c'*') {
             r += '.*';
-        } else if (c == c'[') {
-            int class_start = s.getBytePos();
+        } else if (c == c'[' && !no_closing_bracket) {
+            Scanner after_open = s.copy();
+            bool negated = False;
             if (!s.atEnd() && s.peek() == ord("!")) {
+                negated = True;
                 s.advance();
             }
+            list<hash<auto>> tokens = ();
             if (!s.atEnd() && s.peek() == ord("]")) {
+                tokens += {"cp": ord("]"), "ch": "]"};
                 s.advance();
             }
             while (!s.atEnd() && s.peek() != ord("]")) {
-                s.advance();
+                int tcp = s.peek();
+                if (tcp == ord("[")) {
+                    Scanner saved = s.copy();
+                    if (s.match("[:")) {
+                        int name_start = s.getBytePos();
+                        while (!s.atEnd() && s.peekByte() >= ord("a") && s.peekByte() <= ord("z")) {
+                            s.advanceByte();
+                        }
+                        string name = s.extractRange(name_start, s.getBytePos() - name_start);
+                        if (GlobPosixCharClasses{name} && s.match(":]")) {
+                            tokens += {"posix": "[:" + name + ":]"};
+                            continue;
+                        }
+                    }
+                    s = saved;
+                    s.advance();
+                    tokens += {"cp": ord("["), "ch": "["};
+                } else {
+                    tokens += {"cp": tcp, "ch": cast<char>(tcp).toString()};
+                    s.advance();
+                }
             }
             if (s.atEnd()) {
+                # An unmatched opening bracket is literal. Resume after it to translate the suffix.
                 r += '\[';
+                s = after_open;
+                no_closing_bracket = True;
             } else {
-                string cls = replace(s.extractRange(class_start, s.getBytePos() - class_start), '\', '\\');
                 s.advance();
-                if (cls[0] == c'!') {
-                    cls = '^' + cls.substr(1);
-                } else if (cls[0] == c'^') {
-                    cls = '\' + cls;
+                string body = "";
+                int i = 0;
+                int n = tokens.size();
+                while (i < n) {
+                    hash<auto> tok = tokens[i];
+                    if (exists tok.posix) {
+                        body += tok.posix;
+                        ++i;
+                    } else if (i + 2 < n && !exists tokens[i + 1].posix && tokens[i + 1].cp == ord("-")
+                            && !exists tokens[i + 2].posix) {
+                        hash<auto> hi = tokens[i + 2];
+                        if (tok.cp <= hi.cp) {
+                            body += escape_glob_class_char(tok.cp, tok.ch, !body.val(), negated)
+                                + "-"
+                                + escape_glob_class_char(hi.cp, hi.ch, False, negated);
+                        }
+                        i += 3;
+                    } else {
+                        body += escape_glob_class_char(tok.cp, tok.ch, !body.val(), negated);
+                        ++i;
+                    }
                 }
-                r += '[' + cls + ']';
+                if (!body.val()) {
+                    r += negated ? '[\s\S]' : '(?!)';
+                } else {
+                    r += "[" + (negated ? "^" : "") + body + "]";
+                }
             }
+        } else if (cp == 0) {
+            r += '\x00';
         } else {
             r += Util::regex_escape(c.toString());
         }
     }
     return r;
+}
+
+#! Converts a shell glob to a regex matching one entire filename, including any newline characters.
+/** A backslash is literal, a leading <tt>^</tt> inside brackets (<tt>[^a]</tt>) is a literal <tt>^</tt>
+    (negation uses <tt>[!a]</tt>), and a leading dot is an ordinary filename character, so <tt>*</tt>
+    matches dotfiles as well. See @ref Util::glob_to_regex() for bracket-expression details, including
+    POSIX character classes and unmatched opening brackets such as <tt>[[:digit:]</tt>.
+
+    @param pat a shell pattern with <tt>*</tt>, <tt>?</tt> and bracket classes
+    @return a regex suitable for matching a directory entry's name
+    @since Util 3.2
+*/
+public string sub filename_glob_to_regex(string pat) {
+    return '\A(?s:' + glob_to_regex(pat) + ')\z';
 }
 
 #! Flattens a nested list (the nesting can be to any depth).
@@ -3019,33 +3276,180 @@ public string sub get_http_endpoint_url(string url, *string default_path) {
     return parts[0] + encode_http_request_target(path + (parts[2] ?? ""));
 }
 
-#! Returns a host as it is written in the authority of a URL or in an HTTP \c Host header
+#! Returns a host as it is written in the authority of a URL
 /** @par Example:
     @code{.py}
 hash<UrlInfo> h = parse_url("http://[::1]:8080/path");
 # h.host = "::1"
 string url = sprintf("%s://%s:%d", h.protocol, format_url_host(h.host), h.port);
 # url = "http://[::1]:8080"
+# the zone of an IPv6 address follows the RFC 6874 delimiter "%25"
+url = "http://" + format_url_host("fe80::1%eth0");
+# url = "http://[fe80::1%25eth0]"
     @endcode
 
-    @param host a host name, an IPv4 address or an IPv6 address literal; @ref Qore::parse_url() "parse_url()"
-    returns an IPv6 address literal without brackets, and no host for a URL without one, such as
-    <tt>file:///tmp</tt>
+    @param host a host name, an IPv4 address or an IPv6 address literal, which can have a zone after a single
+    \c "%" (ex: \c "fe80::1%eth0"); @ref Qore::parse_url() "parse_url()" returns an IPv6 address literal in this
+    form, without brackets, and no host for a URL without one, such as <tt>file:///tmp</tt>; with
+    @ref Qore::QURL_KEEP_BRACKETS "QURL_KEEP_BRACKETS" it returns it in brackets in the same form
+    (ex: \c "[fe80::1%eth0]")
 
-    @return the host as given, except that an IPv6 address literal (hexadecimal digits, colons and dots, with at
-    least one colon, and an optional zone ID after a \c "%") is enclosed in brackets, as RFC 3986 section 3.2.2 and
-    RFC 9110 section 7.2 require; any other value, such as a host that already starts with a bracket or the host list
-    that @ref Qore::parse_url() "parse_url()" gives for a URL with several hosts
-    (<tt>mongodb://h1:27017,h2:27018/db</tt> gives \c "h1:27017,h2"), is returned as given; an empty string if there
-    is no host
+    @return the host as given, except that an IPv6 address (a host whose text before any \c "%" is an IPv6 address)
+    is enclosed in brackets, as RFC 3986 section 3.2.2 requires, and its zone follows the RFC 6874 delimiter
+    \c "%25" (ex: \c "fe80::1%eth0" gives <tt>[fe80::1%25eth0]</tt>), so that @ref Qore::parse_url() "parse_url()"
+    gives the host back (see @ref url_ipv6_zones); a single IPv6 address in brackets with an optional valid zone is
+    written the same way (ex: \c "[fe80::1%eth0]" gives <tt>[fe80::1%25eth0]</tt>, and \c "[::1%2541]" gives
+    <tt>[::1%252541]</tt>); any other value, such as a host list or another value that starts with a bracket
+    (ex: \c "[::1%a]:1,[::2]"), or the host list that @ref Qore::parse_url() "parse_url()" gives for a URL with
+    several hosts (<tt>mongodb://h1:27017,h2:27018/db</tt> gives \c "h1:27017,h2"), is returned as given; an empty
+    string if there is no host
+
+    @throw PARSE-URL-ERROR the host is an IPv6 address without brackets with a zone that is not one or more
+    unreserved characters (ASCII letters and digits, \c "-", \c ".", \c "_" and \c "~"), which no URL can carry;
+    the message gives no text of the host; a value in brackets never raises an exception
+
+    @note the result is for a URL: an HTTP \c Host header has no zone (RFC 9110 section 7.2 takes the host of
+    RFC 3986, which has none)
 
     @since Util 3.0
+
+    @since Util 3.4 a single IPv6 address in brackets is written with its zone after \c "%25"; previously a value
+    in brackets was returned as given
 */
 public string sub format_url_host(*string host) {
     if (!exists host) {
         return "";
     }
-    return (host.find(":") >= 0 && host =~ /^[0-9a-fA-F:.]+(%.+)?$/) ? "[" + host + "]" : host;
+    if (host =~ /^\[/) {
+        # a single IPv6 address in brackets, as parse_url() gives it with QURL_KEEP_BRACKETS or for a "socket=" host
+        # in brackets, has its zone decoded after a single '%': it is written with the zone after "%25", as the URL
+        # writers of the library write it, so that parse_url() gives the address and the zone back (qore#8789); only
+        # a value "[inner]" of at least "[x]" that ends with ']' and does not start with "[[", whose inner text is an
+        # IPv6 address with an optional valid zone, is written so; any other value is returned as given
+        if (host.size() > 2 && host !~ /^\[\[/ && host =~ /\]\z/) {
+            *string rv = format_url_ipv6_host(host.substr(1, -1), False);
+            if (exists rv) {
+                return rv;
+            }
+        }
+        return host;
+    }
+    return format_url_ipv6_host(host, True) ?? host;
+}
+
+#! Returns an IPv6 address with an optional zone after a single "%" in brackets with the zone after "%25", or NOTHING
+#! if the host is no IPv6 address
+/** @param host the host, without brackets
+    @param throw_invalid_zone if True, an IPv6 address with an invalid zone raises \c PARSE-URL-ERROR; if False,
+    NOTHING is returned for it
+
+    @return the host in brackets, or NOTHING if the host is no IPv6 address (or one with an invalid zone, when
+    \a throw_invalid_zone is False)
+*/
+*string sub format_url_ipv6_host(string host, bool throw_invalid_zone) {
+    if (host.find(":") < 0) {
+        return;
+    }
+    # only an IPv6 address, which can be followed by '%' and a zone, is enclosed in brackets, as the URL writer of the
+    # library decides it; the address is checked by parse_url(), so that both use inet_pton(): a host list such as
+    # "h1:1,h2" is no IPv6 address
+    int pct = host.find("%");
+    string addr = pct < 0 ? host : host.substr(0, pct);
+    if (addr !~ /^[0-9a-fA-F:.]+\z/ || !parseURL("http://[" + addr + "]")) {
+        return;
+    }
+    if (pct < 0) {
+        return "[" + addr + "]";
+    }
+    # the zone must be one or more unreserved characters (RFC 3986 section 2.3), the rule of parse_url() for a zone,
+    # so that the URL gives the host back (qore#8789)
+    string zone = host.substr(pct + 1);
+    if (zone !~ /^[A-Za-z0-9._~-]+\z/) {
+        if (!throw_invalid_zone) {
+            return;
+        }
+        throw "PARSE-URL-ERROR", "host has an IPv6 address with an invalid zone; a zone must not be empty and must "
+            "have only unreserved characters (letters, digits, '-', '.', '_' and '~')";
+    }
+    return "[" + addr + "%25" + zone + "]";
+}
+
+#! Returns the user name or the password of the user information of a URL, percent-decoded
+/** The user information of a URL is percent-encoded (RFC 3986 section 3.2.1); it is decoded with the rules of
+    @ref Qore::HTTPClient "HTTPClient" for the credentials of its URL (see @ref httpclient_url_userinfo): a value
+    without a \c "%" is returned as it is (in UTF-8 when it is given by @ref Qore::parse_url() "parse_url()", which
+    gives the parts of a URL in UTF-8; a value in an encoding whose ASCII characters are not ASCII bytes, such as
+    UTF-16, is converted to UTF-8); otherwise each \c "%" followed by two hexadecimal digits gives the byte
+    that they give, once (\c "%25" gives \c "%"), a \c "%" that is not followed by two hexadecimal digits is kept,
+    and the result must be valid UTF-8.  A value with a control character other than a horizontal tab, DEL or NEL,
+    as given or decoded, which would add header lines to a request or cut the credentials, and a user name with a
+    \c ":" after decoding, which ends the user-id of HTTP basic authentication (RFC 7617), are refused.  No error
+    gives the text of the credentials.
+
+    @par Example:
+    @code{.py}
+hash<UrlInfo> info = parse_url("https://user:p%40ss@example.com/");
+*string user = decode_url_userinfo(info.username);
+*string pass = decode_url_userinfo(info.password, True);
+# pass = "p@ss"
+    @endcode
+
+    @param str the user name or the password as returned by @ref Qore::parse_url() "parse_url()", if any
+    @param password @ref True if \a str is the password, @ref False if it is the user name
+    @param err the error code of the exception raised for a value that is refused
+
+    @return the decoded value, or @ref nothing if \a str is not given
+
+    @throw HTTP-CLIENT-URL-ERROR (or \a err) the value cannot be decoded to valid UTF-8, is not valid text in its
+    encoding, has a control character, or is a user name with a \c ":" after decoding
+
+    @since Util 3.1
+*/
+public *string sub decode_url_userinfo(*string str, bool password = False, string err = "HTTP-CLIENT-URL-ERROR") {
+    if (!exists str) {
+        return;
+    }
+    string what = password ? "URL password" : "URL user name";
+    # text in an encoding whose ASCII characters are not ASCII bytes (ex: UTF-16) is converted to UTF-8 first, so
+    # that a '%' is found and decoded
+    try {
+        if (str.encoding() != "UTF-8" && binary(convert_encoding("%", str.encoding())) != <25>) {
+            str = convert_encoding(str, "UTF-8");
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        throw err, sprintf("invalid %s: it is not valid text in its encoding", what);
+    }
+    string rv;
+    # the byte index is taken: it does not read the text, which may not be valid in its encoding
+    if (bindex(str, "%") < 0) {
+        rv = str;
+    } else {
+        try {
+            rv = decode_url(str);
+        } catch (hash<ExceptionInfo> ex) {
+            # the message of the decoder is not given: it can say where an invalid byte is in the credentials
+            throw err, sprintf("invalid %s: percent-decoding it does not give valid UTF-8 text (RFC 3986 section "
+                "3.2.1)", what);
+        }
+    }
+    # the characters that the HTTP client refuses in credentials, checked in the text converted to UTF-8, where NEL
+    # is a character of its own; text that is not valid in its encoding is refused without the error of the
+    # conversion or of the regular expression, which can say where an invalid byte is in the credentials
+    bool control;
+    try {
+        string utf8 = rv.encoding() == "UTF-8" ? rv : convert_encoding(rv, "UTF-8");
+        control = utf8 =~ /[\x00-\x08\x0a-\x1f\x7f]/ || utf8.find(binary_to_string(<c285>, "UTF-8")) >= 0;
+    } catch (hash<ExceptionInfo> ex) {
+        throw err, sprintf("invalid %s: it is not valid text in its encoding", what);
+    }
+    if (control) {
+        throw err, sprintf("invalid %s: it has a control character, which cannot be sent in a request header", what);
+    }
+    if (!password && rv.find(":") >= 0) {
+        throw err, "invalid URL user name: it has a ':' character after percent-decoding, which HTTP basic "
+            "authentication cannot send (RFC 7617)";
+    }
+    return rv;
 }
 
 #! Returns the HTTP request target (the path and query) of a URL
@@ -3159,8 +3563,9 @@ public data sub get_file_from_http(string url, *string path, *hash<UrlRetrievalO
 
     hash<auto> hdr = {"Accept": "*"} + options.http_headers;
     if (url_info.username.val() && !(select keys hdr, $1.lwr() == "authorization")) {
-        hdr.Authorization = "Basic " + make_base64_string(sprintf("%s:%s", url_info.username,
-            url_info.password ?? ""));
+        # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+        hdr.Authorization = "Basic " + make_base64_string(sprintf("%s:%s", decode_url_userinfo(url_info.username),
+            decode_url_userinfo(url_info.password, True) ?? ""));
     }
 
     # HttpClientIo depends on Util, so it is loaded at runtime rather than required by this module
@@ -3175,9 +3580,20 @@ public data sub get_file_from_http(string url, *string path, *hash<UrlRetrievalO
 
     hash<auto> resp = mgr.request(url, "GET", target, hdr);
     if (resp.status_code < 100 || resp.status_code >= 300) {
+        # the response headers can hold a URL with credentials, as in a Location header, or a cookie: they are masked
+        # with HttpServer::http_mask_value(), loaded at run time as its module requires this one, failing closed
+        # (qore#8885)
+        hash<auto> rhdr = {};
+        if (resp.headers) {
+            try {
+                load_module("HttpServerUtil");
+                rhdr = call_function("HttpServer::http_mask_value", resp.headers);
+            } catch () {
+                rhdr = map {$1: "<masked>"}, keys resp.headers;
+            }
+        }
         throw "HTTP-CLIENT-RECEIVE-ERROR", sprintf("HTTP status code %d received: message: %s", resp.status_code,
-            resp.status_message ?? "<no message>"), (resp.headers ?? {}) + resp{"status_code", "status_message",
-            "body"};
+            resp.status_message ?? "<no message>"), rhdr + resp{"status_code", "status_message", "body"};
     }
     # the media type of the response decides whether the body is a string or binary; a binary body
     # must not be forced to a string here, or its octets are reinterpreted as character data
@@ -3484,6 +3900,36 @@ public sub check_creator_domain_access(int domain, string what) {
         throw "PERMISSION-DENIED", sprintf("%s cannot be performed: the calling code is restricted from the %s "
             "functional domain", what, util_restricted_domain_names(domain, False));
     }
+}
+
+#! Returns the argument of an exception as a hash that can be read without an error, whatever its type
+/** The argument of an exception (\c ex.arg) is of any type.  A member that is read from it by name, or taken by a
+    slice, raises \c INVALID-MEMBER when the argument is a hashdecl instance that has no such member (a hashdecl
+    instance has the type @ref Qore::NT_HASH "NT_HASH", so a test of the type does not prevent it) or an object, and
+    the error that is being handled is lost.  The code that handles an error of a call that it does not control reads
+    the members of the hash that this function returns instead, as the members of a hash that are not there are
+    @ref nothing.
+
+    @code{.py}
+try {
+    rest.get(path);
+} catch (hash<ExceptionInfo> ex) {
+    hash<auto> arg = get_exception_arg_hash(ex.arg);
+    rethrow ex.err, sprintf("%s (HTTP response code: %y)", ex.desc, arg.status_code), ex.arg;
+}
+    @endcode
+
+    @param arg the argument of the exception (\c ex.arg), of any type
+
+    @return a copy of the argument if it is a hash or a hashdecl instance (the members of a hashdecl instance without
+    the members that are read are then not an error), otherwise an empty hash; only the top level is
+    copied, so a member of the argument that is itself a hashdecl instance can still raise when a member that it does
+    not have is read
+
+    @since %Util 3.0
+*/
+public hash<auto> sub get_exception_arg_hash(auto arg) {
+    return arg.typeCode() == NT_HASH ? {} + arg : {};
 }
 
 #! Recursively ensure that exception arguments are serializable

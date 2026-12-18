@@ -12,6 +12,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
 %requires Util
+%requires ../../../EncodingCapability.qm
 
 %exec-class FtpClientUrlEncodingTest
 
@@ -140,7 +141,13 @@ public class FtpClientUrlEncodingTest inherits QUnit::Test {
         # a URL long enough that its conversion checks for cancellation where the platform validates the encoding
         # while it converts it (ex: UCS-4 with glibc); the conversion of the URL alone in the same state gives the
         # expected result on each platform
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC
+        # or UTF-7)
+        hash<string, bool> skipped = {};
         foreach string enc in ("UCS-4", "UCS-4LE", "UTF-16LE", "UTF-32LE", "IBM037") {
+            if (cannot(enc, "ftp://usr:pw@127.0.0.1:1/x", \skipped)) {
+                continue;
+            }
             string url = convert_encoding("ftp://usr:pw@127.0.0.1:1/" + strmul("x", 200000), enc);
             string expected = runCancelled(sub () { string utf8 = convert_encoding(url, "UTF-8"); remove utf8; });
             if (expected != "ok") {
@@ -155,6 +162,26 @@ public class FtpClientUrlEncodingTest inherits QUnit::Test {
                 assertEq(expected, rv == "ok" ? rv : rv.split(":")[0], enc + " " + c[0] + ": " + rv);
             }
         }
+        skipUnusable(skipped);
+    }
+
+    #! returns True if the iconv library of the platform cannot convert the text to and from the encoding
+    /** the reason is then added to \a skipped as a key
+    */
+    private static bool cannot(string enc, string text, reference<hash<string, bool>> skipped) {
+        *string reason = encoding_cannot_convert(enc, text);
+        if (reason) {
+            skipped{reason} = True;
+            return True;
+        }
+        return False;
+    }
+
+    #! skips the test case after its other checks if the platform cannot convert some of the encodings of its checks
+    private skipUnusable(hash<string, bool> skipped) {
+        if (skipped) {
+            testSkip("%s", (keys skipped).join("; "));
+        }
     }
 
     #! compares the bytes of the text, so that a string with bytes that are not valid in its encoding is shown too
@@ -166,6 +193,10 @@ public class FtpClientUrlEncodingTest inherits QUnit::Test {
     private bool hasSecret(string text, string secret) {
         binary b = binary(text);
         foreach string enc in (("UTF-8",) + Encodings) {
+            # no text of the test is in an encoding that the platform cannot convert the password to
+            if (encoding_cannot_encode(enc, secret)) {
+                continue;
+            }
             if (b.find(binary(convert_encoding(secret, enc))) >= 0) {
                 return True;
             }
@@ -176,7 +207,13 @@ public class FtpClientUrlEncodingTest inherits QUnit::Test {
     encodingTest() {
         # a fake password
         string secret = "pw" + get_random_string(12);
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC
+        # or UTF-7)
+        hash<string, bool> skipped = {};
         foreach string enc in (Encodings) {
+            if (cannot(enc, "ftp://usr:pw@127.0.0.1:2121/dir", \skipped)) {
+                continue;
+            }
             foreach string scheme in ("ftp", "ftps") {
                 string url = convert_encoding(sprintf("%s://usr:%s@127.0.0.1:2121/dir", scheme, secret), enc);
                 string label = sprintf("%s %s", enc, scheme);
@@ -213,6 +250,7 @@ public class FtpClientUrlEncodingTest inherits QUnit::Test {
                 assertFalse(hasSecret(get_exception_string(ex), secret), label);
             }
         }
+        skipUnusable(skipped);
     }
 
     invalidTest() {
@@ -237,7 +275,13 @@ public class FtpClientUrlEncodingTest inherits QUnit::Test {
     lineTest() {
         # a fake password
         string secret = "pw" + get_random_string(12);
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC
+        # or UTF-7)
+        hash<string, bool> skipped = {};
         foreach string enc in ("IBM037", "IBM500", "CP1026", "UTF-16LE") {
+            if (cannot(enc, "ftp://usr:pw\r\nX@127.0.0.1:1/", \skipped)) {
+                continue;
+            }
             foreach string c in ("\r", "\n", chr(0)) {
                 string url = convert_encoding("ftp://usr:" + secret + c + "X@127.0.0.1:1/", enc);
                 string label = sprintf("%s %y", enc, c);
@@ -258,6 +302,7 @@ public class FtpClientUrlEncodingTest inherits QUnit::Test {
                 }
             }
         }
+        skipUnusable(skipped);
     }
 
     #! the user name and password are sent with the bytes of a URL in an encoding whose ASCII characters are ASCII
@@ -275,7 +320,13 @@ public class FtpClientUrlEncodingTest inherits QUnit::Test {
             ("IBM037", <7573c3a972>, <7077c3a958>),
             ("UTF-16LE", <7573c3a972>, <7077c3a958>),
         );
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC
+        # or UTF-7)
+        hash<string, bool> skipped = {};
         foreach list<auto> c in (cases) {
+            if (cannot(c[0], "ftp://us\u00e9r:pw\u00e9X@127.0.0.1:1/", \skipped)) {
+                continue;
+            }
             WireFtpServer server();
             string url = convert_encoding(sprintf("ftp://%s:%s@127.0.0.1:%d", user, pass, server.getPort()), c[0]);
             FtpClient ftp(url);
@@ -285,5 +336,6 @@ public class FtpClientUrlEncodingTest inherits QUnit::Test {
             assertEq(binary("USER ") + c[1], cmds[0], c[0] + ": USER");
             assertEq(binary("PASS ") + c[2], cmds[1], c[0] + ": PASS");
         }
+        skipUnusable(skipped);
     }
 }

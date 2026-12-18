@@ -59,6 +59,11 @@ static QoreValue q_call_object_method_intern(QoreObject* obj, const QoreStringNo
     }
     RuntimeConfig& rc = rc_get_current_ref();
     const qore_class_private* cls = qore_class_private::get(*obj->getClass());
+    // the value of an enum member cannot run user code (qore#9207)
+    if (!obj->getClass()->isSystem() && qore_enum_member_eval_refuses_user_code(xsink, "a call of a method of a user class "
+            "by name")) {
+        return QoreValue();
+    }
     const qore_class_private* class_ctx = q_call_object_method_ctx(cls);
     return class_ctx ? cls->evalMethodFromCaller(obj, name->c_str(), args, class_ctx, rc, xsink)
         : cls->evalMethod(obj, name->c_str(), args, nullptr, rc, xsink);
@@ -87,6 +92,12 @@ static QoreValue q_call_static_method_args_impl(LexicalSemanticPolicy policy, Qo
         if (!*xsink) {
             xsink->raiseException("UNKNOWN-CLASS", "cannot resolve class '%s'", cls_path->c_str());
         }
+        return QoreValue();
+    }
+
+    // the value of an enum member cannot run user code (qore#9207); a method of a builtin class is not user code
+    if (!cls->isSystem() && qore_enum_member_eval_refuses_user_code(xsink, "a call of a static method of a user "
+            "class by name")) {
         return QoreValue();
     }
 
@@ -156,6 +167,11 @@ static QoreObject* create_object_intern_impl(LexicalSemanticPolicy policy, QoreP
     }
 
     if (qore_class_private::runtimeCheckInstantiateClassByName(*qc, pgm, xsink)) {
+        return nullptr;
+    }
+
+    // the value of an enum member cannot run user code (qore#9207): the constructor of a user class is user code
+    if (!qc->isSystem() && qore_enum_member_eval_refuses_user_code(xsink, "the instantiation of a user class by name")) {
         return nullptr;
     }
 

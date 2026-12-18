@@ -227,6 +227,7 @@ class MllpUtilTest inherits QUnit::Test {
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(False);
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.blockPrivateNetworks();
         Program p = getSandboxedListenerProgram(sm);
 

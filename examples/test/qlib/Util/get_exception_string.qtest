@@ -13,9 +13,22 @@ class TestClass {
     public {}
 }
 
+#! a hashdecl instance that is not an exception and has no member of one (qore#9047)
+hashdecl NotAnException {
+    string other;
+}
+
+#! a hashdecl instance that has the members that mark an exception, and not the others
+hashdecl LooksLikeAnException {
+    string err;
+    string desc;
+    list<auto> callstack;
+}
+
 public class GetExceptionString inherits QUnit::Test {
     constructor() : Test("GetExceptionString", "1.0") {
         addTestCase("get_exception_string()", \testGetExceptionString());
+        addTestCase("a source exception of any shape", \testSourceException());
 
         set_return_value(main());
     }
@@ -41,5 +54,71 @@ public class GetExceptionString inherits QUnit::Test {
 
         ex.arg = new TestClass();
         assertEq(Type::String, get_exception_string(ex).type());
+    }
+
+    #! the argument has an "ex" member that is a hashdecl instance, which has no member of an exception (qore#9047)
+    testSourceException() {
+        hash<ExceptionInfo> ex;
+        try {
+            throw "ERR", "err";
+        } catch (hash<ExceptionInfo> ex1) {
+            ex = ex1;
+        }
+
+        # a hashdecl instance that is not an exception is part of the argument
+        ex.arg = {"ex": <NotAnException>{"other": "x"}};
+        assertEq(Type::String, get_exception_string(ex).type());
+        assertRegex("\\(arg: ", get_exception_string(ex));
+        assertTrue(get_exception_string(ex) !~ /source exception/);
+
+        # a hashdecl instance that has the members that mark an exception, and not the others, is read as one
+        ex.arg = {"ex": <LooksLikeAnException>{"err": "SRC", "desc": "the source", "callstack": ()}};
+        string str = get_exception_string(ex);
+        assertRegex("source exception: ", str);
+        assertRegex("SRC: the source", str);
+
+        # a hash that is an exception is read as one
+        hash<ExceptionInfo> src;
+        try {
+            throw "SRC2", "the second source";
+        } catch (hash<ExceptionInfo> ex2) {
+            src = ex2;
+        }
+        ex.arg = {"ex": src, "more": 1};
+        str = get_exception_string(ex);
+        assertRegex("source exception: ", str);
+        assertRegex("SRC2: the second source", str);
+        assertRegex("\\(arg: ", str);
+
+        # the exception itself is a hashdecl instance that has no member of an exception
+        assertEq(Type::String, get_exception_string(<NotAnException>{"other": "x"}).type());
+
+        # a source exception that is an object is part of the argument
+        ex.arg = {"ex": new TestClass()};
+        str = get_exception_string(ex);
+        assertTrue(str !~ /source exception/);
+
+        # an exception chained after another is a hashdecl instance that has no member of an exception, and so is
+        # one chained after a source exception
+        hash<auto> chained = {} + ex;
+        chained.arg = NOTHING;
+        chained.next = <NotAnException>{"other": "x"};
+        str = get_exception_string(chained);
+        assertRegex("chained exception:", str);
+        hash<auto> source = {"err": "SRC", "desc": "dd", "callstack": (), "next": <NotAnException>{"other": "x"}};
+        chained.arg = {"ex": source};
+        chained -= "next";
+        str = get_exception_string(chained);
+        assertRegex("source exception: ", str);
+        assertRegex("chained exception:", str);
+
+        # the chained exception that is not a hash ends the chain
+        chained.arg = NOTHING;
+        foreach auto next in (new TestClass(), (1, 2), "text", 3, True) {
+            chained.next = next;
+            str = get_exception_string(chained);
+            assertEq(Type::String, str.type());
+            assertTrue(str !~ /chained exception:/, next.type());
+        }
     }
 }

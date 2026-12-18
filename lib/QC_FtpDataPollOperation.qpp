@@ -263,6 +263,9 @@ void FtpDataPollOperationPriv::deref(ExceptionSink* xsink) {
         }
         // the reference to the data socket that this state holds (see ftp_data_ref_sock())
         if (data_sock) {
+            if (my_socket_priv::getPriv(*data_sock)->socket) {
+                qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->cancelRecvScope(this);
+            }
             data_sock->deref(xsink);
             data_sock = nullptr;
         }
@@ -295,6 +298,9 @@ QoreValue FtpDataPollOperationPriv::getOutput() const {
 }
 
 void FtpDataPollOperationPriv::abort(ExceptionSink* xsink) {
+    if (data_sock && my_socket_priv::getPriv(*data_sock)->socket) {
+        qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->cancelRecvScope(this);
+    }
     if (current_op) {
         current_op->abort(xsink);
         releaseCurrentOp(xsink);
@@ -351,6 +357,9 @@ void FtpDataPollOperationPriv::setClosed() {
 
 int FtpDataPollOperationPriv::startRecvData(ExceptionSink* xsink) {
     assert(!current_op);
+    if (!recv_output_stream && data_sock && my_socket_priv::getPriv(*data_sock)->socket) {
+        qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->beginRecvScope(this);
+    }
     data_sock->ref();  // ref for inner op
     if (recv_output_stream) {
         recv_output_stream->ref();
@@ -361,6 +370,9 @@ int FtpDataPollOperationPriv::startRecvData(ExceptionSink* xsink) {
     }
     if (*xsink) {
         releaseCurrentOp(xsink);
+        if (!recv_output_stream && data_sock && my_socket_priv::getPriv(*data_sock)->socket) {
+            qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->finishRecvScope(this, 0);
+        }
         if (ftp_data_exception_is(*xsink, "SOCKET-NOT-OPEN")) {
             xsink->clear();
             closeDataSocket(xsink);
@@ -531,11 +543,18 @@ QoreHashNode* FtpDataPollOperationPriv::handleReceiving(ExceptionSink* xsink) {
         if (ftp_data_exception_is(poll_xsink, "SOCKET-NOT-OPEN")) {
             poll_xsink.clear();
             releaseCurrentOp(xsink);
+            if (!recv_output_stream && data_sock && my_socket_priv::getPriv(*data_sock)->socket) {
+                qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->finishRecvScope(this, 0);
+            }
             data_sock->closeIo(xsink);
             data_state = FtpDataState::DONE;
             return nullptr;
         }
         xsink->assimilate(poll_xsink);
+        releaseCurrentOp(xsink);
+        if (!recv_output_stream && data_sock && my_socket_priv::getPriv(*data_sock)->socket) {
+            qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->finishRecvScope(this, 0);
+        }
         closeAndSetClosed(xsink);
         return nullptr;
     }
@@ -568,12 +587,18 @@ QoreHashNode* FtpDataPollOperationPriv::handleReceiving(ExceptionSink* xsink) {
             }
         }
         // Empty data = EOF
+        if (data_sock && my_socket_priv::getPriv(*data_sock)->socket) {
+            qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->finishRecvScope(this, 0);
+        }
         data_sock->closeIo(xsink);
         data_state = FtpDataState::DONE;
         return nullptr;
     }
     // Goal not reached, no poll info = connection closed (EOF)
     releaseCurrentOp(xsink);
+    if (!recv_output_stream && data_sock && my_socket_priv::getPriv(*data_sock)->socket) {
+        qore_socket_private::get(*my_socket_priv::getPriv(*data_sock)->socket)->finishRecvScope(this, 0);
+    }
     data_sock->closeIo(xsink);
     data_state = FtpDataState::DONE;
     return nullptr;

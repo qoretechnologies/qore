@@ -10,6 +10,7 @@
 %requires FsUtil
 %requires QUnit
 %requires FileLocationHandler
+%requires ../../RefusedQuicPort.qm
 %requires Logger
 %requires HttpServerUtil
 %requires HttpServerAsyncIo
@@ -267,12 +268,12 @@ public class FileLocationHandlerTest inherits QUnit::Test {
         assertThrows("LOCATION-ERROR", "missing file path", \FileLocationHandler::getIoPollerForLocation(),
             "ftp://user:pass@127.0.0.1:" + port + "/");
 
-        # the poller opens no connection until it is driven: one built against a bound-but-unlistening
-        # port constructs without error, and only reports the connection failure once polled.  The bind
-        # reserves the port, so the refusal is deterministic.
-        Socket reserved();
-        reserved.bindINET("127.0.0.1", 0, True);
-        string dead_url = sprintf("ftp://user:pass@127.0.0.1:%d/%s", reserved.getSocketInfo().port, file_name);
+        # the poller opens no connection until it is driven: one built against a refused port constructs without
+        # error, and only reports the connection failure once polled.  RefusedTcpPort holds the port with prompt RST
+        # on both Linux and macOS.
+        RefusedTcpPort reserved();
+        on_exit reserved.close();
+        string dead_url = sprintf("ftp://user:pass@127.0.0.1:%d/%s", reserved.port, file_name);
         AbstractPollOperation dead = FileLocationHandler::getIoPollerForLocation(dead_url);
         assertFalse(dead.goalReached(), "a poller that has not been driven cannot have reached its goal");
         assertThrows("SOCKET-CONNECT-ERROR", \runPoller(), dead);

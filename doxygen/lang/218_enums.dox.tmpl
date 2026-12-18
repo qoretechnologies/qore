@@ -86,6 +86,132 @@ enum Bad {
 }
     @endcode
 
+    @section enum_member_values Enum Member Values
+    A member value is a constant expression: it is resolved as the
+    @ref constants "initialization expression of a constant" is, in the namespace of the enum, and it is evaluated
+    while the program is parsed, in the parse initialization phase: the enums are initialized before the constants and
+    the code of the parse, which can use their values.  As it is evaluated before the code of the parse is committed,
+    a member value cannot use user code (see @ref enum_member_values_user_code below).  As the initialization
+    expression of a constant, a member value is evaluated with the @ref parse_directives "parse options" of the code
+    that declares the enum, not with those of the code that parses it.  When the base type is not given, it is that of
+    the value of the first member, also when the value is an expression.
+
+    The members of an enum are initialized in their order of declaration.  A reference to a member of an enum that is
+    not initialized yet, from the value of a member of another enum or from the initialization expression of a
+    constant, initializes the members of its enum up to and including that member, so the members of two enums can
+    reference each other in any order of declaration, as long as no value depends on itself (ex:
+    <tt>enum E { A = 1, B = F::X + 1 } enum F { X = E::A + 1 }</tt> gives \c E::B the value 3).
+
+    |!A member value can use|!Example
+    |literals and operators|<tt>Low = -1</tt>
+    |constants, also with a @ref namespace_paths "namespace path", and also a constant whose value was computed by user code when an earlier parse was committed (its value is read; no code runs)|<tt>Default = ::Config::DEFAULT_LEVEL</tt>
+    |the members of other enums, and the members of its own enum declared before it; the value is the base value of the member|<tt>High = Level::Medium * 2</tt>
+    |the members of its own enum declared before it by their bare names: a bare name of a member of the enum names that member, before any constant of another enum or namespace or any variable with that name|<tt>Highest = High + 1</tt>
+    |calls of builtin functions and of the methods of builtin classes, and pseudo-methods|<tt>Size = strlen("abcd")</tt>, <tt>Len = "abcd".size()</tt>
+    |casts to enums; a cast to an enum whose members are not initialized yet initializes them one by one, up to the first member with the value, and a cast to the enum whose member is being initialized finds the members declared before that member|<tt>Flag = (cast&lt;enum&lt;Mode&gt;&gt;("rw") == Mode::ReadWrite) ? 1 : 0</tt>
+
+    The following are parse errors:
+    - a reference to a variable (\c ILLEGAL-VARIABLE-REFERENCE), the @ref background "background operator"
+      (\c ILLEGAL-OPERATION) and other expressions that the initialization expression of a constant cannot use
+    - a reference to a member of the same enum declared after the member (\c PARSE-EXCEPTION)
+    - a reference of a member value to its own member, also through the values of the members of other enums or
+      through the initialization expressions of constants (\c PARSE-EXCEPTION: <tt>recursive reference to enum
+      member '<em>Enum::Member</em>' in the initialization of its own value</tt>)
+    - a reference, through the values of the members of other enums or through the initialization expressions of
+      constants, to a member of an enum declared after a member of that enum whose value is being initialized, as
+      that member is initialized first (\c PARSE-EXCEPTION), and a reference to a member whose value is being
+      initialized from the value of a member that is initialized because a member declared after it is read, or
+      because its enum is searched for a value by a cast (\c PARSE-EXCEPTION)
+    - a cast to the enum whose member is being initialized of a value that no member declared before that member has
+      (\c PARSE-EXCEPTION, with \c RUNTIME-CAST-ERROR)
+    - a use of user code (\c PARSE-EXCEPTION, see below)
+    - a value that is not of the base type of the enum, such as \c NOTHING or an object (\c PARSE-EXCEPTION)
+    - a member name declared more than once in the enum (\c PARSE-EXCEPTION)
+    - any exception that the evaluation of a value raises; its description ends with
+      <tt>(while initializing enum member '<em>Enum::Member</em>')</tt>
+
+    @subsection enum_member_values_user_code Member Values Cannot Use User Code
+    The two kinds of error: the uses that the parser resolves (a call of a user function, a closure, a reference to a
+    constant that gives access to user code, and the like) are the parse exception \c PARSE-EXCEPTION; the uses that
+    are resolved only when the value is evaluated (a call by name, a call reference or an object read from the data
+    of the thread, the creation of a child Program) raise the exception \c ENUM-MEMBER-USER-CODE, which is a parse
+    error as well and names the member.
+    A call reference, a closure or an object of a user class that comes from a store that the Program does not read
+    when the value is evaluated (the data of the thread is checked, other registries are not) is not checked.
+    A member value is evaluated before the code of the parse is committed, and a rollback of the parse deletes that
+    code; so, unlike the initialization expression of a constant, which is evaluated when the parse is committed, a
+    member value cannot use user code, whether it is declared in the same parse or not.  Each of the following is a
+    parse error (\c PARSE-EXCEPTION: <tt>enum member '<em>Enum::Member</em>': value calls user function 'f()'; enum
+    member values must be constant expressions, which cannot use user code</tt>, naming the use), and the value is not
+    evaluated:
+    - a call of a user function, also one imported into the Program or one of a module that the Program requires
+    - a call of a method of a user class, also a static method, or of a method of a value whose class is not known when
+      the value is parsed (ex: the value returned by get_thread_data()), and a call of a method of a hash that can
+      call the code that the hash holds under the name of the method
+    - the instantiation of a user class with @ref new "new"
+    - the instantiation of a @ref hashdecl "hashdecl" a member of which, or of a parent of which, has an
+      initialization expression that is not a value (ex: <tt>hash&lt;H&gt;{}</tt>, <tt>new hash&lt;H&gt;()</tt> or
+      <tt>cast&lt;hash&lt;H&gt;&gt;(h)</tt>), as the expression runs when the hash is made
+    - a @ref closure "closure", a @ref call_reference "call reference", also to a builtin function, and a call of a
+      code value
+    - a call by name of a user function, of a static method of a user class or of a method of a user class
+      (@ref Qore::call_function() "call_function()", @ref Qore::call_function_args() "call_function_args()",
+      @ref Qore::call_static_method() "call_static_method()", @ref Qore::call_object_method() "call_object_method()",
+      Program::callFunction() and the like), and a read of a member or a call of a method that the \c memberGate() or
+      \c methodGate() method of a user class handles, which the parser cannot resolve: it is refused when the value is
+      evaluated, with the exception \c ENUM-MEMBER-USER-CODE, which is a parse error that names the member (a
+      function of the system called by name is not user code)
+    - the creation of a child Program (<tt>new Program()</tt> without the independent flag), which would copy the
+      code of the parse that is not committed (an independent Program has no parent and copies nothing)
+    - getting a call reference by name (@ref Qore::get_call_reference() "get_call_reference()"), the instantiation of
+      a user class by name (@ref Qore::create_object() "create_object()", @ref Qore::create_object_args()
+      "create_object_args()"), the deserialization of an object of a user class (\c Serializable::deserialize() and
+      the like), and a call reference, a closure or an object of a user class that is read from the
+      data of the thread (@ref Qore::get_thread_data() "get_thread_data()",
+      @ref Qore::get_all_thread_data() "get_all_thread_data()")
+    - a reference to a constant whose value is a call reference, a closure or an object of a user class, also in a list
+      or a hash, which gives the value access to user code (a constant of a module that was committed before)
+    - a reference to a constant whose initialization expression uses user code and whose value is not computed yet: a
+      constant of the same parse (once a parse that declares the constant is committed, its value is a value that a
+      member value can use)
+
+    @par Example: Member Values That Use User Code
+    @code{.py}
+int sub size() {
+    return 4;
+}
+
+const SIZE = size();
+
+enum Bad {
+    A = size(),                     # parse error: value calls user function 'size()'
+    B = SIZE,                       # parse error: value references constant 'SIZE', whose initialization
+                                    # expression calls user function 'size()'
+    C = (int sub () { return 1; })(),  # parse error: value creates a closure
+}
+
+enum Good {
+    A = strlen("abcd"),             # 4: a builtin function
+    B = "abcd".size(),              # 4: a pseudo-method
+}
+    @endcode
+
+    @par Example: Member Values Given by Expressions
+    @code{.py}
+const BASE = 10;
+
+namespace Limits {
+    const MAX = 100;
+}
+
+enum Level {
+    Low = BASE,                 # 10
+    Medium = BASE * 5,          # 50
+    High = Limits::MAX,         # 100
+    Highest = Level::High + 1,  # 101
+}
+    @endcode
+
     @section enum_type_safety Enum Type Safety
     Conversions between an enum and its base type are implicit in one direction only:
 

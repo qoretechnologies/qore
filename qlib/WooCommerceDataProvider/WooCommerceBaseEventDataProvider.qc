@@ -105,7 +105,7 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
             webhook_id = response.id;
 
             log(LoggerLevel::INFO, "WooCommerceBaseEventDataProvider: registered webhook %y (ID: %d) for %s events",
-                webhook_info.url, webhook_id, getEventType());
+                DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
             # Clean up local webhook on failure
             if (webhook_info) {
@@ -185,7 +185,7 @@ public class WooCommerceBaseEventDataProvider inherits WooCommerceDataProviderBa
                     webhook_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "WooCommerceBaseEventDataProvider: error deleting webhook %d: %s",
-                    webhook_id, get_exception_string(ex));
+                    webhook_id, http_get_masked_exception_string(ex));
             }
             remove webhook_id;
         }

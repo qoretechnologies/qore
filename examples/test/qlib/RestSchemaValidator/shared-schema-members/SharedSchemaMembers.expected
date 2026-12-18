@@ -8,8 +8,8 @@ Swagger:
   reusable schemas: shared: SHARED-OBJECT-ERROR, unchanged; own: changed
   addParameter(): shared: SHARED-OBJECT-ERROR, unchanged; own: changed
   schema object's desc: shared: SHARED-OBJECT-ERROR, unchanged; own: changed
-  schema object's dataType: shared: SHARED-OBJECT-ERROR, unchanged; own: changed
-  schema object's orNothingDataType: shared: SHARED-OBJECT-ERROR, unchanged; own: changed
+  schema object's dataType: shared: PRIVATE-MEMBER, unchanged; own: PRIVATE-MEMBER
+  schema object's orNothingDataType: shared: PRIVATE-MEMBER, unchanged; own: PRIVATE-MEMBER
   schema object's properties: shared: SHARED-OBJECT-ERROR, unchanged; own: changed
   schema object's required: shared: SHARED-OBJECT-ERROR, unchanged; own: changed
   schema object's items: shared: SHARED-OBJECT-ERROR, unchanged; own: changed
@@ -35,8 +35,8 @@ OpenAPI 3:
   reusable schemas: shared: SHARED-OBJECT-ERROR, unchanged; own: changed
   addParameter(): shared: SHARED-OBJECT-ERROR, unchanged; own: changed
   schema object's desc: shared: SHARED-OBJECT-ERROR, unchanged; own: changed
-  schema object's dataType: shared: SHARED-OBJECT-ERROR, unchanged; own: changed
-  schema object's orNothingDataType: shared: SHARED-OBJECT-ERROR, unchanged; own: changed
+  schema object's dataType: shared: PRIVATE-MEMBER, unchanged; own: PRIVATE-MEMBER
+  schema object's orNothingDataType: shared: PRIVATE-MEMBER, unchanged; own: PRIVATE-MEMBER
   schema object's properties: shared: SHARED-OBJECT-ERROR, unchanged; own: changed
   schema object's required: shared: SHARED-OBJECT-ERROR, unchanged; own: changed
   schema object's items: shared: SHARED-OBJECT-ERROR, unchanged; own: changed
@@ -69,8 +69,8 @@ Stripe:
   info object's title: shared: SHARED-OBJECT-ERROR, unchanged
   addParameter(): shared: SHARED-OBJECT-ERROR, unchanged
   schema object's desc: shared: SHARED-OBJECT-ERROR, unchanged
-  schema object's dataType: shared: SHARED-OBJECT-ERROR, unchanged
-  schema object's orNothingDataType: shared: SHARED-OBJECT-ERROR, unchanged
+  schema object's dataType: shared: PRIVATE-MEMBER, unchanged
+  schema object's orNothingDataType: shared: PRIVATE-MEMBER, unchanged
   schema object's properties: shared: SHARED-OBJECT-ERROR, unchanged
   schema object's required: shared: SHARED-OBJECT-ERROR, unchanged
   schema object's items: shared: SHARED-OBJECT-ERROR, unchanged

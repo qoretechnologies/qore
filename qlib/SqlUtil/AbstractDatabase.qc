@@ -56,6 +56,13 @@ public class AbstractDatabase inherits AbstractSqlUtilBase {
             "native_case": Type::Boolean,
         );
 
+        #! the keys of a column of a temporary table that give a native column definition (qore#9135)
+        /** see @ref SqlUtil::AbstractDatabase::createTempTable() "createTempTable()"
+
+            @since %SqlUtil 3.12.0
+        */
+        const list<string> TempTableNativeColumnKeys = ("native_type", "default_value_native", "driver");
+
         #! generic cache options
         /** The following keys can be set for this option:
             - \c table_cache: (@ref SqlUtil::Tables "Tables") an optional table cache for maintaining cached tables and foreign key relationships between tables
@@ -420,8 +427,27 @@ t.tryExec("drop table tmp_table");
         @param sql the SQL to execute
 
         @return any return value from the SQL command executed
+
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
         */
     auto tryExec(string sql) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "an SQL statement to execute");
+        }
         return tryExecArgsImpl(sql, argv);
     }
 
@@ -435,8 +461,27 @@ t.tryExec("delete from tmp_table where id = %v and name = %v", arglist);
         @param args the bind / placeholder or other arguments corresponding to the SQL string
 
         @return any return value from the SQL command executed
+
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
         */
     auto tryExecArgs(string sql, *softlist<auto> args) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "an SQL statement to execute");
+        }
         return tryExecArgsImpl(sql, args);
     }
 
@@ -451,8 +496,27 @@ t.tryExecRaw("drop table tmp_table");
         @param sql the SQL to execute
 
         @return any return value from the SQL command executed
+
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
         */
     auto tryExecRaw(string sql) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "an SQL statement to execute");
+        }
         return tryExecRawImpl(sql);
     }
 
@@ -488,6 +552,25 @@ list l = db.getAlignSql(schema_hash);
         caller
     */
     list<auto> getAlignSql(hash schema_hash, *hash<auto> opt, *Tables table_cache) {
+        # the method takes SQL text from the caller (a schema description or a function object: the source of views,
+        # functions, procedures, types, packages, triggers and check constraints, native column types, index expressions
+        # and partition bounds, which the alignment writes, and that some drivers run on the connection to compare
+        # them), which runs on the connection: only code that may take the connection (getDatasource()) calls it, as for
+        # tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the method that calls
+        # it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # the SQL source of a schema description of code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            *string what = sqlutil_description_sql_text(schema_hash, True);
+            if (what) {
+                sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(), what);
+            }
+        }
         validateOptionsIntern("SCHEMA-DESCRIPTION-ERROR", getSchemaDescriptionOptions(), \schema_hash);
         validateOptionsIntern("OPTION-ERROR", getAlignSchemaOptions(), \opt);
         validateHashKeysForWhitespaces(schema_hash);
@@ -497,6 +580,13 @@ list l = db.getAlignSql(schema_hash);
 
         if (!table_cache)
             table_cache = new Tables();
+        # the table objects that the alignment creates on this object's connection belong to this object's owner from
+        # their creation, before they are put in the caller's table cache or its callbacks run (qore#8977); this is a
+        # backstop for an object that a driver creates otherwise, also when the alignment raises an error
+        *hash<auto> cached_before = table_cache.getHash();
+        on_exit passDatasourceOwnerToNewTables(table_cache, cached_before);
+        # the options of the tables that the alignment creates on this object's connection
+        hash<auto> table_opts = {"datasource_of": self};
 
         # setup db table cache
         opt.db_table_cache = new Tables();
@@ -515,12 +605,15 @@ list l = db.getAlignSql(schema_hash);
         # each source and target name; iterating the hash itself gave the hash, so any table_map raised an error
         foreach hash<auto> th in (schema_hash.table_map.pairIterator()) {
             if (th.value.typeCode() != NT_STRING)
-                throw "SCHEMA-DESCRIPTION-ERROR", sprintf("table_map %y value is not a string in the schema description hash; got type %y instead (%y)", th.key, th.value.type(), th.value);
+                throw "SCHEMA-DESCRIPTION-ERROR", sprintf("table_map %s value is not a string in the schema "
+                    "description hash; got type %y instead (%s)",
+                    DataProvider::AbstractDataProvider::getErrorName(th.key), th.value.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(th.value));
 
             # the tables of the alignment are created with the datasource that the calling code gave with this
             # object (qore#8947)
-            Table t(ds, th.key, {"caller_datasource": True});
-            if (t.checkExistence() && !(new Table(ds, th.value)).checkExistence()) {
+            Table t(ds, th.key, table_opts + {"caller_datasource": True});
+            if (t.checkExistence() && !(new Table(ds, th.value, table_opts)).checkExistence()) {
                 table_renames{th.value} = t;
             }
         }
@@ -530,7 +623,7 @@ list l = db.getAlignSql(schema_hash);
         AbstractDatabase::checkDriverOptions(\schema_hash.tables, drv);
         hash<string, code<list<auto>()>> prepared_tables;
         if (schema_hash.tables) {
-            table_cache.populate(ds, schema_hash.tables, copt);
+            table_cache.populate(ds, schema_hash.tables, copt + table_opts);
             *hash<string, bool> renamed = map {$1: True}, keys table_renames;
             opt.foreign_constraint_alignment = getForeignConstraintAlignmentUnlocked(schema_hash, table_cache,
                 opt.db_table_cache, renamed);
@@ -560,7 +653,10 @@ list l = db.getAlignSql(schema_hash);
             string key = i.getKey();
             auto value = i.getValue();
             if (value.typeCode() != NT_STRING)
-                throw "SCHEMA-DESCRIPTION-ERROR", sprintf("sequence_map %y value is not a string in the schema description hash; got type %y instead (%y)", key, value.type(), value);
+                throw "SCHEMA-DESCRIPTION-ERROR", sprintf("sequence_map %s value is not a string in the schema "
+                    "description hash; got type %y instead (%s)", DataProvider::AbstractDataProvider::getErrorName(key),
+                    value.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(value));
 
             *AbstractSequence seq = getSequence(key);
             # a sequence is renamed only when the target does not exist; an existing target is aligned as described
@@ -579,8 +675,11 @@ list l = db.getAlignSql(schema_hash);
 
             if (i.getValue().typeCode() != NT_HASH) {
                 throw "SEQUENCE-DESCRIPTION-ERROR",
-                        sprintf("sequence '%s' schema definition has to be hash, but it's %s",
-                                name, i.getValue().type());
+                        sprintf("sequence %s schema definition has to be hash, but it's %s",
+                                DataProvider::AbstractDataProvider::isEncodingInvalid(name)
+                                    ? DataProvider::AbstractDataProvider::getErrorName(name)
+                                    : "'" + name + "'",
+                                i.getValue().type());
             }
 
             hash<auto> sh = i.getValue();
@@ -619,7 +718,7 @@ list l = db.getAlignSql(schema_hash);
             if (opt.db_table_cache.hasKey(name))
                 t = opt.db_table_cache{name};
             else {
-                t = (new Table(ds, name)).getTable();
+                t = (new Table(ds, name, table_opts)).getTable();
                 # store in db_table_cache
                 opt.db_table_cache.add(name, t);
             }
@@ -724,14 +823,14 @@ list l = db.getDropSchemaSql(schema_hash);
         AbstractDatabase::checkDriverOptions(\schema_hash.procedures, drv);
 
         # drop procedures
-        tl = dropSqlUnlocked("procedure", schema_hash, \getProcedure(), \makeProcedure(), opt, Type::String);
+        tl = dropSqlUnlocked("procedure", schema_hash, \getProcedure(), \makeProcedureIntern(), opt, Type::String);
         if (tl) l += tl;
 
         # now process DB functions
         AbstractDatabase::checkDriverOptions(\schema_hash.functions, drv);
 
         # drop functions
-        tl = dropSqlUnlocked("function", schema_hash, \getFunction(), \makeFunction(), opt, Type::String);
+        tl = dropSqlUnlocked("function", schema_hash, \getFunction(), \makeFunctionIntern(), opt, Type::String);
         if (tl) l += tl;
 
         # now process DB tables
@@ -804,8 +903,10 @@ list l = db.getDropSchemaSql(schema_hash);
         AbstractDatabase::checkDriverOptions(\schema_hash.view_map, drv);
         foreach hash<auto> i in (schema_hash.view_map.pairIterator()) {
             if (i.value.typeCode() != NT_STRING) {
-                throw "SCHEMA-DESCRIPTION-ERROR", sprintf("view_map %y value is not a string in the schema "
-                    "description hash; got type %y instead (%y)", i.key, i.value.type(), i.value);
+                throw "SCHEMA-DESCRIPTION-ERROR", sprintf("view_map %s value is not a string in the schema "
+                    "description hash; got type %y instead (%s)",
+                    DataProvider::AbstractDataProvider::getErrorName(i.key), i.value.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(i.value));
             }
             *AbstractView v = getView(i.key);
             if (v && !getView(i.value)) {
@@ -826,10 +927,16 @@ list l = db.getDropSchemaSql(schema_hash);
                 # view before SqlUtil 3.11.0 (ex: "updatable"), are ignored
                 case NT_HASH: vh = i.value{keys ViewDescriptionOptions}; break;
                 default:
-                    throw "VIEW-DESCRIPTION-ERROR", sprintf("view %y: expecting a string query or a view description "
-                        "hash; got type %y instead", name, i.value.type());
+                    throw "VIEW-DESCRIPTION-ERROR", sprintf("view %s: expecting a string query or a view description "
+                        "hash; got type %y instead", DataProvider::AbstractDataProvider::getErrorName(name),
+                        i.value.type());
             }
-            validateOptionsIntern("VIEW-DESCRIPTION-ERROR", ViewDescriptionOptions, \vh, name);
+            # the tag of the errors of the view description: a name that is not valid in its encoding is described
+            # (qore#9006); the check for whitespace no longer raises INVALID-ENCODING for it first
+            validateOptionsIntern("VIEW-DESCRIPTION-ERROR", ViewDescriptionOptions, \vh,
+                DataProvider::AbstractDataProvider::isEncodingInvalid(name)
+                    ? DataProvider::AbstractDataProvider::getErrorName(name)
+                    : name);
 
             *AbstractView v = view_cache{name} ?? getView(name);
 
@@ -840,8 +947,8 @@ list l = db.getDropSchemaSql(schema_hash);
                 continue;
             }
             if (!vh.src.val()) {
-                throw "VIEW-DESCRIPTION-ERROR", sprintf("view %y: the description has no \"src\" key with the query "
-                    "of the view", name);
+                throw "VIEW-DESCRIPTION-ERROR", sprintf("view %s: the description has no \"src\" key with the query "
+                    "of the view", DataProvider::AbstractDataProvider::getErrorName(name));
             }
 
             *string comment = supportsViewComments() && vh.comment.val() ? vh.comment : NOTHING;
@@ -1021,8 +1128,10 @@ list l = db.getDropSchemaSql(schema_hash);
             string key = i.getKey();
             auto value = i.getValue();
             if (value.typeCode() != NT_STRING)
-                throw "SCHEMA-DESCRIPTION-ERROR", sprintf("%s %y value is not a string in the schema description "
-                    "hash; got type %y instead (%y)", type + "_map", key, value.type(), value);
+                throw "SCHEMA-DESCRIPTION-ERROR", sprintf("%s %s value is not a string in the schema description "
+                    "hash; got type %y instead (%s)", type + "_map",
+                    DataProvider::AbstractDataProvider::getErrorName(key), value.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(value));
 
             *AbstractFunction f = get(key);
             # an object is renamed only when the target does not exist; an existing target is aligned as described
@@ -1125,6 +1234,18 @@ AbstractTable table = db.makeTable("table", th);
         @see SqlUtil::AbstractTable::constructor()
     */
     AbstractTable makeTable(string name, hash<auto> desc, *hash<auto> opts) {
+        # the method takes SQL text from the caller (a table description: native column types and default values, the
+        # source of triggers and check constraints, index expressions and partition bounds), which runs on the
+        # connection: only code that may take the connection (getDatasource()) calls it, as for tryExecRaw()
+        # (qore#8977); the check is in this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # the SQL source of the description of code whose sandbox refuses SQL text is refused by setupTable(), which
+        # this method calls for the same caller (qore#9135)
         # issue #4396: convert letters to lower case if necessary
         if (!opts.native_case) {
             name = name.lwr();
@@ -1132,9 +1253,23 @@ AbstractTable table = db.makeTable("table", th);
         # the table is a template: the driver reads nothing from the catalog for it, but values of the connection,
         # which it shares through the template cache (issue #5584)
         Tables cache = opts.table_cache ?? new Tables();
-        AbstractTable t = AbstractTable::getTable(ds, name, opts + {"template": cache, "caller_datasource": True});
+        # the table belongs to this object's owner from its creation (qore#8977), as do the target tables that its
+        # cache gets
+        AbstractTable t = AbstractTable::getTable(ds, name, opts + {"template": cache, "caller_datasource": True,
+            "datasource_of": self});
         t.setupTable(desc, opts + {"table_cache": cache});
         return t;
+    }
+
+    # gives the table objects of this object's connection in the given table cache that are not in the given hash of
+    # its previous objects, which the schema alignment created, this object's owner (qore#8977): a backstop, as the
+    # alignment creates its tables with this owner (see getAlignSql())
+    private:internal passDatasourceOwnerToNewTables(Tables cache, *hash<auto> before) {
+        foreach hash<auto> i in (cache.getHash().pairIterator()) {
+            if (before{i.key} != i.value && i.value.usesDatasource(ds)) {
+                passDatasourceOwner(i.value);
+            }
+        }
     }
 
     #! returns @ref True "True" if the database driver supports temporary tables
@@ -1208,17 +1343,47 @@ list<auto> rows = target.selectRows({"join": join_inner(tmp, NOTHING, {"id": "id
         @since %SqlUtil 3.1
     */
     AbstractTable createTempTable(string name, hash<auto> columns, *hash<auto> opts) {
+        # the method takes SQL text from the caller (a table description: native column types and default values, the
+        # source of triggers and check constraints, index expressions and partition bounds), which runs on the
+        # connection: only code that may take the connection (getDatasource()) calls it, as for tryExecRaw()
+        # (qore#8977); the check is in this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         if (!supportsTempTables()) {
             throw "TEMP-TABLE-ERROR", sprintf("the %y driver does not support temporary tables", getDriverName());
         }
         if (!columns) {
-            throw "TEMP-TABLE-ERROR", sprintf("cannot create temporary table %y: no columns were provided", name);
+            throw "TEMP-TABLE-ERROR", sprintf("cannot create temporary table %s: no columns were provided",
+                DataProvider::AbstractDataProvider::getErrorName(name));
+        }
+
+        # a native column definition of a temporary table (a native type, a native default value or a driver block)
+        # is written into the DDL as it is, and has no structured form here: code whose sandbox refuses SQL text gives
+        # the columns with their Qore types only (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+            foreach hash<auto> i in (columns.pairIterator()) {
+                if (i.value.typeCode() != NT_HASH) {
+                    continue;
+                }
+                foreach string k in (TempTableNativeColumnKeys) {
+                    if (i.value{k}) {
+                        sqlutil_check_caller_sql_fragment(caller, "temp_table_native", i.value{k}, NOTHING,
+                            sprintf("the %y key of column %y of temporary table %y", k, i.key, name));
+                    }
+                }
+            }
         }
 
         string scope = opts.scope ?? TT_Transaction;
         if (scope != TT_Transaction && scope != TT_Session) {
-            throw "TEMP-TABLE-ERROR", sprintf("invalid temporary table scope %y for table %y; expecting %y or %y",
-                scope, name, TT_Transaction, TT_Session);
+            throw "TEMP-TABLE-ERROR", sprintf("invalid temporary table scope %s for table %s; expecting %y or %y",
+                DataProvider::AbstractDataProvider::getErrorValue(scope),
+                DataProvider::AbstractDataProvider::getErrorName(name), TT_Transaction, TT_Session);
         }
         bool precreated = opts.precreated ?? False;
 
@@ -1226,9 +1391,9 @@ list<auto> rows = target.selectRows({"join": join_inner(tmp, NOTHING, {"id": "id
         # transaction is in progress; without this the temporary table would be created on one pooled connection
         # and be invisible to subsequent statements executed on a different pooled connection
         if (ds instanceof DatasourcePool && !cast<DatasourcePool>(ds).currentThreadInTransaction()) {
-            throw "TEMP-TABLE-ERROR", sprintf("cannot create temporary table %y: a transaction must be in progress "
+            throw "TEMP-TABLE-ERROR", sprintf("cannot create temporary table %s: a transaction must be in progress "
                 "on the calling thread when using a DatasourcePool; call DatasourcePool::beginTransaction() before "
-                "creating the temporary table", name);
+                "creating the temporary table", DataProvider::AbstractDataProvider::getErrorName(name));
         }
 
         # the physical (driver-mangled) name of the temporary table
@@ -1282,6 +1447,26 @@ AbstractFunction f = db.makeFunction("update_queue", src);
         @throw OPTION-ERROR invalid or unsupported option passed
     */
     AbstractFunction makeFunction(string name, string src, *hash<auto> opts) {
+        # the method takes SQL text from the caller (the source of a function or a procedure, which the object that it
+        # gives writes), which runs on the connection: only code that may take the connection (getDatasource()) calls
+        # it, as for tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the method
+        # that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "the source of a function");
+        }
+        return makeFunctionIntern(name, src, opts);
+    }
+
+    #! makeFunction() without the check of the caller, for the library's own SQL (qore#8977)
+    private AbstractFunction makeFunctionIntern(string name, string src, *hash<auto> opts) {
         validateOptionsIntern("OPTION-ERROR", getCreationOptions(), \opts);
 
         # issue #4396: convert letters to lower case if necessary
@@ -1308,6 +1493,26 @@ AbstractFunction f = db.makeProcedure("get_queue_info", src);
         @throw OPTION-ERROR invalid or unsupported option passed
     */
     AbstractFunction makeProcedure(string name, string src, *hash<auto> opt) {
+        # the method takes SQL text from the caller (the source of a function or a procedure, which the object that it
+        # gives writes), which runs on the connection: only code that may take the connection (getDatasource()) calls
+        # it, as for tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the method
+        # that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "the source of a procedure");
+        }
+        return makeProcedureIntern(name, src, opt);
+    }
+
+    #! makeProcedure() without the check of the caller, for the library's own SQL (qore#8977)
+    private AbstractFunction makeProcedureIntern(string name, string src, *hash<auto> opt) {
         validateOptionsIntern("OPTION-ERROR", getCreationOptions(), \opt);
 
         # issue #4396: convert letters to lower case if necessary
@@ -1335,7 +1540,7 @@ db.dropFunctionIfExists(name);
         *AbstractFunction f = getFunction(name);
         if (!f)
             return False;
-        return AbstractDatabase::doDrop(f.getDropSql(opt), "function", name, opt);
+        return doDropIntern(f.getDropSql(opt), "function", name, opt);
     }
 
     #! drops the given procedure if it exists; returns @ref True "True" if the procedure was dropped, @ref False "False" if not
@@ -1356,7 +1561,7 @@ db.dropProcedureIfExists(name);
         *AbstractFunction f = getProcedure(name);
         if (!f)
             return False;
-        return AbstractDatabase::doDrop(f.getDropSql(opt), "procedure", name, opt);
+        return doDropIntern(f.getDropSql(opt), "procedure", name, opt);
     }
 
     #! drops the given sequence if it exists; returns @ref True "True" if the sequence was dropped, @ref False "False" if not
@@ -1377,7 +1582,7 @@ db.dropSequenceIfExists(name);
         *AbstractSequence seq = getSequence(name);
         if (!seq)
             return False;
-        return AbstractDatabase::doDrop(seq.getDropSql(opt), "sequence", name, opt);
+        return doDropIntern(seq.getDropSql(opt), "sequence", name, opt);
     }
 
     #! drops the given view if it exists; returns @ref True "True" if the view was dropped, @ref False "False" if not
@@ -1398,7 +1603,7 @@ db.dropViewIfExists(name);
         *AbstractView obj = getView(name);
         if (!obj)
             return False;
-        return AbstractDatabase::doDrop(obj.getDropSql(opt), "view", name, opt);
+        return doDropIntern(obj.getDropSql(opt), "view", name, opt);
     }
 
     #! drops the given table if it exists; returns @ref True "True" if the table was dropped, @ref False "False" if not
@@ -1516,6 +1721,25 @@ string sql = db.getDropTableSqlIfExists(name);
     }
 
     bool doDrop(*softlist l, string type, string name, *hash<auto> opt) {
+        # the method takes SQL text from the caller (SQL statements, which it runs), which runs on the connection: only
+        # code that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "SQL statements to execute");
+        }
+        return doDropIntern(l, type, name, opt);
+    }
+
+    #! doDrop() without the check of the caller, for the library's own SQL (qore#8977)
+    private bool doDropIntern(*softlist l, string type, string name, *hash<auto> opt) {
         if (l) {
             AbstractDatabase::doCallback(opt, l, AC_Drop, type, name);
             on_success ds.commit();
@@ -1540,6 +1764,23 @@ list l = db.getAlignFunctionSql(f);
         @throw OPTION-ERROR invalid or unsupported option passed
         */
     list<auto> getAlignFunctionSql(AbstractFunction f, *hash<auto> opt) {
+        # the method takes SQL text from the caller (a schema description or a function object: the source of views,
+        # functions, procedures, types, packages, triggers and check constraints, native column types, index expressions
+        # and partition bounds, which the alignment writes, and that some drivers run on the connection to compare
+        # them), which runs on the connection: only code that may take the connection (getDatasource()) calls it, as for
+        # tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the method that calls
+        # it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "the source of a function");
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignSchemaOptions(), \opt);
 
         *AbstractFunction of = getFunctionImpl(f.name);
@@ -1571,6 +1812,23 @@ list l = db.getAlignProcedureSql(f);
         @throw OPTION-ERROR invalid or unsupported option passed
         */
     list<auto> getAlignProcedureSql(AbstractFunction f, *hash<auto> opt) {
+        # the method takes SQL text from the caller (a schema description or a function object: the source of views,
+        # functions, procedures, types, packages, triggers and check constraints, native column types, index expressions
+        # and partition bounds, which the alignment writes, and that some drivers run on the connection to compare
+        # them), which runs on the connection: only code that may take the connection (getDatasource()) calls it, as for
+        # tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the method that calls
+        # it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "the source of a procedure");
+        }
         *AbstractFunction of = getProcedureImpl(f.name);
 
         list l = ();
@@ -1595,9 +1853,27 @@ list l = db.getAlignProcedureSql(f);
 
         @return an AbstractTable argument for the given table name or @ref nothing if the table cannot be found
         */
-    *AbstractTable getTable(string name) {
-        AbstractTable t = AbstractTable::getTable(ds, name);
+    final *AbstractTable getTable(string name) {
+        AbstractTable t = getTableImpl(name);
+        # a table of this object's connection belongs to this object's owner (qore#8977), whichever driver created it
+        if (t.usesDatasource(ds)) {
+            passDatasourceOwner(t);
+        }
         return t.checkExistence() ? t : NOTHING;
+    }
+
+    #! returns an AbstractTable object for the given table name, which may not exist; for getTable()
+    /** A driver reimplements it to create the table with options of its own; getTable() gives the table this object's
+        owner and checks that it exists
+
+        @param name the uniquely-identifying name of the table
+
+        @return the table object, created on this object's connection
+
+        @since %SqlUtil 3.12.0
+    */
+    private AbstractTable getTableImpl(string name) {
+        return AbstractTable::getTable(ds, name, {"datasource_of": self});
     }
 
     #! returns an AbstractSequence argument for the given sequence name or @ref nothing if the sequence cannot be found
@@ -1796,12 +2072,15 @@ db.refreshMaterializedView("mv_sales_by_region", {"concurrent": True});
     refreshMaterializedView(string name, *hash<auto> opts) {
         if (!supportsMaterializedViews()) {
             throw "MATERIALIZED-VIEW-ERROR", sprintf("%s: database driver %y does not support materialized views; "
-                "cannot refresh %y", getDatasourceDesc(), ds.getDriverName(), name);
+                "cannot refresh %s", getDatasourceDesc(), ds.getDriverName(),
+                DataProvider::AbstractDataProvider::getErrorName(name));
         }
         validateOptionsIntern("MATERIALIZED-VIEW-ERROR", getMaterializedViewRefreshOptions(), \opts);
         if (!inlist(name, listMaterializedViews())) {
-            throw "MATERIALIZED-VIEW-ERROR", sprintf("%s: materialized view %y does not exist; known materialized "
-                "views: %y", getDatasourceDesc(), name, listMaterializedViews());
+            # a name that is not valid in its encoding is described (qore#9006)
+            throw "MATERIALIZED-VIEW-ERROR", sprintf("%s: materialized view %s does not exist; known materialized "
+                "views: %y", getDatasourceDesc(), DataProvider::AbstractDataProvider::getErrorName(name),
+                listMaterializedViews());
         }
         refreshMaterializedViewImpl(name, opts);
     }
@@ -1875,6 +2154,106 @@ db.refreshMaterializedView("mv_sales_by_region", {"concurrent": True});
     #! returns an iterator listing the string view names in the database
     Qore::ListIterator<string> viewIterator() {
         return sort(listViewsImpl()).iterator();
+    }
+
+    #! returns a sorted list of tablespace names in the database, or @ref nothing if tablespaces do not apply
+    /** @par Example:
+        @code{.py}
+*list<string> spaces = db.listTablespaces();
+if (exists spaces) {
+    printf("tablespaces: %y\n", spaces);
+}
+        @endcode
+
+        Returns the tablespace names visible to the connection (or the database's equivalent storage unit).
+        Note that visibility differs by engine: Oracle reports tablespaces usable by the connected user
+        (\c user_tablespaces), PostgreSQL reports every cluster tablespace in \c pg_catalog.pg_tablespace
+        (including \c pg_global and tablespaces without \c CREATE privilege), and SQL Server reports every
+        filegroup of the current database (\c sys.filegroups):
+        - PostgreSQL: all cluster tablespace names from \c pg_catalog.pg_tablespace (including \c pg_global
+          and tablespaces on which the connected role has no \c CREATE privilege)
+        - Oracle: tablespace names usable by the connected user from \c user_tablespaces (matching
+          \c dba_tablespaces for DBA users without requiring extra dictionary privileges; honors the
+          \c native_case option like @ref listTables())
+        - SQL Server: database filegroup names from \c sys.filegroups (SQL Server's equivalent of tablespaces)
+        - SQLite3, Firebird, and Sybase ASE: returns @ref nothing ("not applicable") so callers can skip
+          tablespace validation instead of failing
+        - MySQL/MariaDB: returns @ref nothing ("not applicable") as a current limitation because
+          @ref mysqlsqlutilintro "MysqlSqlUtil" DDL does not place tables in tablespaces (even on MySQL 8
+          instances that support InnoDB general tablespaces)
+
+        @return a sorted list of tablespace names, or @ref nothing if tablespaces are not applicable to this database
+
+        @see tablespaceExists()
+
+        @since SqlUtil 3.12.0
+    */
+    *list<string> listTablespaces() {
+        # enforce DOM_DATABASE consistently even on drivers whose implementation returns NOTHING without querying
+        ds.getDriverName();
+        *list<string> l = listTablespacesImpl();
+        return exists l ? sort(l) : NOTHING;
+    }
+
+    #! returns @ref True if the named tablespace exists, @ref False if it does not, or @ref nothing if tablespaces do not apply
+    /** @par Example:
+        @code{.py}
+*bool ok = db.tablespaceExists(opt.data_tablespace);
+if (ok === False) {
+    throw "TABLESPACE-ERROR", sprintf("tablespace %y does not exist", opt.data_tablespace);
+}
+# ok === NOTHING means tablespaces do not apply to this database; skip validation
+        @endcode
+
+        Performs a read-only, parameterized catalog check using the database's DDL identifier-folding and quoting
+        rules so the result matches what DDL such as <tt>CREATE TABLE ... TABLESPACE</tt> resolves.
+        Note that "exists" reflects each engine's catalog scope: Oracle checks tablespaces usable by the connected
+        user (\c user_tablespaces), PostgreSQL checks all cluster tablespaces in \c pg_catalog.pg_tablespace
+        (including \c pg_global and tablespaces without \c CREATE privilege), and SQL Server checks database
+        filegroups in \c sys.filegroups:
+        - PostgreSQL: queries \c pg_catalog.pg_tablespace (all cluster tablespaces, including \c pg_global and
+          tablespaces without \c CREATE privilege); a double-quoted name (<tt>"MyTs"</tt>, with doubled
+          inner quotes unescaped) is matched case-sensitively as given; an unquoted regular non-reserved identifier
+          folds ASCII <tt>A-Z</tt> to lowercase; an unquoted reserved word or name containing special characters is
+          matched case-sensitively as \c PgsqlSqlUtilBase quotes it in DDL
+        - Oracle: queries \c user_tablespaces (accessible to every role without extra privileges and scoped to
+          tablespaces usable by the connected user); a double-quoted name (<tt>"USERS"</tt>) is matched
+          case-sensitively as given (inner double quotes are rejected); an unquoted name folds to uppercase
+        - SQL Server: queries \c sys.filegroups using the database's collation; <tt>[...]</tt> and <tt>"..."</tt>
+          delimiters are unwrapped matching filegroup DDL
+        - SQLite3, Firebird, and Sybase ASE: returns @ref nothing ("not applicable") so callers can skip validation
+        - MySQL/MariaDB: returns @ref nothing ("not applicable") as a current limitation because
+          @ref mysqlsqlutilintro "MysqlSqlUtil" DDL does not place tables in tablespaces (even on MySQL 8
+          instances that support InnoDB general tablespaces)
+
+        @param name the tablespace name as it would be used in DDL (quoted or unquoted)
+
+        @return @ref True if the tablespace exists, @ref False if it does not, or @ref nothing if tablespaces are
+        not applicable to this database
+
+        @throw IDENTIFIER-ERROR the name is empty, contains a NUL character, is invalid in its encoding, or uses
+        invalid identifier quoting for the target database
+
+        @see listTablespaces()
+
+        @since SqlUtil 3.12.0
+    */
+    *bool tablespaceExists(string name) {
+        AbstractDatabase::checkTablespaceName(name, ds.getDriverName());
+        return tablespaceExistsImpl(name);
+    }
+
+    #! validates that a tablespace name is valid in its encoding, non-empty, and has no NUL character
+    private:internal static checkTablespaceName(string name, string driver) {
+        try {
+            # convert to another encoding so invalid byte sequences / lone surrogates are always detected
+            string check = convert_encoding(name, name.encoding() == "UTF-8" ? "UTF-16BE" : "UTF-8");
+            remove check;
+        } catch (hash<ExceptionInfo> ex) {
+            throw "IDENTIFIER-ERROR", sprintf("%s: tablespace name %s is not valid in its encoding (%s): %s: %s",
+                driver, DataProvider::AbstractDataProvider::getErrorName(name), name.encoding(), ex.err, ex.desc);
+        }
+        AbstractSqlUtilBase::checkIdentifier(name, driver);
     }
 
     #! Rebuild an index in the DB
@@ -2067,8 +2446,9 @@ db.refreshMaterializedView("mv_sales_by_region", {"concurrent": True});
         try {
             drv = nds.getDriverRealName();
         } catch (hash<ExceptionInfo> ex) {
-            rethrow "DATABASE-DRIVER-ERROR", sprintf("cannot determine real driver name through the %y driver: %s: "
-                "%s", qname, ex.err, ex.desc);
+            # a driver name that is not valid in its encoding is described (a custom datasource; qore#9006)
+            rethrow "DATABASE-DRIVER-ERROR", sprintf("cannot determine real driver name through the %s driver: %s: "
+                "%s", DataProvider::AbstractDataProvider::getErrorName(qname), ex.err, ex.desc);
         }
 
         # generate module and module namespace name
@@ -2085,8 +2465,10 @@ db.refreshMaterializedView("mv_sales_by_region", {"concurrent": True});
         try {
             load_module(mn);
         } catch (hash<ExceptionInfo> ex) {
-            throw "DATABASE-DRIVER-ERROR", sprintf("%s: no support for driver %y yet: %s: %s", get_ex_pos(ex), drv,
-                ex.err, ex.desc);
+            # a driver name that is not valid in its encoding is described (a custom datasource; the loader's
+            # message escapes the bytes of the module name made from it; qore#9006)
+            throw "DATABASE-DRIVER-ERROR", sprintf("%s: no support for driver %s yet: %s: %s", get_ex_pos(ex),
+                DataProvider::AbstractDataProvider::getErrorName(drv), ex.err, ex.desc);
         }
         return mn;
     }
@@ -2294,6 +2676,26 @@ db.refreshMaterializedView("mv_sales_by_region", {"concurrent": True});
     private abstract list<string> listProceduresImpl();
     private abstract list<string> listSequencesImpl();
     private abstract list<string> listViewsImpl();
+
+    #! returns a list of tablespace names or @ref nothing if tablespaces are not applicable to this database
+    /** This base implementation returns @ref nothing; drivers that support tablespaces (or an equivalent such as
+        SQL Server filegroups) override it.
+
+        @since SqlUtil 3.12.0
+    */
+    private *list<string> listTablespacesImpl() {
+        return NOTHING;
+    }
+
+    #! returns @ref True if the named tablespace exists, @ref False if not, or @ref nothing if not applicable
+    /** This base implementation returns @ref nothing; drivers that support tablespaces (or an equivalent such as
+        SQL Server filegroups) override it.
+
+        @since SqlUtil 3.12.0
+    */
+    private *bool tablespaceExistsImpl(string name) {
+        return NOTHING;
+    }
 
     #! returns the next value in the given sequence
     private abstract int getNextSequenceValueImpl(string name);

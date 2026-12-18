@@ -1,0 +1,16 @@
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+
+module ProgramOutputFixture {
+    version = "1.0";
+    desc = "Checks output from a module shared by two Programs";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace ProgramOutputFixture {
+    public sub emit_from_module(string text) {
+        print(text);
+    }
+}

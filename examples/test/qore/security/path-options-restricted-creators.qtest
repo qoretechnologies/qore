@@ -124,7 +124,7 @@ string sub err(hash<ExceptionInfo> ex) {
             "ndjson read": ("NdjsonDataProvider::NdjsonReadDataProvider", ({"path": input},), "search", True),
             "yaml document read": ("YamlDocumentDataProvider::YamlDocumentReadDataProvider", ({"path": input},),
                 "search", True),
-            "csv read": ("CsvUtil::CsvReadDataProvider", (input,), "none", False),
+            "csv read": ("CsvUtil::CsvReadDataProvider", (input,), "search", True),
             "csv write": ("CsvUtil::CsvWriteDataProvider", (out,), "none", False),
             "fixed-length read": ("FixedLengthUtil::FixedLengthReadDataProvider",
                 (input, {"r": {"a": {"length": 1, "type": "string"}}}), "none", False),

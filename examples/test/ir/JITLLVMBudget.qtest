@@ -18,7 +18,7 @@
 /** The IR instruction budget (QORE_JIT_MAX_IR_INSTRUCTIONS) did not tell how large the native code of a function is:
     an instruction on an untyped value lowers to about three times the LLVM code of one on a typed value, and a
     function of untyped locals within the IR budget took 40 s and 0.9 GB to compile.  The lowered module is checked
-    against QORE_JIT_MAX_LLVM_INSTRUCTIONS (by default 52000 at the default JIT optimization level 3, 0 for no limit,
+    against QORE_JIT_MAX_LLVM_INSTRUCTIONS (by default 112000 at the default JIT optimization level 3, 0 for no limit,
     and no limit when it is not set and QORE_JIT_MAX_IR_INSTRUCTIONS is 0) before it is optimized, by its compile cost
     (qore#8296): a function over it stays on the IR tier, with the results of the AST.
 */
@@ -86,7 +86,7 @@ class JITLLVMBudgetTest inherits QUnit::Test {
         assertFalse(overBudget(r), "not skipped: " + r.trace.join("\n"));
         assertTrue(compiledNatively(r), "compiled: " + r.trace.join("\n"));
         int size = loweredSize(code);
-        assertTrue(size > 0 && size <= 52000, "lowered size within the default budget of level 3: " + size);
+        assertTrue(size > 0 && size <= 112000, "lowered size within the default budget of level 3: " + size);
         assertEq(getAstOutput(code), r.stdout, "results");
     }
 

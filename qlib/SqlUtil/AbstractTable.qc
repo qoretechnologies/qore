@@ -139,6 +139,7 @@ public class AbstractTable inherits AbstractSqlUtilBase {
             "superquery": Type::Hash,
             "forupdate": Type::Boolean,
             "forupdate_no_key": Type::Boolean,
+            "forshare": Type::Boolean,
             # the lock wait of a locking select (since SqlUtil 3.11.0)
             "lock_wait": Type::NothingType,
             "partition": Type::String,
@@ -168,13 +169,14 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         /** @since %SqlUtil 3.11.0
         */
         const list<string> RecursiveQueryRefusedOptions = ("superquery", "forupdate", "forupdate_no_key",
-            "lock_wait", "partition");
+            "forshare", "lock_wait", "partition");
 
         #! the select options that the anchor and the step of a recursive query cannot have
         /** @since %SqlUtil 3.11.0
         */
         const list<string> RecursiveQueryMemberRefusedOptions = ("recursive", "superquery", "forupdate",
-            "forupdate_no_key", "lock_wait", "orderby", "desc", "limit", "offset", "union", "union_all", "intersect", "except");
+            "forupdate_no_key", "forshare", "lock_wait", "orderby", "desc", "limit", "offset", "union", "union_all",
+            "intersect", "except");
 
         #! the default name of the common table expression of a recursive query
         /** @since %SqlUtil 3.11.0
@@ -297,6 +299,14 @@ public class AbstractTable inherits AbstractSqlUtilBase {
             "driver": Type::Hash,
             "subpartition": Type::Hash,
         };
+
+        #! the keys of a partition specification whose values are written into the DDL as they are (qore#9135)
+        /** The \c driver key of a specification is merged into it before they are read (its keys are those of the
+            specification), so it is checked with them
+
+            @since SqlUtil 3.12.0
+        */
+        const list<string> PartitionSqlFragmentKeys = ("bound_from_sql", "bound_to_sql", "bound_sql", "values_sql");
 
         #! partition specification options
         /** @since SqlUtil 3.0.0
@@ -725,11 +735,13 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         /** @since %SqlUtil 3.1
         */
         bool temp_precreated = False;
-
-        hash m_customCopMap = {};
     }
 
     private:internal {
+        # the custom column operators, which only addCustomCopOperator() adds after its check of SQL text: a subclass
+        # does not write it (qore#9135)
+        hash m_customCopMap = {};
+
         # True if the object was created while code without access of its own to the application's data was served
         # (qore#8947): such code may not use it in a query of another table of its connection as a table that it was
         # given (see getSubtableFromObject()).  An object that the library creates for such code is owned by no
@@ -737,14 +749,31 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         # member is never taken from the data), and copy() keeps it
         transient bool created_for_confined = sqlutil_caller_lacks_host_data_access();
 
-        # True if the object was created for such code with a datasource that the code gave itself (qore#8947): a
-        # template table, a table that a Tables cache or a schema alignment created with the datasource given to it,
-        # or a target table that the table cache of such an object gets (the internal option "caller_datasource" of
-        # getTable()); the code reaches every table of that connection by its name with the datasource, so the table
-        # caches of the foreign constraints of the object get the target tables as for other code (see
-        # checkCallerTableCacheName()).  A copy keeps it (the members of the object are copied), as a copy gives no
-        # more than the object; an object that is deserialized is not such an object
-        transient bool caller_datasource = False;
+        # the ID of the Program whose code created the object for such code with a datasource that the code gave
+        # itself (qore#8947), if any: a template table, a table that a Tables cache or a schema alignment created
+        # with the datasource given to it, or a target table that the table cache of such an object gets for that
+        # code (the internal option "caller_datasource" of getTable()).  That code reaches every table of the
+        # connection by its name with the datasource, so the table caches of the foreign constraints of the object
+        # get the target tables for it as for other code (see callerGaveDatasource()); other code that holds the
+        # object gets nothing more from it, as the exemption belongs to the code, not to the object.  A copy keeps it
+        # (the members of the object are copied); an object that is deserialized is not such an object
+        transient *int caller_datasource_pgm;
+
+        # True while the object takes a description that the library wrote itself (setupLibraryTableIntern()): its
+        # SQL fragments are not its caller's, so they are not checked as the caller's (qore#9135)
+        bool library_description = False;
+
+        # True once a description object of this table is shared with another table, or the other table's with this
+        # table (qore#8947; see sharesDescriptionsWith()): a table cache of tables of one connection and owner, or a
+        # copy of the table (copy()); the table's owner and connection are not changed then (see ownerChanging()), as
+        # the other table's description objects would be reached through it under another owner or connection.  A
+        # copy keeps it (the members of the object are copied)
+        transient bool shares_descriptions = False;
+
+        # True once the owner or the connection of this table changed while the table had description objects
+        # (qore#8947; see ownerChanging()): code may hold them from the earlier owner or connection, so the table
+        # shares no description object with another table any more.  A copy keeps it
+        transient bool pair_changed = False;
     }
 
     #! creates the object; private constructor
@@ -765,23 +794,56 @@ public class AbstractTable inherits AbstractSqlUtilBase {
     }
 
     #! copies the object
+    /** @note The copy shares description objects with the table that was copied if the table had an index or a
+        foreign constraint, or a key (its primary key or a unique constraint) that recorded a foreign constraint of
+        another table (the copy keeps the columns and constraints of the indexes, the targets of the foreign
+        constraints and the recorded foreign constraints), so neither changes its owner or its connection afterwards
+        (see @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "setDatasourceOwner()" and setDatasource(); since
+        %SqlUtil 3.12.0); a table that has none of them is not affected, as its columns, its primary key and its other
+        constraints are copied (ex: a table with only a primary key after cache()).  A copy made by code that may not
+        change the table without the database (see @ref sqlutil_sandbox_object_changes) shares no description object
+        with it, and the table is not changed (since %SqlUtil 3.12.0)
+    */
     copy(AbstractTable old) {
         # a copy of an object that was created for code without access of its own to the application's data, or a copy
         # made for such code, is such an object as well (qore#8947)
         created_for_confined = old.created_for_confined || sqlutil_caller_lacks_host_data_access();
-        # copy container objects
+        # the copy would share description objects of the old table (qore#8947): the containers copy the objects
+        # that they hold, but those copies keep the objects that they refer to (see AbstractIndex::copy()), so the
+        # copy shares its indexes' columns and constraints, its foreign constraints' targets and the source
+        # constraints that its keys recorded (foreign constraints of other tables, also description copies that
+        # are not marked as sharing); the copy of a primary key, unique constraint or check constraint without
+        # source constraints shares nothing, as it copies its columns (see AbstractHashContainer::copy()), and an
+        # empty container holds nothing.
+        # The library's own working copy (getAlignSql()) and a copy that code makes that may not change the old table
+        # without the database share none: the working copy's changes (ex: a renamed column) must not change the old
+        # table, and marking the old table as sharing would change it (its owner could not move it any more);
+        # otherwise both tables are marked as sharing, so neither changes its owner or its connection (see
+        # ownerChanging())
+        bool working_copy = AbstractTable::isWorkingCopyOf(old);
+        # final methods decide it, which a subclass of a container or of a constraint does not reimplement
+        bool shares = !sqlutil_description_copy() && ((indexes && indexes.holdsEntries())
+            || (foreignConstraints && foreignConstraints.holdsEntries())
+            || (primaryKey && primaryKey.hasSourceConstraints())
+            || (constraints && constraints.hasSourceConstraints()));
+        bool isolated = shares && (working_copy || !old.callerMayUseConnection());
+        # copy container objects; an isolated copy copies the description objects that they hold as well
         if (columns)
-            columns @= columns.copy();
+            columns @= isolated ? cast<Columns>(AbstractTable::copyDescription(columns)) : columns.copy();
         if (primaryKey)
-            primaryKey @= primaryKey.copy();
+            primaryKey @= isolated ? cast<AbstractPrimaryKey>(AbstractTable::copyDescription(primaryKey))
+                : primaryKey.copy();
         if (indexes)
-            indexes @= indexes.copy();
+            indexes @= isolated ? cast<Indexes>(AbstractTable::copyDescription(indexes)) : indexes.copy();
         if (foreignConstraints)
-            foreignConstraints @= foreignConstraints.copy();
+            foreignConstraints @= isolated
+                ? cast<ForeignConstraints>(AbstractTable::copyDescription(foreignConstraints))
+                : foreignConstraints.copy();
         if (constraints)
-            constraints @= constraints.copy();
+            constraints @= isolated ? cast<Constraints>(AbstractTable::copyDescription(constraints))
+                : constraints.copy();
         if (triggers)
-            triggers @= triggers.copy();
+            triggers @= isolated ? cast<Triggers>(AbstractTable::copyDescription(triggers)) : triggers.copy();
         if (partitionStrategy) {
             hash<PartitionStrategy> ps(partitionStrategy);
             partitionStrategy = ps;
@@ -793,11 +855,27 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         partitionStrategyLoaded = old.partitionStrategyLoaded;
         partitionsLoaded = old.partitionsLoaded;
 
+        if (isolated) {
+            # the copy holds description copies only
+            shares_descriptions = False;
+        } else if (shares) {
+            shares_descriptions = True;
+            old.shares_descriptions = True;
+        }
+
         # the copied indexes support the copied constraints, not those of the table that was copied, so that a
-        # constraint renamed or dropped with its index in the copy is the one that the index supports
+        # constraint renamed or dropped with its index in the copy is the one that the index supports; the constraint
+        # of each index is found from the index of the table that was copied, as an isolated copy's index holds a copy
+        # of it; the entries are read from the contained hashes, as a subclass of a container does not inherit its
+        # memberGate()
         if (indexes) {
-            foreach AbstractIndex ix in (indexes.iterator()) {
-                *AbstractColumnSupportingConstraint c = ix.getSupportingConstraint();
+            foreach hash<auto> ii in (indexes.getHash().pairIterator()) {
+                AbstractIndex ix = ii.value;
+                *AbstractIndex oix = old.indexes.getHash(){ii.key};
+                if (!oix) {
+                    continue;
+                }
+                *AbstractColumnSupportingConstraint c = oix.getSupportingConstraint();
                 if (c) {
                     if (old.primaryKey && c == old.primaryKey) {
                         ix.setSupportingConstraint(primaryKey);
@@ -805,17 +883,18 @@ public class AbstractTable inherits AbstractSqlUtilBase {
                         foreach hash<auto> i in (old.constraints.getHash().pairIterator()) {
                             if (i.value == c) {
                                 ix.setSupportingConstraint(cast<AbstractColumnSupportingConstraint>(
-                                    constraints{i.key}));
+                                    constraints.getHash(){i.key}));
                                 break;
                             }
                         }
                     }
                 }
-                *AbstractForeignConstraint fk = ix.getForeignConstraint();
+                *AbstractForeignConstraint fk = oix.getForeignConstraint();
                 if (fk && old.foreignConstraints) {
                     foreach hash<auto> i in (old.foreignConstraints.getHash().pairIterator()) {
                         if (i.value == fk) {
-                            ix.setSupportingConstraint(cast<AbstractForeignConstraint>(foreignConstraints{i.key}));
+                            ix.setSupportingConstraint(cast<AbstractForeignConstraint>(
+                                foreignConstraints.getHash(){i.key}));
                             break;
                         }
                     }
@@ -824,6 +903,26 @@ public class AbstractTable inherits AbstractSqlUtilBase {
         }
 
         copyImpl(old);
+    }
+
+    # makes the library's own working copy of this table, which no other code reaches (qore#8947): the copy holds
+    # description copies, so what the library changes in it does not change this table, which it does not mark as
+    # sharing (see copy())
+    private:internal AbstractTable workingCopy() {
+        *AbstractTable old = sqlutil_working_copy_of;
+        sqlutil_working_copy_of = self;
+        on_exit sqlutil_working_copy_of = old;
+        return self.copy();
+    }
+
+    # if the copy of the given table is the library's own working copy (see workingCopy()); only the first copy of the
+    # table is (qore#8947)
+    private:internal static bool isWorkingCopyOf(AbstractTable old) {
+        if (sqlutil_working_copy_of !== old) {
+            return False;
+        }
+        remove sqlutil_working_copy_of;
+        return True;
     }
 
     #! changes the datasource for the table; if the \c inDb flag is @ref True "True", then it is set to @ref False "False" by calling this method
@@ -837,13 +936,40 @@ table.create();
         @param nds the new datasource for the table
 
         @note it's generally not safe to call this method while SQL operations are in progress in other threads on the same table
+
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: code that was only lent the table does not move it, and the
+        data that its owner writes and reads with it, to another connection (see @ref sqlutil_sandbox_object_changes;
+        since %SqlUtil 3.12.0)
+        @throw PERMISSION-DENIED the table shares description objects with another table, which would be reached
+        through it on the other connection: a table of the same connection and owner in a table cache that recorded a
+        foreign constraint between them, or a table and its copy made while the table had an index or a foreign
+        constraint, or a key that recorded a foreign constraint of another table (see
+        @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.12.0)
+
+        @note A table that has description objects shares none of them with another table after its connection
+        changed (since %SqlUtil 3.12.0)
     */
     setDatasource(AbstractDatasource nds) {
+        # code that was lent the table would move the owner's queries to a connection of its own (qore#8977): only code
+        # that may take the connection (getDatasource()) changes it; the check is in this method itself, as it reads
+        # the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         # the types of the key columns are read from the new datasource (issue #6676)
         remove upsert_key_casts;
         l.lock();
         on_exit l.unlock();
 
+        if (nds != ds) {
+            ownerChanging("setDatasource");
+        }
         ds = nds;
         inDb = False;
         # the keys of another connection's driver are read again
@@ -876,6 +1002,23 @@ table.create();
     }
 
     private bool supportsNonKeyUpdateLocksImpl() {
+        return False;
+    }
+
+    #! Returns whether the driver supports shared row locks through the @ref select_option_forshare "forshare" select option
+    /** @return @ref True if the driver supports the @c forshare select option (emitting @c FOR @c SHARE or
+        @c LOCK @c IN @c SHARE @c MODE); @ref False if @c forshare raises @c FORSHARE-NOT-SUPPORTED
+
+        @note Shared row locks allow concurrent transactions to hold shared locks on the same rows while
+        excluding conflicting exclusive row locks and updates until the holding transaction ends.
+
+        @since %SqlUtil 3.11.0
+    */
+    bool supportsSharedRowLocks() {
+        return supportsSharedRowLocksImpl();
+    }
+
+    private bool supportsSharedRowLocksImpl() {
         return False;
     }
 
@@ -1126,6 +1269,30 @@ map printf("unique constraint %s\n", $1.getName()), table.getUniqueConstraintIte
         @return an iterator for all unique constraints on the table (including the primary key if any)
     */
     Qore::AbstractIterator<AbstractConstraint> getUniqueConstraintIterator() {
+        # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
+        # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
+        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        Qore::AbstractIterator<AbstractConstraint> i = getUniqueConstraintIteratorIntern();
+        if (!callerGetsDescriptionCopy()) {
+            return i;
+        }
+        # an iterator over copies (qore#9135)
+        list<AbstractConstraint> l = ();
+        while (i.next()) {
+            push l, AbstractTable::copyDescription(i.getValue());
+        }
+        return new ListIterator<AbstractConstraint>(l);
+    }
+
+    #! getUniqueConstraintIterator() without the check of the caller, for the library's own use (qore#8977)
+    private:internal Qore::AbstractIterator<AbstractConstraint> getUniqueConstraintIteratorIntern() {
         bool lck = !l.lockOwner();
         if (lck)
             l.lock();
@@ -1215,8 +1382,27 @@ t.tryExec("drop table tmp_table");
         @param sql the SQL to execute
 
         @return any return value from the SQL command executed
+
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     auto tryExec(string sql) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "an SQL statement to execute");
+        }
         return tryExecArgsImpl(sql, argv);
     }
 
@@ -1230,8 +1416,27 @@ t.tryExec("delete from tmp_table where id = %v and name = %v", arglist);
         @param args the bind / placeholder or other arguments corresponding to the SQL string
 
         @return any return value from the SQL command executed
+
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     auto tryExecArgs(string sql, *softlist<auto> args) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "an SQL statement to execute");
+        }
         return tryExecArgsImpl(sql, args);
     }
 
@@ -1246,8 +1451,27 @@ t.tryExecRaw("drop table tmp_table");
         @param sql the SQL to execute
 
         @return any return value from the SQL command executed
+
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     auto tryExecRaw(string sql) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "an SQL statement to execute");
+        }
         return tryExecRawImpl(sql);
     }
 
@@ -1530,8 +1754,13 @@ table.create();
         @note for internal use by @ref SqlUtil::AbstractDatabase::createTempTable(); does not issue any SQL
 
         @since %SqlUtil 3.1
+
+        @throw PERMISSION-DENIED the calling code is restricted, a tenant or may not access a database and may not
+        use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     setTempScope(string scope, bool precreated = False) {
+        # it changes the object without the database (qore#8947)
+        checkCallerMayChangeObject("setTempScope");
         temp_scope = scope;
         temp_precreated = precreated;
     }
@@ -1541,8 +1770,14 @@ table.create();
         temporary table; does not issue any SQL
 
         @since %SqlUtil 3.1
+
+        @throw PERMISSION-DENIED the calling code is restricted, a tenant or may not access a database and may not
+        use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     setInDb(bool in_db = True) {
+        # it changes the object without the database: an object that is not known to be in the database is changed
+        # without it (see execSql()) (qore#8947)
+        checkCallerMayChangeObject("setInDb");
         inDb = in_db;
         if (in_db) {
             manual = False;
@@ -1754,8 +1989,18 @@ table.rename("new_name");
         cache
 
         @see getRenameSql()
+
+        @throw PERMISSION-DENIED the calling code is restricted, a tenant or may not access a database and may not
+        use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     rename(string new_name, *reference<string> sql, *Tables table_cache) {
+        # the object is renamed without the database when it is not known to be in it (see execSql()), so it would
+        # name another table for all code that holds it (qore#8947)
+        checkCallerMayChangeObject("rename");
+        # the table cache is changed after the database: it is checked first, so that a refusal changes nothing
+        if (table_cache) {
+            table_cache.checkCallerMayRename(name);
+        }
         # issue #3352: do not execute runtime SQL while holding the lock
         {
             l.lock();
@@ -1768,10 +2013,21 @@ table.rename("new_name");
         doRenameIntern(new_name, table_cache);
     }
 
-    private doRenameIntern(string new_name, *Tables table_cache) {
-        if (table_cache)
-            table_cache.tableRenamed(name, new_name, getSqlName());
+    # renames the object without the database; private:internal: it is not part of the drivers' contract, and a subclass
+    # that code declared itself (also code without a sandbox that may not access a database) does not call it on an
+    # object that it was lent (qore#8947)
+    private:internal doRenameIntern(string new_name, *Tables table_cache) {
+        if (!table_cache) {
+            name = new_name;
+            return;
+        }
+        # the object is renamed before the cache, so that the cache gives the foreign constraints that reference the
+        # table its new name and its new SQL name; the old name is restored if the cache refuses the rename
+        string old_name = name;
+        string old_sql_name = getSqlName();
         name = new_name;
+        on_error name = old_name;
+        table_cache.tableRenamed(old_name, new_name, old_sql_name);
     }
 
     #! returns @ref True "True" if the table has no data rows, @ref False "False" if not
@@ -1842,6 +2098,38 @@ list<auto> changes = source_table.getAlignSql(target);
         @throw DESCRIPTION-ERROR invalid or unsupported description hash value passed
     */
     setupTable(hash<auto> desc, *hash<auto> opt) {
+        # the method takes SQL text from the caller (a table description: native column types and default values, the
+        # source of triggers and check constraints, index expressions and partition bounds), which runs on the
+        # connection: only code that may take the connection (getDatasource()) calls it, as for tryExecRaw()
+        # (qore#8977); the check is in this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # the SQL source of a description of code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            *string what = sqlutil_description_sql_text(desc);
+            if (what) {
+                sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(), what);
+            }
+        }
+        setupTableIntern(desc, opt);
+    }
+
+    #! setupTable() for a description that the library wrote itself, whose SQL fragments are not the caller's (qore#9135)
+    /** The object must be one that the library created for the call and that no other code holds yet; private:internal,
+        so that a subclass cannot take its own description as the library's
+    */
+    private:internal setupLibraryTableIntern(hash<auto> desc, *hash<auto> opt) {
+        library_description = True;
+        on_exit library_description = False;
+        setupTableIntern(desc, opt);
+    }
+
+    #! setupTable() without the check of the caller, for the library's own tables (qore#8977)
+    private:internal setupTableIntern(hash<auto> desc, *hash<auto> opt) {
         # check description
         validateOptionsIntern("DESCRIPTION-ERROR", getTableDescriptionHashOptions(), \desc);
 
@@ -1942,8 +2230,9 @@ list<auto> changes = source_table.getAlignSql(target);
         # process column definitions
         foreach string cn in (columns.keyIterator()) {
             if (columns{cn}.typeCode() != NT_HASH)
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to column key %y is not a hash, got type %y "
-                    "instead (%y)", getDesc(), cn, columns{cn}.type(), columns{cn});
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to column key %s is not a hash, got type %y "
+                    "instead (%s)", getDesc(), DataProvider::AbstractDataProvider::getErrorName(cn), columns{cn}.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(columns{cn}));
             AbstractDatabase::checkDriverOptions(\columns{cn}, drv);
         }
         desc.columns = columns;
@@ -1983,8 +2272,10 @@ list<auto> changes = source_table.getAlignSql(target);
         # add indexes to table
         foreach string ixn in (desc.indexes.keyIterator()) {
             if (desc.indexes{ixn}.typeCode() != NT_HASH)
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to index key %y is not a hash, got type %y "
-                    "instead (%y)", getDesc(), ixn, desc.indexes{ixn}.type(), desc.indexes{ixn});
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to index key %s is not a hash, got type %y "
+                    "instead (%s)", getDesc(), DataProvider::AbstractDataProvider::getErrorName(ixn),
+                    desc.indexes{ixn}.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(desc.indexes{ixn}));
 
             hash<auto> ih = desc.indexes{ixn};
 
@@ -1992,8 +2283,10 @@ list<auto> changes = source_table.getAlignSql(target);
             AbstractDatabase::checkDriverOptions(\ih, drv);
 
             if (!ih.columns || !inlist(ih.columns.typeCode(), (NT_LIST, NT_STRING)))
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to \"columns\" key for index %y is not a list "
-                    "or a string, got type %y instead (%y)", getDesc(), ixn, ih.columns.type(), ih.columns);
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to \"columns\" key for index %s is not a list "
+                    "or a string, got type %y instead (%s)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(ixn), ih.columns.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(ih.columns));
 
             # build the per-index option hash: take the global index options from opt, plus any
             # index-specific keys from ih (e.g. method, with, opclass, index_tablespace); the "unique"
@@ -2008,8 +2301,8 @@ list<auto> changes = source_table.getAlignSql(target);
                 throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to primary_key is not a hash, got type %y "
                     "instead (%y)", getDesc(), desc.primary_key.type(), desc.primary_key);
             if (!desc.primary_key.name || desc.primary_key.name.typeCode() != NT_STRING)
-                throw "DESCRIPTION-ERROR", sprintf("%s: missing string value for 'name' key in primary_key hash: %y",
-                    getDesc(), desc.primary_key);
+                throw "DESCRIPTION-ERROR", sprintf("%s: missing string value for 'name' key in primary_key hash: %s",
+                    getDesc(), DataProvider::AbstractDataProvider::getErrorValue(desc.primary_key));
 
             hash<auto> pk_opt = opt.(getConstraintOptions().keys())
                 + (desc.primary_key - ("name", "columns"));
@@ -2022,17 +2315,20 @@ list<auto> changes = source_table.getAlignSql(target);
         # add unique constraints to table
         foreach string un in (desc.unique_constraints.keyIterator()) {
             if (desc.unique_constraints{un}.typeCode() != NT_HASH)
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to index key %y is not a hash, got type %y "
-                    "instead (%y)", getDesc(), un, desc.unique_constraints{un}.type(), desc.unique_constraints{un});
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to index key %s is not a hash, got type %y "
+                    "instead (%s)", getDesc(), DataProvider::AbstractDataProvider::getErrorName(un),
+                    desc.unique_constraints{un}.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(desc.unique_constraints{un}));
 
             hash<auto> ch = desc.unique_constraints{un};
 
             AbstractDatabase::checkDriverOptions(\ch, drv);
 
             if (!ch.columns || !inlist(ch.columns.typeCode(), (NT_LIST, NT_STRING)))
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to \"columns\" key for unique constraint %y "
-                    "is not a list or a string, got type %y instead (%y)", getDesc(), un, ch.columns.type(),
-                    ch.columns);
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to \"columns\" key for unique constraint %s "
+                    "is not a list or a string, got type %y instead (%s)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(un),
+                    ch.columns.type(), DataProvider::AbstractDataProvider::getErrorValue(ch.columns));
 
             if (constraints.hasKey(un))
                 continue;
@@ -2054,25 +2350,29 @@ list<auto> changes = source_table.getAlignSql(target);
         # add foreign constraints to table
         foreach string cn in (desc.foreign_constraints.keyIterator()) {
             if (desc.foreign_constraints{cn}.typeCode() != NT_HASH)
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to foreign constraint key %y is not a hash, "
-                    "got type %y instead (%y)", getDesc(), cn, desc.foreign_constraints{cn}.type(),
-                    desc.foreign_constraints{cn});
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to foreign constraint key %s is not a hash, "
+                    "got type %y instead (%s)", getDesc(), DataProvider::AbstractDataProvider::getErrorName(cn),
+                    desc.foreign_constraints{cn}.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(desc.foreign_constraints{cn}));
 
             hash<auto> ch = desc.foreign_constraints{cn};
 
             if (!ch.columns || !inlist(ch.columns.typeCode(), (NT_LIST, NT_STRING)))
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to \"columns\" key for foreign constraint %y "
-                    "is not a list or a string, got type %y instead (%y)", getDesc(), cn, ch.columns.type(),
-                    ch.columns);
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to \"columns\" key for foreign constraint %s "
+                    "is not a list or a string, got type %y instead (%s)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(cn),
+                    ch.columns.type(), DataProvider::AbstractDataProvider::getErrorValue(ch.columns));
 
             if (!ch.table || ch.table.typeCode() != NT_STRING)
                 throw "DESCRIPTION-ERROR", sprintf("%s: missing string value for \"table\" key in foreign constraint "
-                    "%y description: %y", getDesc(), cn, ch);
+                    "%s description: %s", getDesc(), DataProvider::AbstractDataProvider::getErrorName(cn),
+                    DataProvider::AbstractDataProvider::getErrorValue(ch));
 
             if (exists ch.target_columns && !inlist(ch.target_columns.typeCode(), (NT_LIST, NT_STRING)))
                 throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to \"target_columns\" key for foreign "
-                    "constraint %y is not a list or a string, got type %y instead (%y)", getDesc(), cn,
-                    ch.target_columns.type(), ch.target_columns);
+                    "constraint %s is not a list or a string, got type %y instead (%s)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(cn), ch.target_columns.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(ch.target_columns));
 
             if (!ch.target_columns)
                 ch.target_columns = ch.columns;
@@ -2082,8 +2382,12 @@ list<auto> changes = source_table.getAlignSql(target);
                     + (ch - ("columns", "table", "target_columns"));
                 # a description constructs metadata only: drivers such as SQLite cannot add a foreign constraint to
                 # an existing table, so do not request ALTER TABLE SQL here
-                setForeignConstraintUnlocked(cn, addForeignConstraintUnlockedIntern(cn, ch.columns, ch.table,
-                    ch.target_columns, fk_opt, NOTHING, False), fk_opt);
+                # the constraint is recorded in the cached target table: checked before the target's description is
+                # read (qore#8947), as in getAddForeignConstraintSql()
+                checkCallerMayChangeCachedTarget(fk_opt.table_cache, ch.table, "setupTable", False);
+                AbstractForeignConstraint fk = addForeignConstraintUnlockedIntern(cn, ch.columns, ch.table,
+                    ch.target_columns, fk_opt, NOTHING, False);
+                setForeignConstraintIntern(cn, fk, fk_opt.table_cache, "setupTable", False);
             } catch (hash<ExceptionInfo> ex) {
                 rethrow ex.err, sprintf("error setting up %s: %s", getDesc(), ex.desc), ex.arg;
             }
@@ -2093,8 +2397,8 @@ list<auto> changes = source_table.getAlignSql(target);
             has_check_description = True;
             foreach hash<auto> item in (desc.check_constraints.pairIterator()) {
                 if (item.value.typeCode() != NT_STRING || !trim(item.value).val()) {
-                    throw "DESCRIPTION-ERROR", sprintf("check constraint %y requires a nonempty SQL expression",
-                        item.key);
+                    throw "DESCRIPTION-ERROR", sprintf("check constraint %s requires a nonempty SQL expression",
+                        DataProvider::AbstractDataProvider::getErrorName(item.key));
                 }
                 checkUniqueConstraintName("DESCRIPTION-ERROR", item.key);
                 if (!constraints) {
@@ -2107,9 +2411,10 @@ list<auto> changes = source_table.getAlignSql(target);
         # add triggers to table
         foreach string tn in (desc.triggers.keyIterator()) {
             if (desc.triggers{tn}.typeCode() != NT_STRING)
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to trigger key %y is not a string giving the "
-                    "trigger source code, got type %y instead (%y)", getDesc(), tn, desc.triggers{tn}.type(),
-                    desc.triggers{tn});
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to trigger key %s is not a string giving the "
+                    "trigger source code, got type %y instead (%s)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(tn),
+                    desc.triggers{tn}.type(), DataProvider::AbstractDataProvider::getErrorValue(desc.triggers{tn}));
             string src = desc.triggers{tn};
 
             addTriggerUnlocked(tn, src, opt.(getTriggerOptions().keys()));
@@ -2117,16 +2422,18 @@ list<auto> changes = source_table.getAlignSql(target);
 
         foreach string pn in (desc.partitions.keyIterator()) {
             if (desc.partitions{pn}.typeCode() != NT_HASH) {
-                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to partition key %y is not a hash, got type "
-                    "%y instead (%y)", getDesc(), pn, desc.partitions{pn}.type(), desc.partitions{pn});
+                throw "DESCRIPTION-ERROR", sprintf("%s: value assigned to partition key %s is not a hash, got type "
+                    "%y instead (%s)", getDesc(), DataProvider::AbstractDataProvider::getErrorName(pn),
+                    desc.partitions{pn}.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(desc.partitions{pn}));
             }
 
             hash<auto!> ps(desc.partitions{pn});
             if (!ps.name) {
                 ps.name = pn;
             } else if (ps.name != pn) {
-                throw "DESCRIPTION-ERROR", sprintf("%s: partition key %y has mismatched name %y", getDesc(), pn,
-                    ps.name);
+                throw "DESCRIPTION-ERROR", sprintf("%s: partition key %s has mismatched name %s", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(pn), getErrorNameValue(ps.name));
             }
             addPartitionToCacheUnlocked(normalizePartitionSpecUnlocked(ps, "DESCRIPTION-ERROR"));
         }
@@ -2164,10 +2471,19 @@ table.addColumn("name", ("qore_type": Type::String, "size": 50), False);
         @see inDb() for a method that tells if the table is already in the database or not
     */
     AbstractColumn addColumn(string cname, hash<auto> opt, bool nullable = True, *reference lsql) {
+        # the method takes SQL text from the caller (a native column type or a native default value), which runs on the
+        # connection: only code that may take the connection (getDatasource()) calls it, as for tryExecRaw()
+        # (qore#8977); the check is in this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         l.lock();
         on_exit l.unlock();
 
-        return addColumnUnlocked(cname, opt, nullable, \lsql);
+        return getDescriptionForCaller(addColumnUnlocked(cname, opt, nullable, \lsql));
     }
 
     #! returns a list of SQL strings that can be use to add a column to the table
@@ -2199,8 +2515,24 @@ list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), 
         - if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
         @see inDb() for a method that tells if the table is already in the database or not
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     list<auto> getAddColumnSql(string cname, hash<auto> copt, bool nullable = True, *hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getAddColumnSql", True);
+        }
+        # the method takes SQL text from the caller (a native column type or a native default value), which runs on the
+        # connection: only code that may take the connection (getDatasource()) calls it, as for tryExecRaw()
+        # (qore#8977); the check is in this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
 
         list lsql;
@@ -2214,16 +2546,82 @@ list l = table.getAddColumnSql("name", ("qore_type": Type::String, "size": 50), 
         return AbstractDatabase::doCallback(opt, lsql, AbstractDatabase::AC_Add, "column", name, cname);
     }
 
+    #! Raises an error for a column name that is not valid in its encoding (qore#9006)
+    /** Such a name is the name of no column: looking it up raises \c ENCODING-CONVERSION-ERROR for a UTF-16 string with
+        a lone surrogate, and writing it into SQL raises \c INVALID-ENCODING for invalid UTF-8
+
+        @param err the error code to raise
+        @param cname the column name
+        @param op the operation, written after the table's description in the error, if any (ex: \c "add index")
+        @param obj_name the name of the object of the operation, written after it, if any; it is formatted only for
+        the error
+        @param what what the column is (ex: \c "target column")
+
+        @throw err the column name is not valid in its encoding
+    */
+    private:internal checkColumnNameEncoding(string err, auto cname, *string op, *string obj_name, string what = "column") {
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(cname)) {
+            throw err, sprintf("%s%s %s %s: the %s name is not valid in its encoding", getDesc(),
+                op ? sprintf(" %s %s", op, DataProvider::AbstractDataProvider::getErrorName(obj_name)) : "", what,
+                DataProvider::AbstractDataProvider::getErrorName(cname), what);
+        }
+    }
+
+    #! Raises an error for the name of an object that is not valid in its encoding (qore#9006)
+    /** Such a name cannot be looked up (a UTF-16 string with a lone surrogate raises \c ENCODING-CONVERSION-ERROR)
+        nor written into SQL (invalid UTF-8 raises \c INVALID-ENCODING)
+
+        @param err the error code to raise
+        @param what what the name is (ex: \c "index")
+        @param name the name
+
+        @throw err the name is not valid in its encoding
+    */
+    private:internal checkObjectNameEncoding(string err, string what, string name) {
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(name)) {
+            throw err, sprintf("%s: the %s name is not valid in its encoding", getDesc(), what);
+        }
+    }
+
+    #! Returns a name for an error message (qore#9006)
+    /** @param name the name; a string, or another value, such as no value for a partition without a name
+
+        @return a string as @ref DataProvider::AbstractDataProvider::getErrorName() writes it, another value as
+        @ref DataProvider::AbstractDataProvider::getErrorValue() writes it (ex: \c "null" for no value)
+    */
+    private:internal static string getErrorNameValue(auto name) {
+        return name.typeCode() == NT_STRING
+            ? DataProvider::AbstractDataProvider::getErrorName(name)
+            : DataProvider::AbstractDataProvider::getErrorValue(name);
+    }
+
+    #! Returns @ref True if the value is, or a list holds, a string that is not valid in its encoding (qore#9006)
+    /** Such a list cannot be compared with a list of another encoding: a UTF-16 string with a lone surrogate raises
+        \c ENCODING-CONVERSION-ERROR
+    */
+    private:internal static bool hasEncodingInvalidString(auto value) {
+        if (value.typeCode() == NT_LIST) {
+            foreach auto v in (value) {
+                if (DataProvider::AbstractDataProvider::isEncodingInvalid(v)) {
+                    return True;
+                }
+            }
+            return False;
+        }
+        return DataProvider::AbstractDataProvider::isEncodingInvalid(value);
+    }
+
     private AbstractColumn addColumnUnlocked(string cname, hash<auto> opt, bool nullable = True, *reference lsql,
             bool do_exec = True, bool modify_table = True) {
+        checkColumnNameEncoding("COLUMN-ERROR", cname);
         if (!columns)
             columns @= new Columns();
         else if (columns.hasKey(cname))
             throw "COLUMN-ERROR", sprintf("%s column %y: this column already exists", getDesc(), cname);
 
         if (!opt.native_type && !opt.qore_type)
-            throw "COLUMN-ERROR", sprintf("%s column %y: no native_type or qore_type keys in column option hash: %y",
-                getDesc(), cname, opt);
+            throw "COLUMN-ERROR", sprintf("%s column %y: no native_type or qore_type keys in column option hash: %s",
+                getDesc(), cname, DataProvider::AbstractDataProvider::getErrorValue(opt));
 
         AbstractColumn c = makeColumn(cname, opt, nullable);
 
@@ -2276,15 +2674,26 @@ table.modifyColumn("name", ("qore_type": Type::String, "size": 240), False);
     */
     AbstractColumn modifyColumn(string cname, hash<auto> opt, bool nullable = True, *reference lsql,
             *hash<auto> alignment) {
+        # the method takes SQL text from the caller (a native column type or a native default value), which runs on the
+        # connection: only code that may take the connection (getDatasource()) calls it, as for tryExecRaw()
+        # (qore#8977); the check is in this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \alignment);
         l.lock();
         on_exit l.unlock();
         getColumnsUnlocked();
+        checkColumnNameEncoding("COLUMN-ERROR", cname);
         if (!columns.hasKey(cname))
             throw "COLUMN-ERROR", sprintf("%s column %y: the given column does not exist", getDesc(), cname);
 
         if (!opt.native_type && !opt.qore_type)
-            throw "COLUMN-ERROR", sprintf("%s column %y: no native_type or qore_type keys in column option hash: %y", getDesc(), cname, opt);
+            throw "COLUMN-ERROR", sprintf("%s column %y: no native_type or qore_type keys in column option hash: %s", getDesc(), cname,
+                DataProvider::AbstractDataProvider::getErrorValue(opt));
 
         AbstractColumn c = makeColumn(cname, opt, nullable);
 
@@ -2293,7 +2702,7 @@ table.modifyColumn("name", ("qore_type": Type::String, "size": 240), False);
 
         # replaces the column in the internal column representation with the new definition
         addColumnToTableUnlocked(c);
-        return c;
+        return getDescriptionForCaller(c);
     }
 
     #! gets a list of SQL strings that can be used to modify an existing column in the table
@@ -2326,18 +2735,36 @@ list l = table.getModifyColumnSql("name", ("qore_type": Type::String, "size": 24
         @throw TIMESTAMP-ZONE-ALIGNMENT-ERROR populated timestamp conversion without a valid explicit zone
         @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED a zone conversion requires a manual migration
         @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     list<auto> getModifyColumnSql(string cname, hash<auto> copt, bool nullable = True, *hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getModifyColumnSql", True);
+        }
+        # the method takes SQL text from the caller (a native column type or a native default value), which runs on the
+        # connection: only code that may take the connection (getDatasource()) calls it, as for tryExecRaw()
+        # (qore#8977); the check is in this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
 
         l.lock();
         on_exit l.unlock();
         getColumnsUnlocked();
+        checkColumnNameEncoding("COLUMN-ERROR", cname);
         if (!columns.hasKey(cname))
             throw "COLUMN-ERROR", sprintf("%s column %y: the given column does not exist", getDesc(), cname);
 
         if (!copt.native_type && !copt.qore_type)
-            throw "COLUMN-ERROR", sprintf("%s column %y: no native_type or qore_type keys in column option hash: %y", getDesc(), cname, copt);
+            throw "COLUMN-ERROR", sprintf("%s column %y: no native_type or qore_type keys in column option hash: %s", getDesc(), cname,
+                DataProvider::AbstractDataProvider::getErrorValue(copt));
 
         AbstractColumn c = makeColumn(cname, copt, nullable);
         # replaces the column in the internal column representation with the new definition
@@ -2366,9 +2793,22 @@ AbstractColumn col = table.renameColumn("name", "family_name");
         @note if any primary key or foreign table constraints refer to the column, the internal representations are also renamed, however check constraints are not updated and will be invalid if they refer to the renamed column
     */
     AbstractColumn renameColumn(string old_name, string new_name, *reference<string> sql) {
+        # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
+        # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
+        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
+        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
+        # the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         l.lock();
         on_exit l.unlock();
         getColumnsUnlocked();
+        checkColumnNameEncoding("COLUMN-ERROR", old_name);
+        checkColumnNameEncoding("COLUMN-ERROR", new_name);
         if (!columns.hasKey(old_name))
             throw "COLUMN-ERROR", sprintf("%s column %y: the given column does not exist", getDesc(), old_name);
 
@@ -2379,7 +2819,7 @@ AbstractColumn col = table.renameColumn("name", "family_name");
 
         renameColumnIntern(c, new_name);
 
-        return c;
+        return getDescriptionForCaller(c);
     }
 
     #! gets an SQL string that can be used to rename an existing column in the table
@@ -2400,13 +2840,22 @@ string sql = table.getRenameColumnSql("name", "family_name");
         @see getModifyColumnSql() for a method that allows the column definition to be updated
 
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     string getRenameColumnSql(string old_name, string new_name, *hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getRenameColumnSql", True);
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
 
         l.lock();
         on_exit l.unlock();
         getColumnsUnlocked();
+        checkColumnNameEncoding("COLUMN-ERROR", old_name);
+        checkColumnNameEncoding("COLUMN-ERROR", new_name);
 
         if (!columns.hasKey(old_name))
             throw "COLUMN-ERROR", sprintf("rename %s column %y to %y: old column %y column does not exist", getDesc(), old_name, new_name, old_name);
@@ -2455,7 +2904,12 @@ string sql = table.getRenameColumnSql("name", "family_name");
     }
 
     private validateOptionsIntern(string err, hash<auto> ropt, reference<hash<auto>> opt) {
-        AbstractSqlUtilBase::validateOptionsIntern(err, ropt, \opt, name);
+        # the table name, which the base writes with "%s": a name that is not valid in its encoding is described
+        # (qore#9006)
+        AbstractSqlUtilBase::validateOptionsIntern(err, ropt, \opt,
+            DataProvider::AbstractDataProvider::isEncodingInvalid(name)
+                ? DataProvider::AbstractDataProvider::getErrorName(name)
+                : name);
     }
 
     private validateOptionsIntern(string err, hash<auto> ropt, reference<hash<auto>> opt, string tag) {
@@ -2486,19 +2940,31 @@ printf("%s;\n", sql);
         @param pkname the name of the new primary key constraint
         @param cols a single column name or a list of columns that make up the primary key
         @param opt a hash of options for the new primary key; each driver may implement its own options; for common options, see @ref SqlUtil::AbstractTable::ConstraintOptions
-        @param sql an optional reference to a string to retrieve the SQL used to modify the table (only executed if the table is already in the database)
+        @param sql an optional reference to a string to retrieve the SQL used to modify the table (only executed if the table is already in the database); the reference is set to an empty string for a table that is not in the database if the database cannot add a primary key to an existing table (ex: SQLite), as the key is then created with the table by create()
 
         @return an AbstractPrimaryKey object corresponding to the primary key created
 
-        @throw PRIMARY-KEY-ERROR the table already has a primary key or invalid columns or options passed
+        @throw PRIMARY-KEY-ERROR the table already has a primary key or invalid columns or options passed, or the
+        name or a column name is not valid in its encoding
 
         @see inDb() for a method that tells if the table is already in the database or not
     */
     AbstractPrimaryKey addPrimaryKey(string pkname, softlist cols, *hash<auto> opt, *reference<string> sql) {
+        # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
+        # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
+        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
+        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
+        # the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         l.lock();
         on_exit l.unlock();
 
-        return addPrimaryKeyUnlocked(pkname, cols, opt, \sql);
+        return getDescriptionForCaller(addPrimaryKeyUnlocked(pkname, cols, opt, \sql));
     }
 
     #! returns the SQL that can be used to add a primary key to the table
@@ -2518,13 +2984,21 @@ printf("%s;\n", sql);
         @return the SQL that can be used to add a primary key to the table
 
         @throw OPTION-ERROR invalid or unsupported option passed
-        @throw PRIMARY-KEY-ERROR the table already has a primary key or invalid columns or options passed
+        @throw PRIMARY-KEY-ERROR the table already has a primary key or invalid columns or options passed, or the
+        name or a column name is not valid in its encoding
 
         @see inDb() for a method that tells if the table is already in the database or not
 
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     string getAddPrimaryKeySql(string pkname, softlist cols, *hash pkopt, *hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getAddPrimaryKeySql", True);
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
         l.lock();
         on_exit l.unlock();
@@ -2543,7 +3017,14 @@ printf("%s;\n", sql);
     }
 
     private AbstractPrimaryKey addPrimaryKeyUnlocked(string pkname, softlist cols, *hash<auto> opt, *reference<string> sql) {
-        AbstractPrimaryKey pk = addPrimaryKeyUnlockedIntern(pkname, cols, opt, \sql);
+        # a table that is not in the database gets the key with create(): the SQL to add it to an existing table is
+        # only given, not executed, so it is not written for a database that cannot add one, and the caller's
+        # variable gets an empty string, not the SQL of an earlier call (qore#9421)
+        bool generate_sql = inDb || canAddPrimaryKeyToExistingTableImpl();
+        AbstractPrimaryKey pk = addPrimaryKeyUnlockedIntern(pkname, cols, opt, \sql, generate_sql);
+        if (!generate_sql) {
+            sql = "";
+        }
         execSql(sql);
         setPrimaryKeyUnlocked(pk);
         return pk;
@@ -2551,6 +3032,7 @@ printf("%s;\n", sql);
 
     private AbstractPrimaryKey addPrimaryKeyUnlockedIntern(string pkname, softlist cols, *hash<auto> opt,
             *reference<string> sql, bool generate_sql = True) {
+        checkObjectNameEncoding("PRIMARY-KEY-ERROR", "primary key", pkname);
         getColumnsUnlocked();
         if (!manual)
             getIndexesUnlocked();
@@ -2559,18 +3041,26 @@ printf("%s;\n", sql);
         checkUniqueConstraintNameValidateOptions("PRIMARY-KEY-ERROR", pkname, getConstraintOptions(), \opt);
 
         if (!primaryKey.empty())
-            throw "PRIMARY-KEY-ERROR", sprintf("%s add primary key %y: already has primary key %y with columns: %y", getDesc(), pkname, primaryKey.getName(), primaryKey.keys());
+            throw "PRIMARY-KEY-ERROR", sprintf("%s add primary key %s: already has primary key %s with columns: %y",
+                getDesc(), DataProvider::AbstractDataProvider::getErrorName(pkname),
+                DataProvider::AbstractDataProvider::getErrorName(primaryKey.getName()), primaryKey.keys());
 
         if (!cols)
-            throw "PRIMARY-KEY-ERROR", sprintf("%s add primary key %y: no column names passed to %s::addPrimaryKey()", getDesc(), pkname, self.className());
+            throw "PRIMARY-KEY-ERROR", sprintf("%s add primary key %s: no column names passed to %s::addPrimaryKey()",
+                getDesc(), DataProvider::AbstractDataProvider::getErrorName(pkname), self.className());
 
         hash<auto> ch;
         while (cols) {
             auto v = shift cols;
             if (v.typeCode() != NT_STRING)
-                throw "PRIMARY-KEY-ERROR", sprintf("%s add primary key %y: %y argument passed as column name to %s::addPrimaryKey(); expecting \"string\" (value: %y)", getDesc(), pkname, v.type(), self.className(), v);
+                throw "PRIMARY-KEY-ERROR", sprintf("%s add primary key %s: %y argument passed as column name to "
+                    "%s::addPrimaryKey(); expecting \"string\" (value: %s)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(pkname), v.type(), self.className(),
+                    DataProvider::AbstractDataProvider::getErrorValue(v));
+            checkColumnNameEncoding("PRIMARY-KEY-ERROR", v, "add primary key", pkname);
             if (!columns.hasKey(v))
-                throw "PRIMARY-KEY-ERROR", sprintf("%s add primary key %y: table has no column named %y", getDesc(), pkname, v);
+                throw "PRIMARY-KEY-ERROR", sprintf("%s add primary key %s: table has no column named %y", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(pkname), v);
             ch{v} = columns{v};
         }
 
@@ -2608,8 +3098,15 @@ list l = table.getDropAllConstraintsAndIndexesOnColumnSql("status");
         - if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
         @see inDb() for a method that tells if the table is already in the database or not
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     list<auto> getDropAllConstraintsAndIndexesOnColumnSql(string cname, *hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getDropAllConstraintsAndIndexesOnColumnSql", True);
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
 
         l.lock();
@@ -2695,8 +3192,15 @@ list l = table.getDropPrimaryKeySql();
         - if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
         @see inDb() for a method that tells if the table is already in the database or not
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     list<auto> getDropPrimaryKeySql(*hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getDropPrimaryKeySql", True);
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
 
         l.lock();
@@ -2736,6 +3240,17 @@ table.dropPrimaryKey();
         @see inDb() for a method that tells if the table is already in the database or not
     */
     AbstractPrimaryKey dropPrimaryKey(*reference lsql) {
+        # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
+        # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
+        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
+        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
+        # the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         l.lock();
         on_exit l.unlock();
         getPrimaryKeyUnlocked();
@@ -2768,15 +3283,29 @@ printf("%s;\n", sql);
 
         @return an AbstractUniqueConstraint object corresponding to the unique constraint created
 
-        @throw UNIQUE-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns passed
+        @throw UNIQUE-CONSTRAINT-ERROR the table already has a constraint with the given name, invalid options or no
+        columns were passed, or the name is not valid in its encoding
+        @throw PRIMARY-KEY-ERROR a column is not a string, is not a column of the table, or its name is not valid in
+        its encoding
         @throw OPTION-ERROR invalid or unsupported option passed
 
         @see inDb() for a method that tells if the table is already in the database or not
     */
     AbstractUniqueConstraint addUniqueConstraint(string cname, softlist cols, *hash<auto> opt, *reference<string> sql) {
+        # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
+        # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
+        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
+        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
+        # the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         l.lock();
         on_exit l.unlock();
-        return addUniqueConstraintUnlocked(cname, cols, opt, \sql);
+        return getDescriptionForCaller(addUniqueConstraintUnlocked(cname, cols, opt, \sql));
     }
 
     #! returns an SQL string that can be used to add a unique constraint to the table
@@ -2794,13 +3323,23 @@ printf("%s;\n", sql);
         @return an SQL string that can be used to add a unique constraint to the table
 
         @throw OPTION-ERROR invalid or unsupported option passed
-        @throw UNIQUE-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns passed
+        @throw UNIQUE-CONSTRAINT-ERROR the table already has a constraint with the given name, invalid options or no
+        columns were passed, or the name is not valid in its encoding
+        @throw PRIMARY-KEY-ERROR a column is not a string, is not a column of the table, or its name is not valid in
+        its encoding
 
         @see inDb() for a method that tells if the table is already in the database or not
 
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     string getAddUniqueConstraintSql(string cname, softlist cols, *hash ukopt, *hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getAddUniqueConstraintSql", True);
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
 
         l.lock();
@@ -2831,6 +3370,7 @@ printf("%s;\n", sql);
 
     private AbstractUniqueConstraint addUniqueConstraintUnlockedIntern(string cname, softlist cols, *hash<auto> opt,
             *reference<string> sql, bool generate_sql = True) {
+        checkObjectNameEncoding("UNIQUE-CONSTRAINT-ERROR", "unique constraint", cname);
         getColumnsUnlocked();
         if (!manual)
             getIndexesUnlocked();
@@ -2839,15 +3379,22 @@ printf("%s;\n", sql);
         checkUniqueConstraintNameValidateOptions("UNIQUE-CONSTRAINT-ERROR", cname, getConstraintOptions(), \opt);
 
         if (!cols)
-            throw "UNIQUE-CONSTRAINT-ERROR", sprintf("%s add unique constraint %y: no column names passed to %s::addUniqueConstraint()", getDesc(), cname, self.className());
+            throw "UNIQUE-CONSTRAINT-ERROR", sprintf("%s add unique constraint %s: no column names passed to "
+                "%s::addUniqueConstraint()", getDesc(), DataProvider::AbstractDataProvider::getErrorName(cname),
+                self.className());
 
         hash<auto> ch;
         while (cols) {
             auto v = shift cols;
             if (v.typeCode() != NT_STRING)
-                throw "PRIMARY-KEY-ERROR", sprintf("%s add unique constraint %y: %y argument passed as column name to %s::addUniqueConstraint(); expecting \"string\" (value: %y)", getDesc(), cname, v.type(), self.className(), v);
+                throw "PRIMARY-KEY-ERROR", sprintf("%s add unique constraint %s: %y argument passed as column name to "
+                    "%s::addUniqueConstraint(); expecting \"string\" (value: %s)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(cname), v.type(), self.className(),
+                    DataProvider::AbstractDataProvider::getErrorValue(v));
+            checkColumnNameEncoding("PRIMARY-KEY-ERROR", v, "add unique constraint", cname);
             if (!columns.hasKey(v))
-                throw "PRIMARY-KEY-ERROR", sprintf("%s add unique constraint %y: table has no column named %y", getDesc(), cname, v);
+                throw "PRIMARY-KEY-ERROR", sprintf("%s add unique constraint %s: table has no column named %y",
+                    getDesc(), DataProvider::AbstractDataProvider::getErrorName(cname), v);
             ch{v} = columns{v};
         }
 
@@ -2889,15 +3436,26 @@ printf("%s;\n", sql);
 
         @return an AbstractIndex object corresponding to the index created
 
-        @throw INDEX-ERROR the table already has an index with the given name or invalid columns or options were passed
+        @throw INDEX-ERROR the table already has an index with the given name or invalid columns or options were
+        passed, or the name or a column name is not valid in its encoding
 
         @see inDb() for a method that tells if the table is already in the database or not
     */
     AbstractIndex addIndex(string iname, bool unique, softlist cols, *hash<auto> opt, *reference<string> sql) {
+        # the method takes SQL text from the caller (an index expression, written for an index column that is not a
+        # column of the table), which runs on the connection: only code that may take the connection (getDatasource())
+        # calls it, as for tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the
+        # method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         l.lock();
         on_exit l.unlock();
 
-        return addIndexUnlocked(iname, unique, cols, opt, \sql);
+        return getDescriptionForCaller(addIndexUnlocked(iname, unique, cols, opt, \sql));
     }
 
     #! returns an SQL string that can be used to add an index to the table
@@ -2916,13 +3474,31 @@ printf("%s;\n", sql);
         @return an SQL string that can be used to add an index to the table
 
         @throw OPTION-ERROR invalid or unsupported option passed
-        @throw INDEX-ERROR the table already has an index with the given name or invalid columns or options were passed
+        @throw INDEX-ERROR the table already has an index with the given name or invalid columns or options were
+        passed, or the name or a column name is not valid in its encoding
 
         @see inDb() for a method that tells if the table is already in the database or not
 
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     string getAddIndexSql(string iname, bool unique, softlist cols, *hash<auto> ixopt, *hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getAddIndexSql", True);
+        }
+        # the method takes SQL text from the caller (an index expression, written for an index column that is not a
+        # column of the table), which runs on the connection: only code that may take the connection (getDatasource())
+        # calls it, as for tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the
+        # method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
 
         l.lock();
@@ -2959,6 +3535,7 @@ printf("%s;\n", sql);
     }
 
     private AbstractIndex addIndexUnlockedIntern(string iname, bool unique, softlist cols, *hash<auto> opt, *reference<string> sql) {
+        checkObjectNameEncoding("INDEX-ERROR", "index", iname);
         getColumnsUnlocked();
         if (inDb)
             getIndexesUnlocked();
@@ -2966,18 +3543,34 @@ printf("%s;\n", sql);
         if (!indexes)
             indexes @= new Indexes();
         else if (indexes.hasKey(iname))
-            throw "INDEX-ERROR", sprintf("%s: already has an index named %y with columns: %y", getDesc(), iname, indexes{iname}.columns.keys());
+            throw "INDEX-ERROR", sprintf("%s: already has an index named %s with columns: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(iname), indexes{iname}.columns.keys());
 
         if (!cols)
             throw "INDEX-ERROR", sprintf("%s: no column names passed to %s::addIndex()", getDesc(), self.className());
+
+        # an index expression and the predicate of a partial index are written into the DDL as they are, and have
+        # no structured form: code whose sandbox refuses SQL text gives neither (qore#9135)
+        *hash<ImmediateCallerInfo> caller;
+        bool check_sql = !SandboxManager::isCallerRawSqlAllowed();
+        if (check_sql) {
+            caller = SandboxManager::getImmediateCaller();
+        }
 
         hash<auto> ch;
         while (cols) {
             auto v = shift cols;
             if (v.typeCode() != NT_STRING)
-                throw "INDEX-ERROR", sprintf("%s: %y argument passed as column name to %s::addIndex(); expecting \"string\" (value: %y)", getDesc(), v.type(), self.className(), v);
+                throw "INDEX-ERROR", sprintf("%s: %y argument passed as column name to %s::addIndex(); expecting "
+                    "\"string\" (value: %s)", getDesc(), v.type(), self.className(),
+                    DataProvider::AbstractDataProvider::getErrorValue(v));
+            checkColumnNameEncoding("INDEX-ERROR", v, "add index", iname);
             # only check for column if the index is not a function index
             if (!columns.hasKey(v)) {
+                if (check_sql) {
+                    sqlutil_check_caller_sql_fragment(caller, "index_expression", v, NOTHING,
+                        sprintf("the index expression %y of index %y", v, iname));
+                }
                 # actually the original check for /\(.*\)/ in the value is not correct.
                 # DBMS usually allow to specify special types of func. indexes. Like eg.
                 # Oracle's "foo desc", PGSQL "collate" etc. All these constructs are
@@ -2991,6 +3584,10 @@ printf("%s;\n", sql);
         # validate options
         hash<auto> ixopt = getIndexOptions();
         validateOptionsIntern("INDEX-ERROR", ixopt, \opt);
+        if (check_sql && exists opt.where) {
+            sqlutil_check_caller_sql_fragment(caller, "index_where", opt.where, NOTHING,
+                sprintf("the predicate %y of index %y", opt.where, iname));
+        }
 
         preparePartitionAlignedOptionsUnlocked("INDEX-OPTION-ERROR", "index", iname, unique, ch, \opt);
 
@@ -3026,6 +3623,17 @@ AbstractIndex ix = table.renameIndex("uk_table_name", "unique_table_name");
         @since SqlUtil 3.11.0 the SQL is returned in a list of strings instead of one string
     */
     AbstractIndex renameIndex(string old_name, string new_name, *reference<softlist<string>> sql) {
+        # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
+        # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
+        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
+        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
+        # the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         l.lock();
         on_exit l.unlock();
         getIndexesUnlocked();
@@ -3034,8 +3642,11 @@ AbstractIndex ix = table.renameIndex("uk_table_name", "unique_table_name");
 
         code rename;
 
-        if (!indexes || !indexes.hasKey(old_name))
-            throw "INDEX-ERROR", sprintf("%s: has no index %y; valid index: %y", getDesc(), old_name, indexes.keys());
+        # a name that is not valid in its encoding is the name of no index: a UTF-16 one raised
+        # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        if (!indexes || DataProvider::AbstractDataProvider::isEncodingInvalid(old_name) || !indexes.hasKey(old_name))
+            throw "INDEX-ERROR", sprintf("%s: has no index %s; valid index: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(old_name), indexes.keys());
 
         ix = indexes{old_name};
         rename = sub () { indexes.renameKey(old_name, new_name); };
@@ -3052,7 +3663,7 @@ AbstractIndex ix = table.renameIndex("uk_table_name", "unique_table_name");
         rename();
 
         # return the updated index
-        return ix;
+        return getDescriptionForCaller(ix);
     }
 
     #! drops the given index from the table; if the table is known to be in the database already, then it is also dropped from the database immediately; otherwise it is only removed internally
@@ -3075,11 +3686,25 @@ table.dropIndex("uk_mytable_name");
         @see inDb() for a method that tells if the table is already in the database or not
     */
     AbstractIndex dropIndex(string iname, *reference<string> sql) {
+        # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
+        # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
+        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
+        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
+        # the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         l.lock();
         on_exit l.unlock();
         getIndexesUnlocked();
-        if (!indexes.hasKey(iname))
-            throw "INDEX-ERROR", sprintf("%s: has no index %y; valid indexes: %y", getDesc(), iname, indexes.keys());
+        # a name that is not valid in its encoding is the name of no index: a UTF-16 one raised
+        # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(iname) || !indexes.hasKey(iname))
+            throw "INDEX-ERROR", sprintf("%s: has no index %s; valid indexes: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(iname), indexes.keys());
 
         # drop index from table if the table already exists in the DB
         execSql(sql = indexes{iname}.getDropSql(getSqlName()));
@@ -3107,16 +3732,26 @@ string sql = table.getDropIndexSql("uk_mytable_name");
         - if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
         @see inDb() for a method that tells if the table is already in the database or not
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     string getDropIndexSql(string iname, *hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getDropIndexSql", True);
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
 
         l.lock();
         on_exit l.unlock();
 
         getIndexesUnlocked();
-        if (!indexes.hasKey(iname))
-            throw "INDEX-ERROR", sprintf("%s: has no index %y; valid indexes: %y", getDesc(), iname, indexes.keys());
+        # a name that is not valid in its encoding is the name of no index: a UTF-16 one raised
+        # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(iname) || !indexes.hasKey(iname))
+            throw "INDEX-ERROR", sprintf("%s: has no index %s; valid indexes: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(iname), indexes.keys());
 
         on_success if (opt.sql_callback_executed)
             indexes.take(iname);
@@ -3139,24 +3774,39 @@ printf("%s;\n", sql);
         @param table the name of the other table that the constraint targets
         @param tcols a single column name or a list of columns in the foreign table or @ref nothing meaning that the column names are the same as in the local table; if column names are given the same number of columns must be given in the local and foreign tables
         @param opt a hash of options for the new foreign constraint; each driver may implement its own options; for common options, see @ref SqlUtil::AbstractTable::ForeignConstraintOptions
-        @param sql an optional reference to a string to retrieve the SQL used to modify the table (only executed if the table is already in the database)
+        @param sql an optional reference to a string to retrieve the SQL used to modify the table (only executed if the table is already in the database); the reference is set to an empty string for a table that is not in the database if the database cannot add a foreign constraint to an existing table (ex: SQLite), as the constraint is then created with the table by create()
 
         @return an AbstractForeignConstraint object corresponding to the foreign constraint created
 
-        @throw FOREIGN-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns or options were passed
+        @throw FOREIGN-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns or
+        options were passed, or the name, the target table's name, or the name of a column or of a target column is
+        not valid in its encoding
         @throw TABLE-ACCESS-DENIED a \c table_cache option is given, the calling code has no access of its own to the
         application's data (see @ref sqlutil_sandbox_table_names), it did not create this object with a datasource
         that it gave, and it could not get the target table from its name (see getSubtableFromString()): such code
         gets no table object of another table of a connection that it does not own, also not in its cache (since
         %SqlUtil 3.11.0)
+        @throw PERMISSION-DENIED the \c table_cache option holds the target table on another datasource, which the
+        calling code may not change (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
 
         @see inDb() for a method that tells if the table is already in the database or not
     */
     AbstractForeignConstraint addForeignConstraint(string cname, softlist cols, string table, *softlist tcols, *hash<auto> opt, *reference<string> sql) {
+        # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
+        # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
+        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
+        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
+        # the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         l.lock();
         on_exit l.unlock();
 
-        return addForeignConstraintUnlocked(cname, cols, table, tcols, opt, \sql);
+        return getDescriptionForCaller(addForeignConstraintUnlocked(cname, cols, table, tcols, opt, \sql));
     }
 
     #! returns an SQL string that can be used to add a foreign constraint to the table
@@ -3176,7 +3826,9 @@ printf("%s;\n", sql);
         @return an SQL string that can be used to add a foreign constraint to the table
 
         @throw OPTION-ERROR invalid or unsupported option passed
-        @throw FOREIGN-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns or options were passed
+        @throw FOREIGN-CONSTRAINT-ERROR the table already has a constraint with the given name or invalid columns or
+        options were passed, or the name, the target table's name, or the name of a column or of a target column is
+        not valid in its encoding
         @throw TABLE-ACCESS-DENIED a \c table_cache option is given, the calling code has no access of its own to the
         application's data (see @ref sqlutil_sandbox_table_names), it did not create this object with a datasource
         that it gave, and it could not get the target table from its name (see getSubtableFromString()): such code
@@ -3186,24 +3838,35 @@ printf("%s;\n", sql);
         @see inDb() for a method that tells if the table is already in the database or not
 
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection or, with a \c table_cache option, change the cached target table (see
+        @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     string getAddForeignConstraintSql(string cname, softlist cols, string table, *softlist tcols, *hash fkopt, *hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getAddForeignConstraintSql", True);
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
 
         l.lock();
         on_exit l.unlock();
 
+        # the option records the constraint, which the database does not have, in the cached target table as well
+        # (qore#8947): checked before the SQL is built from the target's description, and again for the target that
+        # the constraint names
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeCachedTarget(opt.table_cache, table, "getAddForeignConstraintSql", False);
+        }
         string sql;
         AbstractForeignConstraint fk = addForeignConstraintUnlockedIntern(cname, cols, table, tcols, fkopt, \sql);
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeCachedTarget(opt.table_cache, fk.target.table, "getAddForeignConstraintSql", False);
+        }
         on_success if (opt.sql_callback_executed) {
-            # update cached tables with foreign constraint source info
-            if (opt.table_cache.hasKey(fk.target.table))
-                opt.table_cache{fk.target.table}.addSourceConstraint(getSqlName(), fk);
-
-            # set as foreign constraint for the table
-            if (!foreignConstraints)
-                foreignConstraints @= new ForeignConstraints();
-            foreignConstraints.add(cname, fk);
+            # update cached tables with foreign constraint source info and set it as foreign constraint for the table
+            setForeignConstraintIntern(cname, fk, opt.table_cache, "getAddForeignConstraintSql", False);
             manual = True;
         }
         return AbstractDatabase::doCallback(opt, sql, AbstractDatabase::AC_Add, "foreign constraint", cname, getSqlName());
@@ -3214,29 +3877,43 @@ printf("%s;\n", sql);
             getColumnsUnlocked();
             return columns;
         }
-        if (cache.hasKey(table))
-            return cache{table}.describe();
-        # a table object of another table goes into the caller's table cache only if the caller could get it from
-        # the table's name (qore#8947); its description alone is read for the foreign constraint
-        if (cache) {
-            checkCallerTableCacheName(table);
-        }
-        # a target table of an object that the calling code created with a datasource that it gave is such an object
-        # as well
-        Table t(ds, table, caller_datasource ? {"caller_datasource": True} : NOTHING);
-        if (cache) {
+        # another table is used only if the caller could get it from its name, with a table cache or without one
+        # (qore#8947): the foreign constraint names the table in the SQL and makes it check the values of this table,
+        # which tells the caller whether a value is in it, whatever table object of that name the cache has
+        checkCallerTableCacheName(table);
+        AbstractTable target;
+        if (cache.hasKey(table)) {
+            target = cache{table};
+        } else {
+            # a target table of an object that the calling code created with a datasource that it gave is such an
+            # object as well, for the same code
+            # an object of this object's connection, which belongs to this object's owner from its creation (qore#8977)
+            Table t(ds, table, {"datasource_of": self}
+                + (callerGaveDatasource() ? {"caller_datasource": True} : NOTHING));
+            target = t.getTable();
+            if (!cache) {
+                # a new table object that no cache and no other table holds, so no code reaches it: its columns are
+                # held by this table alone, and the two tables share nothing (qore#8947)
+                return target.describeIntern();
+            }
             #printf("*** adding %s to cache\n", name);
-            cache.add(table, t.getTable());
+            cache.add(table, target);
         }
-        return t.describe();
+        # the columns are stored in the targets of the foreign constraints of this table (the drivers keep them with
+        # Columns::subset()): this table holds the target table's own column objects only if the two tables share
+        # their description objects, otherwise description copies (qore#8947)
+        return sharesDescriptionsWith(target)
+            ? target.describeIntern()
+            : cast<Columns>(AbstractTable::copyDescription(target.describeIntern()));
     }
 
-    # the policy of getSubtableFromString() for a table object of the table with the given name that this object
-    # creates for the calling code in a table cache that the code gave: code without access of its own to the
-    # application's data gets no other table of a connection that it does not own (qore#8947), unless it created this
-    # object with a datasource that it gave itself, with which it reaches the table by its name anyway
+    # the policy of getSubtableFromString() for the table with the given name that this object names for the calling
+    # code in the SQL of a foreign constraint, or creates for it in a table cache that the code gave: code without
+    # access of its own to the application's data gets no other table of a connection that it does not own
+    # (qore#8947), unless it created this object with a datasource that it gave itself, with which it reaches the table
+    # by its name anyway
     private:internal checkCallerTableCacheName(string table) {
-        if (caller_datasource || !sqlutil_caller_lacks_host_data_access() || isOwnTableName(table)
+        if (callerGaveDatasource() || !sqlutil_caller_lacks_host_data_access() || isOwnTableName(table)
                 || callerOwnsConnection()) {
             return;
         }
@@ -3245,26 +3922,102 @@ printf("%s;\n", sql);
             "AbstractTable::getSubtableFromString())", getDesc(), table);
     }
 
-    # returns True if the calling code, which has no access of its own to the application's data, may access a
-    # database and its sandbox created this table's connection, so that it gets the connection's tables from their
-    # names (qore#8947): code that may not access a database has no connection of its own; otherwise the code is
-    # restricted, and its sandbox tells the connections that it created from those that it was given
+    # returns True if the code of the calling Program created this object for code without access of its own to the
+    # application's data with a datasource that it gave (qore#8947; see the member caller_datasource_pgm): only that
+    # code, not other code that holds the object, such as other restricted code that it gives the object to
+    private:internal bool callerGaveDatasource() {
+        return exists caller_datasource_pgm && caller_datasource_pgm == SandboxManager::getCallerProgramId();
+    }
+
+    # returns True if the calling code, which has no access of its own to the application's data, owns this table or
+    # its connection, so that it gets the connection's tables from their names (qore#8947): its sandbox created the
+    # connection, or it owns the table (it created the table with a datasource that it holds, or the host gave it the
+    # table with setDatasourceOwner()); a table that it was only lent gives it no other table of its connection; the
+    # same test as for the connection itself (qore#8977; see sqlutil_caller_owns_object_connection()), except that
+    # trusted code that acts for such code with a name that it gives (a closure of the host that restricted code
+    # calls) owns no table of its own Program by the table's owner here (qore#8947): the owner is the code itself, the
+    # code of a Program with a restriction or a sandbox
     private:internal bool callerOwnsConnection() {
-        return !SandboxManager::isCallerRestricted(DOM_DATABASE) && SandboxManager::isObjectOwnedByCaller(ds);
+        if (!sqlutil_caller_owns_object_connection(getDatasourceOwner(), ds)) {
+            return False;
+        }
+        if (sqlutil_caller_owns_connection(ds)) {
+            return True;
+        }
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        return exists caller && caller.restricted;
+    }
+
+    # refuses a change of this object that the database is not changed with, unless the code that the library acts for
+    # may use the object's connection itself (see callerMayUseConnection()), as its owner may (qore#8947): the
+    # sql_callback_executed option of the get*Sql() methods (\a option) applies the change that the SQL makes to this
+    # object, and rename(), setInDb() and setTempScope() change its name or its state without the database; other
+    # code that holds the object (the host that lent it) shares the change, so that code that was only lent the
+    # object could give it the name of a table that it may not name (and then select, insert and delete in that table
+    # through the object) or change the description that the owner's SQL is written from.  The decision is about the
+    # code that the library acts for, not about the method's immediate caller, so a wrapper or a table cache that
+    # forwards the call does not pass it
+    private:internal checkCallerMayChangeObject(string meth, bool option = False) {
+        if (!callerMayUseConnection()) {
+            throw "PERMISSION-DENIED", sprintf("%s: %s(): the calling code is restricted, a tenant or may not access a "
+                "database and may not use this table's connection, so it cannot change the table object without the "
+                "database%s", getDesc(), meth, option ? " (the \"sql_callback_executed\" option)" : "");
+        }
+    }
+
+    # refuses to record a foreign constraint of this table as a source constraint of the target table in a table cache
+    # unless the code that the library acts for may change the target table (see checkCallerMayChangeObject()), so
+    # that a cache that holds a table that the code was only lent does not change that table, which other code shares
+    # (qore#8947): a constraint that the database does not have (\a executed is False, the sql_callback_executed
+    # option) or that is in another connection's database than the target table's would change the description that
+    # the owner's SQL is written from (the foreign constraints that a change of the target drops); the target is this
+    # table itself (whose change is checked by the caller) or a table of this connection for a constraint in the
+    # database, which the record describes as it is
+    private:internal checkCallerMayChangeCachedTarget(*Tables cache, string target, string meth, bool executed) {
+        if (!cache || !cache.hasKey(target)) {
+            return;
+        }
+        AbstractTable t = cache{target};
+        if (t == self || (executed && t.usesDatasource(ds))) {
+            return;
+        }
+        t.checkCallerMayChangeObject(meth + "() (the cached target table of a foreign constraint)");
     }
 
     private AbstractForeignConstraint addForeignConstraintUnlocked(string cname, softlist cols, string table, *softlist tcols, *hash<auto> opt, *reference<string> sql) {
-        AbstractForeignConstraint fk = addForeignConstraintUnlockedIntern(cname, cols, table, tcols, opt, \sql);
+        # the constraint is recorded in the cached target table as well: checked before the SQL is built from the
+        # target's description and the database is changed, and again for the target that the constraint names
+        # (qore#8947)
+        checkCallerMayChangeCachedTarget(opt.table_cache, table, "addForeignConstraint", True);
+        # a table that is not in the database gets the constraint with create(): the SQL to add it to an existing
+        # table is only given, not executed, so it is not written for a database that cannot add one, and the
+        # caller's variable gets an empty string, not the SQL of an earlier call (qore#9421)
+        bool generate_sql = inDb || canAddForeignConstraintToExistingTableImpl();
+        AbstractForeignConstraint fk = addForeignConstraintUnlockedIntern(cname, cols, table, tcols, opt, \sql,
+            generate_sql);
+        if (!generate_sql) {
+            sql = "";
+        }
+        checkCallerMayChangeCachedTarget(opt.table_cache, fk.target.table, "addForeignConstraint", True);
         execSql(sql);
-        setForeignConstraintUnlocked(cname, fk, opt);
+        setForeignConstraintIntern(cname, fk, opt.table_cache, "addForeignConstraint", True);
         return fk;
     }
 
     #! sets a foreign constraint of the table and records it as a source constraint of the cached target table
+    /** The record in the cached target table is checked as a constraint that the database does not have: the calling
+        code must be able to change the target table unless it is this table (qore#8947)
+    */
     private setForeignConstraintUnlocked(string cname, AbstractForeignConstraint fk, *hash<auto> opt) {
+        setForeignConstraintIntern(cname, fk, opt.table_cache, "setForeignConstraint", False);
+    }
+
+    # sets a foreign constraint of the table and records it as a source constraint of the target table in the given
+    # table cache (see recordSourceConstraint())
+    private:internal setForeignConstraintIntern(string cname, AbstractForeignConstraint fk, *Tables cache,
+            string meth, bool executed) {
         # update cached tables with foreign constraint source info
-        if (opt.table_cache.hasKey(fk.target.table))
-            opt.table_cache{fk.target.table}.addSourceConstraint(getSqlName(), fk);
+        recordSourceConstraint(cache, fk, meth, executed);
 
         # set as foreign constraint for the table
         if (!foreignConstraints)
@@ -3272,15 +4025,81 @@ printf("%s;\n", sql);
         foreignConstraints.add(cname, fk);
     }
 
+    # records a foreign constraint of this table as a source constraint of its target table in a table cache, if the
+    # cache holds the target table: with getReferencedTableColumnsUnlocked() (the columns of the target of a foreign
+    # constraint), the only place where the library stores a description object of one table in another table
+    # (qore#8947).  The record changes the target table object, so the calling code must be able to
+    # change it (see checkCallerMayChangeCachedTarget(); \a executed: the database has the constraint).  The target
+    # table gets the constraint object itself only if it is this table or a table of this table's connection and
+    # owner, which the same code may change (callerMayUseConnection() decides from the connection and the owner
+    # alone); any other target table gets a description copy, so that no code reaches the constraint object of a
+    # table through another table that it may change: a table that the host lent to code that may not use its
+    # connection keeps its constraints when the host records them in a table of the code's own in the code's cache,
+    # whatever the code then does with that table's description objects (it sets their members, puts them in another
+    # table, or renames the table in the cache)
+    private:internal recordSourceConstraint(*Tables cache, AbstractForeignConstraint fk, string meth, bool executed) {
+        if (!cache || !cache.hasKey(fk.target.table)) {
+            return;
+        }
+        checkCallerMayChangeCachedTarget(cache, fk.target.table, meth, executed);
+        AbstractTable t = cache{fk.target.table};
+        t.addSourceConstraint(getSqlName(), sharesDescriptionsWith(t) ? fk : AbstractTable::copyDescription(fk));
+    }
+
+    # returns True if the given table is this table, or a table of this table's connection and owner that may share
+    # description objects with it, and marks both as sharing them (qore#8947): the code that may change one of them
+    # may change the other, as callerMayUseConnection() and the checks of the description methods decide from the
+    # connection and the owner alone, so a description object of this table that is stored in the other one gives no
+    # code a reference that it could not get from this table.  The connection and the owner must be the ones that the
+    # tables had when their description objects were handed out: a table whose owner or connection changed after it
+    # had description objects (pair_changed, see ownerChanging()) shares none, as code may hold them from before; and
+    # neither table changes its owner or connection once they share (shares_descriptions)
+    private:internal bool sharesDescriptionsWith(AbstractTable t) {
+        if (t == self) {
+            return True;
+        }
+        if (pair_changed || t.pair_changed || !t.usesDatasource(ds)
+                || t.getDatasourceOwner() !== getDatasourceOwner()) {
+            return False;
+        }
+        shares_descriptions = True;
+        t.shares_descriptions = True;
+        return True;
+    }
+
+    # returns True if the table has description objects, which code may hold
+    private:internal bool hasDescriptionObjects() {
+        return exists columns || exists primaryKey || exists indexes || exists foreignConstraints
+            || exists constraints || exists triggers;
+    }
+
+    # called before the owner (AbstractSqlUtilBase::setDatasourceOwner() and the library's helpers) or the connection
+    # (setDatasource()) of this table changes (qore#8947): the description objects that the table shares with
+    # another table (see sharesDescriptionsWith()) would be reached through it under the new owner or connection, so
+    # the change is refused; the description objects that the table has may be held by code from before the change, so
+    # it shares none with another table afterwards.  final: a subclass does not skip it
+    final private ownerChanging(string meth) {
+        if (shares_descriptions) {
+            throw "PERMISSION-DENIED", sprintf("%s: %s(): the table shares description objects with another table of "
+                "its connection and owner (a table of a table cache, or a copy of the table), so its owner and its "
+                "connection are not changed; use a new table object", getDesc(), meth);
+        }
+        if (hasDescriptionObjects()) {
+            pair_changed = True;
+        }
+    }
+
     private AbstractForeignConstraint addForeignConstraintUnlockedIntern(string cname, softlist cols, string table,
             *softlist tcols, *hash<auto> opt, *reference<string> sql, bool generate_sql = True) {
+        checkObjectNameEncoding("FOREIGN-CONSTRAINT-ERROR", "foreign constraint", cname);
+        checkObjectNameEncoding("FOREIGN-CONSTRAINT-ERROR", "target table", table);
         getColumnsUnlocked();
         # load constraints if needed, verify unique constraint name, validate/process options
         checkUniqueConstraintNameValidateOptions("FOREIGN-CONSTRAINT-ERROR", cname, getForeignConstraintOptions(), \opt);
 
         if (opt.initially_deferred && !opt.deferrable) {
-            throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%s: foreign constraint %y: initially_deferred requires "
-                "deferrable", getDesc(), cname);
+            throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%s: foreign constraint %s: initially_deferred requires "
+                "deferrable", getDesc(), DataProvider::AbstractDataProvider::getErrorName(cname));
         }
         if (opt.deferrable && !supportsDeferrableForeignConstraintsImpl()) {
             throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%s: database driver %y does not support deferrable foreign "
@@ -3294,7 +4113,10 @@ printf("%s;\n", sql);
         while (cols) {
             auto v = shift cols;
             if (v.typeCode() != NT_STRING)
-                throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%y: %y argument passed as column name to %s::addForeignConstraint(); expecting \"string\" (value: %y)", getDesc(), v.type(), self.className(), v);
+                throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%y: %y argument passed as column name to "
+                    "%s::addForeignConstraint(); expecting \"string\" (value: %s)", getDesc(), v.type(),
+                    self.className(), DataProvider::AbstractDataProvider::getErrorValue(v));
+            checkColumnNameEncoding("FOREIGN-CONSTRAINT-ERROR", v, "add foreign constraint", cname);
             if (!columns.hasKey(v))
                 throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%y: has no column named %y", getDesc(), v);
             ch{v} = columns{v};
@@ -3309,7 +4131,10 @@ printf("%s;\n", sql);
         while (tcols) {
             auto v = shift tcols;
             if (v.typeCode() != NT_STRING)
-                throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%y target %y: %y argument passed as target column name to %s::addForeignConstraint(); expecting \"string\" (value: %y)", getDesc(), table, v.type(), self.className(), v);
+                throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%y target %y: %y argument passed as target column name to "
+                    "%s::addForeignConstraint(); expecting \"string\" (value: %s)", getDesc(), table, v.type(),
+                    self.className(), DataProvider::AbstractDataProvider::getErrorValue(v));
+            checkColumnNameEncoding("FOREIGN-CONSTRAINT-ERROR", v, "add foreign constraint", cname, "target column");
             if (!targ_cols.hasKey(v))
                 throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%y target %y: target table has no column named %y", getDesc(), table, v);
             tch{v} = targ_cols{v};
@@ -3355,11 +4180,25 @@ table.dropForeignConstraint("uk_mytable_name");
         @see inDb() for a method that tells if the table is already in the database or not
     */
     AbstractForeignConstraint dropForeignConstraint(string cname, *reference<string> sql) {
+        # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
+        # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
+        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
+        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
+        # the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         l.lock();
         on_exit l.unlock();
         getForeignConstraintsUnlocked();
-        if (!foreignConstraints.hasKey(cname))
-            throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%s: has no foreign constraint %y; valid foreign constraints: %y", getDesc(), cname, foreignConstraints.keys());
+        # a name that is not valid in its encoding is the name of no foreign constraint: a UTF-16 one raised
+        # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(cname) || !foreignConstraints.hasKey(cname))
+            throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%s: has no foreign constraint %s; valid foreign constraints: "
+                "%y", getDesc(), DataProvider::AbstractDataProvider::getErrorName(cname), foreignConstraints.keys());
 
         # drop foreign constraint from table if the table already exists in the DB
         execSql(sql = foreignConstraints{cname}.getDropSql(getSqlName()));
@@ -3385,11 +4224,25 @@ table.removeForeignConstraint("uk_mytable_name");
         @see inDb() for a method that tells if the table is already in the database or not
     */
     AbstractForeignConstraint removeForeignConstraint(string cname) {
+        # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
+        # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
+        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
+        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
+        # the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         l.lock();
         on_exit l.unlock();
         getForeignConstraintsUnlocked();
-        if (!foreignConstraints.hasKey(cname))
-            throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%s: has no foreign constraint %y; valid foreign constraints: %y", getDesc(), cname, foreignConstraints.keys());
+        # a name that is not valid in its encoding is the name of no foreign constraint: a UTF-16 one raised
+        # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(cname) || !foreignConstraints.hasKey(cname))
+            throw "FOREIGN-CONSTRAINT-ERROR", sprintf("%s: has no foreign constraint %s; valid foreign constraints: "
+                "%y", getDesc(), DataProvider::AbstractDataProvider::getErrorName(cname), foreignConstraints.keys());
 
         # remove from foreign constraint structure and return removed foreign constraint
         return foreignConstraints.take(cname);
@@ -3417,9 +4270,23 @@ printf("%s;\n", sql);
         @see inDb() for a method that tells if the table is already in the database or not
     */
     AbstractCheckConstraint addCheckConstraint(string cname, string src, *hash<auto> opt, *reference<string> sql) {
+        # the method takes SQL text from the caller (the source of a check constraint), which runs on the connection:
+        # only code that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check
+        # is in this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "the source of a check constraint");
+        }
         l.lock();
         on_exit l.unlock();
-        return addCheckConstraintUnlocked(cname, src, opt, \sql);
+        return getDescriptionForCaller(addCheckConstraintUnlocked(cname, src, opt, \sql));
     }
 
     #! returns an SQL string that can be used to add a check constraint to the table
@@ -3444,8 +4311,29 @@ printf("%s;\n", sql);
         @see inDb() for a method that tells if the table is already in the database or not
 
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     string getAddCheckConstraintSql(string cname, string src, *hash copt, *hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getAddCheckConstraintSql", True);
+        }
+        # the method takes SQL text from the caller (the source of a check constraint), which runs on the connection:
+        # only code that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check
+        # is in this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "the source of a check constraint");
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
 
         l.lock();
@@ -3507,7 +4395,18 @@ AbstractConstraint con = table.renameConstraint("pk_table_name", "pkey_table_nam
 
         @throw CONSTRAINT-ERROR if the old constraint does not exist in the table or if the new constraint name already exists
     */
-    AbstractConstraint renameConstraint(string old_name, string new_name, reference lsql) {
+    AbstractConstraint renameConstraint(string old_name, string new_name, *reference lsql) {
+        # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
+        # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
+        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
+        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
+        # the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         l.lock();
         on_exit l.unlock();
         getAllConstraintsUnlocked();
@@ -3516,7 +4415,10 @@ AbstractConstraint con = table.renameConstraint("pk_table_name", "pkey_table_nam
 
         code rename;
 
-        if (constraints && constraints.hasKey(old_name)) {
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(old_name)) {
+            # a name that is not valid in its encoding is the name of no constraint: a UTF-16 one raised
+            # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        } else if (constraints && constraints.hasKey(old_name)) {
             c = constraints{old_name};
             rename = sub () { constraints.renameKey(old_name, new_name); };
         } else {
@@ -3544,7 +4446,8 @@ AbstractConstraint con = table.renameConstraint("pk_table_name", "pkey_table_nam
                 cl += primaryKey.getName();
             if (foreignConstraints)
                 cl += foreignConstraints.keys();
-            throw "CONSTRAINT-ERROR", sprintf("%s: has no constraint %y; valid constraints: %y", getDesc(), old_name, cl);
+            throw "CONSTRAINT-ERROR", sprintf("%s: has no constraint %s; valid constraints: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(old_name), cl);
         }
 
         # rename foreign constraint in table if the table already exists in the DB; a constraint that the database
@@ -3561,7 +4464,7 @@ AbstractConstraint con = table.renameConstraint("pk_table_name", "pkey_table_nam
         rename();
 
         # return the updated constraint
-        return c;
+        return getDescriptionForCaller(c);
     }
 
     #! gets the SQL that can be used to drop a constraint from the table; this can be any constraint on the table, a primary key, a foreign key constraint, or a generic constraint
@@ -3583,8 +4486,15 @@ string sql = table.getDropConstraintSql("uk_mytable_name");
         - if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
         @see inDb() for a method that tells if the table is already in the database or not
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     string getDropConstraintSql(string cname, *hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getDropConstraintSql", True);
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
 
         l.lock();
@@ -3618,8 +4528,15 @@ string sql = table.getDropConstraintSql("uk_mytable_name");
         - if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
         @see inDb() for a method that tells if the table is already in the database or not
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     *string getDropConstraintIfExistsSql(string cname, *hash<auto> opt, *reference<AbstractConstraint> cref) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getDropConstraintIfExistsSql", True);
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
 
         l.lock();
@@ -3648,7 +4565,10 @@ string sql = table.getDropConstraintSql("uk_mytable_name");
 
         AbstractConstraint c;
 
-        if (constraints && constraints.hasKey(cname)) {
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(cname)) {
+            # a name that is not valid in its encoding is the name of no constraint: a UTF-16 one raised
+            # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        } else if (constraints && constraints.hasKey(cname)) {
             c = constraints{cname};
             rmv = sub () {
                 constraints.take(cname);
@@ -3685,7 +4605,8 @@ string sql = table.getDropConstraintSql("uk_mytable_name");
                 cl += primaryKey.getName();
             if (foreignConstraints)
                 cl += foreignConstraints.keys();
-            throw "CONSTRAINT-ERROR", sprintf("%s: has no constraint %y; valid constraints: %y", getDesc(), cname, cl);
+            throw "CONSTRAINT-ERROR", sprintf("%s: has no constraint %s; valid constraints: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(cname), cl);
         }
 
         return c;
@@ -3711,6 +4632,17 @@ table.dropConstraint("uk_mytable_name");
         @see inDb() for a method that tells if the table is already in the database or not
     */
     AbstractConstraint dropConstraint(string cname, *reference<string> sql) {
+        # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
+        # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
+        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
+        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
+        # the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         l.lock();
         on_exit l.unlock();
 
@@ -3747,10 +4679,24 @@ printf("%s;\n", sql);
         @see inDb() for a method that tells if the table is already in the database or not
     */
     AbstractTrigger addTrigger(string tname, string src, *hash<auto> opt, *reference lsql) {
+        # the method takes SQL text from the caller (the source of a trigger), which runs on the connection: only code
+        # that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in this
+        # method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "the source of a trigger");
+        }
         l.lock();
         on_exit l.unlock();
 
-        return addTriggerUnlocked(tname, src, opt, \lsql);
+        return getDescriptionForCaller(addTriggerUnlocked(tname, src, opt, \lsql));
     }
 
     #! returns a list of SQL strings that can be used to add a trigger to the table
@@ -3775,8 +4721,29 @@ printf("%s;\n", sql);
         @see inDb() for a method that tells if the table is already in the database or not
 
         @note if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     list<auto> getAddTriggerSql(string tname, string src, *hash topt, *hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getAddTriggerSql", True);
+        }
+        # the method takes SQL text from the caller (the source of a trigger), which runs on the connection: only code
+        # that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in this
+        # method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "the source of a trigger");
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
 
         l.lock();
@@ -3850,11 +4817,25 @@ table.dropTrigger("trig_mytable");
         @see inDb() for a method that tells if the table is already in the database or not
     */
     AbstractTrigger dropTrigger(string tname, *reference<string> sql) {
+        # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
+        # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
+        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
+        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
+        # the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         l.lock();
         on_exit l.unlock();
         getTriggersUnlocked();
-        if (!triggers.hasKey(tname))
-            throw "TRIGGER-ERROR", sprintf("%s: has no trigger %y; valid triggers: %y", getDesc(), tname, triggers.keys());
+        # a name that is not valid in its encoding is the name of no trigger: a UTF-16 one raised
+        # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(tname) || !triggers.hasKey(tname))
+            throw "TRIGGER-ERROR", sprintf("%s: has no trigger %s; valid triggers: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(tname), triggers.keys());
 
         # drop trigger from table if the table already exists in the DB
         softlist<string> statements = triggers{tname}.getDropSql(getSqlName());
@@ -3885,16 +4866,26 @@ string sql = table.getDropTriggerSql("trig_mytable");
         - if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
         @see inDb() for a method that tells if the table is already in the database or not
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     list<auto> getDropTriggerSql(string tname, *hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getDropTriggerSql", True);
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
 
         l.lock();
         on_exit l.unlock();
 
         getTriggersUnlocked();
-        if (!triggers.hasKey(tname))
-            throw "TRIGGER-ERROR", sprintf("%s: has no trigger %y; valid triggers: %y", getDesc(), tname, triggers.keys());
+        # a name that is not valid in its encoding is the name of no trigger: a UTF-16 one raised
+        # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(tname) || !triggers.hasKey(tname))
+            throw "TRIGGER-ERROR", sprintf("%s: has no trigger %s; valid triggers: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(tname), triggers.keys());
 
         # remove from trigger structure if sql is executed
         on_success if (opt.sql_callback_executed)
@@ -3967,20 +4958,50 @@ string sql = table.getDropTriggerSql("trig_mytable");
     #! validates column options
     private validateColumnOptions(string cname, reference<hash> opt, bool nullable) {
         hash copt = getColumnDescOptions();
+        # the column name as an error writes it: a name that is not valid in its encoding is described (qore#9006)
+        string col = DataProvider::AbstractDataProvider::getErrorName(cname);
 
         # check valid options and option value types
-        validateOptionsIntern("COLUMN-ERROR", copt, \opt, sprintf("%s.%s", name, cname));
+        validateOptionsIntern("COLUMN-ERROR", copt, \opt, sprintf("%s.%s",
+            DataProvider::AbstractDataProvider::isEncodingInvalid(name)
+                ? DataProvider::AbstractDataProvider::getErrorName(name)
+                : name,
+            cname.isEncodingValid() ? cname : "(a name that is not valid in its encoding)"));
+
+        # the native type and the native default value are written into the DDL as they are: code whose sandbox
+        # refuses SQL text gives them only as a type name and a literal or a function without arguments (qore#9135)
+        if (!library_description && !SandboxManager::isCallerRawSqlAllowed()) {
+            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+            string drv = getDriverOptionKeys()[0];
+            if (exists opt.native_type) {
+                sqlutil_check_caller_sql_fragment(caller, "native_type", opt.native_type, drv,
+                    sprintf("the native type %y of column %y", opt.native_type, cname));
+            }
+            if (opt.default_value_native && exists opt.default_value) {
+                sqlutil_check_caller_sql_fragment(caller, "default_value_native", opt.default_value, drv,
+                    sprintf("the native default value %y of column %y", opt.default_value, cname));
+            }
+        }
 
         hash otm = getTypeMapImpl();
         # the description of the native type: none when the type is not in the map, which is checked below
         *hash<auto> th;
+
+        # a native type that is not valid in its encoding is in no type map, and it cannot be written into the SQL;
+        # looking it up would raise ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(opt.native_type)) {
+            throw "COLUMN-ERROR", sprintf("%s column %s: the native type is not valid in its encoding (valid values: "
+                "%y)", getDesc(), col, otm.keys());
+        }
 
         # first try to handle non-registered type (like eg. Oracle's objects)
         if (opt.native_type && !otm.hasKey(opt.native_type) && !opt.qore_type) {
             opt.qore_type = "any";
         } else {
             # issue #4400: handle "or nothing" types
-            if (opt.qore_type && opt.qore_type[0] == "*") {
+            # a qore type that is not valid in its encoding cannot be changed; it is refused below
+            if (opt.qore_type && !DataProvider::AbstractDataProvider::isEncodingInvalid(opt.qore_type)
+                    && opt.qore_type[0] == "*") {
                 if (!exists opt.notnull) {
                     opt.notnull = False;
                 }
@@ -3989,18 +5010,24 @@ string sql = table.getDropTriggerSql("trig_mytable");
             # get native_type from registered maps
             if (!opt.native_type) {
                 hash<auto> qtm = getQoreTypeMapImpl();
-                opt.native_type = qtm{opt.qore_type};
+                # a qore type that is not valid in its encoding is in no type map; looking it up would raise
+                # ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate (qore#9006)
+                if (!DataProvider::AbstractDataProvider::isEncodingInvalid(opt.qore_type)) {
+                    opt.native_type = qtm{opt.qore_type};
+                }
                 if (!opt.native_type)
-                    throw "COLUMN-ERROR", sprintf("%s column %y: qore type %y cannot be mapped to a column type "
-                        "(valid values: %y)", getDesc(), cname, opt.qore_type, qtm.keys());
+                    throw "COLUMN-ERROR", sprintf("%s column %s: qore type %s cannot be mapped to a column type "
+                        "(valid values: %y)", getDesc(), col,
+                        DataProvider::AbstractDataProvider::getErrorValue(opt.qore_type), qtm.keys());
             }
 
             # get native type description
             th = otm{opt.native_type};
             if (!th) {
-                throw "COLUMN-ERROR", sprintf("%s column %y: native type %y mapped from qore type %y is not "
-                    "registered in the native type map (valid values: %y)", getDesc(), cname, opt.native_type,
-                    opt.qore_type, otm.keys());
+                throw "COLUMN-ERROR", sprintf("%s column %s: native type %s mapped from qore type %s is not "
+                    "registered in the native type map (valid values: %y)", getDesc(), col,
+                    DataProvider::AbstractDataProvider::getErrorValue(opt.native_type),
+                    DataProvider::AbstractDataProvider::getErrorValue(opt.qore_type), otm.keys());
             }
 
             # reset qore type from native type
@@ -4010,19 +5037,23 @@ string sql = table.getDropTriggerSql("trig_mytable");
 
         if (exists opt.size) {
             if (!th.size)
-                throw "COLUMN-ERROR", sprintf("%s column %y: size %y given but type %y does not take a size "
-                    "attribute", getDesc(), cname, opt.size, opt.native_type);
+                throw "COLUMN-ERROR", sprintf("%s column %s: size %s given but type %s does not take a size "
+                    "attribute", getDesc(), col, DataProvider::AbstractDataProvider::getErrorValue(opt.size),
+                    DataProvider::AbstractDataProvider::getErrorValue(opt.native_type));
             if (th.size_range && (opt.size < th.size_range[0] || opt.size > th.size_range[1]))
-                throw "COLUMN-ERROR", sprintf("%s column %y: size %y is not valid for type %y; must be between %d "
-                    "and %d inclusive", getDesc(), cname, opt.size, opt.native_type, th.size_range[0],
+                throw "COLUMN-ERROR", sprintf("%s column %s: size %s is not valid for type %s; must be between %d "
+                    "and %d inclusive", getDesc(), col, DataProvider::AbstractDataProvider::getErrorValue(opt.size),
+                    DataProvider::AbstractDataProvider::getErrorValue(opt.native_type), th.size_range[0],
                     th.size_range[1]);
         } else {
             if (th.default_size) {
                 opt.size = th.default_size;
             } else {
                 if (th.size == SZ_MAND) {
-                    throw "COLUMN-ERROR", sprintf("%s column %y: type %y requires a size argument but none was supplied "
-                        "(options: %y)", getDesc(), cname, opt.native_type, opt);
+                    throw "COLUMN-ERROR", sprintf("%s column %s: type %s requires a size argument but none was supplied "
+                        "(options: %s)", getDesc(), col,
+                        DataProvider::AbstractDataProvider::getErrorValue(opt.native_type),
+                        DataProvider::AbstractDataProvider::getErrorValue(opt));
                 }
                 opt.size = 0;
             }
@@ -4033,15 +5064,18 @@ string sql = table.getDropTriggerSql("trig_mytable");
             opt.size = 0;
             if (exists opt.scale) {
                 if (th.scale_range && (opt.scale < th.scale_range[0] || opt.scale > th.scale_range[1]))
-                    throw "COLUMN-ERROR", sprintf("%s column %y: scale %y is not valid for type %y; must be between "
-                        "%d and %d inclusive", getDesc(), cname, opt.scale, opt.native_type, th.scale_range[0],
+                    throw "COLUMN-ERROR", sprintf("%s column %s: scale %s is not valid for type %s; must be between "
+                        "%d and %d inclusive", getDesc(), col,
+                        DataProvider::AbstractDataProvider::getErrorValue(opt.scale),
+                        DataProvider::AbstractDataProvider::getErrorValue(opt.native_type), th.scale_range[0],
                         th.scale_range[1]);
             } else {
                 opt.scale = th.default_scale ?? 0;
             }
         } else if (opt.scale) {
-            throw "COLUMN-ERROR", sprintf("%s column %y: scale %y is not valid for type %y; it is not a numeric type",
-                getDesc(), cname, opt.scale, opt.native_type);
+            throw "COLUMN-ERROR", sprintf("%s column %s: scale %s is not valid for type %s; it is not a numeric type",
+                getDesc(), col, DataProvider::AbstractDataProvider::getErrorValue(opt.scale),
+                DataProvider::AbstractDataProvider::getErrorValue(opt.native_type));
         } else {
             opt.precision = opt.scale = 0;
         }
@@ -4073,9 +5107,21 @@ table.dropColumn("notes_2");
         @see inDb() for a method that tells if the table is already in the database or not
     */
     AbstractColumn dropColumn(string cname, *reference lsql) {
+        # the method gives a description object of the table (a key, a constraint, an index, a column or a trigger that
+        # it adds, renames or drops, which shares the column objects of the table), which the SQL of the table is
+        # written from: code that changed them would write SQL text of its own on the connection, so only code that may
+        # take the connection (getDatasource()) gets them (qore#8977); the check is in this method itself, as it reads
+        # the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         l.lock();
         on_exit l.unlock();
         getColumnsUnlocked();
+        checkColumnNameEncoding("COLUMN-ERROR", cname);
         if (!columns.hasKey(cname))
             throw "COLUMN-ERROR", sprintf("%s column %y: no such column (valid columns: %y)", getDesc(), cname,
                 columns.keys());
@@ -4114,13 +5160,21 @@ string sql = table.getDropColumnSql("notes_2");
         - if the @ref sql_callback_executed "sql_callback_executed option" is @ref True "True" in \a opt, then the changes are also effected in the current object, if not, then they are not (see @ref sql_callback_executed for more information)
 
         @see inDb() for a method that tells if the table is already in the database or not
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     list<auto> getDropColumnSql(string cname, *hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getDropColumnSql", True);
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
 
         l.lock();
         on_exit l.unlock();
         getColumnsUnlocked();
+        checkColumnNameEncoding("COLUMN-ERROR", cname);
         if (!columns.hasKey(cname))
             throw "COLUMN-ERROR", sprintf("%s column %y: no such column (valid columns: %y)", getDesc(), cname, columns.keys());
 
@@ -4383,8 +5437,8 @@ table.insert(row);
         }
         foreach string k in (keys row) {
             if (!columns.hasKey(k))
-                throw "COLUMN-ERROR", sprintf("%s column %y is not a valid column (valid columns: %y)", getDesc(), k,
-                    columns.keys());
+                throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(k), columns.keys());
         }
         hash vh = getPlaceholdersAndValues(row);
 
@@ -4427,11 +5481,22 @@ table.insert(row);
                 v = v[0];
             if (v."_iop".typeCode() == NT_STRING) {
                 string iop = v."_iop";
+                # the name of a sequence is written into the SQL, or read by the database as a name: code whose
+                # sandbox refuses SQL text gives only a name, with an optional schema (qore#9135); the row is always
+                # the caller's data, and the immediate caller here can be a driver module that overrides the insert,
+                # so no caller is exempt; the name is checked before the operator, also on a database without it
+                if ((iop == IOP_SEQ || iop == IOP_SEQ_CURRVAL) && !SandboxManager::isCallerRawSqlAllowed()) {
+                    sqlutil_check_caller_sql_fragment(NOTHING, "sql_name", v.arg, NOTHING,
+                        sprintf("the sequence name %y of insert operator %y for column %y", v.arg, iop, key));
+                }
                 if (!exists im)
                     im = getInsertOperatorMap();
-                *hash cmd = im{iop};
+                # an operator that is not valid in its encoding is no operator: a UTF-16 one raised
+                # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+                *hash cmd = DataProvider::AbstractDataProvider::isEncodingInvalid(iop) ? NOTHING : im{iop};
                 if (!cmd)
-                    throw "INSERT-OPERATOR-ERROR", sprintf("%s: unknown insert operator %y: expecting one of: %y", getDesc(), iop, im.keys());
+                    throw "INSERT-OPERATOR-ERROR", sprintf("%s: unknown insert operator %s: expecting one of: %y",
+                        getDesc(), DataProvider::AbstractDataProvider::getErrorName(iop), im.keys());
                 v = v.arg;
                 if (cmd.arg) {
                     string at = v.type();
@@ -4726,12 +5791,14 @@ string sql = target.getInsertFromSelectSql(("id", "name"), source,
         hash<string, bool> seen;
         foreach auto column in (cols) {
             if (column.typeCode() != NT_STRING) {
-                throw "COLUMN-ERROR", sprintf("%s: insert-select target column %y has type %y; expected string",
-                    getDesc(), column, column.type());
+                throw "COLUMN-ERROR", sprintf("%s: insert-select target column %s has type %y; expected string",
+                    getDesc(), DataProvider::AbstractDataProvider::getErrorValue(column), column.type());
             }
-            if (!columns.hasKey(column)) {
-                throw "COLUMN-ERROR", sprintf("%s column %y is not a valid column (valid columns: %y)", getDesc(),
-                    column, columns.keys());
+            # a name that is not valid in its encoding is not looked up, which raises for a UTF-16 string, and is
+            # described without its bytes (qore#9006)
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(column) || !columns.hasKey(column)) {
+                throw "COLUMN-ERROR", sprintf("%s column %s is not a valid column (valid columns: %y)", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(column), columns.keys());
             }
             if (seen{column}) {
                 throw "COLUMN-ERROR", sprintf("%s: duplicate insert-select target column %y", getDesc(), column);
@@ -4787,7 +5854,7 @@ string sql = target.getInsertFromSelectSql(("id", "name"), source,
         }
 
         if (!select_hash.join) {
-            int source_column_count = source.describe().size();
+            int source_column_count = source.describeIntern().size();
             if (source_column_count != target_columns.size()) {
                 throw "COLUMN-ERROR", sprintf("%s: insert-select has %d target columns but the source table has %d "
                     "columns", getDesc(), target_columns.size(), source_column_count);
@@ -4999,7 +6066,8 @@ map upsert($1), row_list;
             hash<auto> uch = map {$1: True}, opt.upsert_columns;
             if (*hash<auto> invalid_cols = (uch - keys row)) {
                 throw "UPSERT-ERROR", sprintf("%s: 'upsert_columns' contains the following columns not referenced in "
-                    "the row data: %y", getDesc(), keys invalid_cols);
+                    "the row data: %s", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorNames(keys invalid_cols));
             }
             upsert_row = map {$1: NOTHING}, opt.upsert_columns;
         } else {
@@ -5109,8 +6177,10 @@ map upsert($1), row_list;
         foreach hash<auto> i in (r.pairIterator()) {
             if (i.value.typeCode() == NT_LIST && i.value.size() != size) {
                 throw "UPSERT-ERROR", sprintf("%s: the lists of a row of list values (bulk DML) must have the same "
-                    "length; column %y has %d element%s, the first value %d: %y", getDesc(), i.key, i.value.size(),
-                    i.value.size() == 1 ? "" : "s", size, r);
+                    "length; column %s has %d element%s, the first value %d: %s", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorName(i.key), i.value.size(),
+                    i.value.size() == 1 ? "" : "s", size,
+                    DataProvider::AbstractDataProvider::getErrorValue(r));
             }
         }
     }
@@ -5297,9 +6367,9 @@ int rows = bulk_update({"status": ("done", "error")}, {"id": (1, 2)});
                 return;
             }
         }
-        throw "UPDATE-ERROR", sprintf("%s: the %s columns passed to the bulk update closure (%y) do not match the "
+        throw "UPDATE-ERROR", sprintf("%s: the %s columns passed to the bulk update closure (%s) do not match the "
             "columns of the example row passed to AbstractTable::getBulkUpdateClosure() (%y)", getDesc(), desc,
-            keys data, expected);
+            DataProvider::AbstractDataProvider::getErrorNames(keys data), expected);
     }
 
     #! Returns a bulk update closure executing one statement per row
@@ -5357,9 +6427,9 @@ map upsert($1), row_list;
 
         return int sub (hash<auto> row) {
             if (!row.compareKeys(example_row)) {
-                throw "UPSERT-ERROR", sprintf("%s: the keys in the row passed to the upsert closure (%y) do not "
+                throw "UPSERT-ERROR", sprintf("%s: the keys in the row passed to the upsert closure (%s) do not "
                     "match the keys passed to AbstractTable::getUpsertClosureWithValidation() (%y)", getDesc(),
-                    row.keys, keys example_row);
+                    DataProvider::AbstractDataProvider::getErrorValue(row.keys), keys example_row);
             }
             return upsert(row);
         };
@@ -5460,7 +6530,7 @@ hash h = table.upsertFromIterator(i, AbstractTable::UpsertUpdateFirst);
         validateOptionsIntern("OPTION-ERROR", getUpsertOptions(), \opt);
 
         # the primary key is read from the database if it is not yet known
-        list<string> pkl = opt.delete_others ? getPrimaryKey().keys() : ();
+        list<string> pkl = opt.delete_others ? getPrimaryKeyIntern().keys() : ();
         if (opt.delete_others && !pkl) {
             # there is no key to match the rows by; the delete step raised RUNTIME-TYPE-ERROR after the input was
             # upserted
@@ -5577,8 +6647,8 @@ hash h = table.upsertFromIterator(i, AbstractTable::UpsertUpdateFirst);
             if (row{col}.typeCode() == NT_LIST && row{col}.size() != size) {
                 throw "UPSERT-ERROR", sprintf("%s: the 'delete_others' option needs a value of each column of the "
                     "primary key (%y) for each row of a row of list values; the list of column %y has %d element%s, "
-                    "the first value %d, in: %y", getDesc(), pkl, col, row{col}.size(),
-                    row{col}.size() == 1 ? "" : "s", size, row);
+                    "the first value %d, in: %s", getDesc(), pkl, col, row{col}.size(),
+                    row{col}.size() == 1 ? "" : "s", size, DataProvider::AbstractDataProvider::getErrorValue(row));
             }
         }
         list<hash<auto>> rv = ();
@@ -5604,14 +6674,15 @@ hash h = table.upsertFromIterator(i, AbstractTable::UpsertUpdateFirst);
                 case NT_NOTHING:
                 case NT_NULL:
                     throw "UPSERT-ERROR", sprintf("%s: the 'delete_others' option needs a value of each column "
-                        "of the primary key (%y) in each input row; column %y has no value in: %y", getDesc(),
-                        pkl, col, input_row ?? row);
+                        "of the primary key (%y) in each input row; column %y has no value in: %s", getDesc(),
+                        pkl, col, DataProvider::AbstractDataProvider::getErrorValue(input_row ?? row));
                 case NT_HASH:
                 case NT_LIST:
                 case NT_OBJECT:
                     throw "UPSERT-ERROR", sprintf("%s: the 'delete_others' option needs a plain value of each "
                         "column of the primary key (%y) in each input row; the value of column %y is an "
-                        "operator, a list or an object in: %y", getDesc(), pkl, col, input_row ?? row);
+                        "operator, a list or an object in: %s", getDesc(), pkl, col,
+                        DataProvider::AbstractDataProvider::getErrorValue(input_row ?? row));
             }
         }
     }
@@ -6036,10 +7107,25 @@ AbstractSQLStatement i = table.getRowIterator(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
         - the @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object created by a successful call to this method acquires a thread resource for the underlying @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread is not already in a transaction, a transaction is started implicitly and rolled back automatically if preparing or executing the statement fails
 
         @deprecated use getStatement() instead; this method is a legacy alias
+
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getRowIterator(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         return getStatementIntern(sh, \sql, opt);
     }
 
@@ -6065,8 +7151,22 @@ AbstractSQLStatement i = table.getRowIteratorNoExec(sh);
         @see getRowIterator()
 
         @deprecated use getStatementNoExec() instead; this method is a legacy alias
+
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getRowIteratorNoExec(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         return getStatementIntern(sh, \sql, opt, True);
     }
 
@@ -6087,10 +7187,25 @@ AbstractSQLStatement i = table.getRowIterator();
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
         - the @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object created by a successful call to this method acquires a thread resource for the underlying @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread is not already in a transaction, a transaction is started implicitly and rolled back automatically if preparing or executing the statement fails
 
         @deprecated use getStatement() instead; this method is a legacy alias
+
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getRowIterator(*hash<auto> sh, *hash<auto> opt) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         return getStatementIntern(sh, NOTHING, opt);
     }
 
@@ -6112,12 +7227,27 @@ AbstractSQLStatement i = table.getStatement(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
         - the @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object created by a successful call to this method acquires a thread resource for the underlying @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread is not already in a transaction, a transaction is started implicitly and rolled back automatically if preparing or executing the statement fails
 
         @see getStatementNoExec()
 
         @since %SqlUtil 1.5
+
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getStatement(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         return getStatementIntern(sh, \sql, opt);
     }
 
@@ -6138,12 +7268,27 @@ AbstractSQLStatement i = table.getStatement();
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
         - the @ref Qore::SQL::AbstractSQLStatement "AbstractSQLStatement" object created by a successful call to this method acquires a thread resource for the underlying @ref Qore::SQL::AbstractDatasource "AbstractDatasource" object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread is not already in a transaction, a transaction is started implicitly and rolled back automatically if preparing or executing the statement fails
 
         @see getStatementNoExec()
 
         @since %SqlUtil 1.5
+
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getStatement(*hash<auto> sh, *hash<auto> opt) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         return getStatementIntern(sh, NOTHING, opt);
     }
 
@@ -6174,12 +7319,29 @@ hash<SqlResultInfo> info = table.getStatementWithInfo(sh);
           object that must be released by calling @ref Qore::SQL::AbstractDatasource::commit() "commit()" or
           @ref Qore::SQL::AbstractDatasource::rollback() "rollback()", even if the statement does not acquire any
           database locks
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used and the calling thread
+          is not already in a transaction, a transaction is started implicitly and rolled back automatically if
+          preparing or executing the statement fails
 
         @see getStatementNoExecWithInfo()
 
         @since %SqlUtil 1.7
+
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     hash<SqlResultInfo> getStatementWithInfo(*hash<auto> select_hash, *hash<auto> opt) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         hash<SqlResultInfo> rv();
         rv.result = getStatementIntern(select_hash, \rv.sql, opt, False, \rv.args);
         return rv;
@@ -6207,8 +7369,22 @@ AbstractSQLStatement i = table.getStatementNoExec(sh);
         @see getStatement()
 
         @since %SqlUtil 1.5
+
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     Qore::SQL::AbstractSQLStatement getStatementNoExec(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         return getStatementIntern(sh, \sql, opt, True);
     }
 
@@ -6239,8 +7415,22 @@ hash<SqlResultInfo> info = table.getStatementNoExecWithInfo(sh);
         @see getStatementNoExecWithInfo()
 
         @since %SqlUtil 1.7
+
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
     */
     hash<SqlResultInfo> getStatementNoExecWithInfo(*hash<auto> select_hash, *hash<auto> opt) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         hash<SqlResultInfo> rv();
         rv.result = getStatementIntern(select_hash, \rv.sql, opt, True, \rv.args);
         return rv;
@@ -6267,16 +7457,44 @@ AbstractSQLStatement i = table.getStatement();
         @see getStatement()
 
         @since %SqlUtil 1.5
+
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), or restricted from
+        database access, does not own this object (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner()
+        "getDatasourceOwner()") and is not library code: the method gives no more than getDatasource() (since %SqlUtil 3.12.0)
         */
     Qore::SQL::AbstractSQLStatement getStatementNoExec(*hash<auto> sh, *hash<auto> opt) {
+        # the method runs SQL that the caller gives on the connection, or gives a statement of the connection, which
+        # runs any SQL: only code that may take the connection (getDatasource()) calls it (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         return getStatementIntern(sh, NOTHING, opt, True);
     }
 
-    private Qore::SQL::AbstractSQLStatement getStatementIntern(*hash<auto> sh, *reference<string> sql,
+    # the statement of the getStatement*() methods, which check their caller; private:internal: it is not part of the
+    # drivers' contract, and a subclass that code declared itself (also code without a sandbox that may not access a
+    # database) does not call it on an object that it was lent (qore#8947)
+    private:internal Qore::SQL::AbstractSQLStatement getStatementIntern(*hash<auto> sh, *reference<string> sql,
             *hash<auto> opt, *bool no_exec, *reference<softlist<auto>> args) {
         validateOptionsIntern("OPTION-ERROR", getSelectOptions(), \sh);
 
         sql = getSelectSqlStringIntern(sh, \args, opt);
+
+        bool rollback_on_error = False;
+        if (!no_exec && (sh.forupdate || sh.forshare)) {
+            rollback_on_error = !ds.currentThreadInTransaction();
+            if (rollback_on_error) {
+                ds.beginTransaction();
+            }
+        }
+        on_error if (rollback_on_error) {
+            ds.rollback();
+        }
 
         AbstractSQLStatement stmt = ds.getSQLStatement();
         stmt.prepare(sql);
@@ -6311,7 +7529,7 @@ AbstractSQLStatement i = table.getStatement();
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *hash<auto> selectRow(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
         return selectRowIntern(sh, \sql, opt);
@@ -6330,7 +7548,7 @@ AbstractSQLStatement i = table.getStatement();
         }
 
         bool rollback_on_error = False;
-        if (sh.forupdate) {
+        if (sh.forupdate || sh.forshare) {
             rollback_on_error = !ds.currentThreadInTransaction();
             if (rollback_on_error)
                 ds.beginTransaction();
@@ -6362,7 +7580,7 @@ hash<SqlResultInfo> info = table.selectRowWithInfo(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key
           columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
 
         @since SqlUTil 1.7
@@ -6391,7 +7609,7 @@ hash<SqlResultInfo> info = table.selectRowWithInfo(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key
           columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
     */
     *list<auto> selectRows(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
@@ -6410,7 +7628,7 @@ hash<SqlResultInfo> info = table.selectRowWithInfo(sh);
             opt.sqlarg_callback(sql, args);
 
         bool rollback_on_error = False;
-        if (sh.forupdate) {
+        if (sh.forupdate || sh.forshare) {
             rollback_on_error = !ds.currentThreadInTransaction();
             if (rollback_on_error)
                 ds.beginTransaction();
@@ -6442,7 +7660,7 @@ hash<SqlResultInfo> info = table.selectRowsWithInfo(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key
           columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
 
         @since Qorus 1.7
@@ -6471,7 +7689,7 @@ hash<SqlResultInfo> info = table.selectRowsWithInfo(sh);
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *hash<auto> select(*hash<auto> sh, *reference<string> sql, *hash<auto> opt) {
         return selectIntern(sh, \sql, opt);
@@ -6483,7 +7701,7 @@ hash<SqlResultInfo> info = table.selectRowsWithInfo(sh);
         sql = getSelectSqlStringIntern(sh, \args, opt);
 
         bool rollback_on_error = False;
-        if (sh.forupdate) {
+        if (sh.forupdate || sh.forshare) {
             rollback_on_error = !ds.currentThreadInTransaction();
             if (rollback_on_error)
                 ds.beginTransaction();
@@ -6515,7 +7733,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key
           columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select
           operation, the calling thread will own the thread transaction lock
 
         @since Qorus 1.7
@@ -6543,7 +7761,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *hash<auto> selectRow(*hash<auto> sh, *hash<auto> opt) {
         return selectRowIntern(sh, NOTHING, opt);
@@ -6565,7 +7783,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *list<auto> selectRows(*hash<auto> sh, *hash<auto> opt) {
         return selectRowsIntern(sh, NOTHING, opt);
@@ -6587,7 +7805,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
 
         @note
         - if \c "offset" is supplied and no \c "orderby" is supplied, then if any primary key exists, the primary key columns will be used for the \c "orderby" option automatically
-        - if the \c forupdate @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
+        - if the \c forupdate or \c forshare @ref select_option_hash "select option" is used, then after a successful select operation, the calling thread will own the thread transaction lock
     */
     *hash<auto> select(*hash<auto> sh, *hash<auto> opt) {
         validateOptionsIntern("OPTION-ERROR", getSelectOptions(), \sh);
@@ -6601,7 +7819,7 @@ hash<SqlResultInfo> info = table.selectWithInfo(sh);
             opt.sqlarg_callback(sql, args);
 
         bool rollback_on_error = False;
-        if (sh.forupdate) {
+        if (sh.forupdate || sh.forshare) {
             rollback_on_error = !ds.currentThreadInTransaction();
             if (rollback_on_error)
                 ds.beginTransaction();
@@ -6638,7 +7856,7 @@ string sql = table.getSelectSql(sh, \args);
     }
 
     bool testMatchAnyUnique(softlist<auto> cols) {
-        if (matchAnyUnique(cols)) {
+        if (matchAnyUniqueIntern(cols)) {
             return True;
         }
         return any $1.unique && $1.columns.partialMatchKeys(cols), indexes.iterator();
@@ -6665,6 +7883,21 @@ string sql = table.getSelectSql(sh, \args);
     }
 
     *AbstractUniqueConstraint matchAnyUnique(softlist<auto> cols) {
+        # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
+        # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
+        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        return getDescriptionForCaller(matchAnyUniqueIntern(cols));
+    }
+
+    #! matchAnyUnique() without the check of the caller, for the library's own use of the description (qore#8977)
+    private:internal *AbstractUniqueConstraint matchAnyUniqueIntern(softlist<auto> cols) {
         if (!manual) {
             getPrimaryKeyUnlocked();
         }
@@ -6770,6 +8003,17 @@ string sql = table.getSelectSql(sh, \args);
             prepareSetOperationsIntern(\info);
         }
 
+        if (info.query_hash.forshare) {
+            if (info.query_hash.forupdate || info.query_hash.forupdate_no_key || info.query_hash.superquery) {
+                throw "OPTION-ERROR", "forshare cannot be combined with forupdate, forupdate_no_key, or superquery";
+            }
+            if (!supportsSharedRowLocks()) {
+                throw "FORSHARE-NOT-SUPPORTED",
+                    sprintf("%s: database driver %y does not support shared row locks (\"forshare\" select option)",
+                        getDesc(), ds.getDriverName());
+            }
+        }
+
         if (info.query_hash.forupdate_no_key) {
             if (!info.query_hash.forupdate || info.query_hash.superquery) {
                 throw "OPTION-ERROR", "forupdate_no_key requires forupdate and does not support superquery";
@@ -6798,8 +8042,9 @@ string sql = table.getSelectSql(sh, \args);
                 }
             }
             if (!info.query_hash.limit) {
-                throw "SELECT-ERROR", sprintf("%s: select 'offset' supplied (%d) without limit (%y)", getDesc(),
-                    info.query_hash.offset, info.query_hash{"offset", "limit", "orderby"});
+                throw "SELECT-ERROR", sprintf("%s: select 'offset' supplied (%d) without limit (%s)", getDesc(),
+                    info.query_hash.offset,
+                    DataProvider::AbstractDataProvider::getErrorValue(info.query_hash{"offset", "limit", "orderby"}));
             }
         }
         # do not overwrite args; could be used in a subquery
@@ -6819,9 +8064,11 @@ string sql = table.getSelectSql(sh, \args);
         # issue #1909: add an alias for the main table if present
         if (info.query_hash.alias) {
             if (info.join_map{info.query_hash.alias}) {
-                throw "SELECT-ERROR", sprintf("alias %y provided for the main table is also used in a join clause; "
-                    "known aliases in joins: %y", info.query_hash.alias,
-                    (map {$1.key: $1.value.getName()}, info.join_map.pairIterator()));
+                throw "SELECT-ERROR", sprintf("alias %s provided for the main table is also used in a join clause; "
+                    "known aliases in joins: %s",
+                    DataProvider::AbstractDataProvider::getErrorName(info.query_hash.alias),
+                    DataProvider::AbstractDataProvider::getErrorValue(
+                        (map {$1.key: $1.value.getName()}, info.join_map.pairIterator())));
             }
             info.join_map{info.query_hash.alias} = self;
         }
@@ -6861,8 +8108,8 @@ string sql = table.getSelectSql(sh, \args);
                                     "%d/%d; the \"columns\" select option must be assigned to a list of strings giving "
                                     "the column names or a list of column operator hashes as returned from column "
                                     "operator functions; this element is missing hash key \"cop\" giving the column "
-                                    "operator; keys provided: %y", getDesc(), $# + 1, info.query_hash.columns.lsize(),
-                                    cv.keys());
+                                    "operator; keys provided: %s", getDesc(), $# + 1, info.query_hash.columns.lsize(),
+                                    DataProvider::AbstractDataProvider::getErrorNames(cv.keys()));
                             try {
                                 string expr;
                                 string val = doColumnOperatorIntern(\info, cv, \expr);
@@ -6886,8 +8133,9 @@ string sql = table.getSelectSql(sh, \args);
                     }
 
                     default:
-                        throw "SELECT-ERROR", sprintf("%s: don't know how to parse argument type %y (value: %y) in "
-                            "column list, expecting \"string\" or \"hash\"", getDesc(), cv.type(), cv);
+                        throw "SELECT-ERROR", sprintf("%s: don't know how to parse argument type %y (value: %s) in "
+                            "column list, expecting \"string\" or \"hash\"", getDesc(), cv.type(),
+                            DataProvider::AbstractDataProvider::getErrorValue(cv));
                 }
             }
             cstr = foldl $1 + ", " + $2, ce.iterator();
@@ -6919,15 +8167,18 @@ string sql = table.getSelectSql(sh, \args);
 
             # the policy of the caller for a table object (qore#8947)
             AbstractTable t = getSubtableFromObject(jh.table);
-            t.describe();
+            t.describeIntern();
 
             string an = jh.alias ? getSqlIdentifier(jh.alias) : t.getSqlName();
 
             AbstractTable jt;
             if (jh.ta) {
-                if (!info.join_map{jh.ta})
-                    throw "SELECT-ERROR", sprintf("%s: can't join with unknown table/alias %y; known tables/aliases: "
-                        "%y", getDesc(), jh.ta, (getName(),) + keys info.join_map);
+                # a table or alias that is not valid in its encoding is not known: a UTF-16 one raised
+                # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+                if (DataProvider::AbstractDataProvider::isEncodingInvalid(jh.ta) || !info.join_map{jh.ta})
+                    throw "SELECT-ERROR", sprintf("%s: can't join with unknown table/alias %s; known tables/aliases: "
+                        "%s", getDesc(), getErrorNameValue(jh.ta),
+                        DataProvider::AbstractDataProvider::getErrorNames((getName(),) + keys info.join_map));
                 jt = info.join_map{jh.ta};
             } else {
                 jt = self;
@@ -6938,18 +8189,18 @@ string sql = table.getSelectSql(sh, \args);
 
             if (jt != self) {
                 if (!jt.primaryKey) {
-                    jt.getPrimaryKey();
+                    jt.getPrimaryKeyIntern();
                 }
                 if (!jt.foreignConstraints) {
-                    jt.getForeignConstraints();
+                    jt.getForeignConstraintsIntern();
                 }
                 jtn = getSqlIdentifier(jh.ta);
             } else {
                 if (!primaryKey) {
-                    getPrimaryKey();
+                    getPrimaryKeyIntern();
                 }
                 if (!foreignConstraints) {
-                    getForeignConstraints();
+                    getForeignConstraintsIntern();
                 }
                 jtn = info.query_hash.alias ? getSqlIdentifier(info.query_hash.alias) : getSqlName();
             }
@@ -6966,8 +8217,9 @@ string sql = table.getSelectSql(sh, \args);
                     string key = i.getKey();
                     auto value = i.getValue();
                     if (!jt.columns.hasKey(key))
-                        throw "SELECT-ERROR", sprintf("%s: cannot join on unknown column %y.%y; known columns: %y",
-                            getDesc(), jt.getMessageName(), key, jt.columns.keys());
+                        throw "SELECT-ERROR", sprintf("%s: cannot join on unknown column %y.%s; known columns: %y",
+                            getDesc(), jt.getMessageName(), DataProvider::AbstractDataProvider::getErrorName(key),
+                            jt.columns.keys());
                     # issue #738: a column operator applied to columns of the joined table
                     if (value.typeCode() == NT_HASH) {
                         jel += sprintf("%s.%s = %s", jtn, jt.getColumnSqlName(key),
@@ -6979,16 +8231,19 @@ string sql = table.getSelectSql(sh, \args);
                             "be a column name of %y or a column operator hash; got type %y instead", getDesc(),
                             jt.getMessageName(), key, t.getMessageName(), value.type());
                     }
-                    if (!t.describe().hasKey(value))
-                        throw "SELECT-ERROR", sprintf("%s: cannot join on unknown column %y.%y; known columns: %y",
-                            getDesc(), t.getMessageName(), value, t.columns.keys());
+                    # a column that is not valid in its encoding is not known: a UTF-16 one raised
+                    # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+                    if (DataProvider::AbstractDataProvider::isEncodingInvalid(value) || !t.describeIntern().hasKey(value))
+                        throw "SELECT-ERROR", sprintf("%s: cannot join on unknown column %y.%s; known columns: %y",
+                            getDesc(), t.getMessageName(), DataProvider::AbstractDataProvider::getErrorName(value),
+                            t.columns.keys());
                     jel += sprintf("%s.%s = %s.%s", jtn, jt.getColumnSqlName(key), an, t.getColumnSqlName(value));
                 }
             } else {
                 *hash<string, string> fkh;
                 if (!jt.primaryKey.empty()) {
                     # see if there is a foreign constraint from table -> pk of self
-                    fkh = t.getForeignConstraints().findConstraintColumnMapOn(jt.name, jt.primaryKey.keys());
+                    fkh = t.getForeignConstraintsIntern().findConstraintColumnMapOn(jt.name, jt.primaryKey.keys());
                     if (fkh) {
                         HashIterator i(fkh);
                         while (i.next()) {
@@ -7000,7 +8255,7 @@ string sql = table.getSelectSql(sh, \args);
                 if (!fkh) {
                     # see if there is a foreign constraint in self -> pk of table
                     if (!jt.foreignConstraints.empty()) {
-                        AbstractPrimaryKey pk = t.getPrimaryKey();
+                        AbstractPrimaryKey pk = t.getPrimaryKeyIntern();
                         if (!pk.empty()) {
                             fkh = jt.foreignConstraints.findConstraintColumnMapOn(t.getName(), pk.keys());
                             if (fkh) {
@@ -7057,12 +8312,15 @@ string sql = table.getSelectSql(sh, \args);
                 auto value = i.getValue();
                 if (value.typeCode() != NT_LIST) {
                     throw "SELECT-ERROR", sprintf("%s: expecting a list<auto> argument to the \"having\" condition "
-                        "for column %y; got type %y instead (value: %y)", getDesc(), key, value.type(), value);
+                        "for column %s; got type %y instead (value: %s)", getDesc(),
+                        DataProvider::AbstractDataProvider::getErrorName(key),
+                        value.type(), DataProvider::AbstractDataProvider::getErrorValue(value));
                 }
                 if (value[0].typeCode() != NT_STRING) {
                     throw "SELECT-ERROR", sprintf("%s: expecting a string argument to the \"having\" condition in "
-                        "the first position giving the column operator code for column %y; got type %y instead "
-                        "(value: %y)", getDesc(), key, value[0].type(), value[0]);
+                        "the first position giving the column operator code for column %s; got type %y instead "
+                        "(value: %s)", getDesc(), DataProvider::AbstractDataProvider::getErrorName(key),
+                        value[0].type(), DataProvider::AbstractDataProvider::getErrorValue(value[0]));
                 }
                 *hash<auto> psch_copy = info.pseudo_column_map;
                 string hstr = doColumnOperatorIntern(\info, value[0], NOTHING, getColumnExpressionIntern(\info, key),
@@ -7093,7 +8351,7 @@ string sql = table.getSelectSql(sh, \args);
                     # orderby qualifier hash: {"column": ..., "desc": ..., "nulls": ...}
                     if (!k.hasKey("column")) {
                         throw "ORDERBY-ERROR", sprintf("%s: orderby hash missing required \"column\" "
-                            "key; got keys: %y", getDesc(), keys k);
+                            "key; got keys: %s", getDesc(), DataProvider::AbstractDataProvider::getErrorNames(keys k));
                     }
                     if (k.desc) {
                         if (k.column.typeCode() == NT_STRING) {
@@ -7133,11 +8391,11 @@ string sql = table.getSelectSql(sh, \args);
                     # rail.  Bypass via the per-query 'orderby_no_unique'
                     # option, or by overriding requireUniqueOrderByWithOffsetLimit()
                     # in a DB-specific table subclass.
-                    throw "SELECT-ERROR", sprintf("%s: 'orderby %y' with 'offset %d', 'limit %d' does not match "
+                    throw "SELECT-ERROR", sprintf("%s: 'orderby %s' with 'offset %d', 'limit %d' does not match "
                         "any unique constraint; pass 'orderby_no_unique: True' in the select options to "
                         "accept potentially non-deterministic pagination",
-                        getDesc(), info.query_hash.orderby, info.query_hash.offset,
-                        info.query_hash.limit);
+                        getDesc(), DataProvider::AbstractDataProvider::getErrorValue(info.query_hash.orderby),
+                        info.query_hash.offset, info.query_hash.limit);
                 }
 
                 doSelectOrderByWithOffsetSqlInternImpl(\info, \sql, coll);
@@ -7150,8 +8408,10 @@ string sql = table.getSelectSql(sh, \args);
 
         #printf("SQL: %s\nargs: %y\n", sql, args);
 
-        if (info.query_hash.forupdate && !info.query_hash.superquery) {
-            if (info.query_hash.forupdate_no_key) {
+        if ((info.query_hash.forupdate || info.query_hash.forshare) && !info.query_hash.superquery) {
+            if (info.query_hash.forshare) {
+                doForShare(\sql);
+            } else if (info.query_hash.forupdate_no_key) {
                 doForNonKeyUpdate(\sql);
             } else {
                 doForUpdateQueryIntern(info, \sql);
@@ -7173,8 +8433,15 @@ string sql = table.getSelectSql(sh, \args);
             if (info.query_hash.comment) {
                 comment += sprintf("/* %s */ ", AbstractTable::checkCommentText("comment", info.query_hash.comment));
             }
-            # every query starts with the select keyword here; any other query would have the comment at its start
-            splice sql, (sql =~ /^select /) ? 7 : 0, 0, comment;
+            # every query starts with the select keyword here; any other query would have the comment at its start;
+            # keep any driver-inserted leading optimizer hint (ex: Oracle /*+ first_rows(n) */) before a plain comment
+            int offset = (sql =~ /^select /) ? 7 : 0;
+            if (!info.query_hash.hint && offset == 7) {
+                if (*list<string> m = (sql =~ x/^(select (?:\/\*\+.*?\*\/ )+)/s)) {
+                    offset = m[0].length();
+                }
+            }
+            splice sql, offset, 0, comment;
         }
 
         if (setop_keys) {
@@ -7186,6 +8453,9 @@ string sql = table.getSelectSql(sh, \args);
 
         if (info.query_hash.superquery) {
             validateOptionsIntern("OPTION-ERROR", getSelectOptions(), \info.query_hash.superquery);
+            if (info.query_hash.superquery.forshare) {
+                throw "OPTION-ERROR", "forshare cannot be used in a superquery";
+            }
             if (exists info.query_hash.superquery.partition) {
                 throw "PARTITION-ERROR", sprintf("%s: the named partition select qualifier cannot be applied to "
                     "a derived superquery table reference", getDesc());
@@ -7203,13 +8473,13 @@ string sql = table.getSelectSql(sh, \args);
     /** The ordering and paging options of a select with set operators apply to the combined result, which is selected
         from as a superquery
 
-        @throw SELECT-ERROR the select has the \c "superquery" or \c "forupdate" option, which cannot be combined with
-        set operators
+        @throw SELECT-ERROR the select has the \c "superquery", \c "forupdate", \c "forupdate_no_key", \c "forshare",
+        or \c "lock_wait" option, which cannot be combined with set operators
 
         @since %SqlUtil 3.11.0
     */
     private prepareSetOperationsIntern(reference<hash<QueryInfo>> info) {
-        foreach string opt in ("superquery", "forupdate", "forupdate_no_key", "lock_wait") {
+        foreach string opt in ("superquery", "forupdate", "forupdate_no_key", "forshare", "lock_wait") {
             if (info.query_hash{opt}) {
                 throw "SELECT-ERROR", sprintf("%s: the %y select option cannot be combined with the set operators "
                     "(%y)", getDesc(), opt, keys info.query_hash{keys SetOperatorSql});
@@ -7260,8 +8530,9 @@ string sql = table.getSelectSql(sh, \args);
                 *hash<auto> sh;
                 if (operand.hasKey("table") || operand.hasKey("select")) {
                     if (*hash<auto> other = operand - ("table", "select")) {
-                        throw "SELECT-ERROR", sprintf("%s: the %y select option has a hash with unknown keys %y; "
-                            "expecting \"table\" and \"select\"", getDesc(), key, keys other);
+                        throw "SELECT-ERROR", sprintf("%s: the %y select option has a hash with unknown keys %s; "
+                            "expecting \"table\" and \"select\"", getDesc(), key,
+                            DataProvider::AbstractDataProvider::getErrorNames(keys other));
                     }
                     if (exists operand.table) {
                         t = getSetOperandTableIntern(key, operand.table, opt);
@@ -7277,6 +8548,10 @@ string sql = table.getSelectSql(sh, \args);
                 }
                 if (sh) {
                     t.validateOptionsIntern("OPTION-ERROR", t.getSelectOptions(), \sh);
+                }
+                if (sh.forshare) {
+                    throw "SELECT-ERROR", sprintf("%s: a select of the %y select option cannot have the \"forshare\" "
+                        "select option", getDesc(), key);
                 }
                 # issue #3544: the WITH clause of a recursive query is at the start of the statement
                 if (exists sh.recursive) {
@@ -7531,8 +8806,9 @@ string sql = table.getSelectSql(sh, \args);
     */
     private hash<auto> prepareRecursiveQueryIntern(hash<auto> recursive, *hash<auto> opt) {
         if (*hash<auto> unknown = recursive - keys RecursiveQueryKeys) {
-            throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the \"recursive\" select option has unknown key(s) %y; "
-                "known keys: %y", getDesc(), keys unknown, keys RecursiveQueryKeys);
+            throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the \"recursive\" select option has unknown key(s) %s; "
+                "known keys: %y", getDesc(), DataProvider::AbstractDataProvider::getErrorNames(keys unknown),
+                keys RecursiveQueryKeys);
         }
         if (*string why = getRecursiveQueryUnsupportedReasonImpl()) {
             throw "RECURSIVE-QUERY-ERROR", sprintf("%s: %s", getDesc(), why);
@@ -7543,8 +8819,8 @@ string sql = table.getSelectSql(sh, \args);
         checkRecursiveQueryName(name, "the name of the common table expression");
         if (recursive.columns.typeCode() != NT_LIST || !recursive.columns) {
             throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the \"columns\" key of the \"recursive\" select option must "
-                "give the list of the columns of the common table expression; got %y instead", getDesc(),
-                recursive.columns);
+                "give the list of the columns of the common table expression; got %s instead", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorValue(recursive.columns));
         }
         list<string> cols = ();
         hash<string, bool> col_map;
@@ -7572,7 +8848,8 @@ string sql = table.getSelectSql(sh, \args);
         if (exists recursive.max_depth) {
             if (recursive.max_depth.typeCode() != NT_INT || recursive.max_depth < 0) {
                 throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the \"max_depth\" key of the \"recursive\" select option "
-                    "must be an integer that is not negative; got %y instead", getDesc(), recursive.max_depth);
+                    "must be an integer that is not negative; got %s instead", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorValue(recursive.max_depth));
             }
             if (!depth) {
                 throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the \"max_depth\" key of the \"recursive\" select option "
@@ -7602,7 +8879,8 @@ string sql = table.getSelectSql(sh, \args);
                 break;
             default:
                 throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the \"union\" key of the \"recursive\" select option "
-                    "must be \"all\" or \"distinct\"; got %y instead", getDesc(), recursive."union");
+                    "must be \"all\" or \"distinct\"; got %s instead", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorValue(recursive."union"));
         }
 
         # the anchor and the step
@@ -7633,7 +8911,9 @@ string sql = table.getSelectSql(sh, \args);
         # datasource that it gave (qore#8947): it is created without the internal option "caller_datasource"
         Tables cte_cache();
         AbstractTable cte = AbstractTable::getTable(ds, name, {"template": cte_cache});
-        cte.setupTable({"columns": desc_columns}, {"table_cache": cte_cache});
+        # the description is the library's: its native types are the type names of casts, which
+        # sql_check_cast_type() checked (qore#9135)
+        cte.setupLibraryTableIntern({"columns": desc_columns}, {"table_cache": cte_cache});
         cte.setRecursiveCte();
 
         # the step references the CTE by a join
@@ -7736,7 +9016,8 @@ string sql = table.getSelectSql(sh, \args);
         if (member.hasKey("table") || member.hasKey("select")) {
             if (*hash<auto> other = member - ("table", "select")) {
                 throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the %y key of the \"recursive\" select option has a hash "
-                    "with unknown keys %y; expecting \"table\" and \"select\"", getDesc(), key, keys other);
+                    "with unknown keys %s; expecting \"table\" and \"select\"", getDesc(), key,
+                    DataProvider::AbstractDataProvider::getErrorNames(keys other));
             }
             if (exists member.table) {
                 t = getSetOperandTableIntern(key, member.table, opt);
@@ -7759,8 +9040,8 @@ string sql = table.getSelectSql(sh, \args);
         }
         if (sh.columns.typeCode() != NT_LIST || sh.columns.size() != count) {
             throw "RECURSIVE-QUERY-ERROR", sprintf("%s: the %y of the recursive query must give a list of %d "
-                "column(s) in its \"columns\" option, one for each column of the common table expression; got %y "
-                "instead", getDesc(), key, count, sh.columns);
+                "column(s) in its \"columns\" option, one for each column of the common table expression; got %s "
+                "instead", getDesc(), key, count, DataProvider::AbstractDataProvider::getErrorValue(sh.columns));
         }
         return sh;
     }
@@ -7784,7 +9065,7 @@ string sql = table.getSelectSql(sh, \args);
                         ct = jt;
                     }
                 }
-                *AbstractColumn c = ct.describe(){col};
+                *AbstractColumn c = ct.describeIntern(){col};
                 if (!c) {
                     return;
                 }
@@ -7895,17 +9176,21 @@ string sql = table.getSelectSql(sh, \args);
 
         Code that has no access of its own to the application's data gets no table from the name of a table of a
         connection that it does not own (see @ref sqlutil_sandbox_table_names): code that is restricted or acts for
-        restricted code (see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), and code
-        restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), also without a sandbox; a
-        trusted (governed) sandbox and other parse options, such as those of thread or process control, do not limit
-        which tables a name reaches.  Such code can be given a table,
-        for example through a @ref dbdataproviderintro "DbDataProvider", whose connection it has no access to, and a
-        name would give it any other table of that connection.  For such code:
+        restricted code (see @ref Qore::SandboxManager::isRestricted() "SandboxManager::isRestricted()"), code
+        restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), also without a sandbox, and code
+        of a tenant (since %SqlUtil 3.12.0; see @ref sqlutil_sandbox_connection_owner); a trusted (governed) sandbox
+        and other parse options, such as those of thread or process control, do not limit which tables a name
+        reaches.  Such code can be given a table, for example through a @ref dbdataproviderintro "DbDataProvider",
+        whose connection it has no access to, and a name would give it any other table of that connection.  For such
+        code:
         - this table's own name gives this table: a name that the database resolves to this table as the table's own
           driver resolves names, without a query of another table (see isOwnTableName())
         - on a connection that its sandbox created (not one that the host created and lent it, such as a datasource
           or a data provider of the host), for restricted code that is not restricted from database access (see
-          @ref Qore::SandboxManager::isObjectOwnedByCaller() "SandboxManager::isObjectOwnedByCaller()"), a name is
+          @ref SqlUtil::sqlutil_caller_owns_connection() "sqlutil_caller_owns_connection()"), and also on the
+          connection of a table that it owns (one that it created with a datasource that it holds, or that the host
+          gave it with @ref SqlUtil::AbstractSqlUtilBase::setDatasourceOwner() "setDatasourceOwner()"; see
+          @ref SqlUtil::sqlutil_caller_owns_object_connection() "sqlutil_caller_owns_object_connection()"), a name is
           resolved with the \c "tablecode" option, if present, or with a new table object, never with the resolver
           that the application registered, which such code does not get either (see
           @ref SqlUtil::sqlutil_get_table_resolver() "sqlutil_get_table_resolver()")
@@ -7913,14 +9198,29 @@ string sql = table.getSelectSql(sh, \args);
           be given (join tables, \c in_select sub-selects, set operations and the members of recursive queries),
           under the rules of getSubtableFromObject()
 
+        Restricted code and code of a tenant that does not own this table (see
+        @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") and did not create its
+        connection get no connection through this method either (since %SqlUtil 3.12.0): such code resolves no name
+        but this table's own, so the \c "tablecode" option, which is called with this table's connection, is never
+        called for it.  Other code that may not take the connection of an object that it does not own (code
+        restricted from external information or governed by a sandbox of tenant isolation, see
+        @ref sqlutil_sandbox_connection_host_secrets) and does not own this table is refused the \c "tablecode"
+        option, and a table that this method creates for it on this connection, or that a resolver of the application
+        creates for it, belongs to this table's owner (since %SqlUtil 3.12.0).
+
         @param table the table name to resolve
         @param opt optional call options; the \c "tablecode" option is used to resolve the name if present
 
         @return the table for the given name
 
-        @throw TABLE-ACCESS-DENIED the caller is code that is restricted or acts for restricted code, or that is
-        restricted from database access, the name is not this table's own name, and the table's connection was not
-        created by the caller's sandbox
+        @throw PERMISSION-DENIED the \c "tablecode" option was given by code that is restricted from external
+        information or governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets),
+        that does not own this table and that did not create its connection; code that only sandboxes at the
+        enforcement level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" govern is refused only if it is restricted
+        from external information (since %SqlUtil 3.12.0)
+        @throw TABLE-ACCESS-DENIED the caller is code that is restricted or acts for restricted code, code that is
+        restricted from database access or code of a tenant, the name is not this table's own name, and the table's
+        connection was not created by the caller's sandbox and the caller does not own this table
 
         @note No table object is retained by this object; whoever resolves the name owns the object's lifecycle,
         so a table whose definition changes is discarded by the same code that cached it
@@ -7948,10 +9248,40 @@ string sql = table.getSelectSql(sh, \args);
             # resolver
             return opt.tablecode ? opt.tablecode(ds, table) : (new Table(ds, table)).getTable();
         }
+        # the "tablecode" callback is the caller's code, which gets this table's connection: it is called only for
+        # code that may take the connection, as getDatasource() gives it (qore#8977): code that lacks access of its
+        # own to the application's data (restricted code, code that may not access a database, a tenant) and does not
+        # own this table's connection does not reach it, as it is refused the name above, and other code that may not
+        # take the connection (code restricted from external information or governed by a sandbox of tenant
+        # isolation, qore#9322) is refused here (see callerMayUseConnection())
         if (opt.tablecode) {
+            if (!callerMayUseConnection()) {
+                throw "PERMISSION-DENIED", sprintf("%s: the calling code is restricted, restricted from external "
+                    "information, a tenant or governed by a sandbox of tenant isolation and does not own this table, "
+                    "so the \"tablecode\" option, which would get its connection, cannot resolve the table name %y; "
+                    "give a table object instead (see AbstractTable::getSubtableFromObject())", getDesc(), table);
+            }
             return opt.tablecode(ds, table);
         }
-        return sqlutil_resolve_table(ds, table);
+        # without a resolver of the application, the table is created by this module on this table's connection for
+        # the calling code: it belongs to this table's owner (qore#8977), so code that was only lent this table does
+        # not get the connection from it
+        if (!sqlutil_has_table_resolver()) {
+            return (new Table(ds, table, {"datasource_of": self})).getTable();
+        }
+        # code that lacks access of its own to the application's data resolves names above
+        AbstractTable t = sqlutil_resolve_table(ds, table);
+        # a resolver of the application that creates the table while it serves the calling code (such as
+        # sqlutil_get_cached_table() for a caller that does not fill the cache) gives it to that code as its owner:
+        # a table of this connection that code which may not take the connection owns (code restricted from external
+        # information or governed by a sandbox of tenant isolation, qore#9322) belongs to this table's owner
+        if (t.usesDatasource(ds) && !callerMayUseConnection()) {
+            *int caller = SandboxManager::getCallerProgramId();
+            if (exists caller && t.getDatasourceOwner() == caller) {
+                passDatasourceOwner(t);
+            }
+        }
+        return t;
     }
 
     #! Returns the given table object if the calling code may use it in a query of this table
@@ -7994,13 +9324,12 @@ string sql = table.getSelectSql(sh, \args);
             return table;
         }
         # the answer of a class of the caller is used only if it is this table's connection, where the query runs
-        if (table.getDatasource() == ds) {
+        if (table.usesDatasource(ds)) {
             bool db_denied = SandboxManager::isCallerRestricted(DOM_DATABASE);
             bool restricted_class = SandboxManager::isFromRestrictedProgram(table);
             # an object of its own connection, where it may run any SQL itself: one that it created, or one of a class
             # that restricted code did not declare
-            if (!db_denied && SandboxManager::isObjectOwnedByCaller(ds)
-                    && (!restricted_class || SandboxManager::isObjectOwnedByCaller(table))) {
+            if (callerOwnsConnection() && (!restricted_class || SandboxManager::isObjectOwnedByCaller(table))) {
                 return table;
             }
             # an object that it was given: one that was not created for such code, of a class that restricted code did
@@ -8115,12 +9444,18 @@ string sql = table.getSelectSql(sh, \args);
         }
         if (arg instanceof hash<DataProviderExpression>) {
             if (!arg.exp) {
-                throw "EXPRESSION-ERROR", sprintf("expression %y is invalid; missing the \"exp\" key", arg);
+                throw "EXPRESSION-ERROR", sprintf("expression %s is invalid; missing the \"exp\" key",
+                    DataProvider::AbstractDataProvider::getErrorValue(arg));
             }
-            *hash<auto> exp = info.expression_map{arg.exp} ?? info.expression_map{OperatorAliasMap{arg.exp}};
+            # an expression that is not valid in its encoding is not known: a UTF-16 one raised
+            # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+            *hash<auto> exp = DataProvider::AbstractDataProvider::isEncodingInvalid(arg.exp)
+                ? NOTHING
+                : info.expression_map{arg.exp} ?? info.expression_map{OperatorAliasMap{arg.exp}};
             if (!exp) {
-                throw "EXPRESSION-ERROR", sprintf("expression %y does not have an implementation in module %y; known "
-                    "expressions: %y", arg.exp, self.className(), keys info.expression_map);
+                throw "EXPRESSION-ERROR", sprintf("expression %s does not have an implementation in module %y; known "
+                    "expressions: %y", DataProvider::AbstractDataProvider::getErrorName(arg.exp), self.className(),
+                    keys info.expression_map);
             }
             on_error rethrow $1.err, sprintf("%s (while processing expression %y)", $1.desc, arg.exp);
             AbstractDataProvider::verifyExpression(role, exp.exp, LC_All, expected_type,
@@ -8228,13 +9563,19 @@ string sql = table.getSelectSql(sh, \args);
         throw "NONKEY-UPDATE-LOCK-NOT-SUPPORTED", "non-key update locks are not implemented by this driver";
     }
 
+    private doForShare(reference<string> sql) {
+        throw "FORSHARE-NOT-SUPPORTED",
+            sprintf("%s: database driver %y does not support shared row locks (\"forshare\" select option)",
+                getDesc(), ds.getDriverName());
+    }
+
     #! Checks the @ref select_option_lock_wait "lock_wait" select option of a select
     /** @param qh the select option hash, which has the \c "lock_wait" option
 
         @return a hash with \c mode (\c "nowait", \c "skip_locked" or \c "wait") and, for \c "wait", \c seconds
 
-        @throw SELECT-ERROR the select is not a locking select (it has no \c "forupdate" option, or it has a
-        \c "superquery"), the value of the option is not valid, or the database does not support the mode
+        @throw SELECT-ERROR the select is not a locking select (it has neither \c "forupdate" nor \c "forshare", or
+        it has a \c "superquery"), the value of the option is not valid, or the database does not support the mode
 
         @since %SqlUtil 3.11.0
     */
@@ -8254,13 +9595,13 @@ string sql = table.getSelectSql(sh, \args);
                 break;
         }
         if (!rv) {
-            throw "SELECT-ERROR", sprintf("%s: invalid \"lock_wait\" select option %y; expecting \"nowait\", "
+            throw "SELECT-ERROR", sprintf("%s: invalid \"lock_wait\" select option %s; expecting \"nowait\", "
                 "\"skip_locked\" or a number of seconds to wait for a lock (an integer greater than or equal to 0)",
-                getDesc(), v);
+                getDesc(), DataProvider::AbstractDataProvider::getErrorValue(v));
         }
-        if (!qh.forupdate || qh.superquery) {
+        if ((!qh.forupdate && !qh.forshare) || qh.superquery) {
             throw "SELECT-ERROR", sprintf("%s: the \"lock_wait\" select option (%y) needs a locking select: the "
-                "\"forupdate\" option without a \"superquery\"", getDesc(), v);
+                "\"forupdate\" or \"forshare\" option without a \"superquery\"", getDesc(), v);
         }
         if (!supportsLockWait(rv.mode)) {
             throw "SELECT-ERROR", sprintf("%s: the database (driver %y) does not support the %y mode of the "
@@ -8334,8 +9675,9 @@ string sql = table.getSelectSql(sh, \args);
             case NT_STRING:
                 return getColumnNameIntern(info, cvc);
         }
-        throw "SELECT-ERROR", sprintf("%s: column operator hash %y has an invalid \"column\" key; expecting a string "
-            "column specification or a column operator description hash", getDesc(), cvc);
+        throw "SELECT-ERROR", sprintf("%s: column operator hash %s has an invalid \"column\" key; expecting a string "
+            "column specification or a column operator description hash", getDesc(),
+            DataProvider::AbstractDataProvider::getErrorValue(cvc));
     }
 
     private string doColumnOperatorIntern(reference<hash<QueryInfo>> info, hash<auto> cvc) {
@@ -8384,14 +9726,19 @@ string sql = table.getSelectSql(sh, \args);
     private string doColumnOperatorIntern(reference<hash<QueryInfo>> info, auto cop, auto arg, *string cve,
             auto column, *reference<string> expr) {
         if (cop.typeCode() != NT_STRING) {
-            throw "SELECT-ERROR", sprintf("%s: invalid column operator code %y; use column operator functions to "
-                "create valid column specifications with supported column operators", getDesc(), cop);
+            throw "SELECT-ERROR", sprintf("%s: invalid column operator code %s; use column operator functions to "
+                "create valid column specifications with supported column operators", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorValue(cop));
         }
 
-        *hash<auto> cmd = info.column_operator_map{cop};
+        # an operator that is not valid in its encoding is no operator: a UTF-16 one raised ENCODING-CONVERSION-ERROR
+        # in the lookup (qore#9006)
+        *hash<auto> cmd = DataProvider::AbstractDataProvider::isEncodingInvalid(cop)
+            ? NOTHING
+            : info.column_operator_map{cop};
         if (!cmd) {
-            throw "SELECT-ERROR", sprintf("%s: unknown column operator %y: expecting one of: %y", getDesc(), cop,
-                keys info.column_operator_map);
+            throw "SELECT-ERROR", sprintf("%s: unknown column operator %s: expecting one of: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(cop), keys info.column_operator_map);
         }
 
         if (cmd.arg) {
@@ -8418,7 +9765,8 @@ string sql = table.getSelectSql(sh, \args);
                 } else {
                     if (arg.typeCode() != NT_STRING) {
                         throw "SELECT-ERROR", sprintf("%s: expecting a string column designation for column "
-                            "operator %y; got type %y instead (value: %y)", getDesc(), cop, arg.type(), arg);
+                            "operator %y; got type %y instead (value: %s)", getDesc(), cop, arg.type(),
+                            DataProvider::AbstractDataProvider::getErrorValue(arg));
                     }
                     arg = getColumnNameIntern(info, arg);
                 }
@@ -8436,7 +9784,9 @@ string sql = table.getSelectSql(sh, \args);
                     #       but also we have to validate non-NOTHING args to real columns.
                     case NT_NOTHING: if (cmd.columnargs_ignore_nothings) continue;
                     default: throw "COLUMN-ERROR", sprintf("%s: expecting a string column designator or a column "
-                        "operator hash; got %y in position %d/%d instead", getDesc(), narg, $#, arg.args.lsize());
+                        "operator hash; got %s in position %d/%d instead", getDesc(),
+                        DataProvider::AbstractDataProvider::getErrorValue(narg), $#,
+                        arg.args.lsize());
                 }
             }
         }
@@ -8507,19 +9857,22 @@ string sql = table.getSelectSql(sh, \args);
         if (table_prefix) {
             if (!info.join_map{table_prefix}) {
                 throw "COLUMN-ERROR", sprintf("%s: query references unknown alias %y in %y; known aliases in this "
-                    "query: %y", getDesc(), table_prefix, column_name, keys info.join_map);
+                    "query: %s", getDesc(), table_prefix, column_name,
+                    exists info.join_map
+                        ? DataProvider::AbstractDataProvider::getErrorNames(keys info.join_map)
+                        : "null");
             }
             # remove table alias from column name
             splice column_name, 0, table_prefix.length() + 1;
             # the alias is an identifier in SQL, as in the join
             table_prefix_sql = getSqlIdentifier(table_prefix);
 
-            if (column_name != "*" && !info.join_map{table_prefix}.describe().hasKey(column_name)
+            if (column_name != "*" && !info.join_map{table_prefix}.describeIntern().hasKey(column_name)
                 && !info.pseudo_column_map{column_name})
                 throw "COLUMN-ERROR", sprintf("%s: query references unknown column \"%s.%s\" (%y is aliased to "
                     "table %y); known columns: %y", getDesc(), table_prefix, column_name, table_prefix,
                     info.join_map{table_prefix}.getMessageName(),
-                    keys info.join_map{table_prefix}.describe());
+                    keys info.join_map{table_prefix}.describeIntern());
         } else if (info.pseudo_column_map{column_name} && !(prefer_column && columns.hasKey(column_name))) {
             if (info.pseudo_column_map{column_name}.typeCode() == NT_STRING) {
                 # substitute aliases with their actual definition
@@ -8594,14 +9947,6 @@ string sql = table.getSelectSql(sh, \args);
         return getWhereClauseIntern(\info, info.query_hash."where", cprefix);
     }
 
-    private *string getWhereExpressionIntern(reference<hash<QueryInfo>> info, hash<DataProviderExpression> cond,
-            *string cprefix) {
-        *string sql = getWhereExpressionConditionIntern(\info, cond, cprefix);
-        if (sql) {
-            return " where " + sql;
-        }
-    }
-
     #! Returns the SQL of the condition of a where expression, without the \c where keyword
     private:internal *string getWhereExpressionConditionIntern(reference<hash<QueryInfo>> info,
             hash<DataProviderExpression> cond, *string cprefix) {
@@ -8610,11 +9955,15 @@ string sql = table.getSelectSql(sh, \args);
 
     private *string getExpressionIntern(reference<hash<QueryInfo>> info, int role,
             hash<DataProviderExpression> cond, AbstractDataProviderType expected_type) {
-        *hash<auto> exp = info.expression_map{cond.exp}
-            ?? info.expression_map{OperatorAliasMap{cond.exp}};
+        # an expression that is not valid in its encoding is not known: a UTF-16 one raised ENCODING-CONVERSION-ERROR
+        # in the lookup (qore#9006)
+        *hash<auto> exp = DataProvider::AbstractDataProvider::isEncodingInvalid(cond.exp)
+            ? NOTHING
+            : info.expression_map{cond.exp} ?? info.expression_map{OperatorAliasMap{cond.exp}};
         if (!exp) {
-            throw "SQLUTIL-EXPRESSION-ERROR", sprintf("expression references unknown expression %y; supported "
-                "expressions: %y", cond.exp, keys info.expression_map);
+            throw "SQLUTIL-EXPRESSION-ERROR", sprintf("expression references unknown expression %s; supported "
+                "expressions: %y", DataProvider::AbstractDataProvider::getErrorName(cond.exp),
+                keys info.expression_map);
         }
 
         AbstractDataProvider::verifyExpression(role, exp.exp, LC_All, expected_type, cond);
@@ -8738,12 +10087,12 @@ string sql = table.getSelectSql(sh, \args);
         *Columns cols;
         if (cprefix) {
             # a join condition of this table names columns of this table
-            cols = describe();
+            cols = describeIntern();
         } else {
             *string table_prefix = (column_name =~ x/(\w+)\..+/)[0];
             if (table_prefix) {
                 splice column_name, 0, table_prefix.length() + 1;
-                cols = info.join_map{table_prefix}.describe();
+                cols = info.join_map{table_prefix}.describeIntern();
             } else if (!info.pseudo_column_map{column_name} && !info.subquery_column_map) {
                 cols = columns;
             }
@@ -8788,14 +10137,20 @@ string sql = table.getSelectSql(sh, \args);
             }
 
             if (!we.op) {
-                throw "WHERE-ERROR", sprintf("%s: argument to key %y is a hash without an \"op\" key: %y", getDesc(),
-                    cn, we);
+                throw "WHERE-ERROR", sprintf("%s: argument to key %y is a hash without an \"op\" key: %s", getDesc(),
+                    cn, DataProvider::AbstractDataProvider::getErrorValue(we));
             }
 
-            *hash<auto> cmd = info.where_operator_map{we.op};
+            # an operator that is not valid in its encoding is no operator: a UTF-16 one raised
+            # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+            *hash<auto> cmd = DataProvider::AbstractDataProvider::isEncodingInvalid(we.op)
+                ? NOTHING
+                : info.where_operator_map{we.op};
             if (!cmd) {
-                throw "WHERE-ERROR", sprintf("%s: operator hash for key %y has unknown operator %y: expecting one "
-                    "of: %y (operator hash: %y)", getDesc(), cn, we.op, keys info.where_operator_map, we);
+                throw "WHERE-ERROR", sprintf("%s: operator hash for key %y has unknown operator %s: expecting one "
+                    "of: %y (operator hash: %s)", getDesc(), cn,
+                    getErrorNameValue(we.op), keys info.where_operator_map,
+                    DataProvider::AbstractDataProvider::getErrorValue(we));
             }
 
             # issue #2363: an operator that applies a column operator to the column, such as op_trunc_date(), whose
@@ -8804,7 +10159,8 @@ string sql = table.getSelectSql(sh, \args);
             if (cmd.column_cop) {
                 if (we.arg.typeCode() != NT_HASH || !we.arg.hasKey("arg")) {
                     throw "WHERE-ERROR", sprintf("%s: operator hash for key %y expects a hash with \"cop_arg\" and "
-                        "\"arg\" keys as its argument; got %y instead", getDesc(), cn, we.arg);
+                        "\"arg\" keys as its argument; got %s instead", getDesc(), cn,
+                        DataProvider::AbstractDataProvider::getErrorValue(we.arg));
                 }
                 string ccn = doColumnOperatorIntern(\info, cmd.column_cop, we.arg.cop_arg, cn, column_name);
                 return doWhereExpressionIntern(\info, ccn, we.arg.arg, NOTHING, cprefix);
@@ -9865,14 +11221,14 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
                 exp += getExpressionIntern(\qinfo, ER_Field, value, getColumnDataType(key));
             } else if (value.typeCode() == NT_HASH && value.hasKey("cop")) {
                 # issue #2962: a column operator gave INVALID-MEMBER for the missing "uop" key
-                throw "UPDATE-ERROR", sprintf("%s: column %y: column operators (%y given) are not supported in the "
+                throw "UPDATE-ERROR", sprintf("%s: column %y: column operators (%s given) are not supported in the "
                     "set clause of an update; use an update operator (see the uop_*() functions, ex: "
                     "uop_plus(5) for <col> = <col> + 5), a field reference or an expression instead", getDesc(),
-                    key, value.cop);
+                    key, DataProvider::AbstractDataProvider::getErrorValue(value.cop));
             } else if (value instanceof hash<OperatorInfo>) {
-                throw "UPDATE-ERROR", sprintf("%s: column %y: where operators (%y given) are not supported in the set "
+                throw "UPDATE-ERROR", sprintf("%s: column %y: where operators (%s given) are not supported in the set "
                     "clause of an update; use an update operator (see the uop_*() functions)", getDesc(), key,
-                    value.op);
+                    DataProvider::AbstractDataProvider::getErrorValue(value.op));
             } else if (value.typeCode() == NT_HASH && value.hasKey("uop") && value.uop) {
                 exp += getUpdateExpression(getColumnSqlName(key), cast<hash<UpdateOperatorInfo>>(value));
             } else {
@@ -9917,10 +11273,13 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
     private string getUpdateExpression(string col, hash<UpdateOperatorInfo> uh) {
         hash um = getUpdateOperatorMap();
 
-        *hash cmd = um{uh.uop};
+        # an operator that is not valid in its encoding is no operator: a UTF-16 one raised ENCODING-CONVERSION-ERROR
+        # in the lookup (qore#9006)
+        *hash cmd = DataProvider::AbstractDataProvider::isEncodingInvalid(uh.uop) ? NOTHING : um{uh.uop};
         if (!cmd)
-            throw "UPDATE-ERROR", sprintf("%s: unknown update operator %y in %y: expecting one of: %y", getDesc(),
-                uh.uop, uh, um.keys());
+            throw "UPDATE-ERROR", sprintf("%s: unknown update operator %s in %s: expecting one of: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(uh.uop),
+                DataProvider::AbstractDataProvider::getErrorValue(uh), um.keys());
 
         if (cmd.arg) {
             string at = uh.arg.type();
@@ -9957,7 +11316,9 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
                         break;
                     }
                     default: throw "COLUMN-ERROR", sprintf("%s: expecting a string column designator or a update "
-                        "operator hash; got %y in position %d/%d instead", getDesc(), narg, $#, uh.arg.lsize());
+                        "operator hash; got %s in position %d/%d instead", getDesc(),
+                        DataProvider::AbstractDataProvider::getErrorValue(narg), $#,
+                        uh.arg.lsize());
                 }
             }
         }
@@ -10220,7 +11581,7 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
             getColumnsUnlocked();
         }
         if (!primaryKey) {
-            getPrimaryKey();
+            getPrimaryKeyIntern();
         }
 
         if (!primaryKey.empty()) {
@@ -10231,7 +11592,7 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
 
         # find unique constraints
         if (!constraints) {
-            getConstraints();
+            getConstraintsIntern();
         }
         foreach AbstractConstraint c in (constraints.iterator()) {
             if (c instanceof AbstractUniqueConstraint) {
@@ -10244,7 +11605,7 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
 
         # find unique indices
         if (!indexes) {
-            getIndexes();
+            getIndexesIntern();
         }
         foreach AbstractIndex ix in (indexes.iterator()) {
             if (ix.unique && ((row && matchUniqueColumns(ix.columns, row)) || !row)) {
@@ -10264,8 +11625,8 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
         if (row{cols.keys()}.size() == cols.size()) {
             # now check the rest of the keys in the row to ensure that they are valid column names
             if (*hash<auto> invalid_columns = row - columns.keys()) {
-                throw "COLUMN-ERROR", sprintf("%s upsert row references invalid columns: %y (valid columns: %y)",
-                    getDesc(), keys invalid_columns, columns.keys());
+                throw "COLUMN-ERROR", sprintf("%s upsert row references invalid columns: %s (valid columns: %y)",
+                    getDesc(), DataProvider::AbstractDataProvider::getErrorNames(keys invalid_columns), columns.keys());
             }
             return True;
         }
@@ -10341,42 +11702,56 @@ int ucnt = table.updateDpql({"counter": "@counter + 1"}, '@status == "active"');
         switch (type) {
             case Type::Int: {
                 if (!val.intp())
-                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %y)", name, cname, argname, val.type(), type, val);
+                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %s)",
+                        DataProvider::AbstractDataProvider::isEncodingInvalid(name)
+                            ? DataProvider::AbstractDataProvider::getErrorName(name)
+                            : name,
+                        cname, argname, val.type(), type, DataProvider::AbstractDataProvider::getErrorValue(val));
                 if (val.type() != type)
                     val = val.toInt();
                 break;
             }
             case Type::Float: {
                 if (!val.intp())
-                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %y)", getDesc(), cname, argname, val.type(), type, val);
+                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %s)",
+                        getDesc(), cname, argname, val.type(), type,
+                        DataProvider::AbstractDataProvider::getErrorValue(val));
                 if (val.type() != type)
                     val = val.toFloat();
                 break;
             }
             case Type::Number: {
                 if (!val.intp())
-                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %y)", getDesc(), cname, argname, val.type(), type, val);
+                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %s)",
+                        getDesc(), cname, argname, val.type(), type,
+                        DataProvider::AbstractDataProvider::getErrorValue(val));
                 if (val.type() != type)
                     val = number(val);
                 break;
             }
             case Type::Boolean: {
                 if (!val.intp())
-                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %y)", getDesc(), cname, argname, val.type(), type, val);
+                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %s)",
+                        getDesc(), cname, argname, val.type(), type,
+                        DataProvider::AbstractDataProvider::getErrorValue(val));
                 if (val.type() != type)
                     val = val.toBool();
                 break;
             }
             case Type::String: {
                 if (!val.strp())
-                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %y)", getDesc(), cname, argname, val.type(), type, val);
+                    throw "COLUMN-ERROR", sprintf("%s column %y: %s has type %y, expecting %y (value: %s)",
+                        getDesc(), cname, argname, val.type(), type,
+                        DataProvider::AbstractDataProvider::getErrorValue(val));
                 if (val.type() != type)
                     val = val.toString();
                 break;
             }
             default: {
                 if (val.type() != type)
-                    throw "COLUMN-ERROR", sprintf("%s column %y: %s value for has type %y, expecting %y (value: %y)", getDesc(), cname, argname, val.type(), type, val);
+                    throw "COLUMN-ERROR", sprintf("%s column %y: %s value for has type %y, expecting %y (value: "
+                        "%s)", getDesc(), cname, argname, val.type(), type,
+                        DataProvider::AbstractDataProvider::getErrorValue(val));
                 break;
             }
         }
@@ -10411,7 +11786,8 @@ string str = table.getSqlValue(date);
     string getSqlValue(auto v) {
         *string str = getSqlValueImpl(v);
         if (!exists str)
-            throw "VALUE-ERROR", sprintf("%s: class %s cannot convert type %y to an SQL string (value: %y)", getDesc(), self.className(), v.type(), v);
+            throw "VALUE-ERROR", sprintf("%s: class %s cannot convert type %y to an SQL string (value: %s)",
+                getDesc(), self.className(), v.type(), DataProvider::AbstractDataProvider::getErrorValue(v));
 
         return str;
     }
@@ -10729,6 +12105,15 @@ if (june) {
         @since SqlUtil 3.0.0
     */
     string getAddPartitionSql(hash<auto> spec, *hash<auto> opt) {
+        # the method takes SQL text from the caller (the SQL bounds of a partition), which runs on the connection: only
+        # code that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         validateOptionsIntern("OPTION-ERROR", getAddPartitionOptions(), \opt);
 
         l.lock();
@@ -10757,6 +12142,15 @@ if (june) {
         @since SqlUtil 3.0.0
     */
     hash<PartitionInfo> addPartition(hash<auto> spec, *hash<auto> opt) {
+        # the method takes SQL text from the caller (the SQL bounds of a partition), which runs on the connection: only
+        # code that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         validateOptionsIntern("OPTION-ERROR", getAddPartitionOptions(), \opt);
 
         string sql;
@@ -10803,6 +12197,15 @@ if (june) {
     /** @since SqlUtil 3.0.0
     */
     hash<PartitionInfo> addPartitionCommit(hash<auto> spec, *hash<auto> opt) {
+        # the method takes SQL text from the caller (the SQL bounds of a partition), which runs on the connection: only
+        # code that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         on_exit ds.commit();
         on_error ds.rollback();
         return addPartition(spec, opt);
@@ -11257,7 +12660,8 @@ bool reclaimed = table.dropEmptyPartitionCommit(partition, 1000, 5000);
         }
 
         # return the detached relation as a standalone table; not added to this table's cache
-        return AbstractTable::getTable(ds, detached_name);
+        # the table of the detached partition belongs to this object's owner (qore#8977)
+        return AbstractTable::getTable(ds, detached_name, {"datasource_of": self});
     }
 
     #! detaches a partition matching the given specification without transaction management
@@ -11457,7 +12861,8 @@ AbstractTable archived = table.detachPartitionConcurrently("events_2026_06");
             }
         }
         clearPartitionCache();
-        return AbstractTable::getTable(ds, detached_name);
+        # the table of the detached partition belongs to this object's owner (qore#8977)
+        return AbstractTable::getTable(ds, detached_name, {"datasource_of": self});
     }
 
     #! detaches a partition matching a specification concurrently using a dedicated autocommit connection
@@ -11625,7 +13030,8 @@ AbstractTable archived = table.finalizePartitionDetach("events_2026_06");
             }
         }
         clearPartitionCache();
-        return AbstractTable::getTable(ds, detached_name);
+        # the table of the detached partition belongs to this object's owner (qore#8977)
+        return AbstractTable::getTable(ds, detached_name, {"datasource_of": self});
     }
 
     #! finalizes an interrupted concurrent detach matching a partition specification
@@ -11817,6 +13223,15 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
     /** @since SqlUtil 3.0.0
     */
     hash<PartitionEnsureResult> ensurePartition(hash<auto> spec, *hash<auto> opt) {
+        # the method takes SQL text from the caller (the SQL bounds of a partition), which runs on the connection: only
+        # code that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         validateOptionsIntern("OPTION-ERROR", getAddPartitionOptions(), \opt);
 
         hash<PartitionSpec> ps;
@@ -11916,7 +13331,8 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
             }
         }
 
-        throw err, sprintf("%s: partition matching specification %y was not found%s", getDesc(), spec,
+        throw err, sprintf("%s: partition matching specification %s was not found%s", getDesc(),
+            DataProvider::AbstractDataProvider::getErrorValue(spec),
             lookup.reason ? sprintf(": %s", lookup.reason) : "");
     }
 
@@ -11924,6 +13340,15 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
     /** @since SqlUtil 3.0.0
     */
     hash<PartitionEnsureResult> ensurePartitionCommit(hash<auto> spec, *hash<auto> opt) {
+        # the method takes SQL text from the caller (the SQL bounds of a partition), which runs on the connection: only
+        # code that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         on_exit ds.commit();
         on_error ds.rollback();
         return ensurePartition(spec, opt);
@@ -12068,9 +13493,91 @@ AbstractTable archived = table.finalizePartitionDetach({"bound_from": 2026-06-01
 Columns cols = table.describe();
         @endcode
 
-        @return an object of class Columns describing the table
+        @return an object of class Columns describing the table; code whose sandbox refuses SQL text, other than library
+        code, gets a copy, so that what it changes in it is not part of the description that the library writes the
+        SQL of the table from (see @ref sqlutil_sandbox_subclasses); the same holds for the other methods that give
+        description objects of the table, such as getIndexes(), getConstraints() and addColumn()
     */
     Columns describe() {
+        # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
+        # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
+        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        return getDescriptionForCaller(describeIntern());
+    }
+
+    #! returns @ref True if the table has a column of the given name
+    /** @par Example:
+        @code{.py}
+bool has_id = table.hasColumn("id");
+        @endcode
+
+        @param name the name of the column
+
+        @return @ref True if the table has a column of the given name
+
+        @note Unlike describe(), the method gives no description object of the table, so any code that may use the
+        table may call it (see @ref sqlutil_sandbox_connection_sql_text)
+
+        @since %SqlUtil 3.12.0
+    */
+    bool hasColumn(string name) {
+        return describeIntern().hasKey(name);
+    }
+
+    #! the description objects that a caller gets (qore#9135)
+    /** Code whose sandbox refuses SQL text, other than library code, gets a copy of them: what it changes in them or
+        adds to them (a column or an index that it creates with SQL text of its own) is never part of the description
+        that the library writes the SQL of the table from (getUniqueConstraintIterator() gives an iterator over copies)
+    */
+    private:internal auto getDescriptionForCaller(auto v) {
+        return exists v && callerGetsDescriptionCopy() ? AbstractTable::copyDescription(v) : v;
+    }
+
+    #! if the caller gets copies of the description objects (qore#9135)
+    private:internal static bool callerGetsDescriptionCopy() {
+        if (SandboxManager::isCallerRawSqlAllowed()) {
+            return False;
+        }
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        return !caller.library || caller.restricted;
+    }
+
+    #! a copy of a description object that shares no description object with it (qore#9135)
+    /** The copy() methods of the description classes and their containers copy the description objects that they
+        hold while the module marks the copy (sqlutil_description_copy()); the copies that other code makes keep
+        sharing them, as before
+    */
+    private:internal static object copyDescription(object v) {
+        return sqlutil_copy_description(v);
+    }
+
+    #! describe() for the drivers: without the check of the caller only when the immediate caller is library code
+    /** The description objects are what the SQL of the table is written from: a subclass that the library did not
+        declare gets them only as describe() gives them (qore#8977, qore#9135)
+
+        @since %SqlUtil 3.12.0
+    */
+    private final Columns describeForLibrary() {
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller.library || caller.restricted) {
+            *int owner = getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "connection");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                sqlutil_check_database_restricted_access(owner, caller, SandboxManager::getCallerProgramId());
+            }
+        }
+        return describeIntern();
+    }
+
+    #! describe() without the check of the caller, for the library's own use of the description (qore#8977)
+    private:internal Columns describeIntern() {
         if (!columns) {
             l.lock();
             on_exit l.unlock();
@@ -12089,6 +13596,39 @@ Columns cols = table.describe();
         @return an object of class AbstractPrimaryKey describing the primary key of the table
     */
     AbstractPrimaryKey getPrimaryKey() {
+        # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
+        # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
+        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        return getDescriptionForCaller(getPrimaryKeyIntern());
+    }
+
+    #! getPrimaryKey() for the drivers: without the check of the caller only when the immediate caller is library code
+    /** The description objects are what the SQL of the table is written from: a subclass that the library did not
+        declare gets them only as getPrimaryKey() gives them (qore#8977, qore#9135)
+
+        @since %SqlUtil 3.12.0
+    */
+    private final AbstractPrimaryKey getPrimaryKeyForLibrary() {
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller.library || caller.restricted) {
+            *int owner = getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "connection");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                sqlutil_check_database_restricted_access(owner, caller, SandboxManager::getCallerProgramId());
+            }
+        }
+        return getPrimaryKeyIntern();
+    }
+
+    #! getPrimaryKey() without the check of the caller, for the library's own use of the description (qore#8977)
+    private:internal AbstractPrimaryKey getPrimaryKeyIntern() {
         if (!primaryKey) {
             l.lock();
             on_exit l.unlock();
@@ -12108,14 +13648,29 @@ my *AbstractUniqueConstraint uk = table.findUniqueConstraint("uk_table2");
         @return the given AbstractUniqueConstraint object if defined for the table (also includes the primary key)
     */
     *AbstractUniqueConstraint findUniqueConstraint(string name) {
+        # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
+        # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
+        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        return getDescriptionForCaller(findUniqueConstraintIntern(name));
+    }
+
+    #! findUniqueConstraint() without the check of the caller, for the library's own use of the description (qore#8977)
+    private:internal *AbstractUniqueConstraint findUniqueConstraintIntern(string name) {
         if (!primaryKey) {
-            getPrimaryKey();
+            getPrimaryKeyIntern();
         }
         if (!primaryKey.empty() && primaryKey.getName() == name) {
             return primaryKey;
         }
         if (!constraints) {
-            getConstraints();
+            getConstraintsIntern();
         }
         return constraints.hasKey(name) && constraints{name} instanceof AbstractUniqueConstraint
             ? constraints{name}
@@ -12158,6 +13713,39 @@ Indexes ix = table.getIndexes();
         @return an object of class Indexes describing the indexes on the table
     */
     Indexes getIndexes() {
+        # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
+        # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
+        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        return getDescriptionForCaller(getIndexesIntern());
+    }
+
+    #! getIndexes() for the drivers: without the check of the caller only when the immediate caller is library code
+    /** The description objects are what the SQL of the table is written from: a subclass that the library did not
+        declare gets them only as getIndexes() gives them (qore#8977, qore#9135)
+
+        @since %SqlUtil 3.12.0
+    */
+    private final Indexes getIndexesForLibrary() {
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller.library || caller.restricted) {
+            *int owner = getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "connection");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                sqlutil_check_database_restricted_access(owner, caller, SandboxManager::getCallerProgramId());
+            }
+        }
+        return getIndexesIntern();
+    }
+
+    #! getIndexes() without the check of the caller, for the library's own use of the description (qore#8977)
+    private:internal Indexes getIndexesIntern() {
         if (!indexes) {
             l.lock();
             on_exit l.unlock();
@@ -12174,8 +13762,31 @@ Indexes ix = table.getIndexes();
         @ref sqlutil_sandbox_table_names), it did not create this object with a datasource that it gave, a target
         table is not in the cache, and the code could not get it from its name (see getSubtableFromString()): such
         code gets no table object of another table of a connection that it does not own, also not in its cache
+        @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+        governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), owns neither this
+        table nor its connection (see @ref SqlUtil::AbstractSqlUtilBase::getCallerConnectionOwner()
+        "getCallerConnectionOwner()") and is not library code: the foreign constraints give their target tables, and so
+        the connection, as getDatasource() does (since %SqlUtil 3.11.0, qore#8977; code restricted from external
+        information and code of a sandbox of tenant isolation since %SqlUtil 3.12.0, qore#9322)
+        @throw PERMISSION-DENIED the cache holds a target table on another datasource, which the calling code may not
+        change (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     ForeignConstraints getForeignConstraints(*hash<auto> opt) {
+        # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
+        # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
+        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        return getDescriptionForCaller(getForeignConstraintsIntern(opt));
+    }
+
+    #! getForeignConstraints() without the check of the caller, for the library's own use of the description (qore#8977)
+    private:internal ForeignConstraints getForeignConstraintsIntern(*hash<auto> opt) {
         if (!foreignConstraints) {
             l.lock();
             on_exit l.unlock();
@@ -12186,6 +13797,21 @@ Indexes ix = table.getIndexes();
 
     #! returns a Constraints object describing the non-foreign constraints on the table
     Constraints getConstraints() {
+        # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
+        # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
+        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        return getDescriptionForCaller(getConstraintsIntern());
+    }
+
+    #! getConstraints() without the check of the caller, for the library's own use of the description (qore#8977)
+    private:internal Constraints getConstraintsIntern() {
         if (!constraints) {
             l.lock();
             on_exit l.unlock();
@@ -12205,6 +13831,39 @@ Triggers trig = table.getTriggers();
         @return an object of class Triggers describing the triggers on the table
     */
     Triggers getTriggers() {
+        # the method gives the description objects of the table (its columns, keys, constraints, indexes and triggers),
+        # which the SQL of the table is written from: code that changed them would write SQL text of its own on the
+        # connection, so only code that may take the connection (getDatasource()) gets them (qore#8977); the check is in
+        # this method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        return getDescriptionForCaller(getTriggersIntern());
+    }
+
+    #! getTriggers() for the drivers: without the check of the caller only when the immediate caller is library code
+    /** The description objects are what the SQL of the table is written from: a subclass that the library did not
+        declare gets them only as getTriggers() gives them (qore#8977, qore#9135)
+
+        @since %SqlUtil 3.12.0
+    */
+    private final Triggers getTriggersForLibrary() {
+        *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+        if (!caller.library || caller.restricted) {
+            *int owner = getCallerConnectionOwner();
+            SandboxManager::checkSecretAccess(owner, "connection");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                sqlutil_check_database_restricted_access(owner, caller, SandboxManager::getCallerProgramId());
+            }
+        }
+        return getTriggersIntern();
+    }
+
+    #! getTriggers() without the check of the caller, for the library's own use of the description (qore#8977)
+    private:internal Triggers getTriggersIntern() {
         if (!triggers) {
             l.lock();
             on_exit l.unlock();
@@ -12235,9 +13894,20 @@ string sql = table.getRenameSql("new_name");
         @see
         - rename()
         - inDb() for a method that tells if the table is already in the database or not
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
         */
     string getRenameSql(string new_name, *hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getRenameSql", True);
+        }
         validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
+        # the table cache of the option is changed as well: it is checked first, so that a refusal changes nothing
+        if (opt.sql_callback_executed && opt.db_table_cache) {
+            opt.db_table_cache.checkCallerMayRename(name);
+        }
 
         l.lock();
         on_exit l.unlock();
@@ -12345,8 +14015,9 @@ string sql = table.getCreateTableSql();
 
         hash<string, bool> oh;
         foreach string ostr in (ol) {
-            if (!TableOmissionOptions{ostr})
-                throw err, sprintf("omission option %y is unknown; known omission options: %y", ostr, TableOmissionOptions.keys());
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(ostr) || !TableOmissionOptions{ostr})
+                throw err, sprintf("omission option %s is unknown; known omission options: %y",
+                    DataProvider::AbstractDataProvider::getErrorName(ostr), TableOmissionOptions.keys());
             oh{ostr} = True;
         }
         return oh;
@@ -12407,6 +14078,19 @@ string sql = table.getCreateTableSql();
             throw err, sprintf("%s: partition strategy key %y must be a hash; got %y", getDesc(), "subpartition",
                 strategy.subpartition.type());
         }
+        # the driver block and the automatic partition policy are written into the DDL as they are, and have no
+        # structured form: code whose sandbox refuses SQL text gives neither (qore#9135)
+        if ((exists strategy.driver || exists strategy.auto) && !SandboxManager::isCallerRawSqlAllowed()) {
+            *hash<ImmediateCallerInfo> caller = SandboxManager::getImmediateCaller();
+            if (exists strategy.driver) {
+                sqlutil_check_caller_sql_fragment(caller, "partition_driver", strategy.driver, NOTHING,
+                    "the \"driver\" key of a partition strategy");
+            }
+            if (exists strategy.auto) {
+                sqlutil_check_caller_sql_fragment(caller, "partition_auto", strategy.auto, NOTHING,
+                    "the automatic partition policy (\"auto\") of a partition strategy");
+            }
+        }
         *hash<auto> driver = strategy.driver;
         *hash<auto> substrategy = strategy.subpartition;
         delete strategy.driver;
@@ -12454,11 +14138,17 @@ string sql = table.getCreateTableSql();
             getColumnsUnlocked();
         }
 
-        hash<string, bool> pch = map {$1: True}, pcols;
+        # a column name that is not valid in its encoding is no column; a UTF-16 one cannot be a key of the hash
+        # (qore#9006)
+        list<string> unknown = (select pcols, DataProvider::AbstractDataProvider::isEncodingInvalid($1));
+        hash<string, bool> pch = map {$1: True}, pcols, !DataProvider::AbstractDataProvider::isEncodingInvalid($1);
         *hash<string, bool> invalid = pch - columns.keys();
         if (invalid) {
-            throw err, sprintf("%s: partition key references unknown column(s): %y; known columns: %y", getDesc(),
-                invalid.keys(), columns.keys());
+            unknown += invalid.keys();
+        }
+        if (unknown) {
+            throw err, sprintf("%s: partition key references unknown column(s): %s; known columns: %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorNames(unknown), columns.keys());
         }
     }
 
@@ -12557,19 +14247,35 @@ string sql = table.getCreateTableSql();
         hash<auto> ps = {} + spec;
         validateOptionsIntern(err, PartitionSpecOptions, \ps);
 
+        # the SQL bounds of a partition, also from its driver block, which validateOptionsIntern() merged, are
+        # written into the DDL as they are, and have no structured form (the typed bounds and values are): code whose
+        # sandbox refuses SQL text gives none (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            *hash<ImmediateCallerInfo> caller;
+            foreach string k in (PartitionSqlFragmentKeys) {
+                if (exists ps{k}) {
+                    caller = caller ?? SandboxManager::getImmediateCaller();
+                    sqlutil_check_caller_sql_fragment(caller, "partition_bound", ps{k}, NOTHING,
+                        sprintf("the %y key of partition %y", k, ps.name));
+                }
+            }
+        }
+
         if (!ps.method) {
             ps.method = strategy.method;
         }
         if (ps.method != strategy.method) {
-            throw err, sprintf("%s: partition method %y does not match table partition method %y", getDesc(),
-                ps.method, strategy.method);
+            throw err, sprintf("%s: partition method %s does not match table partition method %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorValue(ps.method), strategy.method);
         }
 
         if (!ps.columns) {
             ps.columns = strategy.columns;
-        } else if (ps.columns != strategy.columns) {
-            throw err, sprintf("%s: partition columns %y do not match table partition columns %y", getDesc(),
-                ps.columns, strategy.columns);
+        } else if (hasEncodingInvalidString(ps.columns) || ps.columns != strategy.columns) {
+            # a column that is not valid in its encoding is no partition column: a UTF-16 one raised
+            # ENCODING-CONVERSION-ERROR in the comparison (qore#9006)
+            throw err, sprintf("%s: partition columns %s do not match table partition columns %y", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorValue(ps.columns), strategy.columns);
         }
 
         if (!exists ps.is_default) {
@@ -12591,33 +14297,35 @@ string sql = table.getCreateTableSql();
         switch (ps.method) {
             case "range": {
                 if (has_values || has_values_sql || has_modulus || has_remainder) {
-                    throw err, sprintf("%s: range partition %y cannot define list values or hash bucket fields",
-                        getDesc(), ps.name);
+                    throw err, sprintf("%s: range partition %s cannot define list values or hash bucket fields",
+                        getDesc(), getErrorNameValue(ps.name));
                 }
                 if (ps.is_default) {
                     if (has_typed || has_sql_pair || has_bound_sql) {
-                        throw err, sprintf("%s: default range partition %y cannot have bounds", getDesc(), ps.name);
+                        throw err, sprintf("%s: default range partition %s cannot have bounds", getDesc(),
+                            getErrorNameValue(ps.name));
                     }
                     break;
                 }
                 if (has_bound_sql && (has_typed || has_sql_pair)) {
-                    throw err, sprintf("%s: partition %y cannot combine %y with typed or paired SQL bounds",
-                        getDesc(), ps.name, "bound_sql");
+                    throw err, sprintf("%s: partition %s cannot combine %y with typed or paired SQL bounds",
+                        getDesc(), getErrorNameValue(ps.name), "bound_sql");
                 }
                 if (has_typed && has_sql_pair) {
-                    throw err, sprintf("%s: partition %y cannot combine typed bounds with SQL bounds", getDesc(),
-                        ps.name);
+                    throw err, sprintf("%s: partition %s cannot combine typed bounds with SQL bounds", getDesc(),
+                        getErrorNameValue(ps.name));
                 }
                 if (has_typed_from != has_typed_to) {
-                    throw err, sprintf("%s: partition %y must define both %y and %y", getDesc(), ps.name,
-                        "bound_from", "bound_to");
+                    throw err, sprintf("%s: partition %s must define both %y and %y", getDesc(),
+                        getErrorNameValue(ps.name), "bound_from", "bound_to");
                 }
                 if (has_sql_from != has_sql_to) {
-                    throw err, sprintf("%s: partition %y must define both %y and %y", getDesc(), ps.name,
-                        "bound_from_sql", "bound_to_sql");
+                    throw err, sprintf("%s: partition %s must define both %y and %y", getDesc(),
+                        getErrorNameValue(ps.name), "bound_from_sql", "bound_to_sql");
                 }
                 if (!has_bound_sql && !has_typed && !has_sql_pair) {
-                    throw err, sprintf("%s: partition %y must define range bounds", getDesc(), ps.name);
+                    throw err, sprintf("%s: partition %s must define range bounds", getDesc(),
+                        getErrorNameValue(ps.name));
                 }
                 if (has_typed) {
                     validatePartitionBoundCardinalityUnlocked(ps.bound_from, ps.columns, err, "bound_from");
@@ -12631,23 +14339,24 @@ string sql = table.getCreateTableSql();
             }
             case "list": {
                 if (has_typed || has_sql_pair || has_bound_sql || has_modulus || has_remainder) {
-                    throw err, sprintf("%s: list partition %y cannot define range bounds or hash bucket fields",
-                        getDesc(), ps.name);
+                    throw err, sprintf("%s: list partition %s cannot define range bounds or hash bucket fields",
+                        getDesc(), getErrorNameValue(ps.name));
                 }
                 if (ps.is_default) {
                     if (has_values || has_values_sql) {
-                        throw err, sprintf("%s: default list partition %y cannot define values", getDesc(),
-                            ps.name);
+                        throw err, sprintf("%s: default list partition %s cannot define values", getDesc(),
+                            getErrorNameValue(ps.name));
                     }
                     break;
                 }
                 if (has_values == has_values_sql) {
-                    throw err, sprintf("%s: list partition %y must define exactly one of %y or %y", getDesc(),
-                        ps.name, "values", "values_sql");
+                    throw err, sprintf("%s: list partition %s must define exactly one of %y or %y", getDesc(),
+                        getErrorNameValue(ps.name), "values", "values_sql");
                 }
                 if (has_values) {
                     if (!ps.values) {
-                        throw err, sprintf("%s: list partition %y values cannot be empty", getDesc(), ps.name);
+                        throw err, sprintf("%s: list partition %s values cannot be empty", getDesc(),
+                            getErrorNameValue(ps.name));
                     }
                     list<auto> values = ();
                     hash<string, bool> seen;
@@ -12656,8 +14365,8 @@ string sql = table.getCreateTableSql();
                         value = coercePartitionBoundUnlocked(value, ps.columns, err, "values", ps.name);
                         string key = getPartitionValueKey(value);
                         if (seen{key}) {
-                            throw err, sprintf("%s: list partition %y contains duplicate value %y", getDesc(),
-                                ps.name, value);
+                            throw err, sprintf("%s: list partition %s contains duplicate value %s", getDesc(),
+                                getErrorNameValue(ps.name), DataProvider::AbstractDataProvider::getErrorValue(value));
                         }
                         seen{key} = True;
                         values += value;
@@ -12668,16 +14377,17 @@ string sql = table.getCreateTableSql();
             }
             case "hash": {
                 if (ps.is_default || has_typed || has_sql_pair || has_bound_sql || has_values || has_values_sql) {
-                    throw err, sprintf("%s: hash partition %y can define only modulus and remainder bucket fields",
-                        getDesc(), ps.name);
+                    throw err, sprintf("%s: hash partition %s can define only modulus and remainder bucket fields",
+                        getDesc(), getErrorNameValue(ps.name));
                 }
                 if (!has_modulus || !has_remainder) {
-                    throw err, sprintf("%s: hash partition %y requires both %y and %y", getDesc(), ps.name,
-                        "modulus", "remainder");
+                    throw err, sprintf("%s: hash partition %s requires both %y and %y", getDesc(),
+                        getErrorNameValue(ps.name), "modulus", "remainder");
                 }
                 if (ps.modulus <= 0 || ps.remainder < 0 || ps.remainder >= ps.modulus) {
-                    throw err, sprintf("%s: hash partition %y requires modulus > 0 and 0 <= remainder < modulus; "
-                        "got modulus %d and remainder %d", getDesc(), ps.name, ps.modulus, ps.remainder);
+                    throw err, sprintf("%s: hash partition %s requires modulus > 0 and 0 <= remainder < modulus; "
+                        "got modulus %d and remainder %d", getDesc(), getErrorNameValue(ps.name), ps.modulus,
+                        ps.remainder);
                 }
                 break;
             }
@@ -12685,22 +14395,23 @@ string sql = table.getCreateTableSql();
 
         if (ps.subpartitions) {
             if (!strategy.subpartition) {
-                throw err, sprintf("%s: partition %y defines subpartitions but the table strategy does not",
-                    getDesc(), ps.name);
+                throw err, sprintf("%s: partition %s defines subpartitions but the table strategy does not",
+                    getDesc(), getErrorNameValue(ps.name));
             }
             hash<PartitionStrategy> child_strategy(strategy.subpartition);
             hash<string, hash<auto>> subpartitions;
             foreach hash<auto> i in (ps.subpartitions.pairIterator()) {
                 if (i.value.typeCode() != NT_HASH) {
-                    throw err, sprintf("%s: subpartition %y of partition %y must be a hash; got %y", getDesc(),
-                        i.key, ps.name, i.value.type());
+                    throw err, sprintf("%s: subpartition %s of partition %s must be a hash; got %y", getDesc(),
+                        DataProvider::AbstractDataProvider::getErrorName(i.key), getErrorNameValue(ps.name),
+                        i.value.type());
                 }
                 hash<auto> child = {} + i.value;
                 if (!child.name) {
                     child.name = i.key;
                 } else if (child.name != i.key) {
-                    throw err, sprintf("%s: subpartition key %y has mismatched name %y", getDesc(), i.key,
-                        child.name);
+                    throw err, sprintf("%s: subpartition key %s has mismatched name %s", getDesc(),
+                        DataProvider::AbstractDataProvider::getErrorName(i.key), getErrorNameValue(child.name));
                 }
                 subpartitions{i.key} = normalizePartitionSpecForStrategyUnlocked(child, child_strategy, err);
             }
@@ -12760,8 +14471,9 @@ string sql = table.getCreateTableSql();
                 try {
                     value = date(value);
                 } catch (hash<ExceptionInfo> ex) {
-                    throw err, sprintf("%s: partition %y %s value %y is not a valid ISO date or datetime for "
-                        "column %y: %s", getDesc(), partition_name, key, value, column_name, ex.desc);
+                    throw err, sprintf("%s: partition %s %s value %y is not a valid ISO date or datetime for "
+                        "column %y: %s", getDesc(), getErrorNameValue(partition_name), key, value, column_name,
+                        ex.desc);
                 }
             }
         }
@@ -12795,7 +14507,8 @@ string sql = table.getCreateTableSql();
 
     private validatePartitionTypedBoundsStructureUnlocked(hash<auto> ps, string err) {
         if (!partitionBoundLess(ps.bound_from, ps.bound_to)) {
-            throw err, sprintf("%s: partition %y lower bound must be less than upper bound", getDesc(), ps.name);
+            throw err, sprintf("%s: partition %s lower bound must be less than upper bound", getDesc(),
+                getErrorNameValue(ps.name));
         }
     }
 
@@ -12813,7 +14526,9 @@ string sql = table.getCreateTableSql();
         }
 
         hash<string, PartitionInfo> ph = getPartitionsUnlocked();
-        if (ph.hasKey(ps.name)) {
+        # a name that is not valid in its encoding is the name of no partition: a UTF-16 one raised
+        # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+        if (!DataProvider::AbstractDataProvider::isEncodingInvalid(ps.name) && ph.hasKey(ps.name)) {
             throw err, sprintf("%s: partition %y already exists", getDesc(), ps.name);
         }
 
@@ -12833,8 +14548,8 @@ string sql = table.getCreateTableSql();
                                 continue;
                             }
                             if (partitionBoundsOverlap(ps.bound_from, ps.bound_to, pi.bound_from, pi.bound_to)) {
-                                throw err, sprintf("%s: partition %y bounds overlap existing partition %y",
-                                    getDesc(), ps.name, pi.name);
+                                throw err, sprintf("%s: partition %s bounds overlap existing partition %y",
+                                    getDesc(), getErrorNameValue(ps.name), pi.name);
                             }
                         }
                     }
@@ -12854,8 +14569,10 @@ string sql = table.getCreateTableSql();
                         foreach auto value in (ps.values) {
                             string key = getPartitionValueKey(value);
                             if (existing_values.hasKey(key)) {
-                                throw err, sprintf("%s: list partition %y value %y is already assigned to "
-                                    "partition %y", getDesc(), ps.name, value, existing_values{key});
+                                throw err, sprintf("%s: list partition %s value %s is already assigned to "
+                                    "partition %y", getDesc(), getErrorNameValue(ps.name),
+                                    DataProvider::AbstractDataProvider::getErrorValue(value),
+                                    existing_values{key});
                             }
                         }
                     }
@@ -12867,12 +14584,14 @@ string sql = table.getCreateTableSql();
                             continue;
                         }
                         if (pi.modulus != ps.modulus) {
-                            throw err, sprintf("%s: hash partition %y modulus %d does not match existing "
-                                "partition %y modulus %d", getDesc(), ps.name, ps.modulus, pi.name, pi.modulus);
+                            throw err, sprintf("%s: hash partition %s modulus %d does not match existing "
+                                "partition %y modulus %d", getDesc(), getErrorNameValue(ps.name), ps.modulus, pi.name,
+                                pi.modulus);
                         }
                         if (pi.remainder == ps.remainder) {
-                            throw err, sprintf("%s: hash partition %y bucket %d/%d duplicates existing "
-                                "partition %y", getDesc(), ps.name, ps.remainder, ps.modulus, pi.name);
+                            throw err, sprintf("%s: hash partition %s bucket %d/%d duplicates existing "
+                                "partition %y", getDesc(), getErrorNameValue(ps.name), ps.remainder, ps.modulus,
+                                pi.name);
                         }
                     }
                     break;
@@ -12945,12 +14664,14 @@ string sql = table.getCreateTableSql();
         foreach hash<auto> raw in (specs.iterator()) {
             hash<PartitionSpec> spec(raw);
             if (!spec.name) {
-                throw err, sprintf("%s: every subpartition of %y requires a name", getDesc(), parent_name);
+                throw err, sprintf("%s: every subpartition of %s requires a name", getDesc(),
+                    getErrorNameValue(parent_name));
             }
             if (spec.is_default) {
                 if (default_name) {
-                    throw err, sprintf("%s: subpartitions %y and %y of %y are both default partitions", getDesc(),
-                        spec.name, default_name, parent_name);
+                    throw err, sprintf("%s: subpartitions %s and %s of %s are both default partitions",
+                        getDesc(), getErrorNameValue(spec.name), getErrorNameValue(default_name),
+                        getErrorNameValue(parent_name));
                 }
                 default_name = spec.name;
                 continue;
@@ -12966,8 +14687,10 @@ string sql = table.getCreateTableSql();
                     foreach auto value in (spec.values) {
                         string key = getPartitionValueKey(value);
                         if (list_value_owners.hasKey(key)) {
-                            throw err, sprintf("%s: list value %y is assigned to subpartitions %y and %y in "
-                                "partition %y", getDesc(), value, spec.name, list_value_owners{key}, parent_name);
+                            throw err, sprintf("%s: list value %s is assigned to subpartitions %s and %s in "
+                                "partition %s", getDesc(), DataProvider::AbstractDataProvider::getErrorValue(value),
+                                getErrorNameValue(spec.name),
+                                getErrorNameValue(list_value_owners{key}), getErrorNameValue(parent_name));
                         }
                         list_value_owners{key} = spec.name;
                     }
@@ -12975,14 +14698,16 @@ string sql = table.getCreateTableSql();
                 }
                 case "hash": {
                     if (exists hash_modulus && spec.modulus != hash_modulus) {
-                        throw err, sprintf("%s: hash subpartition %y in partition %y uses modulus %d instead of "
-                            "%d", getDesc(), spec.name, parent_name, spec.modulus, hash_modulus);
+                        throw err, sprintf("%s: hash subpartition %s in partition %s uses modulus %d instead of "
+                            "%d", getDesc(), getErrorNameValue(spec.name), getErrorNameValue(parent_name), spec.modulus,
+                            hash_modulus);
                     }
                     hash_modulus = spec.modulus;
                     string key = spec.remainder.toString();
                     if (hash_remainder_owners.hasKey(key)) {
-                        throw err, sprintf("%s: hash subpartitions %y and %y in partition %y use duplicate "
-                            "bucket %d/%d", getDesc(), spec.name, hash_remainder_owners{key}, parent_name,
+                        throw err, sprintf("%s: hash subpartitions %s and %s in partition %s use duplicate "
+                            "bucket %d/%d", getDesc(), getErrorNameValue(spec.name),
+                            getErrorNameValue(hash_remainder_owners{key}), getErrorNameValue(parent_name),
                             spec.remainder, spec.modulus);
                     }
                     hash_remainder_owners{key} = spec.name;
@@ -12998,13 +14723,29 @@ string sql = table.getCreateTableSql();
         for (int i = 1; i < ranges.size(); ++i) {
             if (partitionBoundsOverlap(ranges[i - 1].bound_from, ranges[i - 1].bound_to,
                 ranges[i].bound_from, ranges[i].bound_to)) {
-                throw err, sprintf("%s: subpartition %y bounds overlap sibling %y in partition %y", getDesc(),
-                    ranges[i].name, ranges[i - 1].name, parent_name);
+                throw err, sprintf("%s: subpartition %s bounds overlap sibling %s in partition %s", getDesc(),
+                    getErrorNameValue(ranges[i].name), getErrorNameValue(ranges[i - 1].name),
+                    getErrorNameValue(parent_name));
             }
         }
     }
 
     private static string getPartitionValueKey(auto value) {
+        # a string that is not valid in its encoding cannot be written with "%y" (a UTF-16 one raises
+        # ENCODING-CONVERSION-ERROR), so its key gives its encoding and its bytes, and a list that holds one the keys
+        # of its elements (qore#9006)
+        switch (value.typeCode()) {
+            case NT_STRING:
+                if (!value.isEncodingValid()) {
+                    return sprintf("string:%s:%s", value.encoding(), binary(value).toHex());
+                }
+                break;
+            case NT_LIST:
+                if (hasEncodingInvalidString(value)) {
+                    return sprintf("list:[%s]", (foldl $1 + "," + $2, (map getPartitionValueKey($1), value)));
+                }
+                break;
+        }
         return sprintf("%y:%y", value.type(), value);
     }
 
@@ -13424,7 +15165,7 @@ string sql = table.getCreateTableSql();
             on_exit l.unlock();
             assertPartitionExchangeSupportUnlocked();
         }
-        if (exchange_table.getDatasource() != ds) {
+        if (!exchange_table.usesDatasource(ds)) {
             throw "DATASOURCE-ERROR", sprintf("%s: partition exchange target %s must use the same "
                 "AbstractDatasource object", getDesc(), exchange_table.getDesc());
         }
@@ -13457,7 +15198,9 @@ string sql = table.getCreateTableSql();
         }
         if (source != target) {
             throw "PARTITION-ERROR", sprintf("cannot align partition strategy for %s to %s; normalized existing: "
-                "%y; normalized desired: %y", getDesc(), t.getDesc(), source, target);
+                "%s; normalized desired: %s", getDesc(), t.getDesc(),
+                DataProvider::AbstractDataProvider::getErrorValue(source),
+                DataProvider::AbstractDataProvider::getErrorValue(target));
         }
     }
 
@@ -13507,6 +15250,9 @@ string sql = table.getCreateTableSql();
 list<auto> l = table.getAlignSql(table2);
         @endcode
 
+        A rename in \c column_map also renames the local column in indexes, primary keys, unique constraints and
+        foreign keys before comparison, preserving its position in composite keys.
+
         @param t the template table that the current table will be compared to
         @param opt a hash of options for the SQL creation string; see @ref SqlUtil::AbstractTable::AlignTableOptions
         for common options; each driver can support additional driver-specific options
@@ -13534,8 +15280,27 @@ list<auto> l = table.getAlignSql(table2);
         raises an error: the driver's error of the statement that the server refuses, or
         \c TRIGGER-WHEN-NORMALIZATION-ERROR naming SQLSTATE 25P02; it is never classified as an error in a trigger
         \c WHEN expression
+
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection or, when the alignment renames the table, change a table of the
+        \c db_table_cache option that the rename changes (see @ref sqlutil_sandbox_object_changes; since %SqlUtil
+        3.11.0)
     */
     list<auto> getAlignSql(AbstractTable t, *hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("getAlignSql", True);
+        }
+        # the method takes SQL text from the caller (a template table, whose description has SQL text that the alignment
+        # writes, and that some drivers run on the connection to compare it), which runs on the connection: only code
+        # that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in this
+        # method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         return alignTable(t, opt);
     }
 
@@ -13547,8 +15312,24 @@ list<auto> l = table.getAlignSql(table2);
         @throw TIMESTAMP-ZONE-ALIGNMENT-RECOVERY an unfinished Oracle redefinition requires inspection
         @throw TRIGGER-ERROR as for getAlignSql(), raised when the returned code is run
         @throw TRIGGER-WHEN-NORMALIZATION-ERROR as for getAlignSql(), raised when the returned code is run
+        @throw PERMISSION-DENIED the @ref sql_callback_executed "sql_callback_executed option" was given by code that
+        may not use the table's connection (see @ref sqlutil_sandbox_object_changes; since %SqlUtil 3.11.0)
     */
     *code<list<auto>()> prepareSchemaTableAlignment(AbstractTable t, *hash<auto> opt) {
+        # the option applies the change that the SQL makes to this object, which other code may share (qore#8947)
+        if (opt.sql_callback_executed) {
+            checkCallerMayChangeObject("prepareSchemaTableAlignment", True);
+        }
+        # the method takes SQL text from the caller (a template table, whose description has SQL text that the alignment
+        # writes, and that some drivers run on the connection to compare it), which runs on the connection: only code
+        # that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in this
+        # method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         auto prepared = prepareTimestampAlignments(t, opt);
         if (!prepared) {
             return NOTHING;
@@ -13600,7 +15381,8 @@ list<auto> l = table.getAlignSql(table2);
             columns @= new Columns();
         }
 
-        AbstractTable this = opt.sql_callback_executed ? self : self.copy();
+        # the copy that the SQL is made from without the executed option is the library's own (qore#8947)
+        AbstractTable this = opt.sql_callback_executed ? self : workingCopy();
         this.validatePartitionStrategyAlignmentUnlocked(t);
 
         return this.getAlignSqlUnlocked(t, opt, prepared);
@@ -13618,14 +15400,22 @@ list<auto> l = table.getAlignSql(table2);
             AbstractTable target, *hash<auto> opt) {
         checkAlignmentRecovery();
         hash<string, code<list<auto>(AbstractTable, AbstractColumn)>> plans = {};
-        Columns desired = target.describe();
-        foreach AbstractColumn current in (describe().iterator()) {
+        Columns desired = target.describeIntern();
+        foreach AbstractColumn current in (describeIntern().iterator()) {
             string dest = opt.column_map{current.name} ?? current.name;
             if (desired.hasKey(dest) && current.changesTimestampZone(desired{dest})) {
                 plans{dest} = current.prepareTimestampAlignment(self, desired{dest}, opt, target.getName());
             }
         }
         return plans;
+    }
+
+    # A constraint's members need not expose the column names through the inherited member gate (qore#9372).
+    private:internal static renameAlignmentColumn(Columns cols, string old_name, string new_name) {
+        if (cols.hasKey(old_name)) {
+            cols.memberGate(old_name).setDdlName(new_name);
+            cols.renameKey(old_name, new_name);
+        }
     }
 
     private list<auto> getAlignSqlUnlocked(AbstractTable t, *hash<auto> opt,
@@ -13668,6 +15458,11 @@ list<auto> l = table.getAlignSql(table2);
             if (supportsTableComments()) {
                 getCommentUnlocked();
             }
+            # a rename with the option changes the table cache as well: it is checked before the callback runs the
+            # SQL, so that a refusal changes nothing (qore#8947)
+            if (opt.sql_callback_executed && opt.db_table_cache) {
+                opt.db_table_cache.checkCallerMayRename(name);
+            }
             # the SQL is made under the lock that the caller holds: getRenameSql() takes it (issue #6721)
             l += AbstractDatabase::doCallback(opt, getRenameSqlImpl(t.name), AbstractDatabase::AC_Rename, "table",
                 name, NOTHING, t.name);
@@ -13689,45 +15484,26 @@ list<auto> l = table.getAlignSql(table2);
                 continue;
             string value = i.getValue();
             #printf("%s rename %s -> %s cols: %y\n", name, key, value, columns.keys());
-            AbstractColumn c = columns{key};
+            AbstractColumn c = columns.memberGate(key);
             l += AbstractDatabase::doCallback(opt, c.getRenameSql(self, value), AbstractDatabase::AC_Rename,
                 "column", c.name, name, value);
             columns.renameKey(key, value);
             c.setDdlName(value);
 
-            # rename column in indexes
             foreach AbstractIndex ix in (indexes.iterator()) {
-                if (ix.columns.hasKey(key)) {
-                    #printf("%s.%s: col %y %Y\n", getName(), ix.name, key, ix.columns);
-                    AbstractColumn rc = ix.columns{key};
-                    rc.setDdlName(value);
-                    ix.columns.renameKey(key, value);
-                }
+                renameAlignmentColumn(ix.columns, key, value);
             }
-            # rename column in pk
-            if (primaryKey.hasKey(key)) {
-                AbstractColumn rc = primaryKey{key};
-                rc.setDdlName(value);
-                primaryKey.renameKey(key, value);
+            if (primaryKey) {
+                renameAlignmentColumn(primaryKey, key, value);
             }
-            # rename column in unique constraints
             foreach AbstractConstraint ct in (constraints.iterator()) {
                 if (ct instanceof AbstractUniqueConstraint) {
                     AbstractUniqueConstraint uk = ct;
-                    if (uk.hasKey(key)) {
-                        AbstractColumn rc = uk{key};
-                        rc.setDdlName(value);
-                        uk.renameKey(key, value);
-                    }
+                    renameAlignmentColumn(uk, key, value);
                 }
             }
-            # rename column in foreign constraints
             foreach AbstractForeignConstraint fk in (foreignConstraints.iterator()) {
-                if (fk.hasKey(key)) {
-                    AbstractColumn rc = fk{key};
-                    rc.setDdlName(value);
-                    fk.renameKey(key, value);
-                }
+                renameAlignmentColumn(fk, key, value);
             }
         }
 
@@ -14335,6 +16111,28 @@ list<auto> l = table.getAlignSql(table2);
         return True;
     }
 
+    #! returns @ref True "True" if the database can add a primary key to an existing table
+    /** If not, addPrimaryKey() on a table that is not in the database adds the key to the table's description only,
+        to be created with the table by create(), and gives an empty string as its SQL; the default implementation
+        returns @ref True "True"
+
+        @since SqlUtil 3.13.0
+    */
+    private bool canAddPrimaryKeyToExistingTableImpl() {
+        return True;
+    }
+
+    #! returns @ref True "True" if the database can add a foreign constraint to an existing table
+    /** If not, addForeignConstraint() on a table that is not in the database adds the constraint to the table's
+        description only, to be created with the table by create(), and gives an empty string as its SQL; the
+        default implementation returns @ref True "True"
+
+        @since SqlUtil 3.13.0
+    */
+    private bool canAddForeignConstraintToExistingTableImpl() {
+        return True;
+    }
+
     private *AbstractColumnSupportingConstraint getSupportingConstraint(string ixname) {
         if (constraints.hasKey(ixname) && constraints{ixname} instanceof AbstractColumnSupportingConstraint)
             return constraints{ixname};
@@ -14394,6 +16192,16 @@ string sql = table.getAlignSqlString(table2);
         transaction of the caller
     */
     string getAlignSqlString(AbstractTable t, *hash<auto> opt) {
+        # the method takes SQL text from the caller (a template table, whose description has SQL text that the alignment
+        # writes, and that some drivers run on the connection to compare it), which runs on the connection: only code
+        # that may take the connection (getDatasource()) calls it, as for tryExecRaw() (qore#8977); the check is in this
+        # method itself, as it reads the frame of the method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
         return getCreateSqlImpl(getAlignSql(t, opt));
     }
 
@@ -14820,7 +16628,7 @@ string sql = table.getAlignSqlString(table2);
     *hash<string, AbstractDataField> getRecordType() {
         return map {
             $1.name.lwr(): getColumnDataField($1),
-        }, describe().iterator();
+        }, describeIntern().iterator();
     }
 
     #! returns a field object for the given column
@@ -14835,10 +16643,15 @@ string sql = table.getAlignSqlString(table2);
         @since SqlUtil 1.6
     */
     AbstractDataField getColumnDataField(string column_name, *hash<auto> options, *string append_desc) {
-        *Columns columns = describe();
-        *AbstractColumn column = columns{column_name};
+        *Columns columns = describeIntern();
+        # a column that is not valid in its encoding is unknown: a UTF-16 one raised ENCODING-CONVERSION-ERROR in the
+        # lookup (qore#9006)
+        *AbstractColumn column = DataProvider::AbstractDataProvider::isEncodingInvalid(column_name)
+            ? NOTHING
+            : columns{column_name};
         if (!column) {
-            throw "COLUMN-ERROR", sprintf("column %y is unknown; valid columns: %y", column_name, columns.keys());
+            throw "COLUMN-ERROR", sprintf("column %s is unknown; valid columns: %y",
+                DataProvider::AbstractDataProvider::getErrorName(column_name), columns.keys());
         }
         return getColumnDataField(column, options, append_desc);
     }
@@ -14880,10 +16693,15 @@ string sql = table.getAlignSqlString(table2);
         @since SqlUtil 1.6
     */
     AbstractDataProviderType getColumnDataType(string column_name, *hash<SqlUtilDataTypeOptionInfo> options) {
-        *Columns columns = describe();
-        *AbstractColumn column = columns{column_name};
+        *Columns columns = describeIntern();
+        # a column that is not valid in its encoding is unknown: a UTF-16 one raised ENCODING-CONVERSION-ERROR in the
+        # lookup (qore#9006)
+        *AbstractColumn column = DataProvider::AbstractDataProvider::isEncodingInvalid(column_name)
+            ? NOTHING
+            : columns{column_name};
         if (!column) {
-            throw "COLUMN-ERROR", sprintf("column %y is unknown; valid columns: %y", column_name, columns.keys());
+            throw "COLUMN-ERROR", sprintf("column %s is unknown; valid columns: %y",
+                DataProvider::AbstractDataProvider::getErrorName(column_name), columns.keys());
         }
 
         return getDbType(column, options);
@@ -14907,6 +16725,19 @@ string sql = table.getAlignSqlString(table2);
     */
     AbstractDataProviderType getDbType(string native_type, *string qore_type, bool nullable, int max_size = -1,
             *hash<SqlUtilDataTypeOptionInfo> options) {
+        # the type is new and belongs to the caller: for the tenant of an isolation domain that called this module's
+        # code, in a tenant build scope, so that the tenant owns it and its constructor can set its options, also for
+        # a table that the host lent (qore#9189)
+        if (!SandboxManager::isSandboxed()) {
+            return getDbTypeIntern(native_type, qore_type, nullable, max_size, options);
+        }
+        return AbstractDataProviderType::runTenantTypeBuild(AbstractDataProviderType sub () {
+            return getDbTypeIntern(native_type, qore_type, nullable, max_size, options);
+        });
+    }
+
+    private:internal AbstractDataProviderType getDbTypeIntern(string native_type, *string qore_type, bool nullable,
+            int max_size, *hash<SqlUtilDataTypeOptionInfo> options) {
         hash<auto> type_options;
         if (nullable && options.mandatory) {
             nullable = False;
@@ -15252,6 +17083,21 @@ on_exit printf("SQL> %s\n", sql);
         @endcode
     */
     addCustomCopOperator(string name, hash<auto> operator) {
+        # the method takes SQL text from the caller (a column operator whose code gives SQL that is written into the
+        # queries of this table), which runs on the connection: only code that may take the connection (getDatasource())
+        # calls it, as for tryExecRaw() (qore#8977); the check is in this method itself, as it reads the frame of the
+        # method that calls it
+        *int owner = getCallerConnectionOwner();
+        SandboxManager::checkSecretAccess(owner, "connection");
+        if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+            sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                SandboxManager::getCallerProgramId());
+        }
+        # code whose sandbox refuses SQL text (qore#9135)
+        if (!SandboxManager::isCallerRawSqlAllowed()) {
+            sqlutil_check_caller_sql_text(owner, ds, SandboxManager::getImmediateCaller(),
+                "the code of a column operator");
+        }
         hash<auto> ops = getColumnOperatorMap();
         if (ops.hasKey(name)) {
             throw "CUSTOM-OPERATOR-ERROR", sprintf("Operator '%s' is already registered as: %y", name, ops{name});
@@ -15451,7 +17297,7 @@ on_exit printf("SQL> %s\n", sql);
     }
 
     private validateSetOperationDatasource(AbstractTable source, string operation) {
-        if (source.getDatasource() != ds) {
+        if (!source.usesDatasource(ds)) {
             throw "DATASOURCE-ERROR", sprintf("%s: %s source %s must use the same AbstractDatasource object as "
                 "the target", getDesc(), operation, source.getDesc());
         }
@@ -15629,33 +17475,60 @@ on_exit printf("SQL> %s\n", sql);
         @ref SqlUtil::Tables "Tables" that take a datasource and the schema alignment of
         @ref SqlUtil::AbstractDatabase::getAlignSql() "AbstractDatabase::getAlignSql()"): for code without access of
         its own to the application's data, the table caches of the foreign constraints of the table then get their
-        target tables (see @ref sqlutil_sandbox_table_names); it is not passed to the driver
+        target tables for the code of the Program that created the table, and for no other code (see
+        @ref sqlutil_sandbox_table_names); it is not passed to the driver; the internal option \c datasource_of
+        (an @ref SqlUtil::AbstractSqlUtilBase "AbstractSqlUtilBase" object of the connection) is given by the code that
+        creates a table on the connection of another object (a database object, a table): the table belongs to that
+        object's owner (see @ref SqlUtil::AbstractSqlUtilBase::getDatasourceOwner() "getDatasourceOwner()") from its
+        creation; it is not passed to the driver.  These options are for the library: an application does not give
+        them
+
+        @throw TABLE-ERROR the object of the internal option \c datasource_of is not of the connection
 
         @throw TABLE-DRIVER-ERROR no driver module could be loaded for the datasource, or it raised an error
     */
     static AbstractTable getTable(AbstractDatasource nds, string nname, *hash<auto> opts) {
-        # the internal option "caller_datasource" is for this method only (qore#8947): an object that is created for
-        # code without access of its own to the application's data with a datasource that it gave (see the member
-        # caller_datasource)
-        if (exists opts.caller_datasource) {
-            bool given_ds = (remove opts.caller_datasource).toBool();
-            AbstractTable t = AbstractTable::getTable(nds, nname, opts);
-            if (given_ds) {
-                t.caller_datasource = t.created_for_confined;
+        # the internal options are for this method only and are not passed to the driver
+        *AbstractSqlUtilBase owner_src;
+        bool given_ds;
+        if (opts) {
+            # the internal option "datasource_of" (qore#8977): a table that is created on the connection of another
+            # object belongs to that object's owner from its creation, before it is put in a table cache or reaches
+            # any other code (such as a callback of a schema alignment); it is taken only from an object of the
+            # connection, so it gives no code an object of a connection that it could not take from that object
+            if (exists opts.datasource_of) {
+                owner_src = remove opts.datasource_of;
+                if (!owner_src.usesDatasource(nds)) {
+                    throw "TABLE-ERROR", sprintf("the internal option \"datasource_of\" gives an object of another "
+                        "connection than the table %y", nname);
+                }
             }
-            return t;
+            # the internal option "caller_datasource" (qore#8947): an object that is created for code without access
+            # of its own to the application's data with a datasource that it gave records the Program of that code
+            # (see the member caller_datasource_pgm)
+            if (exists opts.caller_datasource) {
+                given_ds = (remove opts.caller_datasource).toBool();
+            }
         }
 
         string drv;
         string mn = AbstractDatabase::loadModule(nds, \drv);
 
         # try to get AbstractTable object
+        AbstractTable t;
         try {
-            return call_function(mn + "::" + "get_table", nds, nname, opts);
+            t = call_function(mn + "::" + "get_table", nds, nname, opts);
         } catch (hash<ExceptionInfo> ex) {
             rethrow "TABLE-DRIVER-ERROR", sprintf("%s: error retrieving AbstractTable object for driver %y: %s: %s",
                 get_ex_pos(ex), drv, ex.err, ex.desc);
         }
+        if (owner_src) {
+            t.takeDatasourceOwnerOf(owner_src);
+        }
+        if (given_ds && t.created_for_confined) {
+            t.caller_datasource_pgm = SandboxManager::getCallerProgramId();
+        }
+        return t;
     }
 
     #! Returns an AbstractTable object for a table in the database that the given connection string names
@@ -15766,6 +17639,9 @@ on_exit printf("SQL> %s\n", sql);
             foreach AbstractForeignConstraint fk in (fcs.iterator()) {
                 if (!opt.table_cache.hasKey(fk.target.table)) {
                     checkCallerTableCacheName(fk.target.table);
+                } else {
+                    # the constraints of the database are recorded in the cached target tables (qore#8947)
+                    checkCallerMayChangeCachedTarget(opt.table_cache, fk.target.table, "getForeignConstraints", True);
                 }
             }
         }
@@ -15776,12 +17652,13 @@ on_exit printf("SQL> %s\n", sql);
             foreach AbstractForeignConstraint fk in (foreignConstraints.iterator()) {
                 if (!opt.table_cache.hasKey(fk.target.table)) {
                     # see getReferencedTableColumnsUnlocked()
-                    Table t(ds, fk.target.table, caller_datasource ? {"caller_datasource": True} : NOTHING);
+                    Table t(ds, fk.target.table, {"datasource_of": self}
+                        + (callerGaveDatasource() ? {"caller_datasource": True} : NOTHING));
                     opt.table_cache.add(fk.target.table, t.getTable());
                     #printf("ERROR: missing %y in table cache (adding fk %y to %y)\n", fk.target.table, fk.getName(),
                     #    getName());
                 }
-                opt.table_cache{fk.target.table}.addSourceConstraint(getSqlName(), fk);
+                recordSourceConstraint(opt.table_cache, fk, "getForeignConstraints", True);
             }
         }
         inDb = True;

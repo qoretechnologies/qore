@@ -1,0 +1,18 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#! a module that debug-skip-lexical-parity.qtest loads inside a namespace block (qore#9184)
+
+%modern
+
+module NsPathModule9184 {
+    version = "1.0";
+    desc = "test module for the class paths of a module loaded in a namespace block";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace MNs9184 {
+    public class MC {
+    }
+}

@@ -66,6 +66,7 @@ class StdioStdDescriptorInternalTest inherits QUnit::Test {
         addTestCase("the sockets that hold the port of a bind", \bindReservationTest());
         addTestCase("the sockets that probe ports for a bind", \bindProbeTest());
         addTestCase("the module API", \moduleApiTest());
+        addTestCase("is_writable() when its probe cannot be moved", \isWritableMoveFailTest());
         addTestCase("the cases checked the null device", \healedCountTest());
         set_return_value(main());
     }
@@ -93,8 +94,14 @@ class StdioStdDescriptorInternalTest inherits QUnit::Test {
                 run_case == "quic-migration-no-sandbox" ? "no-sandbox" : "")
             : sprintf("'%s/stdio-std-descriptor-internal-child.q' '%s' %s '%s'", get_script_dir(), out, run_case,
                 dir.path);
-        string cmd = sprintf("'%s' -b --exec-mode=%s %s </dev/null >/dev/null 2>&1",
-            TestInterpreter::qore_interpreter(), mode, args);
+        # for bind-probe and bind-reservation, pin glibc's malloc arena cap so arena_get2() never calls
+        # __get_nprocs() (opening /sys/devices/system/cpu/online on descriptor 1 or 2) even if future startup
+        # helper threads push the process past glibc's 8-arena threshold (qore#8864)
+        string env_prefix = (run_case == "bind-probe" || run_case == "bind-reservation")
+            ? "MALLOC_ARENA_MAX=1 "
+            : "";
+        string cmd = sprintf("%s'%s' -b --exec-mode=%s %s </dev/null >/dev/null 2>&1",
+            env_prefix, TestInterpreter::qore_interpreter(), mode, args);
         string label = sprintf("%s/%s", run_case, mode);
         assertEq(0, system(cmd), label + ": the child ended");
         hash<string, string> rv;
@@ -333,6 +340,23 @@ class StdioStdDescriptorInternalTest inherits QUnit::Test {
                 # no probe is made elsewhere
                 assertEq("0", r."moves-2", label + ": no descriptor is moved off descriptor 2");
             }
+        }
+    }
+
+    #! is_writable() of a directory removes its probe file also when the probe's descriptor, created on a closed standard
+    #! descriptor number, cannot be moved above 2 (the move then closes it)
+    isWritableMoveFailTest() {
+        foreach string mode in (Modes) {
+            string label = sprintf("is-writable-move-fail/%s", mode);
+            *hash<string, string> r = runChild("is-writable-move-fail", mode);
+            assertEq("True", r.normal, label + ": normal creation succeeds");
+            assertEq("False", r."normal-left", label + ": normal probe is removed");
+            assertEq("True", r.occupied, label + ": directory with an existing entry is writable");
+            assertEq("keep", r."normal-content", label + ": normal check preserves the existing file");
+            assertEq("True", r."occupied-limited", label + ": existing entry with descriptor limit");
+            assertEq("keep", r."limited-content", label + ": limited check preserves the existing file");
+            assertEq("True", r.writable, label + ": the directory is writable: the probe file was created");
+            assertEq("False", r."probe-left", label + ": the probe file is removed");
         }
     }
 

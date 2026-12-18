@@ -212,10 +212,26 @@ QoreValue VarRefNode::evalImpl(RuntimeConfig& rc, bool& needs_deref, ExceptionSi
     // that a later part of the statement that assigns the variable, or the variable that a reference refers to,
     // another value cannot release the value that an earlier part of the statement read and is still using, as in
     // the other execution modes, which keep the read's reference in the temp scope of the statement until
-    // DiscardTemps.  A value borrowed from the variable (a local that holds the value itself, or a weak reference
-    // to it) is not held: it is not a temporary, and the other modes do not keep it either
-    if (needs_deref && !*xsink) {
-        QoreStatementTempScope::holdRead(this, v, xsink);
+    // DiscardTemps.  A value borrowed from a local variable that holds the value itself is not held: it is not a
+    // temporary, and the other modes do not keep it either
+    if (needs_deref) {
+        if (!*xsink) {
+            QoreStatementTempScope::holdRead(this, v, xsink);
+        }
+    } else if (QoreObject* obj = qore_peek_weak_object_borrow(v)) [[unlikely]] {
+        // an object read through a weak reference is borrowed: if other code can assign the variable during the
+        // statement - a closure-bound variable (also a local that a reference was taken to) - and so release the weak
+        // reference, the statement holds a weak reference of its own to the object, so that a later part of the
+        // statement cannot free the object that an earlier part is still using (qore#8997).  The weak reference of a
+        // local variable that no other code can reach stays in the variable to the end of the statement unless the
+        // statement assigns it, which the operators handle (QoreLeftOperandEvalHolder, QoreBorrowedValuePin); a
+        // global or thread-local variable gives a reference of its own (Var::eval()).  A local that holds a reference
+        // resolves it inside the read (LocalVarValue::eval()), and qore_local_reference_eval() holds an object that
+        // the referenced variable gives weakly.  The variable type is tested first: ref.id is a LocalVar only for a
+        // local or closure-bound variable
+        if (!*xsink && (type != VT_LOCAL || ref.id->closureUse())) {
+            QoreStatementTempScope::holdWeakRead(this, obj, xsink);
+        }
     }
     return v;
 }
@@ -433,12 +449,31 @@ static VarRefNewObjectNode* qore_make_var_ref_new(Args&&... args) {
         : new VarRefNewObjectNode(std::forward<Args>(args)...);
 }
 
-VarRefNewObjectNode* VarRefNode::globalMakeNewCall(QoreValue args) {
+AbstractQoreNode* VarRefNode::globalMakeNewCall(QoreValue args) {
     assert(type == VT_GLOBAL || type == VT_THREAD_LOCAL);
+    if (!ref.var) {
+        // a declaration in a discarded @debug/@assert statement (qore#9184): with a type, it is the same kind of node
+        // as with a variable (a declaration that has an effect, which the grammar checks), without a variable; its
+        // type is never resolved, so any type stands for the declared one; without a type it is an error, as with a
+        // variable
+        if (!discarded_typed_decl) {
+            return nullptr;
+        }
+        VarRefNewObjectNode* rv = qore_make_var_ref_new(loc, takeName(), (Var*)nullptr, make_args(loc, args),
+            anyTypeInfo, (QoreParseTypeInfo*)nullptr, static_cast<qore_var_t>(type));
+        if (explicit_scope) {
+            rv->setExplicitScope();
+        }
+        deref();
+        return rv;
+    }
     if (ref.var->hasTypeInfo()) {
         QoreParseTypeInfo* pti = ref.var->copyParseTypeInfo();
         VarRefNewObjectNode* rv = qore_make_var_ref_new(loc, takeName(), ref.var,
-            make_args(loc, args), pti ? nullptr : ref.var->getTypeInfo(), pti);
+            make_args(loc, args), pti ? nullptr : ref.var->getTypeInfo(), pti, static_cast<qore_var_t>(type));
+        if (explicit_scope) {
+            rv->setExplicitScope();
+        }
         deref();
         return rv;
     }
@@ -463,7 +498,7 @@ void VarRefNode::setPublic() {
 }
 
 void VarRefNode::makeGlobal(qore_var_t type) {
-    assert(this->type != VT_GLOBAL);
+    assert(this->type != VT_GLOBAL && this->type != VT_THREAD_LOCAL);
     assert(this->type == VT_UNRESOLVED || !ref.id);
 
     ref.var = qore_root_ns_private::parseAddGlobalVarDef(loc, name, nullptr, type);
@@ -579,6 +614,9 @@ int VarRefDeclNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_contex
 AbstractQoreNode* VarRefDeclNode::makeNewCall(QoreValue args) {
     VarRefNewObjectNode* rv = qore_make_var_ref_new(loc, takeName(), typeInfo, takeParseTypeInfo(),
         make_args(loc, args), static_cast<qore_var_t>(type));
+    if (explicit_scope) {
+        rv->setExplicitScope();
+    }
     if (isReadOnlyDecl()) {
         rv->setReadOnlyDecl();
     }
@@ -606,10 +644,13 @@ int VarRefNewObjectNode::parseInitConstructorCall(const QoreProgramLocation* loc
     // throw an exception if trying to instantiate a class with abstract method variants
     qore_class_private::get(*const_cast<QoreClass*>(qc))->parseCheckAbstractNew(loc);
 
-    if (QoreParseOptions denied = qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain())) {
-        // the domains that the parse options deny, and the options that deny them (qore#152)
+    if (QoreParseOptions denied = qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain(),
+            qore_class_private::get(*qc)->getUncontrolledApiImpliedDomain())) {
+        // the domains that the parse options deny, and the options that deny them (qore#152), with the restriction
+        // classes of an uncontrolled API whose runtime does not enforce them (qore#7832)
         parseException(*loc, "ILLEGAL-CLASS-INSTANTIATION", "parse options do not allow access to the '%s' class; "
-            "functional domain: %s", qc->getName(), qore_describe_source_domains(denied.getLo()).c_str());
+            "functional domain: %s%s", qc->getName(), qore_describe_source_domains(denied.getLo()).c_str(),
+            qore_uncontrolled_api_denial_note(denied.getLo() & ~qc->getDomain()).c_str());
         err = -1;
     }
 
@@ -1036,6 +1077,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue VarRefNewObjectNode::evalImplInternal(Runtim
     if (*xsink)
         return QoreValue();
     needs_deref = false;
+    qore_clear_weak_object_borrow();
     return QoreValue(rv);
 }
 

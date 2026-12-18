@@ -109,6 +109,33 @@ static int64_t quic_econnrefused_grace_ns() {
     return QUIC_ECONNREFUSED_GRACE_NS;
 }
 
+#ifdef DEBUG
+//! Test hook: QORE_QUIC_TEST_INJECT_ECONNREFUSED refuses the first read of a QUIC client handshake (DEBUG builds)
+/** When the variable is set (to any value), the first read of the handshake of each QUIC client connection attempt,
+    and of the handshake of an operation that connects a single address, reports an ICMP refusal (ECONNREFUSED)
+    instead of reading the socket, which arms the grace period of the refusal (see quic_econnrefused_grace_ns()) as a
+    refusal of the peer's port would; the datagrams of the peer stay queued on the socket for the next read.  With
+    QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS=0 a test then makes the next pass of a handshake whose peer has answered start
+    after the end of the grace period, without depending on the timing of ICMP messages.  Read for every read until
+    it has refused one, because tests scope the variable to one case in a shared test process.
+
+    @param injected the flag of the handshake; set when the read is refused
+
+    @return true if the read is refused
+*/
+static bool quic_test_inject_refusal(bool& injected) {
+    if (injected) {
+        return false;
+    }
+    QoreEnvironmentValue holder("QORE_QUIC_TEST_INJECT_ECONNREFUSED");
+    if (!holder.c_str()) {
+        return false;
+    }
+    injected = true;
+    return true;
+}
+#endif
+
 static int quic_input_stream_pollable_descriptor(InputStream* is, const char* err, ExceptionSink* xsink) {
     if (!is->supportsNonBlockingIo()) {
         return -1;
@@ -803,6 +830,34 @@ static int quic_client_recv_packet(QuicSession& session, int fd, uint8_t* buf, s
     return 0;
 }
 
+//! Reads the datagrams queued on the connected UDP socket of a QUIC client handshake whose grace period after an ICMP
+//! refusal has ended
+/** A pass that starts after the end of the grace period reads before it fails the handshake: the peer can have
+    answered before the pass, which a busy I/O thread can start late.  Unlike the reading of a pass, a refusal does not
+    end the reading: its error is cleared when it is read, and the datagrams that the peer sent are queued behind it.
+
+    @return 1 if a datagram was received and given to the session, 0 if none was, -1 on error
+*/
+static int quic_client_recv_after_refusal_grace(QuicSession& session, int fd, uint8_t* buf, size_t buflen,
+        struct sockaddr_storage& local_addr, socklen_t local_addrlen, ExceptionSink* xsink) {
+    bool any = false;
+    while (true) {
+        bool refused = false;
+        bool received = false;
+        int rc = quic_client_recv_packet(session, fd, buf, buflen, local_addr, local_addrlen, refused, received,
+            xsink);
+        if (rc < 0) {
+            return -1;
+        }
+        if (received) {
+            any = true;
+        }
+        if (rc == SOCK_POLLIN && !refused) {
+            return any ? 1 : 0;
+        }
+    }
+}
+
 //! Sends a CONNECTION_CLOSE on the connected UDP socket of a QUIC client session that is given up, best effort
 /** The peer learns at once that the connection is given up (RFC 9000 section 10.2), instead of keeping it until its
     handshake or idle timeout; nothing is sent for a session already closed
@@ -938,7 +993,7 @@ int SocketQuicClientPollOperation::initializeResolved(ExceptionSink* xsink) {
     const std::vector<SocketResolvedAddrInfo>& addrs = resolver->getAddresses();
     if (addrs.empty()) {
         xsink->raiseException("QUIC-ERROR", "could not resolve remote address '%s:%s'",
-            host.c_str(), service.c_str());
+            qore_msg_text(host.c_str()).c_str(), qore_msg_text(service.c_str()).c_str());
         return -1;
     }
 
@@ -984,8 +1039,23 @@ int SocketQuicClientPollOperation::initializeResolved(ExceptionSink* xsink) {
         xsink->raiseException("QUIC-POLL-ERROR", "socket closed during poll operation");
         return -1;
     }
-    if (bind_unbound_ && !sock->priv->socket->priv->isOpen() && bindUnboundLocked(family, xsink)) {
-        return -1;
+    // a socket that is opened here is not left behind, open and unconnected, by a failure below: sandboxed code that
+    // holds the Socket could use it as a UDP socket of its own (qore#9158)
+    struct OpenedSocketGuard {
+        qore_socket_private* sp;
+        bool armed = false;
+        ~OpenedSocketGuard() {
+            if (armed) {
+                sp->prepareForClose();
+                sp->close();
+            }
+        }
+    } opened_guard{sock->priv->socket->priv};
+    if (bind_unbound_ && !sock->priv->socket->priv->isOpen()) {
+        if (openUnboundLocked(family, xsink)) {
+            return -1;
+        }
+        opened_guard.armed = true;
     }
     if (sock->priv->checkOpen(xsink)) {
         return -1;
@@ -1040,6 +1110,7 @@ int SocketQuicClientPollOperation::initializeResolved(ExceptionSink* xsink) {
         handshake_deadline_ns_ = QuicSession::timestamp() + handshake_timeout_ns_;
     }
 
+    opened_guard.armed = false;
     qcs_state = QCS::HANDSHAKE_SEND;
     return 0;
 }
@@ -1182,30 +1253,8 @@ int SocketQuicClientPollOperation::startAttempt(const SocketResolvedAddrInfo& ai
     }
     a->fd = fd;
 
-    // the wildcard address of the family with a port of its own, with the network policy check of any bind (see
-    // bindUnboundLocked())
-    struct sockaddr_storage addr{};
-    int size;
-    if (ai.family == AF_INET6) {
-        struct sockaddr_in6* in6 = reinterpret_cast<struct sockaddr_in6*>(&addr);
-        in6->sin6_family = AF_INET6;
-        in6->sin6_addr = in6addr_any;
-        size = static_cast<int>(sizeof(*in6));
-    } else {
-        struct sockaddr_in* in4 = reinterpret_cast<struct sockaddr_in*>(&addr);
-        in4->sin_family = AF_INET;
-        in4->sin_addr.s_addr = htonl(INADDR_ANY);
-        size = static_cast<int>(sizeof(*in4));
-    }
-    if (qore_socket_bind_descriptor_checked(fd, reinterpret_cast<const struct sockaddr*>(&addr), size, SOCK_DGRAM,
-            *sandbox_manager_, xsink)) {
-        if (!*xsink) {
-            qore_socket_error_intern(errno, xsink, "SOCKET-BIND-ERROR",
-                "error binding the UDP socket of the QUIC connection", nullptr, host.c_str(), service.c_str(),
-                reinterpret_cast<const struct sockaddr*>(&addr));
-        }
-        return -1;
-    }
+    // no bind: connect() gives the socket the local address of the route and a port of its own (see
+    // openUnboundLocked())
 
     if (quic_client_connect_descriptor(fd, a->remote_addr, a->remote_addrlen, a->local_addr, a->local_addrlen,
             xsink)) {
@@ -1226,7 +1275,7 @@ int SocketQuicClientPollOperation::startAttempt(const SocketResolvedAddrInfo& ai
     }
     if (!a->session) {
         xsink->raiseException("QUIC-ERROR", "cannot create the QUIC session of a connection attempt to %s:%u",
-            host.c_str(), static_cast<unsigned>(port_));
+            qore_msg_text(host.c_str()).c_str(), static_cast<unsigned>(port_));
         return -1;
     }
     printd(5, "SocketQuicClientPollOperation::startAttempt() %s:%s family %s fd %d\n", host.c_str(),
@@ -1237,21 +1286,42 @@ int SocketQuicClientPollOperation::startAttempt(const SocketResolvedAddrInfo& ai
 
 int SocketQuicClientPollOperation::serviceAttempt(QuicConnectAttempt& a, ExceptionSink* xsink) {
     int64_t now = static_cast<int64_t>(QuicSession::timestamp());
-    if (a.econnrefused_deadline_ns && now >= a.econnrefused_deadline_ns) {
-        xsink->raiseException("QUIC-CONNECT-REFUSED",
-            "QUIC handshake target %s:%u refused datagrams (ICMP port unreachable) and did not recover within %lld "
-            "ms; peer UDP port appears closed", host.c_str(), static_cast<unsigned>(port_),
-            (long long)(a.econnrefused_grace_ns / 1000000LL));
-        return -1;
-    }
-
     ngtcp2_tstamp next_expiry;
-    int rv = quic_client_send_packets(*a.session, a.fd, pkt_batch_, a.test_datagram_seq, next_expiry, xsink);
-    if (rv < 0) {
-        return -1;
+    int rv;
+    if (a.econnrefused_deadline_ns && now >= a.econnrefused_deadline_ns) {
+        // the grace period of an ICMP refusal has ended: the attempt fails only if no datagram of the peer arrived
+        // before this pass (see quic_client_recv_after_refusal_grace())
+        int rrv = quic_client_recv_after_refusal_grace(*a.session, a.fd, recv_buf_, sizeof(recv_buf_), a.local_addr,
+            a.local_addrlen, xsink);
+        if (rrv < 0) {
+            return -1;
+        }
+        if (!rrv) {
+            xsink->raiseException("QUIC-CONNECT-REFUSED",
+                "QUIC handshake target %s:%u refused datagrams (ICMP port unreachable) and did not recover within "
+                "%lld ms; peer UDP port appears closed", qore_msg_text(host.c_str()).c_str(),
+                static_cast<unsigned>(port_), (long long)(a.econnrefused_grace_ns / 1000000LL));
+            return -1;
+        }
+        // the peer answers: the refusal is forgotten; nothing is sent before the datagrams read are checked below,
+        // as in a pass that receives them
+        a.refused = false;
+        a.econnrefused_deadline_ns = 0;
+    } else {
+        rv = quic_client_send_packets(*a.session, a.fd, pkt_batch_, a.test_datagram_seq, next_expiry, xsink);
+        if (rv < 0) {
+            return -1;
+        }
     }
     while (true) {
         bool received = false;
+#ifdef DEBUG
+        // test hook: see quic_test_inject_refusal()
+        if (quic_test_inject_refusal(a.test_refusal_injected)) {
+            a.refused = true;
+            break;
+        }
+#endif
         int rrv = quic_client_recv_packet(*a.session, a.fd, recv_buf_, sizeof(recv_buf_), a.local_addr,
             a.local_addrlen, a.refused, received, xsink);
         if (rrv < 0) {
@@ -1273,13 +1343,13 @@ int SocketQuicClientPollOperation::serviceAttempt(QuicConnectAttempt& a, Excepti
         QuicSession::CloseReason reason = a.session->getCloseReason();
         if (reason == QuicSession::CloseReason::Unresponsive || reason == QuicSession::CloseReason::Idle) {
             xsink->raiseException("QUIC-HANDSHAKE-TIMEOUT", "QUIC handshake with %s:%u did not complete: the peer "
-                "sent nothing within the connect timeout", host.c_str(), static_cast<unsigned>(port_));
+                "sent nothing within the connect timeout", qore_msg_text(host.c_str()).c_str(),
+                static_cast<unsigned>(port_));
             return -1;
         }
-        ngtcp2_ccerr ccerr = a.session->getCloseError();
-        xsink->raiseException("QUIC-HANDSHAKE-ERROR",
-            "QUIC handshake failed: connection closed by peer (type=%d, error_code=0x%llx)",
-            (int)ccerr.type, (long long)ccerr.error_code);
+        // the peer's error tells a refused client certificate (a TLS alert) from other closes (qore#8896)
+        xsink->raiseException("QUIC-HANDSHAKE-ERROR", "QUIC handshake failed: connection closed by peer: %s",
+            a.session->describeCloseError().c_str());
         return -1;
     }
     if (a.session->isHandshakeComplete()) {
@@ -1292,7 +1362,7 @@ int SocketQuicClientPollOperation::serviceAttempt(QuicConnectAttempt& a, Excepti
         if (attempts_.size() > 1 || race_next_ < race_addrs_.size()) {
             xsink->raiseException("QUIC-CONNECT-REFUSED",
                 "QUIC handshake target %s:%u refused datagrams (ICMP port unreachable); peer UDP port appears closed",
-                host.c_str(), static_cast<unsigned>(port_));
+                qore_msg_text(host.c_str()).c_str(), static_cast<unsigned>(port_));
             return -1;
         }
         a.econnrefused_grace_ns = quic_econnrefused_grace_ns();
@@ -1404,8 +1474,9 @@ void SocketQuicClientPollOperation::failRace(ExceptionSink* xsink) {
     qcs_state = QCS::CLOSED;
     address_family_.store(race_err_family_, std::memory_order_release);
     if (race_err_.empty()) {
-        xsink->raiseException("QUIC-ERROR", "no QUIC connection attempt could be made to %s:%u", host.c_str(),
-            static_cast<unsigned>(port_));
+        // not reached: every pass that ends the race records the error of an attempt first
+        xsink->raiseException("QUIC-ERROR", "no QUIC connection attempt could be made to %s:%u",
+            qore_msg_text(host.c_str()).c_str(), static_cast<unsigned>(port_));
         return;
     }
     QoreValue arg = race_arg_;
@@ -1451,31 +1522,15 @@ void SocketQuicClientPollOperation::removeAttempt(size_t idx) {
     // the descriptor is released with the attempt
 }
 
-int SocketQuicClientPollOperation::bindUnboundLocked(int family, ExceptionSink* xsink) {
-    struct sockaddr_storage addr{};
-    int size;
-    if (family == AF_INET6) {
-        struct sockaddr_in6* in6 = reinterpret_cast<struct sockaddr_in6*>(&addr);
-        in6->sin6_family = AF_INET6;
-        in6->sin6_addr = in6addr_any;
-        size = static_cast<int>(sizeof(*in6));
-    } else {
-        struct sockaddr_in* in4 = reinterpret_cast<struct sockaddr_in*>(&addr);
-        in4->sin_family = AF_INET;
-        in4->sin_addr.s_addr = htonl(INADDR_ANY);
-        size = static_cast<int>(sizeof(*in4));
-    }
-    // a numeric bind with the network policy check of any bind; it neither resolves nor waits, so it can run on the
-    // I/O thread.  QUIC client sockets need a unique local UDP 4-tuple: without SO_REUSEADDR, the system assigns a
-    // port of their own; with it, concurrent clients can be bound to the same ephemeral port on Linux, which makes
-    // server replies ambiguous
-    if (qore_socket_bind_family_sockaddr_direct(sock->priv->socket, family,
-            reinterpret_cast<const struct sockaddr*>(&addr), size, SOCK_DGRAM, 0, *sandbox_manager_, xsink)) {
-        if (!*xsink) {
-            qore_socket_error_intern(errno, xsink, "SOCKET-BIND-ERROR",
-                "error binding the UDP socket of the QUIC connection", nullptr, host.c_str(), service.c_str(),
-                reinterpret_cast<const struct sockaddr*>(&addr));
-        }
+int SocketQuicClientPollOperation::openUnboundLocked(int family, ExceptionSink* xsink) {
+    // the socket is not bound: connect() binds it implicitly, to the local address of the route to the server and a
+    // port that no other socket has (as with the socket of a connection migration), so it is a connected client socket
+    // from the start and never a bound, unconnected UDP socket that code with the Socket could receive from; with
+    // SO_REUSEADDR concurrent clients can get the same ephemeral port on Linux, which makes server replies ambiguous,
+    // so none is set (qore#9158)
+    if (sock->priv->socket->priv->openINET(family, SOCK_DGRAM, 0)) {
+        xsink->raiseErrnoException("QUIC-ERROR", errno, "cannot create the UDP socket of the QUIC connection to %s:%s",
+            host.c_str(), service.c_str());
         return -1;
     }
     return 0;
@@ -1570,6 +1625,13 @@ QoreValue SocketQuicClientPollOperation::getOutput() const {
 
 int SocketQuicClientPollOperation::sendPendingPackets(
     ngtcp2_tstamp& next_expiry, ExceptionSink* xsink) {
+#ifdef DEBUG
+    // a test checks that a read pass that processed the peer's CONNECTION_CLOSE sends nothing more (qore#9267); the
+    // check costs a lock of the session per send in debug builds only
+    if (quic_session && quic_session->isClosed()) {
+        qore_dbg_h3_client_closed_sends.fetch_add(1, std::memory_order_relaxed);
+    }
+#endif
     return quic_client_send_packets(*quic_session, qore_socket_ops(sock->priv->socket).getDescriptor(), pkt_batch_,
         test_datagram_seq_, next_expiry, xsink);
 }
@@ -1742,18 +1804,33 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
 
     // Fast-fail a handshake whose peer has signalled ICMP port-unreachable
     // and not recovered within the grace window — see
-    // @ref econnrefused_deadline_ns_ for the rate-limit rationale.
+    // @ref econnrefused_deadline_ns_ for the rate-limit rationale.  The
+    // datagrams that arrived before this pass are read first: the handshake
+    // fails only if the peer sent none (see
+    // quic_client_recv_after_refusal_grace()).
     if (econnrefused_deadline_ns_ > 0
         && (qcs_state == QCS::HANDSHAKE_SEND || qcs_state == QCS::HANDSHAKE_RECV)
         && QuicSession::timestamp() >= econnrefused_deadline_ns_) {
-        qcs_state = QCS::CLOSED;
-        xsink->raiseException("QUIC-CONNECT-REFUSED",
-            "QUIC handshake target %s:%u refused datagrams (ICMP port "
-            "unreachable) and did not recover within %lld ms; peer UDP port "
-            "appears closed",
-            host.c_str(), static_cast<unsigned>(port_),
-            (long long)(econnrefused_grace_ns_ / 1000000LL));
-        return nullptr;
+        int rc = quic_client_recv_after_refusal_grace(*quic_session,
+            qore_socket_ops(sock->priv->socket).getDescriptor(), recv_buf_, sizeof(recv_buf_), local_addr_,
+            local_addrlen_, xsink);
+        if (rc < 0) {
+            return nullptr;
+        }
+        if (!rc) {
+            qcs_state = QCS::CLOSED;
+            xsink->raiseException("QUIC-CONNECT-REFUSED",
+                "QUIC handshake target %s:%u refused datagrams (ICMP port "
+                "unreachable) and did not recover within %lld ms; peer UDP port "
+                "appears closed",
+                qore_msg_text(host.c_str()).c_str(), static_cast<unsigned>(port_),
+                (long long)(econnrefused_grace_ns_ / 1000000LL));
+            return nullptr;
+        }
+        // the peer answers: the datagrams read are checked in the receive
+        // state, which sends nothing before it has checked them
+        econnrefused_deadline_ns_ = 0;
+        qcs_state = QCS::HANDSHAKE_RECV;
     }
 
     while (true) {
@@ -1793,6 +1870,17 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
             case QCS::HANDSHAKE_RECV: {
                 // Drain all available handshake datagrams
                 while (true) {
+#ifdef DEBUG
+                    // test hook: see quic_test_inject_refusal(); the refusal arms the grace period as in
+                    // recvAndProcessPacket()
+                    if (quic_test_inject_refusal(test_refusal_injected_)) {
+                        if (econnrefused_deadline_ns_ == 0) {
+                            econnrefused_grace_ns_ = quic_econnrefused_grace_ns();
+                            econnrefused_deadline_ns_ = QuicSession::timestamp() + econnrefused_grace_ns_;
+                        }
+                        break;
+                    }
+#endif
                     int rv = recvAndProcessPacket(xsink);
                     if (*xsink) {
                         return nullptr;
@@ -1808,11 +1896,11 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
                 // enters DRAINING state — without this check the handshake
                 // loop would poll forever.
                 if (quic_session->isClosed()) {
-                    ngtcp2_ccerr ccerr = quic_session->getCloseError();
+                    // the peer's error tells a refused client certificate (a TLS alert) from other closes
+                    // (qore#8896)
                     xsink->raiseException("QUIC-HANDSHAKE-ERROR",
-                        "QUIC handshake failed: connection closed by peer "
-                        "(type=%d, error_code=0x%llx)",
-                        (int)ccerr.type, (long long)ccerr.error_code);
+                        "QUIC handshake failed: connection closed by peer: %s",
+                        quic_session->describeCloseError().c_str());
                     return nullptr;
                 }
 
@@ -2006,6 +2094,18 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
                     // by the time sendPendingPackets() returns — this
                     // eliminates one full poll() syscall round-trip.
                     // Use remaining budget from the first recv loop.
+#ifdef DEBUG
+                    // a test holds the I/O thread here, after the send and before the read below, to have the peer's
+                    // CONNECTION_CLOSE arrive in between (qore#9267)
+                    if (qore_dbg_h3_fast_read_hold_armed.load(std::memory_order_relaxed)
+                            && qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3FastRead)) {
+                        // the test releases the hold once the peer sent its CONNECTION_CLOSE: wait until the
+                        // datagram is readable, as its delivery on the loopback can be deferred (a hang guard
+                        // bounds the wait)
+                        struct pollfd pfd = {qore_socket_ops(sock->priv->socket).getDescriptor(), POLLIN, 0};
+                        qore_poll_compat(&pfd, 1, 60000);
+                    }
+#endif
                     while (packets_processed < QUIC_CLIENT_RECV_BUDGET) {
                         int rrv = recvAndProcessPacket(xsink);
                         if (*xsink) {
@@ -2034,6 +2134,25 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
                         budget_exhausted = true;
                     }
 
+                    // the read above can process the peer's CONNECTION_CLOSE (or a stateless reset): the datagram is
+                    // consumed, so no event follows it, and the operation waiting for POLLIN would see the close only
+                    // when its next timer expires (qore#9267)
+                    if (quic_session->isClosed()) {
+                        qcs_state = QCS::CLOSED;
+                        qore_socket_poll_claim::releaseLocked(this);
+                        return nullptr;
+                    }
+
+#ifdef DEBUG
+                    // a test holds the thread here and moves the QUIC test clock, so that the timers run by the send
+                    // below close the session; only a pass of a connection with a request in flight is held, not one
+                    // that a timer of the idle connection started (qore#9267)
+                    if (qore_dbg_h3_pre_flush_hold_armed.load(std::memory_order_relaxed)
+                            && quic_session->dbgAwaitsPeerResponse()) {
+                        qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3PreFlush);
+                    }
+#endif
+
                     // Flush any pending frames generated by the fast-path recv
                     // (e.g. MAX_STREAM_DATA for flow control).  Without this,
                     // the server may be blocked waiting for a flow-control
@@ -2051,6 +2170,14 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
                         if (fast_expiry < next_expiry) {
                             next_expiry = fast_expiry;
                         }
+                    }
+
+                    // the timers run by the send above can close the session (an idle close), as after the first
+                    // send
+                    if (quic_session->isClosed()) {
+                        qcs_state = QCS::CLOSED;
+                        qore_socket_poll_claim::releaseLocked(this);
+                        return nullptr;
                     }
 
                     // Register for POLLIN always; add POLLOUT ONLY for a genuine
@@ -2949,13 +3076,14 @@ void SocketQuicServerPollOperation::cleanupClosedSessions() {
             // why the session ended, for diagnostics (qore#7443); formatted only for a session that closes
             qore_async_io_log(QORE_LOG_LEVEL_DEBUG, "QUIC: server session %lld closed: %s", (long long)it->first,
                 QuicSession::getCloseReasonName(it->second->getCloseReason()));
-            // Unregister the session's CIDs at reap time: destruction runs on
-            // whatever thread drops the last shared_ptr (a foreign thread's
-            // transient ref — e.g. cancelQuicStreamRead() during a service
-            // stop — can hold the session past this reap), so deferring CID
-            // cleanup to the destructor leaves late packets routable to the
-            // removed session in the meantime
+            // Unregister the session's CIDs and release any half-read body InputStream
+            // thread assignments at reap time: destruction runs on whatever thread drops
+            // the last shared_ptr (a foreign thread's transient ref — e.g.
+            // cancelQuicStreamRead() during a service stop — can hold the session past
+            // this reap), so deferring cleanup to the destructor leaves late packets
+            // routable and half-read streams assigned to the I/O thread (qore#9115).
             it->second->unregisterFromDispatcher();
+            it->second->cleanupStreamInputStreams();
             sock->priv->socket->priv->removeQuicSession(it->first);
             it = sessions_.erase(it);
         } else {
@@ -2980,8 +3108,12 @@ bool SocketQuicServerPollOperation::drainSessions() {
             session.submitDrainNotice(&notice_xsink);
             notice_xsink.clear();
         }
+        // a request is left while the application has a stream, and also once the handler is done with the stream
+        // (cleanupStream() removed its record) until the response on it has been sent and acknowledged: a
+        // CONNECTION_CLOSE sent before then would discard the response, and the client would see the connection close
+        // without it (qore#9042)
         if (session.hasActiveApplicationStreams() || session.hasCompletedStreams()
-                || session.hasDispatchedStreams()) {
+                || session.hasDispatchedStreams() || session.hasOpenRequestStreams()) {
             open = true;
             continue;
         }
@@ -2992,6 +3124,11 @@ bool SocketQuicServerPollOperation::drainSessions() {
             session.submitShutdown(&shutdown_xsink);
             shutdown_xsink.clear();
         }
+#ifdef DEBUG
+        // a test holds the I/O thread here, before the CONNECTION_CLOSE is sent, to have it arrive when the client is
+        // between its send and its next read (qore#9267)
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::Http3DrainClose);
+#endif
         if (fd >= 0) {
             ssize_t close_len = session.writeConnectionClose(close_buf, sizeof(close_buf));
             if (close_len > 0) {
@@ -3003,6 +3140,7 @@ bool SocketQuicServerPollOperation::drainSessions() {
             }
         }
         session.markClosed();
+        session.cleanupStreamInputStreams();
     }
     // the closed sessions are reaped and their close reported
     cleanupClosedSessions();
@@ -3035,6 +3173,7 @@ void SocketQuicServerPollOperation::collectSessionLifecycleEvents() {
         if (entry.second->reportCloseIfNew()) {
             ASYNC_IO_TRACE("SocketQuicServerPollOperation::collectSessionLifecycleEvents "
                 "session closed=%lld\n", (long long)entry.first);
+            entry.second->cleanupStreamInputStreams();
             lifecycle_closed_sessions_.push_back(entry.first);
         }
     }
@@ -3360,8 +3499,11 @@ SocketQuicSendResponsePollOperation::SocketQuicSendResponsePollOperation(
         return;
     }
 
-    // a header with several values is one field per value
-    qore_get_http_header_pairs(headers, header_map_);
+    // a header with several values is one field per value; a value that cannot be converted to UTF-8 is refused
+    // before anything is sent
+    if (qore_get_http_header_pairs(headers, header_map_, xsink)) {
+        return;
+    }
 
     // Copy body data so session mutation can be deferred to continuePoll().
     if (body) {
@@ -3726,8 +3868,11 @@ SocketQuicSendStreamingResponsePollOperation::SocketQuicSendStreamingResponsePol
         return;
     }
 
-    // a header with several values is one field per value
-    qore_get_http_header_pairs(headers, header_map);
+    // a header with several values is one field per value; a value that cannot be converted to UTF-8 is refused
+    // before anything is sent
+    if (qore_get_http_header_pairs(headers, header_map, xsink)) {
+        return;
+    }
 
     // Set non-blocking guard flag on QoreSocketObject
     if (sock->priv->setNonBlock(xsink)) {

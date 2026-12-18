@@ -46,6 +46,7 @@
 %requires HttpServerAsyncIo
 %requires HttpServer
 %requires HttpClientIo
+%requires ../../RefusedQuicPort.qm
 
 %exec-class HttpServerHttp3IntegrationTest
 
@@ -1753,7 +1754,9 @@ l50Xb2GWQesIt9k5jF5IOw==
         HttpServer server = setup.server;
         on_exit delete server;
 
-        int proxy_port = getUnusedPort();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int proxy_port = refused.port;
         HttpClientIo::HttpClientConnectionManager mgr(
             <HttpClientIo::HttpClientConnectionManagerOptions>{
                 "protocol": "auto",
@@ -2014,15 +2017,4 @@ l50Xb2GWQesIt9k5jF5IOw==
                 dt3_ms));
     }
 
-    #! returns a port on 127.0.0.1 that no socket is bound to at the time of the call
-    /** binds a socket to port 0, so that the system assigns a free port, and closes it again; a fixed port can be in
-        use on the host, for example by a listener of another test run at the same time
-    */
-    private static int getUnusedPort() {
-        Socket s();
-        s.bindINET("127.0.0.1", "0", False, AF_INET);
-        int port = s.getSocketInfo().port;
-        s.close();
-        return port;
-    }
 }

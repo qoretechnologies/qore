@@ -1,0 +1,74 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - every check runs a fixture in a child process that sets its own --exec-mode
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class ClosureUntypedParamArgsTest
+
+#! The runtime's fast call of a closure with an untyped parameter checks the arguments as the generic call path does
+/** A closure call whose arguments the exact test refuses because a parameter is untyped is made without the generic
+    call path if the other arguments need no binding (qore#5725).  That test refuses a deleted object and a list or
+    hash freed under a weak reference, as the generic call path does (qore#7760), and a first call that would compile
+    the closure before its body runs, which the generic call path runs on the IR tier
+    (UserVariantBase::fastCallPromotesBeforeRun()).
+*/
+class ClosureUntypedParamArgsTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        string lib_env;
+    }
+
+    public {
+        #! the output of the dead-value fixture, which the AST interpreter gives
+        const DeadOutput = "object live: \"accepted\"\n"
+            "object dead: RUNTIME-OVERLOAD-ERROR\n"
+            "list live: \"accepted\"\n"
+            "list dead: RUNTIME-OVERLOAD-ERROR\n";
+    }
+
+    constructor() : QUnit::Test("closure calls with untyped parameters", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        lib_env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", libqore_dir, libqore_dir,
+            libqore_dir);
+
+        addTestCase("dead arguments are refused", \deadArgsTest());
+        addTestCase("the first call runs before the compile", \firstCallTest());
+        set_return_value(main());
+    }
+
+    #! a deleted object and a freed list given for typed parameters are refused in every mode, as by the AST interpreter
+    deadArgsTest() {
+        string path = get_script_dir() + "/ClosureUntypedParamDeadArgs.qr";
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s --exec-mode=%s %s",
+                lib_env, qore_bin, mode, path));
+            assertEq(0, r.rc, mode + ": exit code: " + r.out);
+            assertEq(DeadOutput, r.stdout, mode + ": output");
+        }
+    }
+
+    #! the first call of the closure in the JIT mode runs its body before the JIT compiles it
+    /** The compile is synchronous, so that the count of compiled functions that the closure reads tells it; the JIT
+        threshold is the default one: with 1, the generic call path compiles the closure before the body as well
+    */
+    firstCallTest() {
+        # the count of compiled functions is a debug builtin (dbg_get_jit_compiled_function_count())
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging");
+        }
+        string path = get_script_dir() + "/ClosureUntypedParamFirstCall.qr";
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s --exec-mode=jit %s",
+            lib_env, qore_bin, path), NOTHING, "QORE_JIT_SYNC_COMPILE=1");
+        assertEq(0, r.rc, "exit code: " + r.out);
+        assertEq("first call: compiled before the body ran: 0\nsecond call: compiled before the body ran: 0\n",
+            r.stdout, "output");
+    }
+}

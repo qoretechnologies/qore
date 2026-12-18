@@ -183,12 +183,12 @@ class SsePerfTest inherits QUnit::Test {
     }
 
     #! Wait for the server-side connection count to reach an exact value
-    private waitForConnectionCount(ServerSentEventHandler sse, int count, *timeout dur) {
+    private waitForConnectionCount(ServerSentEventHandler sse, int count, *timeout dur, *string label) {
         date deadline = microseconds(clock_get_monotonic_us()) + (dur ?? 10s);
         while (sse.getConnectionIds().size() != count) {
             if (microseconds(clock_get_monotonic_us()) >= deadline) {
-                throw "TIMEOUT", sprintf("waitForConnectionCount: expected %d connections, got %d",
-                    count, sse.getConnectionIds().size());
+                throw "TIMEOUT", sprintf("waitForConnectionCount%s: expected %d connections, got %d",
+                    label ? " (" + label + ")" : "", count, sse.getConnectionIds().size());
             }
             usleep(50ms);
         }
@@ -196,26 +196,27 @@ class SsePerfTest inherits QUnit::Test {
 
     #! Disconnect a client and wait until the server has deregistered it
     private disconnectClient(ServerSentEventClient client, ServerSentEventHandler sse,
-            int expected_count = 0) {
+            int expected_count = 0, *string label) {
         try {
             client.disconnect();
-        } catch () {
-            # ignore cleanup errors
+        } catch (hash<ExceptionInfo> ex) {
+            logger.error("disconnectClient%s error: %s: %s", label ? " (" + label + ")" : "", ex.err, ex.desc);
         }
-        waitForConnectionCount(sse, expected_count);
+        waitForConnectionCount(sse, expected_count, NOTHING, label);
     }
 
     #! Disconnect all clients and wait until the server has deregistered them
     private disconnectClients(list<ServerSentEventClient> clients, ServerSentEventHandler sse,
-            int expected_count = 0) {
+            int expected_count = 0, *string label) {
         foreach ServerSentEventClient client in (clients) {
             try {
                 client.disconnect();
-            } catch () {
-                # ignore cleanup errors
+            } catch (hash<ExceptionInfo> ex) {
+                logger.error("disconnectClients%s error: %s: %s", label ? " (" + label + ")" : "",
+                    ex.err, ex.desc);
             }
         }
-        waitForConnectionCount(sse, expected_count);
+        waitForConnectionCount(sse, expected_count, NOTHING, label);
     }
 
     #! Stop a test server; HttpServer::stop() is idempotent
@@ -413,9 +414,10 @@ class SsePerfTest inherits QUnit::Test {
         on_exit stopServer(srv);
 
         foreach int size in (sizes) {
+            string ctx = sprintf("%d byte payload", size);
             PerfObserver observer();
             ServerSentEventClient client({"url": "sse://localhost:" + srv.port});
-            on_exit disconnectClient(client, srv.sse);
+            on_exit disconnectClient(client, srv.sse, 0, ctx);
             client.registerObserver(observer);
             client.observersReady();
 
@@ -450,7 +452,7 @@ class SsePerfTest inherits QUnit::Test {
 
             # Disconnect current client before the loop reconnects for the next size
             # The server tracks connections, so we need a clean state
-            disconnectClient(client, srv.sse);
+            disconnectClient(client, srv.sse, 0, ctx);
         }
     }
 

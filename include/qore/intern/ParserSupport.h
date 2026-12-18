@@ -38,10 +38,16 @@
 #define HE_TAG_CONST        1
 #define HE_TAG_SCOPED_CONST 2
 
+#include <cassert>
 #include <cstdio>
+#include <cstdlib>
+#include <cstring>
 #include <map>
 #include <string>
-#include <cstring>
+#include <utility>
+#include <vector>
+#include <qore/Qore.h>
+#include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/QoreNativeParseInfo.h"
 #include "qore/intern/LexicalSemanticPolicy.h"
 
@@ -82,6 +88,12 @@ public:
    QoreNativeParseInfo native_parse_info;
    LexicalSemanticPolicy semantic_policy;
    bool has_semantic_policy = false;
+   //! true if the symbol declares a local variable in the scope that it is in (not in a closure in it), which the
+   //! expression of @debug(...) and @assert(...) cannot (qore#9184)
+   /** It is set by the rules that declare a local variable, passed on to the rules that contain them, and cleared by
+       the rules of closures, whose declarations are in scopes of their own, and of global variable declarations
+   */
+   bool local_decl = false;
 
    DLLLOCAL void saveFirst() {
       //printd(0, "QoreParserLocation::setFirst: current: %d:%d - %d:%d\n", first_line, first_col, last_line, last_col);
@@ -198,6 +210,11 @@ struct QoreParseState {
    //! true if the parentheses of the last expression in parentheses are those of a list: (a, b), not ((a, b)), so
    //! that its elements are the arguments of a call (issue #1867)
    bool paren_list = false;
+   //! the count of the disabled @debug/@assert statements in parsing, which are parsed and discarded (qore#9184)
+   /** Counted from the token, which the scanner returns, until the parser reduces the statement or error recovery
+       discards the token
+   */
+   int debug_discard_depth = 0;
    struct FileInput {
       int line = 1;
       int line_first = -1;   //!< first byte on the current line, for a directive at EOF

@@ -17,6 +17,10 @@
     method that takes a string: with no type it ended with an unhandled RUNTIME-OVERLOAD-ERROR exception after the
     provider's name.  It now labels the type as not declared and prints the rest of the information.  The other
     commands that describe a provider run here on the same provider.
+
+    qdp's "info" printed the allowed values of a constructor option raw, so a value with a control character, such
+    as a line end, broke the output; it now prints each value quoted and escaped, like the default value
+    (qore#9429).
 */
 public class QdpInfoTest inherits QUnit::Test {
     public {
@@ -28,6 +32,21 @@ public class QdpInfoTest inherits QUnit::Test {
 
         #! what qdp prints for a type that the provider does not declare
         const NotDeclaredRegex = "(?m)^  Type: (\\e\\[[0-9;]*m)*\\(not declared\\)";
+
+        #! an SGR (color) escape sequence of the colored output
+        const SgrRegex = "\\e\\[[0-9;]*m";
+
+        #! a control character other than a line feed
+        const RawControlRegex = "[\\x00-\\x09\\x0b-\\x1f\\x7f]";
+
+        #! the line of the fixture's "sep" option's allowed values: each one quoted and escaped
+        const SepValuesLine = "    values: \"\\n\", \"\\r\", \"\\r\\n\", \"a\\tb\", \"x\\ey\", \"plain\"";
+
+        #! the line of the fixture's "sep" option's default value, which follows the values line
+        const SepDefaultLine = "    default: \"\\n\"";
+
+        #! the line of the csvread provider's "eol" option's allowed values
+        const CsvEolValuesLine = "    values: \"\\n\", \"\\r\\n\", \"\\r\"";
     }
 
     private {
@@ -41,6 +60,8 @@ public class QdpInfoTest inherits QUnit::Test {
         addTestCase("info without a type", \infoTest());
         addTestCase("info of a child without a type", \childInfoTest());
         addTestCase("other descriptions without a type", \otherCommandsTest());
+        addTestCase("info prints allowed option values escaped", \allowedValuesTest());
+        addTestCase("info prints the csvread eol values escaped", \csvEolValuesTest());
         set_return_value(main());
     }
 
@@ -49,12 +70,12 @@ public class QdpInfoTest inherits QUnit::Test {
     }
 
     #! runs qdp on the fixture provider with its output in files
-    private hash<auto> runQdp(string path, string args, bool color = False) {
+    private hash<auto> runQdp(string path, string args, bool color = False, string provider = Provider) {
         string out_path = dir.path + "/out.txt";
         string err_path = dir.path + "/err.txt";
         string cmd = sprintf("env -u QORE_DATA_PROVIDERS %s --enable-debug %s %s-m %s %s %s > %s 2> %s < /dev/null",
             quote(TestInterpreter::qore_interpreter()), quote(script_dir + "/../../../../bin/qdp"),
-            color ? "" : "-C ", quote(script_dir + "/" + FixtureModule), quote(Provider + path), args,
+            color ? "" : "-C ", quote(script_dir + "/" + FixtureModule), quote(provider + path), args,
             quote(out_path), quote(err_path));
         int rc = system(cmd);
         return {
@@ -118,6 +139,58 @@ public class QdpInfoTest inherits QUnit::Test {
                 checkOk(r, label);
                 assertRegex(cmd[2], r.out, label + ": output");
             }
+        }
+    }
+
+    #! returns the output without its color escape sequences
+    private static string stripColor(string out) {
+        return regex_subst(out, SgrRegex, "", RE_Global);
+    }
+
+    #! returns the index of the given line in the output, if it is there
+    private static *int findLine(list<string> lines, string line) {
+        foreach string l in (lines) {
+            if (l == line) {
+                return $#;
+            }
+        }
+    }
+
+    #! checks that a values line is printed whole, on one line, with no raw control character in the output
+    /** @return the index of the values line in the lines of the output, if it is there
+    */
+    private *int checkValuesLine(list<string> lines, string out, string values_line, string label) {
+        assertFalse(regex(out, RawControlRegex), label + ": no raw control character is printed");
+        *int i = findLine(lines, values_line);
+        assertTrue(exists i, label + ": the values are printed quoted and escaped on one line: " + out);
+        return i;
+    }
+
+    #! the fixture's "sep" option has allowed values with control characters (qore#9429)
+    allowedValuesTest() {
+        foreach bool color in ((False, True)) {
+            string label = sprintf("info sep values (color: %y)", color);
+            hash<auto> r = runQdp("", "info", color);
+            checkOk(r, label);
+            string out = stripColor(r.out);
+            list<string> lines = out.split("\n");
+            *int i = checkValuesLine(lines, out, SepValuesLine, label);
+            if (exists i) {
+                assertEq("  sep [string]", lines[i - 2], label + ": the option precedes the values");
+                assertEq(SepDefaultLine, lines[i + 1], label + ": the default value follows the values");
+            }
+        }
+    }
+
+    #! csvread's "eol" option, whose allowed values are line ends (qore#9429)
+    csvEolValuesTest() {
+        foreach bool color in ((False, True)) {
+            string label = sprintf("csvread info eol values (color: %y)", color);
+            hash<auto> r = runQdp("", "info", color, "csvread{data=a}");
+            checkOk(r, label);
+            string out = stripColor(r.out);
+            assertRegex("(?m)^  eol \\[string\\]$", out, label + ": the eol option is printed");
+            checkValuesLine(out.split("\n"), out, CsvEolValuesLine, label);
         }
     }
 }

@@ -1,0 +1,92 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - the checks run in worker processes started without an execution mode
+# test-platform: macos - TLS certificate verification with the default CA locations of OpenSSL
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+
+%exec-class SealedOAuth2RestrictedTrustStoreTest
+
+#! The default CA certificates of sealed OAuth2 credentials created by code restricted from external information
+/** The default CA locations are external information: credentials that restricted code creates without CA
+    certificates use those that TLS connections trusted by default at the first such use, while unrestricted code
+    reads the default ones when it creates the credentials (qore#9153).  The checks are in
+    SealedOAuth2RestrictedTrustStore/restricted-trust-store-worker.q, which runs in a child process that changes the
+    default CA locations after the first restricted use, and whose module path is the repository's qlib directory, so
+    that RestClient is library code there, as it is in a deployment
+*/
+class SealedOAuth2RestrictedTrustStoreTest inherits QUnit::Test {
+    public {
+        #! the results when the endpoint's CA is trusted by default at the first restricted use, and not afterwards:
+        #! the restricted code keeps the certificates of its first use, while unrestricted code reads the default
+        #! locations, which have no certificate now
+        const ExpectedFirstUseTrusted = {
+            "restricted/first": "tok",
+            "restricted/second": "tok",
+            "unrestricted/token": "SSLTRUSTSTORE-ERROR",
+            "restricted-given-ca/token": "tok",
+        };
+
+        #! the results when no CA certificate is trusted by default at the first restricted use, and the endpoint's
+        #! CA is afterwards: the failure, whose error does not name the default CA locations, is not kept; the next
+        #! restricted use reads them again
+        const ExpectedNoneAtFirstUse = {
+            "restricted/first": "OAUTH2-SEALED-ERROR",
+            "restricted/error-names-location": "no",
+            "restricted/second": "tok",
+            "unrestricted/token": "tok",
+            "restricted-given-ca/token": "tok",
+        };
+    }
+
+    constructor() : QUnit::Test("SealedOAuth2RestrictedTrustStoreTest", "1.0", \ARGV) {
+        addTestCase("the endpoint's CA is trusted by default at the first restricted use only",
+            \firstUseTrustedTest());
+        addTestCase("no CA certificate is trusted by default at the first restricted use", \noneAtFirstUseTest());
+        set_return_value(main());
+    }
+
+    firstUseTrustedTest() {
+        TmpDir dir("qore-9153-sealed-");
+        assertEq(ExpectedFirstUseTrusted, run("first-use-trusted", dir.path));
+    }
+
+    noneAtFirstUseTest() {
+        TmpDir dir("qore-9153-sealed-");
+        assertEq(ExpectedNoneAtFirstUse, run("none-at-first-use", dir.path));
+    }
+
+    #! runs the worker with an empty default CA directory; the worker sets the default CA file
+    private hash<string, string> run(string mode, string ca_dir) {
+        string dir = normalize_dir(get_script_dir());
+        string cmd = sprintf("SSL_CERT_FILE=%s SSL_CERT_DIR=%s QORE_MODULE_DIR=%s %s -b --enable-debug %s %s %s 2>&1",
+            quote(ca_dir + "/no-such-file.pem"), quote(ca_dir),
+            quote((normalize_dir(dir + "/../../../../qlib"), ENV.QORE_MODULE_DIR ?? ()).join(PathSep)),
+            quote(TestInterpreter::qore_interpreter()),
+            quote(dir + "/SealedOAuth2RestrictedTrustStore/restricted-trust-store-worker.q"), quote(mode),
+            quote(dir + "/sealed-oauth2-localhost.pem"));
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(0, rc, "worker exit code: " + out);
+        hash<string, string> results;
+        foreach string line in (out.split("\n")) {
+            *list<*string> kv = (line =~ x/^([a-z-]+\/[a-z-]+)=(.*)$/);
+            if (kv) {
+                results{kv[0]} = kv[1];
+            }
+        }
+        return results;
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+}

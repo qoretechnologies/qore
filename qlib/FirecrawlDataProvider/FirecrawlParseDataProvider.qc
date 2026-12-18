@@ -85,6 +85,8 @@ public class FirecrawlParseDataProvider inherits FirecrawlDataProviderBase {
         on_error {
             *hash<ExceptionInfo> mex = rest ? rest.maskDiagnosticException($1) : NOTHING;
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -146,8 +148,11 @@ public class FirecrawlParseDataProvider inherits FirecrawlDataProviderBase {
         int retries = 0;
         while (True) {
             try {
+                # the names that the client declared sensitive are given with the request, as the manager can be
+                # shared with other clients
                 hash<auto> raw = rest.getConnectionManager().request(rest.getUrl(),
-                    "POST", full_path, hdr, body);
+                    "POST", full_path, hdr, body, NOTHING, True,
+                    <HttpClientIo::HttpClientRequestOptions>{"sensitive_headers": rest.getSensitiveHeaders()});
                 int status = raw.status_code;
                 *hash<auto> parsed;
                 if (raw.body.typeCode() == NT_STRING && raw.body.val()) {

@@ -52,6 +52,13 @@ public class GatedHttp1Server {
         int open_count = 0;
         #! the number of requests answered
         int requests = 0;
+        #! the number of TCP connections accepted (qore#9003)
+        int tcp_accepted = 0;
+        #! the number of TCP connections accepted whose handler has not ended (the client has not closed them, as far
+        #! as the server has seen; a connection that waits for the gate is counted until the gate is opened)
+        int tcp_open = 0;
+        #! the highest value of @ref tcp_open
+        int max_tcp_open = 0;
         Condition cond();
         Counter running(1);
         Counter handlers();
@@ -151,6 +158,21 @@ public class GatedHttp1Server {
         return requests;
     }
 
+    #! Returns the number of TCP connections accepted
+    int getTcpAccepted() {
+        AutoLock al(m);
+        return tcp_accepted;
+    }
+
+    #! Returns the highest number of TCP connections that were open at the same time, as far as the server has seen
+    /** A connection counts from its acceptance until the server sees that the client closed it, so the number is never
+        lower than the number of connections that the client had open at the same time
+    */
+    int getMaxTcpOpen() {
+        AutoLock al(m);
+        return max_tcp_open;
+    }
+
     #! Waits until at least the given number of connections completed their TLS handshake and the client closed them all
     bool waitForAllClosed(int n) {
         int deadline = clock_get_monotonic_us() + timeout_ms * 1000;
@@ -215,6 +237,13 @@ public class GatedHttp1Server {
                     break;
                 }
             }
+            {
+                AutoLock al(m);
+                ++tcp_accepted;
+                if (++tcp_open > max_tcp_open) {
+                    max_tcp_open = tcp_open;
+                }
+            }
             handlers.inc();
             background handleConnection(client);
         }
@@ -222,6 +251,10 @@ public class GatedHttp1Server {
 
     private handleConnection(Socket client) {
         on_exit handlers.dec();
+        on_exit {
+            AutoLock al(m);
+            --tcp_open;
+        }
         on_exit {
             try { client.close(); } catch () {}
         }

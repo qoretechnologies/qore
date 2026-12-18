@@ -98,6 +98,19 @@ DLLLOCAL void qore_dbg_force_finalize_cancel(int loop, int64_t index);
 //! (\a call_gives_args), which a parameter of the callee takes over (see QoreIRToLLVM.cpp)
 DLLLOCAL bool qore_ir_fast_entry_refuses_given_args(bool call_gives_args, const AbstractQoreFunctionVariant* variant);
 
+//! Returns true if the standard entry of \a func, which has a fast entry, can be a call of its fast entry (qore#8304)
+/** The function's own facts: no parameter takes its argument over, which only the standard entry's body binds so
+    (design/param-take-over.md), its callers cannot replace its parameters in the frame of its call (a Program that
+    allows the debugger: QoreIRFunction::needs_call_frame, QoreIRFunction::reflective_frame), it does not read argv
+    (the arguments after its parameters, which only its standard entry receives), and no guard can
+    deoptimize the function, which runs it again from its parameters' runtime variables.  False for every function with
+    QORE_DISABLE_STANDARD_ENTRY_WRAPPER set.  The caller checks its own conditions as well: the fast entry is lowered
+    from the same IR (not a specialization), the function is not outlined, and its code is not compiled with debugger
+    support (the debugger checks and the calls kept for a debugger, which only the standard entry makes).  See
+    QoreIRToLLVM::setStandardEntryWrapper().
+*/
+DLLLOCAL bool qore_ir_standard_entry_can_wrap_fast_entry(const QoreIRFunction& func);
+
 //! The value of QoreIRToLLVM::deferred_element_restore when the exit on an exception restores no implicit element after
 //! the handlers: no element index, which is an int, has this value
 constexpr int64_t QORE_IR_NO_DEFERRED_ELEMENT = INT64_MIN;
@@ -146,7 +159,7 @@ inline llvm::Instruction* qoreGetTerminator(llvm::BasicBlock& block) {
 //! innermost compile scope of the thread owns (QoreJITUnitTypeRefsScope in QoreJIT.cpp), which the code unit made from
 //! the module takes (QoreJIT::addCodeUnitLocked()); nullptr outside a compile, where no type is collected.  A pointer,
 //! so that no thread-local object has a destructor (qore#8424)
-DLLLOCAL extern thread_local std::unique_ptr<QoreTypeRefSet>* qore_jit_unit_type_refs;
+DLLLOCAL extern thread_local constinit std::unique_ptr<QoreTypeRefSet>* qore_jit_unit_type_refs;
 
 class QoreIRToLLVM {
 public:
@@ -333,6 +346,41 @@ public:
         fast_entry_return_type = return_type;
         fast_entry_rejects_nothing_return = QoreTypeInfo::hasType(return_type)
             && !QoreTypeInfo::parseAcceptsReturns(return_type, NT_NOTHING);
+    }
+
+    //! Makes the standard entry that lowerFunction() lowers a call of the function's fast entry (qore#8304)
+    /** The function's body is lowered once, in its fast entry: the standard entry, which the runtime calls after it
+        has bound the arguments on the stack of local variables, loads each parameter's value from its variable,
+        converts it to the fast entry's ABI, calls the fast entry with it and returns the fast entry's result boxed.
+        The analyses of the standard entry that record facts of the function for the runtime (its AOT native locals,
+        the body locals that a standard AOT frame reports) are made as for a standard entry with a body.
+
+        The caller makes a separate standard entry instead where the two entries' bodies differ: see
+        qore_ir_standard_entry_can_wrap_fast_entry().
+
+        @param fast_fn the function's fast entry, declared with its final ABI
+        @param params the function's parameters, in the order of the fast entry's arguments
+        @param param_kinds the ABI of each of the fast entry's arguments (Boxed if missing)
+        @param return_kind the ABI of the fast entry's result
+        @param runtime_reference_params the parameters whose callers bind them on the stack of local variables (a
+        reference parameter fast entry, issue #7271), whose arguments the fast entry ignores; null if none
+        @param capture_args the arguments of the fast entry after its parameters and before its context arguments (the
+        captured values of a closure); empty if none
+        @param capture_kinds the ABI of each captured value's argument (Boxed if missing)
+    */
+    void setStandardEntryWrapper(llvm::Function* fast_fn, const std::vector<const LocalVar*>& params,
+            const std::vector<BatchCalleeParamKind>& param_kinds, BatchCalleeReturnKind return_kind,
+            const std::unordered_set<const void*>* runtime_reference_params = nullptr,
+            const std::vector<const LocalVar*>& capture_args = {},
+            const std::vector<BatchCalleeParamKind>& capture_kinds = {}) {
+        std_wrapper_fast_fn = fast_fn;
+        std_wrapper_params = params;
+        std_wrapper_param_kinds = param_kinds;
+        std_wrapper_return_kind = return_kind;
+        std_wrapper_runtime_reference_params = runtime_reference_params ? *runtime_reference_params
+            : std::unordered_set<const void*>();
+        std_wrapper_capture_args = capture_args;
+        std_wrapper_capture_kinds = capture_kinds;
     }
 
     //! Set the name of an AOT self-recursive fast entry function.
@@ -690,6 +738,22 @@ private:
     const QoreTypeInfo* fast_entry_return_type = nullptr;
     //! the location of the signature of a fast entry, of the error of a missing return value (qore#7787)
     const QoreProgramLocation* fast_entry_signature_loc = nullptr;
+
+    //! the fast entry that the standard entry calls (see setStandardEntryWrapper()); null for a standard entry that
+    //! has the body
+    llvm::Function* std_wrapper_fast_fn = nullptr;
+    //! the parameters of the function, in the order of the fast entry's arguments
+    std::vector<const LocalVar*> std_wrapper_params;
+    //! the ABI of each argument of the fast entry
+    std::vector<BatchCalleeParamKind> std_wrapper_param_kinds;
+    //! the ABI of the fast entry's result
+    BatchCalleeReturnKind std_wrapper_return_kind = BatchCalleeReturnKind::Boxed;
+    //! the parameters that the callers of a reference parameter fast entry bind on the stack of local variables
+    std::unordered_set<const void*> std_wrapper_runtime_reference_params;
+    //! the captured locals that a closure's fast entry takes after its parameters
+    std::vector<const LocalVar*> std_wrapper_capture_args;
+    //! the ABI of each captured value's argument of the fast entry
+    std::vector<BatchCalleeParamKind> std_wrapper_capture_kinds;
 
     // AOT self-recursive fast entry: when set, self-recursive CallDirect in AOT mode
     // emits direct LLVM calls to this function instead of qore_rt_call_direct_aot.
@@ -1208,8 +1272,9 @@ private:
     //! (error_return_block), the exception exit (exception_exit_tail), the shared return (return_tail) and the common
     //! cleanup of the landing pads (function_common_cleanup), which the optimizer merges into one exit
     /** In the size reference mode, those of the lowered code: the exception edges of the checks of the coercions that
-        only that mode makes (ref_only_exception_checks), and the edges from the blocks that only they reach, are not
-        counted, so that both modes make the same decision (finalizeExitFrameSlots(), qore#8143)
+        only that mode makes (ref_only_exception_checks), and the edges from the blocks that it creates for them only
+        (RefOnlyExceptionReach::own), are not counted, so that both modes make the same decision
+        (finalizeExitFrameSlots(), qore#8143)
     */
     size_t exitEdges(const llvm::Function* llvm_func) const;
     //! Makes the allocas that the merged exit of \a llvm_func reads slots of its cleanup frame when the exit has more
@@ -1460,11 +1525,12 @@ private:
     //! The blocks of \a llvm_func that getBigFunctionThreshold() is compared with
     /** The number of its blocks, except in the size reference mode with exception checks of coercions that the
         lowered code leaves out (qore#8143): there the blocks of the lowered code, so that both make the same big-fn
-        decisions: the blocks reachable from the entry without the exception edges of those checks, less one for each
-        of those checks reached so (a check splits its block in two), plus the blocks that cannot be reached from the
-        entry at all.  The blocks that only the exception edges of those checks reach (their release chains, which
-        finalizeOrderedErrorReturnEdges() adds once the function is lowered, among them) are not counted; a block
-        that another exception edge also reaches (the error return, a release chain shared with another check) is.
+        decisions: its blocks, less those that it creates for those checks only (RefOnlyExceptionReach::own: their
+        edge blocks and release chains, which finalizeOrderedErrorReturnEdges() adds once the function is lowered,
+        among them), less one for each of those checks in another block (a check splits its block in two).  A block
+        that another exception edge also reaches (the error return, a release chain shared with another check) is
+        counted, and so is a block that the lowered code has without predecessors (the handler of a try block whose
+        only checks are those checks, in code without debugger hooks).
     */
     size_t getBigFunctionBlockCount(const llvm::Function* llvm_func) const;
 
@@ -1473,23 +1539,33 @@ private:
     struct RefOnlyExceptionReach {
         //! the exception edge (successor 0) of each such check, by the block of its branch
         std::unordered_map<const llvm::BasicBlock*, const llvm::BasicBlock*> edge;
-        //! the blocks reachable from the entry
-        std::unordered_set<const llvm::BasicBlock*> all;
-        //! the blocks reachable from the entry without those edges
-        std::unordered_set<const llvm::BasicBlock*> main;
+        //! the blocks that the size reference mode creates for those checks only (ref_only_check_blocks), which the
+        //! lowered code does not have: those whose every predecessor edge is the exception edge of such a check or
+        //! an edge from another such block (the edge blocks of the exception edges, their release chains, the
+        //! blocks of finalizeOrderedErrorReturnEdges()); a block that the lowered code also creates, such as the
+        //! handler of a try block whose only checks are such checks, is not one, even if only such edges reach it:
+        //! the lowered code has it without predecessors
+        std::unordered_set<const llvm::BasicBlock*> own;
     };
     //! Sets \a reach for \a llvm_func and returns true in the size reference mode with such checks in it, otherwise
     //! returns false
     bool getRefOnlyExceptionReach(const llvm::Function* llvm_func, RefOnlyExceptionReach& reach) const;
-    //! true if \a bb is reachable from the entry only through the exception edges of the checks of \a reach: a block
-    //! that the lowered code does not have (a block that cannot be reached at all is not one)
-    static bool isRefOnlyBlock(const RefOnlyExceptionReach& reach, const llvm::BasicBlock* bb) {
-        return reach.all.count(bb) && !reach.main.count(bb);
+    //! true if \a bb is a block that the size reference mode creates for the checks of \a reach only (see
+    //! RefOnlyExceptionReach::own), which the lowered code does not have
+    static bool isRefOwnBlock(const RefOnlyExceptionReach& reach, const llvm::BasicBlock* bb) {
+        return reach.own.count(bb) > 0;
     }
+    //! Calls \a fn with each successor of \a bb in the flow of the lowered code given \a reach (see
+    //! getRefOnlyExceptionReach(); every successor without it): none for a block that only the size reference mode
+    //! has (isRefOwnBlock()), and not the exception edge of a check of \a reach; a block of the lowered code that only
+    //! such edges reach is then one without predecessors, as in the lowered code
+    template <typename F>
+    static void forEachLoweredSuccessor(const RefOnlyExceptionReach* reach, const llvm::BasicBlock* bb, F&& fn);
     //! Returns the predecessor edges of \a head (0 if null); with \a reach (in the size reference mode: see
     //! getRefOnlyExceptionReach()), those of the lowered code only: not the exception edge of a check of \a reach,
-    //! nor an edge from a block that only such edges reach (isRefOnlyBlock()), so that both modes make the same
-    //! decisions on them (exitEdges(), prepareBoxedExitCleanupArray(), prepareIteratorCleanupArray(); qore#8143)
+    //! nor an edge from a block that the size reference mode creates for them only (isRefOwnBlock()), so that both
+    //! modes make the same decisions on them (exitEdges(), prepareBoxedExitCleanupArray(),
+    //! prepareIteratorCleanupArray(); qore#8143)
     /** An edge is counted per branch, as llvm::pred_begin() / llvm::pred_end() count them
     */
     static size_t headEdges(const llvm::BasicBlock* head, const RefOnlyExceptionReach* reach);
@@ -1534,6 +1610,16 @@ private:
     std::vector<llvm::WeakVH> ref_only_exception_checks;
     //! true while the exception check of a coercion that only the size reference mode makes is emitted (qore#8143)
     bool ref_only_exception_check = false;
+    //! in size_reference_mode: the blocks created while the exception checks of ref_only_exception_checks are
+    //! emitted, and those that finalizeOrderedErrorReturnEdges() adds to a function with such checks: the candidates
+    //! of RefOnlyExceptionReach::own (qore#8143)
+    std::vector<llvm::WeakVH> ref_only_check_blocks;
+    //! adds the blocks of \a llvm_func after \a last to ref_only_check_blocks
+    void addRefOnlyCheckBlocks(llvm::Function* llvm_func, llvm::BasicBlock* last) {
+        for (auto it = std::next(last->getIterator()); it != llvm_func->end(); ++it) {
+            ref_only_check_blocks.emplace_back(&*it);
+        }
+    }
     //! adds \a count slots merged from \a edges edges each to exit_phi_inputs, saturating
     void addExitPhiInputs(size_t count, size_t edges) {
         if (!count || !edges) {
@@ -1919,6 +2005,10 @@ private:
         //! the block that the edge leads to after the releases: nullptr for the error return; the C++ unwind tail
         //! (ordered_unwind_tail) for the landing pad of an invoke (createOrderedUnwindLP(), qore#8051)
         llvm::BasicBlock* root = nullptr;
+        //! true for the check of a coercion that only the size reference mode makes (ref_only_exception_checks):
+        //! the releases of its edge do not count against getTempCodeBudget(), as the lowered code has no such edge
+        //! (qore#8143)
+        bool ref_only = false;
     };
     std::vector<OrderedErrorReturnSite> ordered_error_return_sites;
     //! the shared tail of the landing pads of the invokes whose unwind edge releases the statement's temporaries in
@@ -2127,6 +2217,13 @@ private:
     //! As emitLocalCacheLoad() for a parameter that takes its argument over: the runtime variable's reference is
     //! released, so that the value loaded holds the only reference that the call gave (qore_rt_take_param())
     llvm::Value* emitParamTake(const void* key, llvm::IRBuilder<>& b, llvm::Module& module);
+    //! Emits the body of a standard entry that calls the function's fast entry (see setStandardEntryWrapper())
+    /** Called by lowerFunctionIntern() once the analyses of the standard entry are made, in place of the lowering of
+        the body; the function is verified.
+
+        @return false with \a error set on an internal error (an ABI that does not match) or a cancellation
+    */
+    bool emitStandardEntryWrapper(llvm::Module& module, llvm::Function* llvm_func, std::string& error);
     //! Returns true if the call \a inst gives the callee the cleanup slot of an argument (buildArgCleanupArray()):
     //! such a call does not call the fast entry of a callee whose parameter takes its argument over (issue #5958),
     //! unless it can call the entry that takes its arguments over (callCanTakeOverToFastEntry())
@@ -2178,12 +2275,55 @@ private:
         for the consumers of the value returned, until the end of the statement (the read after the next one at this
         site releases it earlier); the AST interpreter releases it when the expression using it completes
 
+        The loads of the two slots of the read site (the value read and the one read before it) are marked
+        \c !noundef (qore#8317): without it, SimplifyCFG freezes the value that the release test reads when it folds
+        the test into a switch, and LLVM's queries of a frozen value walk the dominator tree of the function, whose
+        depth grows with its statements, so that the optimization of a long function with reads through references
+        took a time in the square of its size.  The slots hold a defined value wherever they are read:
+        - each slot is stored \c VAL_NOTHING in the entry block, right after it is made, before any other use (a
+          slot that moves to the cleanup frame is cleared by its \c memset as well, see finalizeCleanupFrame())
+        - the code generated stores in them only constants (\c VAL_NOTHING by the releases at the ends of statements,
+          on the exception paths and at the exits of the function), the value that qore_rt_read_reference_local()
+          returns (a QoreValue's bits, \c NOTHING when it raised an exception) and the value loaded from the other
+          slot of the site
+        - the runtime functions given the address of a slot (qore_rt_release_reference_read(),
+          qore_rt_release_unobservable_reference_read(), qore_rt_release_replaced_return(),
+          qore_rt_drop_local_string_cache(), and the callees and cleanup functions that a call given the slot in its
+          argument cleanup array runs, see buildArgCleanupArray()) store only \c 0 or a QoreValue's bits in it
+        - the cold call through the runtime of a guarded call is given a copy of a slot given in an argument cleanup
+          array, which is loaded from the slot and stored back after the call (giveFallbackArgCleanupCopies(),
+          restoreFallbackArgCleanupCopies()): it holds the slot's value or what the runtime functions above left in it
+
+        A debug build checks the code generated (checkReferenceReadSlotWriters()); a new writer of the slots must
+        store a defined value only.
+
         @param cached the value in the local's cache
         @param inst the load whose exception edge an exception raised by the read takes (the referenced lvalue can be
         gone), or nullptr if the caller checks for an exception itself
     */
     llvm::Value* emitReferenceLocalRead(const void* key, llvm::Value* cached, llvm::Module& module,
             llvm::Function* llvm_func, const QoreIRInstruction* inst = nullptr);
+
+#ifdef DEBUG
+    //! Debug-only: checks that every value that the code generated stores in a slot of a read through a reference is
+    //! defined, as the loads that emitReferenceLocalRead() marks \c !noundef require (qore#8317)
+    /** Run on the function lowered, before its slots move to the cleanup frame (finalizeCleanupFrame()).  Each slot
+        is stored a constant in the entry block before any other use there; every store to it stores a constant, the
+        result of qore_rt_read_reference_local() or a value loaded from a slot of a read through a reference; its
+        address is given only to the runtime functions that store \c 0 in it, or to the argument cleanup array of a
+        call (a \c select of the slot, see buildArgCleanupArray()), which is stored in the array, loaded and stored
+        the value of its copy (giveFallbackArgCleanupCopies(), restoreFallbackArgCleanupCopies()); a copy must be an
+        alloca whose uses are loads, the store of the value loaded from the same \c select (at least one) and the
+        store of its address in the cleanup array given to the call.  Any other use fails
+        an assertion.
+
+        Limits: the check is structural.  It sees the code generated, not the runtime functions that are given a slot
+        or its copy, whose writes (\c 0 or a QoreValue's bits) are documented with emitReferenceLocalRead(); and the
+        copies of a guarded call's fallback were not seen together with a slot of a read through a reference in the
+        tests, so that part of the check has not been exercised
+    */
+    DLLLOCAL void checkReferenceReadSlotWriters() const;
+#endif
 
     //! Emits the reference flag of a value (an i8, non-zero if the value is a reference) at the builder's position
     /** Only a node can be a reference: qore_rt_value_is_reference() is called for a node only, and not at all for
@@ -2196,6 +2336,11 @@ private:
     //! IR-only variables of foreach loops (AssignmentMode::Element): their caches can hold weak references, which
     //! read as their targets (see loadLocalCacheValue())
     std::unordered_set<const void*> ir_only_element_locals;
+    //! Records a local that \a inst gives a weak reference or the element of a foreach loop in weak_assigned_locals or
+    //! ir_only_element_locals, which tell whether the native cache of the local can hold a reference
+    //! (usesReferenceFlag()); every lowering of a function's body, and a standard entry that calls the function's fast
+    //! entry (qore#8304), which must load each parameter as the fast entry's body reads it, record them with this
+    void recordWeakOrElementStore(const QoreIRInstruction* inst);
 
     //! The flags of the typed variables in ir_only_element_locals: whether the cache holds a weak reference
     /** Only a foreach store assigns a typed variable of a foreach loop a weak reference (any other store assigns its
@@ -3146,6 +3291,10 @@ private:
     //! char is converted as its one-character string is (qore_rt_plus_equals_operand_to_int()); the result is not
     //! cached as the value's int conversion
     llvm::Value* ensurePlusEqualsIntOperandInline(llvm::Value* val, uint32_t value_id);
+    //! Converts the operand of += on a float lvalue to a native double: as ensureFloatType(), except that a boxed
+    //! value that can be a char is converted as its one-character string is (qore_rt_plus_equals_operand_to_float());
+    //! the result is not cached as the value's float conversion
+    llvm::Value* ensurePlusEqualsFloatOperand(llvm::Value* val, uint32_t value_id, llvm::Module& module);
     //! Returns true if the IR value can hold a char at runtime: it is boxed, and its type does not exclude a char
     bool irValueMayBeChar(uint32_t value_id) const;
     //! Returns true if the IR value can be NOTHING at runtime, as far as its facts show
@@ -3562,10 +3711,14 @@ private:
         each run of them in the sequence (emitTempReleaseTable()), as each release inline would make the code of a
         large statement large (qore#5962), and the others inline: a temporary more adds an inline release or an entry
         of a table, so the code of a function grows with its temporaries without a step where the form changes, and a
-        temporary is released either inline or by tables in every sequence of the function (qore#8350)
+        temporary is released either inline or by tables in every sequence of the function (qore#8350).
+
+        Without \a budget, the inline releases do not count against getTempCodeBudget() and cannot make the sequences
+        release every temporary with tables (checkTempReleaseInlineBudget()): the sequences of the edges of the checks
+        that only the size reference mode makes, which the lowered code does not have (qore#8143)
     */
     void emitTempReleaseSequence(llvm::Module& module, const std::vector<llvm::Value*>& temps, size_t begin,
-            size_t end);
+            size_t end, bool budget = true);
     //! Emits, at the insertion point, one call of qore_rt_cleanup_release_frame_slots() that releases \a temps from
     //! \a begin to \a end in their order, with a table of their entries of its own (exit_cleanup_subtables), which
     //! makes only their slots slots of the cleanup frame; each of them must have an entry in invoke_cleanup_table
@@ -3594,6 +3747,11 @@ private:
         its split, and its exits their inline releases.  The overflow (registerInvokeCleanupAlloca(): a slot that
         cannot be a slot of the frame, or more slots than the rough estimate of estimateInvokeCleanupArrayCapacity())
         is a defensive path that no test exercises.
+
+        In the size reference mode, the releases of the edges of the checks that only that mode makes do not count
+        and do not check the budget (emitTempReleaseSequence() without its budget, finalizeOrderedErrorReturnEdges()),
+        so that the split is that of the lowered code: counting them, that mode alone released every temporary with
+        tables, and its code was smaller than the lowered code's (qore#8143)
     */
     void checkTempReleaseInlineBudget(size_t more);
     //! The default of getTempCodeBudget()

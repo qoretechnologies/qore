@@ -27,9 +27,11 @@ const LATIN1_ABC = convert_encoding("abc", "ISO-8859-1");
 const FR_BS = force_encoding("\\", "ISO646-FR");
 const BAD_ENC_BS = force_encoding("\\", "NO-SUCH-ENCODING");
 const NUL_AB = "a\000b";
+const LIST_A = ("a",);
+const HASH_A = {"a": 1};
 
 class SwitchStringValueTest inherits QUnit::Test {
-    constructor() : Test("SwitchStringValueTest", "1.0") {
+    constructor() : Test("SwitchStringValueTest", "1.0", \ARGV) {
         addTestCase("pure ASCII string switch: lengths and fall-through", \pureLengthsAndFallthrough());
         addTestCase("pure ASCII string switch: non-string and NOTHING values", \pureNonStringValues());
         addTestCase("pure ASCII string switch: char soft equality", \pureCharValues());
@@ -37,6 +39,7 @@ class SwitchStringValueTest inherits QUnit::Test {
         addTestCase("pure ASCII string switch: encodings and conversion errors", \pureEncodings());
         addTestCase("pure ASCII string switch: default placement and no default", \pureDefaultPlacement());
         addTestCase("mixed switches: NOTHING, int, soft ==, regex, non-ASCII, NUL, UTF-16", \mixedSwitches());
+        addTestCase("first-match order and soft-equal duplicate cases", \orderAndDuplicates());
         addTestCase("large 256-case string switch", \largeSwitch256());
 
         set_return_value(main());
@@ -173,12 +176,19 @@ class SwitchStringValueTest inherits QUnit::Test {
         assertEq("default", pureSwitch(1));
         assertEq("default", pureSwitch(0.0));
         assertEq("default", pureSwitch(1.0));
+        assertEq("default", pureSwitch(@nan@));
+        assertEq("default", pureSwitch(@inf@));
+        assertEq("default", pureSwitch(-@inf@));
         assertEq("default", pureSwitch(True));
         assertEq("default", pureSwitch(False));
         assertEq("default", pureSwitch(0n));
         assertEq("default", pureSwitch(1n));
         assertEq("default", pureSwitch({}));
+        assertEq("default", pureSwitch({"a": 1}));
+        assertEq("default", pureSwitch({"a": "a"}));
         assertEq("default", pureSwitch(()));
+        assertEq("default", pureSwitch(("a",)));
+        assertEq("default", pureSwitch(("a", "b")));
         assertEq("default", pureSwitch(binary()));
         assertEq("default", pureSwitch(binary("a")));
         assertEq("default", pureSwitch(2026-01-01));
@@ -371,6 +381,57 @@ class SwitchStringValueTest inherits QUnit::Test {
         }
     }
 
+    private string mixedNanListHashSwitch(auto v) {
+        switch (v) {
+            case "a": return "str-a";
+            case LIST_A: return "list-a";
+            case HASH_A: return "hash-a";
+            case == 42: return "soft-42";
+            case "b": return "str-b";
+            default: return "default";
+        }
+    }
+
+    private string exactBeforeOpSwitch(auto v) {
+        switch (v) {
+            case "42": return "exact-42";
+            case == "42": return "soft-42";
+            case "abc": return "exact-abc";
+            case >= "a": return "ge-a";
+            default: return "default";
+        }
+    }
+
+    private string opBeforeExactSwitch(auto v) {
+        switch (v) {
+            case == "42": return "soft-42";
+            case "42": return "exact-42";
+            case >= "a": return "ge-a";
+            case "abc": return "exact-abc";
+            case "0": return "exact-0";
+            default: return "default";
+        }
+    }
+
+    private string regexBeforeExactSwitch(auto v) {
+        switch (v) {
+            case /^foo/: return "regex-foo";
+            case "foo": return "exact-foo";
+            case "bar": return "exact-bar";
+            default: return "default";
+        }
+    }
+
+    private string softDupSwitch(auto v) {
+        switch (v) {
+            case "lead": return "lead";
+            case == "42": return "soft-str-42";
+            case == 42: return "soft-int-42";
+            case "tail": return "tail";
+            default: return "default";
+        }
+    }
+
     mixedSwitches() {
         # Mixed ASCII strings + NOTHING + int
         assertEq("s-k1", mixedNothingIntSwitch("k1"));
@@ -399,7 +460,9 @@ class SwitchStringValueTest inherits QUnit::Test {
 
         # Mixed ASCII strings + regex + non-ASCII + embedded NUL + UTF-16 + ISO646-FR case
         assertEq("exact-foo", mixedRegexAndNonAsciiSwitch("foo"));
+        assertEq("exact-foo", mixedRegexAndNonAsciiSwitch(convert_encoding("foo", "UTF-16LE")));
         assertEq("regex-foo", mixedRegexAndNonAsciiSwitch("foobar"));
+        assertEq("regex-foo", mixedRegexAndNonAsciiSwitch(convert_encoding("foobar", "UTF-16LE")));
         assertEq("cafe", mixedRegexAndNonAsciiSwitch("café"));
         assertEq("cafe", mixedRegexAndNonAsciiSwitch(convert_encoding("café", "UTF-16LE")));
         assertEq("nul-ab", mixedRegexAndNonAsciiSwitch(binary_to_string(<610062>)));
@@ -437,6 +500,71 @@ class SwitchStringValueTest inherits QUnit::Test {
             default: rv = 0; break;
         }
         assertEq(2, rv);
+
+        # NaN, Inf, list, and hash values in a mixed switch
+        assertEq("str-a", mixedNanListHashSwitch("a"));
+        assertEq("str-b", mixedNanListHashSwitch("b"));
+        assertEq("list-a", mixedNanListHashSwitch(("a",)));
+        assertEq("hash-a", mixedNanListHashSwitch({"a": 1}));
+        assertEq("soft-42", mixedNanListHashSwitch(42));
+        assertEq("default", mixedNanListHashSwitch(@nan@));
+        assertEq("default", mixedNanListHashSwitch(@inf@));
+        assertEq("default", mixedNanListHashSwitch(-@inf@));
+        assertEq("default", mixedNanListHashSwitch(("b",)));
+        assertEq("default", mixedNanListHashSwitch({"a": 2}));
+    }
+
+    orderAndDuplicates() {
+        # Exact ASCII case before operator case: exact wins for matching string, operator wins otherwise
+        assertEq("exact-42", exactBeforeOpSwitch("42"));
+        assertEq("exact-42", exactBeforeOpSwitch(convert_encoding("42", "UTF-16LE")));
+        assertEq("soft-42", exactBeforeOpSwitch(42));
+        assertEq("exact-abc", exactBeforeOpSwitch("abc"));
+        assertEq("exact-abc", exactBeforeOpSwitch(convert_encoding("abc", "UTF-16LE")));
+        assertEq("ge-a", exactBeforeOpSwitch("abd"));
+        assertEq("default", exactBeforeOpSwitch("0"));
+
+        # Operator case before exact ASCII case: operator wins first in both ASCII-identical and converted paths
+        assertEq("soft-42", opBeforeExactSwitch("42"));
+        assertEq("soft-42", opBeforeExactSwitch(convert_encoding("42", "UTF-16LE")));
+        assertEq("soft-42", opBeforeExactSwitch(42));
+        assertEq("ge-a", opBeforeExactSwitch("abc"));
+        assertEq("ge-a", opBeforeExactSwitch(convert_encoding("abc", "UTF-16LE")));
+        assertEq("exact-0", opBeforeExactSwitch("0"));
+        assertEq("exact-0", opBeforeExactSwitch(convert_encoding("0", "UTF-16LE")));
+
+        # Regex case before exact ASCII case: regex wins first; later exact ASCII case still matches
+        assertEq("regex-foo", regexBeforeExactSwitch("foo"));
+        assertEq("regex-foo", regexBeforeExactSwitch(convert_encoding("foo", "UTF-16LE")));
+        assertEq("regex-foo", regexBeforeExactSwitch("foobar"));
+        assertEq("exact-bar", regexBeforeExactSwitch("bar"));
+        assertEq("exact-bar", regexBeforeExactSwitch(convert_encoding("bar", "UTF-16LE")));
+        assertEq("default", regexBeforeExactSwitch("baz"));
+
+        # Soft-equal duplicate operator cases alongside ASCII string cases: first-match wins
+        assertEq("lead", softDupSwitch("lead"));
+        assertEq("soft-str-42", softDupSwitch("42"));
+        assertEq("soft-str-42", softDupSwitch(42));
+        assertEq("soft-str-42", softDupSwitch(convert_encoding("42", "UTF-16LE")));
+        assertEq("tail", softDupSwitch("tail"));
+        assertEq("default", softDupSwitch("other"));
+
+        # Soft-equal duplicate plain cases (string vs char, and UTF-8 vs UTF-16LE) are rejected at parse time
+        {
+            Program p(PO_NEW_STYLE);
+            assertThrows("PARSE-EXCEPTION", "duplicate case values", sub () {
+                p.parse("%modern\nint sub f(auto v) { switch (v) { case \"a\": return 1; case c'a': return 2; } }\n",
+                    "dup_char_str");
+            });
+        }
+        {
+            Program p(PO_NEW_STYLE);
+            assertThrows("PARSE-EXCEPTION", "duplicate case values", sub () {
+                p.parse("%modern\nconst U16 = convert_encoding(\"abc\", \"UTF-16LE\");\n"
+                    "int sub f(auto v) { switch (v) { case \"abc\": return 1; case U16: return 2; } }\n",
+                    "dup_utf16_str");
+            });
+        }
     }
 
     largeSwitch256() {

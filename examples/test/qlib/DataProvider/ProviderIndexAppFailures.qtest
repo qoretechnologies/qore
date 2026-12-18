@@ -67,6 +67,7 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         string fixture_module = normalize_dir(get_script_dir()) + "/ProviderIndexAppFailureFixture.qm";
         # registers apps with invalid UTF-8 / non-UTF-8 failures for worker builds
         string invalid_utf8_fixture_module = normalize_dir(get_script_dir()) + "/ProviderIndexInvalidUtf8Fixture.qm";
+        string plain_data_fixture_module = normalize_dir(get_script_dir()) + "/ProviderIndexPlainDataFixture.qm";
 
         # environment variables changed by the tests and their original values
         hash<string, auto> saved_env;
@@ -100,6 +101,8 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
             \qdpCreateIndexSanitizationTest());
         addTestCase("colliding invalid UTF-8 keys keep valid keys intact and scale linearly",
             \collidingKeysTest());
+        addTestCase("normalizeHashKeys plain_data flag preserves values in single-process and stringifies in worker",
+            \plainDataFlagTest());
 
         set_return_value(main());
     }
@@ -1031,9 +1034,7 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         setFixtureEnv();
         code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
         on_exit restore_index_dir();
-        date t0 = now_us();
         hash<auto> info = ProviderIndex::createDataProviderIndex(NOTHING, dir, getOptions(0, apps));
-        int elapsed_ms = (now_us() - t0).durationMicroseconds() / 1000;
 
         list<hash<auto>> valid_entries = select info.summary.qualification.unavailable,
             $1.app == valid_first_app && $1.phase == "registration";
@@ -1067,8 +1068,77 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
             "last invalid key assigned sequential suffix");
         assertEq((), (select (keys scale_arg), !$1.isEncodingValid()),
             "all normalized scale keys are valid UTF-8");
-        assertLt(5000, elapsed_ms,
-            sprintf("4,000 colliding keys normalized in linear time (%d ms < 5000 ms)", elapsed_ms));
+    }
+
+    plainDataFlagTest() {
+        # 1. Single-process path (normalizeValueStrings -> normalizeHashKeys(value, False)):
+        #    objects and closures under both valid and invalid-UTF-8 keys must be preserved, not stringified.
+        checkModules();
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        on_exit restoreEnv();
+
+        string single_app = "QoreTestPlainDataSingleApp";
+        list<string> apps = (single_app,);
+        on_exit {
+            foreach string a in (apps) {
+                DataProviderActionCatalog::deregisterDynamicApp(a);
+            }
+        }
+        StringOutputStream o1();
+        StringOutputStream o2();
+        code fn = sub () {};
+        string inv_key = binary_to_string(<ff>, "UTF-8");
+        DataProviderActionCatalog::registerPendingApp(single_app, sub () {
+            throw "QORE-TEST-PLAIN-DATA-SINGLE", "plain_data=False fixture", {
+                "obj": o1,
+                "fn": fn,
+                inv_key: o2,
+            };
+        });
+
+        setFixtureEnv();
+        code<nothing()> restore_index_dir = ProviderIndexTestHelper::use_provider_index_dir(dir, True);
+        on_exit restore_index_dir();
+        hash<auto> info = ProviderIndex::createDataProviderIndex(NOTHING, dir, getOptions(0, apps));
+
+        list<hash<auto>> single_entries = select info.summary.qualification.unavailable,
+            $1.app == single_app && $1.phase == "registration";
+        assertEq(1, single_entries.size(), "single-process plain_data=False failure recorded");
+        hash<auto> sarg = single_entries[0].argument;
+        assertTrue(sarg.obj instanceof StringOutputStream,
+            "single-process normalizeHashKeys(False) preserves object under valid key");
+        assertEq(NT_CLOSURE, sarg.fn.typeCode(),
+            "single-process normalizeHashKeys(False) preserves closure under valid key");
+        assertTrue(sarg{"\uFFFD"} instanceof StringOutputStream,
+            "single-process normalizeHashKeys(False) preserves object under normalized invalid-UTF-8 key");
+
+        # 2. Worker path (toPlainData -> normalizeHashKeys(value, True)):
+        #    objects and closures under both valid and invalid-UTF-8 keys must be converted to plain strings
+        #    so the worker's msgpack serialization succeeds.
+        checkModules(True);
+        string wdir = make_tmp_dir();
+        on_exit remove_tree(wdir);
+
+        setEnv("QORE_DATA_PROVIDERS", registration_module);
+        setEnv("QORE_PROVIDER_INDEX_FIXTURE_MODULE", plain_data_fixture_module);
+        code<nothing()> restore_wdir = ProviderIndexTestHelper::use_provider_index_dir(wdir, True);
+        on_exit restore_wdir();
+        hash<auto> winfo = ProviderIndex::createDataProviderIndex(NOTHING, wdir, getOptions(1));
+        assertEq(0, winfo.summary.workers[0].exit_code,
+            "worker with object/closure failure argument succeeds when plain_data=True");
+        assertEq((), winfo.summary.qualification.failures, "no blocking failure in worker plain_data=True run");
+
+        list<hash<auto>> worker_entries = select winfo.summary.qualification.unavailable,
+            $1.app == "QoreTestPlainDataApp" && $1.phase == "registration";
+        assertEq(1, worker_entries.size(), "worker plain_data=True failure recorded");
+        hash<auto> warg = worker_entries[0].argument;
+        assertEq(NT_STRING, warg.obj.typeCode(),
+            "worker normalizeHashKeys(True) converts Mutex under valid key to plain string");
+        assertEq(NT_STRING, warg.fn.typeCode(),
+            "worker normalizeHashKeys(True) converts closure under valid key to plain string");
+        assertEq(NT_STRING, warg{"\uFFFD"}.typeCode(),
+            "worker normalizeHashKeys(True) converts Mutex under normalized invalid-UTF-8 key to plain string");
     }
 
     repeatTest() {

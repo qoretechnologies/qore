@@ -339,19 +339,20 @@ class HttpClientCreationClaimCancelTest inherits QUnit::Test {
     }
 
     #! The creator is cancelled while its release of the claim waits for the lock of the claims
-    /** The test holds the lock when the creator, held in the creation-claimed hook, goes on: it creates its HTTP/1.1
-        connection and then waits for the lock in the release of its claim, where it is cancelled; the lock is
-        released after the cancellation.  The lock wait is a cancellation point: before the fix, it raised the
-        cancellation and the release was skipped.
+    /** The test holds the lock when the creator, held in the creation-claimed hook, goes on: it creates its HTTP/2
+        connection (which stays connecting: its TLS handshake is never answered) and then waits for the lock in the
+        release of its claim, where it is cancelled; the lock is released after the cancellation.  The lock wait is a
+        cancellation point: before the fix, it raised the cancellation and the release was skipped.  An HTTP/2
+        connection is created, as a request that creates an HTTP/1.1 connection takes no claim (qore#8933).
     */
     testReleaseLockCancel() {
         checkDebugging();
         SilentListener listener();
         on_exit listener.close();
-        string url = sprintf("http://127.0.0.1:%d", listener.getPort());
+        string url = sprintf("https://127.0.0.1:%d", listener.getPort());
 
         ClaimManager mgr(<HttpClientConnectionManagerOptions>{
-            "protocol": "h1",
+            "protocol": "h2",
             "connect_timeout": 60s,
             "request_timeout": 60s,
         });
@@ -414,16 +415,17 @@ class HttpClientCreationClaimCancelTest inherits QUnit::Test {
     #! The creator is cancelled after it claimed the creation and before it created the connection
     /** The creator is held in a cancellable wait in the creation-claimed hook, where it is cancelled; the cancellation
         stays requested, so the release of the claim runs with it pending.  Before the fix, the lock of the release
-        raised it again and the release was skipped.
+        raised it again and the release was skipped.  The creator creates an HTTP/2 connection, as a request that
+        creates an HTTP/1.1 connection takes no claim (qore#8933).
     */
     testCreationCancel() {
         checkDebugging();
         SilentListener listener();
         on_exit listener.close();
-        string url = sprintf("http://127.0.0.1:%d", listener.getPort());
+        string url = sprintf("https://127.0.0.1:%d", listener.getPort());
 
         ClaimManager mgr(<HttpClientConnectionManagerOptions>{
-            "protocol": "h1",
+            "protocol": "h2",
             "connect_timeout": 60s,
             "request_timeout": 60s,
         });

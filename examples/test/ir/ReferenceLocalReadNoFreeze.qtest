@@ -1,0 +1,178 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# test-platform: macos - JIT and AOT code generation, qcc linking and the loading of libqore by the executables
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+
+%exec-class ReferenceLocalReadNoFreezeTest
+
+#! The optimized code of a long function that reads through references has no \c freeze (qore#8317)
+/** A read through a reference releases the value read before at its read site if it holds a reference, which a test
+    of the tag of the value decides.  SimplifyCFG folds that test into a \c switch on the top bits of the value, and
+    froze the value as it could not prove it defined; LLVM's queries of the known bits of a frozen value walk the
+    dominator tree of the function, as deep as its statements, so that the optimization of a function took a time in
+    the square of its reads through references (72 to 78% of the compile time of a function of 1600 of them).  The
+    loads of the slots of the read sites are marked \c !noundef (QoreIRToLLVM::emitReferenceLocalRead()), and the
+    optimized code has no \c freeze then.
+
+    The function generated, \c big(), reads a local holding a reference #Reads times; only its IR is checked.  In JIT
+    mode, its optimized LLVM IR (\c QORE_DUMP_LLVM_IR) is checked at the optimization levels 1 to 3: it has the reads
+    and no \c freeze.  qcc prints the IR before it optimizes it, so for qcc executables compiled with \c -O1 and
+    \c -O3 the two loads of the slots of each read site (\c reference_read_previous and \c reference_read) must be
+    marked \c !noundef, and no other instruction of the function.  The function's result is checked in each.
+*/
+class ReferenceLocalReadNoFreezeTest inherits QUnit::Test {
+    public {
+        #! the number of reads through the reference in the function
+        const Reads = 64;
+
+        #! the result of the script
+        const Expected = sprintf("%d\n", ReferenceLocalReadNoFreezeTest::result());
+    }
+
+    private {
+        string qore_bin;
+        string libqore_dir;
+    }
+
+    constructor() : QUnit::Test("ReferenceLocalReadNoFreeze", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        addTestCase("JIT code has no freeze", \testJit());
+        addTestCase("qcc code marks the loads of the read sites noundef", \testAot());
+        set_return_value(main());
+    }
+
+    #! returns the script
+    static string script() {
+        string body = "";
+        for (int i = 0; i < Reads; ++i) {
+            body += sprintf("    s += f(r + %d);\n", i);
+        }
+        return sprintf("%%modern
+int sub f(int v) { return v + 1; }
+int sub big(int n) {
+    int x = n;
+    hash<auto> h = {\"r\": \\x};
+    auto r = h.r;
+    int s = 0;
+%s    return s;
+}
+printf(\"%%d\\n\", big(1));
+", body);
+    }
+
+    #! returns the result of big(1): the sum of f(1 + i) = i + 2 for each read i
+    static int result() {
+        return Reads * (Reads - 1) / 2 + 2 * Reads;
+    }
+
+    #! returns the argument quoted for the shell
+    static string shellQuote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
+    }
+
+    #! returns the environment of a command that runs with the library tested
+    private string libEnv() {
+        string dir = ReferenceLocalReadNoFreezeTest::shellQuote(libqore_dir);
+        return sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", dir, dir);
+    }
+
+    #! returns the lines of the IR given from the line that \a start matches to the first line after it that \a end
+    #! matches, or an empty list if no line matches \a start
+    static list<string> section(string ir, string start, string end) {
+        list<string> rv = ();
+        bool inside;
+        foreach string line in (ir.split("\n")) {
+            if (!inside) {
+                if (regex(line, start)) {
+                    inside = True;
+                    rv += line;
+                }
+                continue;
+            }
+            rv += line;
+            if (regex(line, end)) {
+                break;
+            }
+        }
+        return rv;
+    }
+
+    #! returns the number of the lines given that match the pattern given
+    static int count(list<string> lines, string pattern) {
+        return (select lines, regex($1, pattern)).size();
+    }
+
+    #! writes the script in the directory given; its name has a space, so that the commands must quote it
+    private string writeScript(TmpDir tmp) {
+        string path = tmp.path + DirSep + "noundef read.qr";
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(ReferenceLocalReadNoFreezeTest::script());
+        f.close();
+        return path;
+    }
+
+    testJit() {
+        TmpDir tmp("qore-reference-read-no-freeze-");
+        string path = writeScript(tmp);
+        hash<string, int> freezes();
+        foreach int level in (1, 2, 3) {
+            string label = sprintf("jit -O%d", level);
+            # no size budget: the function is compiled whatever its size is
+            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s QORE_DUMP_LLVM_IR=1 QORE_JIT_OPT_LEVEL=%d "
+                "QORE_JIT_MAX_IR_INSTRUCTIONS=0 %s -b --enable-debug --exec-mode=jit %s", libEnv(), level,
+                ReferenceLocalReadNoFreezeTest::shellQuote(qore_bin), ReferenceLocalReadNoFreezeTest::shellQuote(path)),
+                True);
+            assertEq(0, r.rc, label + ": exit code");
+            assertEq(Expected, r.stdout, label + ": result");
+            # the module of big(), compiled to native code with its reads through the reference
+            list<string> big = ReferenceLocalReadNoFreezeTest::section(r.stderr, "^=== LLVM IR for big@", "^=== END");
+            assertGe(Reads, ReferenceLocalReadNoFreezeTest::count(big, "call i64 @qore_rt_read_reference_local\\("),
+                label + ": reads through the reference in big()");
+            int n = ReferenceLocalReadNoFreezeTest::count(big, " = freeze ");
+            if (n) {
+                freezes{label} = n;
+            }
+        }
+        assertEq({}, freezes);
+    }
+
+    testAot() {
+        TmpDir tmp("qore-reference-read-no-freeze-");
+        string path = writeScript(tmp);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        foreach string opt in ("-O1", "-O3") {
+            string label = "qcc " + opt;
+            string exe = tmp.path + DirSep + "noundef read" + opt.lwr();
+            hash<ModeRunResult> c = ExecModeHarness::run_command(sprintf("%s QORE_DUMP_LLVM_IR=1 %s %s -o %s %s",
+                libEnv(), ReferenceLocalReadNoFreezeTest::shellQuote(qcc_bin), opt,
+                ReferenceLocalReadNoFreezeTest::shellQuote(exe), ReferenceLocalReadNoFreezeTest::shellQuote(path)),
+                True);
+            assertEq(0, c.rc, label + ": exit code of qcc");
+            # the IR of big() before its optimization: the read sites, each with the loads of its two slots marked, and
+            # no other instruction marked
+            list<string> big = ReferenceLocalReadNoFreezeTest::section(c.stderr, "^define [^@]*@big_", "^}");
+            int reads = ReferenceLocalReadNoFreezeTest::count(big, "call i64 @qore_rt_read_reference_local\\(");
+            assertGe(Reads, reads, label + ": reads through the reference in big()");
+            int slot_marked = ReferenceLocalReadNoFreezeTest::count(big,
+                "= load i64, ptr %reference_read(_previous)?[0-9]*,.*!noundef");
+            assertEq(2 * reads, slot_marked, label + ": loads of the slots of the read sites marked noundef");
+            assertEq(slot_marked, ReferenceLocalReadNoFreezeTest::count(big, "!noundef"),
+                label + ": instructions of big() marked noundef");
+            hash<ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s", libEnv(),
+                ReferenceLocalReadNoFreezeTest::shellQuote(exe)), True);
+            assertEq(0, r.rc, label + ": exit code of the executable");
+            assertEq(Expected, r.stdout, label + ": result");
+        }
+    }
+}

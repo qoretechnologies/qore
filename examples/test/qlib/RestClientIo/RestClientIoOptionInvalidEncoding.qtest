@@ -1,0 +1,138 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClientIo
+
+%exec-class RestClientIoOptionInvalidEncodingTest
+
+#! The option errors of RestClientIo for a string that is not valid in its encoding (qore#9006)
+/** The text was written with "%y", which put the invalid bytes of a UTF-8 string in the message and raised
+    ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate; the options are enumerations, never
+    credentials, so a valid value is still given
+*/
+class RestClientIoOptionInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Desc = "a string that is not valid in its encoding";
+    }
+
+    constructor() : QUnit::Test("RestClientIoOptionInvalidEncoding", "1.0") {
+        addTestCase("invalid options", \invalidOptions());
+        addTestCase("valid options", \validOptions());
+        addTestCase("PKCE, delegation modes and custom token options", \authOptions());
+        set_return_value(main());
+    }
+
+    invalidOptions() {
+        RestClientIo::RestClientIo rio({"url": "http://127.0.0.1:1", "do_not_connect": True});
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("RESTCLIENT-ERROR", "serialization " + e, getError(sub () { rio.setSerialization(str); }),
+                "^data serialization option " + Desc + " is unknown; valid options: ");
+            checkException("RESTCLIENT-ERROR", "send encoding " + e, getError(sub () { rio.setSendEncoding(str); }),
+                "^send content encoding option " + Desc + " is unknown; valid options: ");
+        }
+    }
+
+    validOptions() {
+        RestClientIo::RestClientIo rio({"url": "http://127.0.0.1:1", "do_not_connect": True});
+        checkException("RESTCLIENT-ERROR", "valid serialization", getError(sub () { rio.setSerialization("zzz"); }),
+            "^data serialization option \"zzz\" is unknown; valid options: \\[\"auto\", ");
+        checkException("RESTCLIENT-ERROR", "valid send encoding", getError(sub () { rio.setSendEncoding("zzz"); }),
+            "^send content encoding option \"zzz\" is unknown; valid options: \\[\"gzip\", ");
+    }
+
+    #! looking up a value that is not valid in its encoding raised ENCODING-CONVERSION-ERROR for a UTF-16 string before
+    #! the error; the values were written with "%y"
+    authOptions() {
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("RESTCLIENTIO-OPTION-ERROR", "oauth2_pkce " + e, getError(sub () {
+                new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1", "do_not_connect": True,
+                    "oauth2_pkce": str});
+            }), "^invalid oauth2_pkce option value " + Desc + "; valid values: ");
+            checkException("NEGOTIATE-AUTH-ERROR", "negotiate_delegation_mode " + e, getError(sub () {
+                new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1", "do_not_connect": True,
+                    "negotiate_auth": True, "negotiate_delegation_mode": str});
+            }), "^invalid negotiate_delegation_mode " + Desc + "; valid values: ");
+            checkException("RESTCLIENTIO-OPTION-ERROR", "custom token options " + e, getError(sub () {
+                new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1", "do_not_connect": True,
+                    "custom_token_location": str});
+            }), "^custom token options are not all set; all of must be set; have options: a hash that holds " + Desc
+                + " missing options: ");
+            checkException("REST-TOKEN-ERROR", "custom_token_location " + e, getError(sub () {
+                customTokenClient({"custom_token_location": str}).getNewToken();
+            }), "^invalid / unknown custom token location: " + Desc + "$");
+            checkException("REST-CUSTOM-TOKEN-ERROR", "custom_token_auth " + e, getError(sub () {
+                customTokenClient({"custom_token_auth": str}).getNewToken();
+            }), "^invalid custom token auth method: " + Desc + "$");
+        }
+        # valid values are given and accepted as before
+        checkException("RESTCLIENTIO-OPTION-ERROR", "oauth2_pkce valid", getError(sub () {
+            new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1", "do_not_connect": True,
+                "oauth2_pkce": "zz"});
+        }), "^invalid oauth2_pkce option value \"zz\"; valid values: ");
+        assertEq("RestClientIo", new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1",
+            "do_not_connect": True, "oauth2_pkce": "S256"}).className());
+        checkException("NEGOTIATE-AUTH-ERROR", "negotiate_delegation_mode valid", getError(sub () {
+            new RestClientIo::RestClientIo({"url": "http://127.0.0.1:1", "do_not_connect": True,
+                "negotiate_auth": True, "negotiate_delegation_mode": "zz"});
+        }), "^invalid negotiate_delegation_mode \"zz\"; valid values: ");
+        checkException("REST-TOKEN-ERROR", "custom_token_location valid", getError(sub () {
+            customTokenClient({"custom_token_location": "zz"}).getNewToken();
+        }), "^invalid / unknown custom token location: \"zz\"$");
+        checkException("REST-CUSTOM-TOKEN-ERROR", "custom_token_auth valid", getError(sub () {
+            customTokenClient({"custom_token_auth": "zz"}).getNewToken();
+        }), "^invalid custom token auth method: \"zz\"$");
+    }
+
+    #! returns a client with the custom token options, which are not checked until a token is requested
+    private RestClientIo::RestClientIo customTokenClient(hash<auto> opts) {
+        return new RestClientIo::RestClientIo({
+            "url": "http://127.0.0.1:1",
+            "do_not_connect": True,
+            "username": "u",
+            "password": "p",
+            "custom_token_auth": "body-user-pass",
+            "custom_token_method": "POST",
+            "custom_token_path": "/token",
+            "custom_token_location": "body-direct",
+        } + opts);
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}

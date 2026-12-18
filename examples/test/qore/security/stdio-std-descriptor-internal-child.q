@@ -6,11 +6,14 @@
 # standard descriptors on /dev/null.  Native code (the cppapiuser test module) closes standard descriptor 1, and the
 # library then creates one of its own descriptors, which would take the lowest free number; the descriptors that the
 # case got, and what descriptor 1 is afterwards, are written to the results file as "<key> <value>" lines.
-# Arguments: the results file, the case, and the directory that the case may use.  The process has no other thread
-# that creates descriptors while a case runs (signal handling is disabled with -b, and only "cares" and "heal-socket"
-# use the async I/O controller, whose descriptors are created before descriptor 1 is closed), so the lowest free
-# number is the closed one.  The socket of a QUIC connection migration is checked by
-# stdio-std-descriptor-internal-quic.q.
+# Arguments: the results file, the case, and the directory that the case may use.  Signal handling is disabled with -b;
+# "cares", "heal-socket", "bind-reservation" and "bind-probe" use the async I/O controller, whose descriptors are
+# created before standard descriptors are closed, and during a measured bind the I/O thread only opens hosts,
+# resolv.conf, nsswitch.conf and a UDP probe briefly and in sequence with the operation the main thread waits on, so
+# they are harmless; the bind cases also pin MALLOC_ARENA_MAX=1, one I/O thread, and one callback worker so neither
+# glibc malloc nor lazy QoreCallDispatcher initialization opens /sys/devices/system/cpu/online while descriptors 1
+# and 2 are closed, leaving the closed standard descriptor as the lowest free number.  The socket of a QUIC connection
+# migration is checked by stdio-std-descriptor-internal-quic.q.
 #
 # Cases:
 # - wakeup: the cancellation wakeup channel of a new thread
@@ -120,6 +123,7 @@ SandboxManager sub new_manager() {
     SandboxManager sm();
     sm.setFilesystemDefaultPolicy(True);
     sm.setNetworkDefaultPolicy(True);
+    sm.setNetworkBindDefaultPolicy(True);
     sm.addFilesystemDeniedPath(dir + "/denied");
     return sm;
 }
@@ -337,6 +341,13 @@ try {
             }
             string prev = call_function("dbg_cares_set_hosts_file", hosts);
             on_exit call_function("dbg_cares_set_hosts_file", prev);
+            # MALLOC_ARENA_MAX=1 (from the parent) makes glibc take narenas_limit directly from arena_max without
+            # ever calling __get_nprocs() (/sys/devices/system/cpu/online); one I/O thread alone keeps the process
+            # below glibc's 8-arena threshold.  Pinning max callback workers to 1 makes QoreCallDispatcher skip
+            # hardware_concurrency() (/sys/devices/system/cpu/online) when the deferred release lazily initializes
+            # the dispatcher on the I/O thread while descriptors 1 and 2 are closed (qore#8864).
+            AsyncIoController::setMaxIoThreads(1);
+            AsyncIoController::setMaxCallbackWorkers(1);
             # the async I/O controller's and the resolver's descriptors are created before the descriptors are closed
             {
                 Socket w();
@@ -358,6 +369,13 @@ try {
 
         case "bind-probe": {
             need_debug_build();
+            # MALLOC_ARENA_MAX=1 (from the parent) makes glibc take narenas_limit directly from arena_max without
+            # ever calling __get_nprocs() (/sys/devices/system/cpu/online); one I/O thread alone keeps the process
+            # below glibc's 8-arena threshold.  Pinning max callback workers to 1 makes QoreCallDispatcher skip
+            # hardware_concurrency() (/sys/devices/system/cpu/online) when the deferred release lazily initializes
+            # the dispatcher on the I/O thread while descriptors 1 and 2 are closed (qore#8864).
+            AsyncIoController::setMaxIoThreads(1);
+            AsyncIoController::setMaxCallbackWorkers(1);
             # on macOS, a socket bound to the IPv6 wildcard address on port 0 first finds a port that is free in IPv4
             # as well, with IPv4 sockets of the library that hold the ports tried while the bind runs
             {
@@ -375,6 +393,41 @@ try {
             lines += sprintf("own %d", cpp_api_socket_descriptor(s));
             lines += sprintf("moves-2 %d", call_function("dbg_std_descriptor_move_counts")[2] - before);
             lines += sprintf("darwin %y", PlatformOS == "Darwin");
+            break;
+        }
+
+        case "is-writable-move-fail": {
+            # is_writable() of a directory creates a probe file there; descriptor 1 is closed, so the probe's
+            # descriptor is 1, and with a limit of 3 descriptors it cannot be moved above 2: the probe file is still
+            # removed, and the directory is writable, as the file was created
+            string probe_dir = dir + "/writable";
+            mkdir(probe_dir);
+            string probe = probe_dir + "/xxx_qore_tmp_test_xxx";
+            string occupied_dir = dir + "/occupied";
+            mkdir(occupied_dir);
+            string sentinel = occupied_dir + "/xxx_qore_tmp_test_xxx";
+            {
+                File f();
+                f.open2(sentinel, O_WRONLY | O_CREAT | O_EXCL);
+                f.write("keep");
+            }
+            lines += sprintf("normal %y", is_writable(probe_dir));
+            lines += sprintf("normal-left %y", is_file(probe));
+            lines += sprintf("occupied %y", is_writable(occupied_dir));
+            lines += "normal-content " + ReadOnlyFile::readTextFile(sentinel);
+            close_fd(1);
+            int prev = cpp_api_set_fd_limit(3);
+            bool writable;
+            bool occupied;
+            {
+                on_exit cpp_api_set_fd_limit(prev);
+                writable = is_writable(probe_dir);
+                occupied = is_writable(occupied_dir);
+            }
+            lines += sprintf("writable %y", writable);
+            lines += sprintf("probe-left %y", is_file(probe));
+            lines += sprintf("occupied-limited %y", occupied);
+            lines += "limited-content " + ReadOnlyFile::readTextFile(sentinel);
             break;
         }
 

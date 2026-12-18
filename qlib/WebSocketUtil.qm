@@ -66,6 +66,9 @@ module WebSocketUtil {
     @section websocketutil_relnotes WebSocketUtil Module Release History
 
     @subsection wsu_v16 v1.6
+    - added @ref ws_transform_failure(), which maps the exception of an incoming extension transform to the close
+      code and reason of a failed connection
+      (<a href="https://github.com/qoretechnologies/qore/issues/8981">issue 8981</a>)
     - @ref ws_read_message() returns text frames as UTF-8 regardless of the socket encoding and raises
       \c WEBSOCKET-INVALID-PAYLOAD for invalid UTF-8 in a complete text frame with no extension bits
       (<a href="https://github.com/qoretechnologies/qore/issues/6756">issue 6756</a>)
@@ -248,6 +251,29 @@ public namespace WebSocketUtil {
         WSCC_TlsHandshake: "TLS Handshake",
     };
     #/@}
+
+    #! Returns the close code and reason for a failure of an incoming extension transform (qore#8981)
+    /** The transform is applied to the payload that the peer sent, so a failure of it is a failure of that payload:
+        the connection fails (RFC 6455 section 7.1.7).  The exception \c WEBSOCKET-EXTENSION-ERROR, which an
+        extension raises for data that it cannot process (a payload that does not decompress), fails it with
+        @ref WSCC_InvalidData (1007, RFC 6455 section 7.4.1); any other exception is an unexpected condition of the
+        extension, and fails it with @ref WSCC_InternalServerError (1011).  The reason is fixed text: the text of the
+        exception, which can name the payload or the code, is only for the log of the caller.  Used by
+        WebSocketClient and by the server side of WebSocketHandler and HttpServerAsyncIo; the exceptions
+        \c WEBSOCKET-INVALID-PAYLOAD and \c WEBSOCKET-MESSAGE-TOO-BIG have close codes of their own, which the
+        caller checks first
+
+        @param ex the exception that the transform raised
+
+        @return a hash with the keys \c code and \c reason
+
+        @since WebSocketUtil 1.6
+    */
+    public hash<auto> sub ws_transform_failure(hash<ExceptionInfo> ex) {
+        return ex.err == "WEBSOCKET-EXTENSION-ERROR"
+            ? {"code": WSCC_InvalidData, "reason": "Invalid frame payload data"}
+            : {"code": WSCC_InternalServerError, "reason": "Internal error"};
+    }
 
     #! encodes a message for sending over a websocket socket
     /** @param msg the message to encode
@@ -757,12 +783,13 @@ hash<WsMsgInfo> h = ws_read_message(sock);
 
             @return the transformed message data
 
-            @throw WEBSOCKET-EXTENSION-ERROR if decompression fails or data is invalid; a WebSocketClient fails
-            the connection with @ref WSCC_InvalidData (RFC 6455 section 7.4.1)
+            @throw WEBSOCKET-EXTENSION-ERROR if decompression fails or data is invalid; a WebSocketClient or the
+            server side of WebSocketHandler fails the connection with @ref WSCC_InvalidData (RFC 6455 section 7.4.1)
             @throw WEBSOCKET-MESSAGE-TOO-BIG the transformed message exceeds the maximum message size; the
             connection fails with @ref WSCC_MessageTooBig
 
-            Any other exception fails a WebSocketClient's connection with @ref WSCC_InternalServerError
+            Any other exception fails the connection with @ref WSCC_InternalServerError (see
+            @ref ws_transform_failure()), on a WebSocketClient and on the server side on HTTP/1.1, HTTP/2 and HTTP/3
         */
         abstract data transformIncoming(data msg, hash<auto> ctx);
 

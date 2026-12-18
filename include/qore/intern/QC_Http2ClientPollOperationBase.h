@@ -37,6 +37,7 @@
 #include "qore/intern/QC_SocketPollOperation.h"
 #include "qore/intern/AsyncCompletionAction.h"
 #include "qore/intern/QC_AbstractHttpPollConnection.h"
+#include "qore/intern/AbstractHttpPollConnectionLink.h"
 #include "qore/intern/RSet.h"
 #include "qore/intern/QoreConsumeHook.h"
 #include "qore/intern/QoreSocketObjectPrivate.h"
@@ -137,23 +138,28 @@ public:
 
     DLLLOCAL virtual ~Http2ClientPollOperationPriv();
 
-    //! Disarms the raw connection_priv back-pointer under stream_lock.
+    //! Cuts the link to the connection.
     /** Called by @ref Http2ClientConnection::closeConnection BEFORE the
         synchronous cancel() call.  After this returns, any concurrent or
-        subsequent abort() on the I/O thread will see connection_priv ==
-        nullptr and skip the setClosed() call, eliminating the race where
-        abort() dereferences a destroyed connection.
+        subsequent abort() on the I/O thread finds no connection through the
+        link and skips the setClosed() call, so the connection that is being
+        closed is not marked closed again by the operation.
+
+        The link belongs to the connection, so cutting it cuts it for every operation that shares the connection
+        (internal connections have one operation each; only a Qore-level AbstractHttpPollConnection can be given to
+        several).
 
         @since %Qore 3.0
     */
     DLLLOCAL void disarmConnectionPriv() {
-        AutoLocker al(stream_lock);
-        connection_priv = nullptr;
+        if (connection_link) {
+            connection_link->disarm();
+        }
     }
 
-    //! Marks the connection closed and disarms the connection_priv back-pointer
-    /** Must be called without holding stream_lock: marking the connection closed can release its last reference
-        and destroy it, and its destructor takes stream_lock in disarmConnectionPriv().
+    //! Marks the connection closed and cuts the link to it
+    /** Marking the connection closed can release its last reference and destroy it, so it is done on a reference
+        taken from the link and released without any lock of the operation held.
 
         @param xsink for exceptions releasing the connection
 
@@ -424,10 +430,6 @@ public:
     */
     DLLLOCAL HttpClientEventSink* getReferencedEventSink(int32_t stream_id) const;
 
-    DLLLOCAL AbstractHttpPollConnectionPriv* getConnectionPriv() const {
-        return connection_priv;
-    }
-
     //! Get the socket object (returns a referenced QoreObject*)
     DLLLOCAL QoreObject* getReferencedSocket() const {
         if (self) {
@@ -647,6 +649,27 @@ private:
     */
     std::unordered_map<std::string, AbstractAsyncAction*> stream_actions;
 
+    //! Per-stream transfer timing for socket warning / usage accounting (protected by stream_lock)
+    struct StreamTiming {
+        int64_t send_start_us = 0;
+        int64_t send_done_us = 0;
+        int64_t header_bytes = 0;
+        int64_t send_bytes = 0;
+        bool send_recorded = false;
+        bool is_streaming_send = false;
+        bool is_connect = false;
+        bool connect_headers_done = false;
+        int64_t recv_start_us = 0;
+        int64_t recv_bytes = 0;
+        int64_t recv_accounted_bytes = 0;
+        int64_t recv_accounted_us = 0;
+        int64_t recv_last_us = 0;
+    };
+    std::unordered_map<std::string, StreamTiming> stream_timings;
+
+    //! Syncs socket-flushed client request send progress from Http2Session into stream_timings (I/O thread)
+    DLLLOCAL void syncClientSendProgress(ExceptionSink* xsink);
+
     //! Completed raw streaming actions kept briefly for post-header parser install
     std::unordered_map<std::string, ChannelAction*> completed_channel_actions;
 
@@ -662,13 +685,9 @@ private:
     //! Error info (ref'd or nullptr)
     QoreHashNode* error_info = nullptr;
 
-    //! Connection C++ priv (raw pointer — Qore internal_members "connection" holds the ref)
-    /** Not ref'd in C++ to avoid GC-invisible reference cycles.
-        The QPP constructor stores the strong QoreObject ref in a Qore
-        internal_members slot where the DGC can see and break cycles.
-        This raw pointer is used for direct I/O-thread calls (onConnectionReady).
-    */
-    AbstractHttpPollConnectionPriv* connection_priv = nullptr;
+    //! The weak link to the connection C++ priv (qore#9092): the connection clears it when it is destroyed, and a use
+    //! takes a reference of the connection from it; released in cleanup()
+    AbstractHttpPollConnectionLink* connection_link = nullptr;
 
     //! Lock protecting pending_stream_registrations (app→I/O command queue), notify_streams and data_ready_streams
     /** Separate from stream_lock to avoid lock-ordering inversion with the
@@ -911,6 +930,19 @@ private:
 
     //! Records the error, retaining the underlying exception argument when present
     DLLLOCAL void setError(const char* err, const char* desc, ExceptionSink* xsink, QoreValue arg = QoreValue());
+    //! Records the exception that a step of the connect sequence raised in \a xsink as the error of the operation
+    /** The steps that start the next operation of the connection (the TLS upgrade, which loads the CA certificates
+        and the client certificate and key; the proxy CONNECT; the multiplexing) raise their failure in \a xsink,
+        which the caller of the poll step does not record: the operation then closed without an error (qore#9329).
+        The exception is cleared and recorded as the operation's error, as the failure of a step that is polled is.
+
+        @param dflt_err the error code, if the exception has none
+        @param dflt_desc the description, if the exception has none
+        @param xsink the sink the step raised the failure in
+
+        @return true if the step failed and the error was recorded, false if it did not fail
+    */
+    DLLLOCAL bool recordStartError(const char* dflt_err, const char* dflt_desc, ExceptionSink* xsink);
     //! Fails the pending streams and marks the streams with listeners for an onStreamData() notification
     /** Runs on the thread that calls abort() or setError(): any thread for an abort().  The streams fail with the
         error recorded in error_info, which the first failure of the connection set, else with \a err and \a desc

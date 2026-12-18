@@ -29,6 +29,9 @@ public namespace OneRecordClient {
 /** supports the following options:
     - \c "connect_timeout": connection timeout to use in milliseconds (default: 30000)
     - \c "timeout": transfer timeout to use in milliseconds (default: 60000)
+    - the TLS client options of @ref ConnectionProvider::HttpConnection "HttpConnection" (the CA certificates, the
+      trust store, the pinned certificate, the client certificate and key, and the verification settings), which the
+      client takes for the origin of the connection's URL (qore#9130)
 
     @see @ref OneRecordClient::OneRecordClient "OneRecordClient::constructor()" for more
     information on the above options
@@ -116,10 +119,12 @@ public class OneRecordConnection inherits ConnectionProvider::HttpBasedConnectio
         hash<auto> client_opts = real_opts - "url";
         client_opts.url = http_url;
 
-        OneRecordClient client(http_url, <OneRecordClientOptions>{
+        # the TLS client options of the connection (qore#9130)
+        hash<OneRecordClientOptions> opts = cast<hash<OneRecordClientOptions>>({
             "connect_timeout": client_opts.connect_timeout,
             "timeout": client_opts.timeout,
-        });
+        } + HttpClientIo::http_client_tls_client_options(client_opts));
+        OneRecordClient client(http_url, opts);
 
         if (connect) {
             client.getServerInfo();

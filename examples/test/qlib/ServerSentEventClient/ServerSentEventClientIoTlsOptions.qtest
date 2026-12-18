@@ -1,0 +1,117 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with CA files and directories, trust stores, pinned certificates and client certificates of the REST client of the SSE client
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires ConnectionProvider
+%requires ServerSentEventClient
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class ServerSentEventClientIoTlsOptionsTest
+
+#! answers every request with a stream of one event
+class TlsSseHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{
+            "code": 200,
+            "hdr": {"Content-Type": "text/event-stream; charset=utf-8"},
+            "body": "data: one\n\n",
+        };
+    }
+}
+
+class ServerSentEventClientIoTlsOptionsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("ServerSentEventClientIo TLS client options", "1.0") {
+        addTestCase("constructor options", \constructorOptions());
+        addTestCase("connection options", \connectionOptions());
+        addTestCase("connection data provider", \connectionDataProvider());
+        addTestCase("options kept by a reconnect", \reconnect());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new TlsSseHandler());
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    constructorOptions() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "ServerSentEventClientIo", sub (string url, hash<auto> opts) {
+            ServerSentEventClientIo c({"url": regex_subst(url, "^https:", "sses:")} + opts);
+            on_exit c.disconnect();
+            c.connect();
+        });
+        m.invalid_err = "SSE-ERROR|OPTION-ERROR";
+        m.run();
+    }
+
+    connectionOptions() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "ServerSentEventConnection", sub (string url, hash<auto> opts) {
+            ServerSentEventConnection conn("sse-tls", "", regex_subst(url, "^https:", "sses:"), {}, opts);
+            ServerSentEventClientIo c = conn.getAsync(False);
+            on_exit c.disconnect();
+            c.connect();
+        });
+        m.invalid_err = "SSE-ERROR|OPTION-ERROR";
+        m.connection = True;
+        m.run();
+    }
+
+    #! the client of the connection's data provider takes the connection's TLS options (qore#9124)
+    connectionDataProvider() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "ServerSentEventConnection data provider", sub (string url, hash<auto> opts) {
+            ServerSentEventConnection conn("sse-tls", "", regex_subst(url, "^https:", "sses:"), {}, opts);
+            ServerSentEventClientDataProvider p = conn.getDataProvider();
+            ServerSentEventClientIo c = p.getClient();
+            on_exit c.disconnect();
+            c.connect();
+        });
+        m.invalid_err = "SSE-ERROR|OPTION-ERROR";
+        m.connection = True;
+        m.run();
+    }
+
+    reconnect() {
+        checkPki();
+        # the trust store is the only trust: the client reaches the server again only if it is kept
+        ServerSentEventClientIo c({"url": s.url, "ssl_trust_store": s.pki.trustStore()});
+        c.connect();
+        c.disconnect();
+        c.connect();
+        c.disconnect();
+        # a wrong pin is refused also when the client connects again, when the chain is trusted
+        ServerSentEventClientIo p({"url": s.url, "ssl_ca_file": s.pki.ca_file, "ssl_pinned_cert": s.pki.other_cert});
+        for (int i = 0; i < 2; ++i) {
+            try {
+                p.connect();
+                fail("a wrong pin was accepted");
+            } catch (hash<ExceptionInfo> ex) {
+                assertRegex("(?i)pinned", ex.err + ": " + ex.desc);
+            }
+            p.disconnect();
+        }
+    }
+}

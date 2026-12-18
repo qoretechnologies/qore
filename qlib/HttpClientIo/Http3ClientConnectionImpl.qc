@@ -144,6 +144,22 @@ public class Http3ClientConnection inherits HttpClientConnection {
         return poll_op.isHandshakeComplete();
     }
 
+    #! Returns @ref True if the connection takes no new request for good: it is closed, or it is closing
+    /** Extends the base class check: a connection that is ready whose QUIC session has closed (the server or a timeout
+        closed it, as when the server refuses the client's certificate after the handshake) is closing; the connection
+        is marked closed once its poll operation has recorded the error of the close, and until then
+        @ref tryReserveStream() refuses it, as it refuses a closed connection
+
+        Does not block
+    */
+    bool isClosing() {
+        # the state is read before the session: a connection goes from ready only to draining or closed, and a closed
+        # session never opens again, so a ready connection whose session is closed after the state was read is seen
+        int cs = getConnectionState();
+        return cs == HttpClientConnectionState::Closed || cs == HttpClientConnectionState::Draining
+            || (cs == HttpClientConnectionState::Ready && !poll_op.isQuicSessionOpen());
+    }
+
     #! Returns the QUIC session ID (0 if not yet connected)
     int getSessionId() {
         return poll_op.getSessionId();
@@ -179,6 +195,45 @@ public class Http3ClientConnection inherits HttpClientConnection {
             return False;
         }
         return True;
+    }
+
+    #! Raises the error of the end of the QUIC session if a request could not be submitted because it ended
+    /** A server can close the session at any time after the handshake, also after the stream of a request was
+        reserved and before the request is submitted (an mTLS server that refuses a client without a certificate
+        closes it right after the handshake).  The connection's I/O thread finds the close before it records the
+        session's error and marks the connection closed, so the submit can fail with an internal error of the ended
+        session (\c QUIC-ERROR, \c HTTP3-STATE-ERROR) while the connection is still ready, or find it closed.  The
+        connection is then closed, which waits for its I/O thread, and the session's own error is raised, as by
+        @ref HttpClientConnection::waitForReady() for a connection that ends before it is ready: a refused
+        certificate or a denial of the sandbox as it is, another error as \c HTTPCLIENT-CONNECT-ERROR, which the
+        connection manager handles as a failed connection (qore#9137).  Nothing is raised if the session has not
+        ended, or if the connection ended without an error.  The close is recorded in the recent closes of the
+        connection manager's @ref HttpClientConnectionManager::getStats().
+
+        @throw HTTPCLIENT-CONNECT-ERROR the session ended with an error, which is given in the argument
+    */
+    private raiseIfEndedOnSubmit() {
+        # the session ended if the connection is closing (see isClosing()), unless it is draining with its session
+        # still open; a connection goes from draining only to closed, and a closed session never opens again, so the
+        # second read of the state cannot hide an ended session
+        if (!isClosing() || (self.getConnectionState() == HttpClientConnectionState::Draining
+                && poll_op.isQuicSessionOpen())) {
+            return;
+        }
+        log(LoggerLevel::DEBUG, "closing the connection: its QUIC session ended before a request could be submitted");
+        # recorded with the manager like the close of a connection whose session ended before its first stream was
+        # reserved, as the completion of the I/O operation that the close cancels records nothing
+        recordCloseWithManager("its QUIC session ended before a request could be submitted");
+        # the close waits for the I/O thread, which records the session's error before it marks the connection closed
+        try { close(); } catch () {}
+        *hash<auto> err = getPollOperation().getError();
+        if (!err.err) {
+            return;
+        }
+        if (http_is_terminal_connection_error(err)) {
+            throw err.err, err.desc, err;
+        }
+        throw "HTTPCLIENT-CONNECT-ERROR", sprintf("connection closed: %s: %s", err.err, err.desc ?? "unknown"), err;
     }
 
     #! Atomically checks capacity and reserves a stream slot (QUIC-specific)
@@ -232,16 +287,34 @@ public class Http3ClientConnection inherits HttpClientConnection {
     int submitRequestImpl(string method, string path, *hash<auto> headers,
             *data body, Promise promise) {
         checkRequestBody(method, headers, body);
-        return poll_op.submitRequest(method, path, headers, body, promise,
-            max_concurrent_streams);
+        bool sent = False;
+        try {
+            return poll_op.submitRequest(method, path, headers, body, promise,
+                max_concurrent_streams, False, \sent);
+        } catch (hash<ExceptionInfo> ex) {
+            # only a request that could not be submitted raises the ended session as a connect error (qore#9137);
+            # a request that was already sent keeps its post-submit close error such as HTTP3-PEER-CLOSE (qore#7011, qore#9379)
+            if (!sent) {
+                raiseIfEndedOnSubmit();
+            }
+            rethrow;
+        }
     }
 
     #! Submits a request using CompositeAction (Promise + EventNotifier) — HTTP/3
     int submitRequestWithNotifierImpl(string method, string path, *hash<auto> headers,
             *data body, Promise promise, EventNotifier notifier) {
         checkRequestBody(method, headers, body);
-        return poll_op.submitRequestWithNotifier(method, path, headers, body, promise,
-            notifier, max_concurrent_streams);
+        bool sent = False;
+        try {
+            return poll_op.submitRequestWithNotifier(method, path, headers, body, promise,
+                notifier, max_concurrent_streams, \sent);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!sent) {
+                raiseIfEndedOnSubmit();
+            }
+            rethrow;
+        }
     }
 
     #! Cancels a request (protocol-specific)
@@ -335,19 +408,35 @@ public class Http3ClientConnection inherits HttpClientConnection {
         poll_op.releaseStream(stream_id);
     }
 
+    #! Raises HTTP3-CONNECTION-CLOSED if the connection or its poll operation is closed
+    /** A connection whose QUIC session ended is reported as closed whether or not the I/O thread has recorded the end
+        yet: once it has, the connection and its poll operation are closed, and the state checks of the sends would
+        raise HTTP3-STATE-ERROR, while before then the check of the session raises HTTP3-CONNECTION-CLOSED; the error
+        that the poll operation recorded, if any, is the exception's argument
+    */
+    private:internal throwIfClosed() {
+        if (self.isClosed() || poll_op.isClosed()) {
+            throw "HTTP3-CONNECTION-CLOSED", "QUIC connection is closed", poll_op.getError();
+        }
+    }
+
     #! Sends trailers that end the request body of a streaming request
     /** @param stream_id the HTTP/3 stream ID
         @param trailers the trailer fields
 
-        @throw HTTP3-STATE-ERROR if the connection is neither ready nor draining
-        @throw HTTP3-CONNECTION-CLOSED if the QUIC session is closed
+        @throw HTTP3-STATE-ERROR if the connection is neither ready nor draining (nor closed)
+        @throw HTTP3-CONNECTION-CLOSED if the connection or its QUIC session is closed
         @throw QUIC-ERROR if the trailers cannot be sent
 
         @since HttpClientIo 1.0
     */
     sendTrailers(int stream_id, hash<string, string> trailers) {
+        # Sample readiness before checking closed so a close between the two checks cannot raise
+        # HTTP3-STATE-ERROR (Closed is terminal).
+        bool can_send = self.canSendOnStreams();
+        throwIfClosed();
         # a draining connection completes the streams in progress
-        if (!self.canSendOnStreams()) {
+        if (!can_send) {
             throw "HTTP3-STATE-ERROR",
                 sprintf("cannot send trailers in state: %y", self.getConnectionState());
         }
@@ -356,7 +445,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
             setCloseReason("its QUIC session is closed");
             self.setClosed();
             throw "HTTP3-CONNECTION-CLOSED",
-                "QUIC session closed; connection evicted from pool";
+                "QUIC session closed; connection evicted from pool", poll_op.getError();
         }
         *AsyncSocketIoController ctl;
         {
@@ -365,7 +454,17 @@ public class Http3ClientConnection inherits HttpClientConnection {
             ctl = controller_ref;
         }
         log(LoggerLevel::DEBUG, "sending trailers on stream %d", stream_id);
-        sock.sendQuicClientTrailers(stream_id, trailers);
+        try {
+            sock.sendQuicClientTrailers(stream_id, trailers);
+        } catch (hash<ExceptionInfo> ex) {
+            if ((ex.err == "QUIC-ERROR" && ex.desc == "no active QUIC session on this socket")
+                    || ex.err == "SOCKET-CLOSED") {
+                setCloseReason("its QUIC session is closed");
+                self.setClosed();
+                throw "HTTP3-CONNECTION-CLOSED", "QUIC connection is closed", poll_op.getError();
+            }
+            rethrow;
+        }
         if (ctl) {
             ctl.wakeSocket(sock: sock);
         }
@@ -386,7 +485,9 @@ public class Http3ClientConnection inherits HttpClientConnection {
         @return 0 on success, -1 on error
 
         @throw HTTP3-STATE-ERROR if the connection is neither ready nor draining (a draining connection completes the
-        streams in progress)
+        streams in progress) nor closed
+        @throw HTTP3-CONNECTION-CLOSED if the connection or its QUIC session is closed, also when the session ends while
+        the send waits for the stream's send buffer to drain
         @throw HTTP3-FLOW-CONTROL if the stream's send buffer did not drain within \a drain_timeout; nothing was
         sent
         @throw QUIC-STREAM-CLOSED if the server stopped reading the stream or closed it without an error and
@@ -395,8 +496,12 @@ public class Http3ClientConnection inherits HttpClientConnection {
         @throw QUIC-STREAM-RESET if the server reset the stream with an error
     */
     int sendStreamData(int stream_id, *data data, bool end_stream = False, timeout drain_timeout = 0) {
+        # Sample readiness before checking closed so a close between the two checks cannot raise
+        # HTTP3-STATE-ERROR (Closed is terminal).
+        bool can_send = self.canSendOnStreams();
+        throwIfClosed();
         # a draining connection completes the streams in progress
-        if (!self.canSendOnStreams()) {
+        if (!can_send) {
             throw "HTTP3-STATE-ERROR",
                 sprintf("cannot send data in state: %y", self.getConnectionState());
         }
@@ -485,8 +590,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
         checkRequestBody(method, headers, body, streaming);
         *AsyncSocketIoController ctl;
         if (!self.isReady()) {
-            throw "HTTPCLIENT-STATE-ERROR",
-                sprintf("connection not ready: state=%y", self.getConnectionState());
+            throwNotReadyForSubmit();
         }
         {
             AutoLock al(lock);
@@ -496,8 +600,17 @@ public class Http3ClientConnection inherits HttpClientConnection {
 
         log(LoggerLevel::DEBUG, "submitting request: %s %s (streaming=%y)",
             method, http_client_diagnostic_target(path), streaming);
-        int stream_id = poll_op.submitRequest(method, path, headers, body, promise,
-            max_concurrent_streams, streaming);
+        bool sent = False;
+        int stream_id;
+        try {
+            stream_id = poll_op.submitRequest(method, path, headers, body, promise, max_concurrent_streams,
+                streaming, \sent);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!sent) {
+                raiseIfEndedOnSubmit();
+            }
+            rethrow;
+        }
 
         if (ctl) {
             ctl.wakeSocket(sock: getSocketIntern());
@@ -525,8 +638,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
             *EventNotifier notifier, bool sse_install_eligible = False) {
         checkRequestBody(method, headers, body, streaming);
         if (!self.isReady()) {
-            throw "HTTPCLIENT-STATE-ERROR",
-                sprintf("connection not ready: state=%y", self.getConnectionState());
+            throwNotReadyForSubmit();
         }
         *AsyncSocketIoController ctl;
         {
@@ -537,9 +649,17 @@ public class Http3ClientConnection inherits HttpClientConnection {
 
         log(LoggerLevel::DEBUG, "submitting streaming request: %s %s (streaming=%y)",
             method, http_client_diagnostic_target(path), streaming);
-        int stream_id = poll_op.submitRequestWithChannel(method, path, headers, body,
-            channel, max_concurrent_streams, streaming, notifier,
-            sse_install_eligible);
+        bool sent = False;
+        int stream_id;
+        try {
+            stream_id = poll_op.submitRequestWithChannel(method, path, headers, body, channel, max_concurrent_streams,
+                streaming, notifier, sse_install_eligible, \sent);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!sent) {
+                raiseIfEndedOnSubmit();
+            }
+            rethrow;
+        }
 
         if (ctl) {
             ctl.wakeSocket(sock: getSocketIntern());
@@ -567,8 +687,7 @@ public class Http3ClientConnection inherits HttpClientConnection {
             Queue queue, *EventNotifier notifier) {
         checkRequestBody(method, headers, body);
         if (!self.isReady()) {
-            throw "HTTPCLIENT-STATE-ERROR",
-                sprintf("connection not ready: state=%y", self.getConnectionState());
+            throwNotReadyForSubmit();
         }
         *AsyncSocketIoController ctl;
         {
@@ -578,8 +697,17 @@ public class Http3ClientConnection inherits HttpClientConnection {
         }
 
         log(LoggerLevel::DEBUG, "submitting SSE request: %s %s", method, http_client_diagnostic_target(path));
-        int stream_id = poll_op.submitRequestWithQueue(method, path, headers, body,
-            queue, max_concurrent_streams, notifier);
+        bool sent = False;
+        int stream_id;
+        try {
+            stream_id = poll_op.submitRequestWithQueue(method, path, headers, body, queue, max_concurrent_streams,
+                notifier, \sent);
+        } catch (hash<ExceptionInfo> ex) {
+            if (!sent) {
+                raiseIfEndedOnSubmit();
+            }
+            rethrow;
+        }
 
         if (ctl) {
             ctl.wakeSocket(sock: getSocketIntern());
@@ -640,7 +768,7 @@ try {
 
         @return @ref True: the connection was migrated
 
-        @throw HTTP3-STATE-ERROR the connection is not ready
+        @throw HTTP3-STATE-ERROR the connection is not ready yet (nor closed)
         @throw QUIC-MIGRATION-ERROR the QUIC layer refused the migration (for example, the handshake is not
         confirmed yet, or the server disabled active migration), or the new socket could not be created; the
         connection stays on its previous path
@@ -648,13 +776,14 @@ try {
         @throw HTTP3-MIGRATION-TIMEOUT the migration did not start within \a migration_timeout: the server provided
         no spare connection ID in time (the description says so), or the I/O thread did not start it; the
         connection was not migrated
-        @throw HTTP3-CONNECTION-CLOSED the connection closed before it was migrated
+        @throw HTTP3-CONNECTION-CLOSED the connection is closed, or closed before it was migrated
         @throw SOCKET-SYNC-ON-IO-THREAD-ERROR called on an async I/O thread, which drives the connections and so
         could never see the result
 
         @see @ref HttpClientConnectionManager::migrateAll()
     */
     bool migrate(*timeout migration_timeout) {
+        throwIfClosed();
         if (!self.isReady()) {
             throw "HTTP3-STATE-ERROR",
                 sprintf("cannot migrate: connection not ready (state=%y)", self.getConnectionState());

@@ -39,6 +39,7 @@
 %requires QUnit
 %requires Logger
 %requires HttpClientIo
+%requires ../../RefusedQuicPort.qm
 
 %exec-class HttpClientH3SettledErrorTest
 
@@ -53,32 +54,24 @@ class HttpClientH3SettledErrorTest inherits QUnit::Test {
         set_return_value(main());
     }
 
-    #! Returns a port number that no TCP or UDP socket uses, with a UDP socket held on it, so that no datagram answers
-    /** @param hold set to the UDP socket that holds the port
-    */
-    private int heldUdpPort(reference<Socket> hold) {
-        const int MaxPortAttempts = 20;
-        for (int attempt = 1; ; ++attempt) {
-            Socket tmp();
-            tmp.bind("127.0.0.1:0");
-            int port = tmp.getSocketInfo().port;
-            delete tmp;
-            hold = new Socket();
-            try {
-                hold.bindINET("127.0.0.1", string(port), False, AF_INET, SOCK_DGRAM);
-                return port;
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err != "SOCKET-BIND-ERROR" || attempt == MaxPortAttempts) {
-                    rethrow;
-                }
-            }
-        }
+    #! Asserts that both TCP and UDP on 127.0.0.1:port are held so no parallel test can take the port (qore#9369)
+    private assertPortHeld(int port) {
+        Socket tcp_probe();
+        on_exit tcp_probe.close();
+        assertThrows("SOCKET-BIND-ERROR", \tcp_probe.bindINET(), ("127.0.0.1", string(port), False, AF_INET,
+            SOCK_STREAM), "TCP port stays reserved while the test runs");
+        Socket udp_probe();
+        on_exit udp_probe.close();
+        assertThrows("SOCKET-BIND-ERROR", \udp_probe.bindINET(), ("127.0.0.1", string(port), False, AF_INET,
+            SOCK_DGRAM), "UDP port stays reserved while the test runs");
     }
 
     testAbortError() {
-        Socket hold;
-        int port = heldUdpPort(\hold);
-        on_exit delete hold;
+        # bind a silent UDP socket directly on an ephemeral port so no datagram answers and no temp socket is released
+        Socket hold();
+        hold.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+        int port = hold.getSocketInfo().port;
+        on_exit hold.close();
         HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
             "protocol": "h3",
             "accept_all_certs": True,
@@ -100,11 +93,12 @@ class HttpClientH3SettledErrorTest inherits QUnit::Test {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("dbg_http3_client_hide_error() is only registered in a library debug build");
         }
-        # nothing listens on the port for TCP or UDP: both candidates are refused
-        Socket tmp();
-        tmp.bind("127.0.0.1:0");
-        int port = tmp.getSocketInfo().port;
-        delete tmp;
+        # hold both TCP (immediate RST) and UDP (immediate QUIC Version Negotiation refusal) on the same port
+        # so no parallel test can take the port while the race runs (qore#9369)
+        RefusedTcpQuicPort refused();
+        on_exit refused.close();
+        int port = refused.port;
+        assertPortHeld(port);
         HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
             "accept_all_certs": True,
             "connect_timeout": 10s,
@@ -125,10 +119,10 @@ class HttpClientH3SettledErrorTest inherits QUnit::Test {
     }
 
     testRaceReportsErrors() {
-        Socket tmp();
-        tmp.bind("127.0.0.1:0");
-        int port = tmp.getSocketInfo().port;
-        delete tmp;
+        RefusedTcpQuicPort refused();
+        on_exit refused.close();
+        int port = refused.port;
+        assertPortHeld(port);
         HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
             "accept_all_certs": True,
             "connect_timeout": 10s,
@@ -143,6 +137,7 @@ class HttpClientH3SettledErrorTest inherits QUnit::Test {
             assertTrue(ex.err != "ASSERTION-ERROR", "no candidate settled without an error: " + ex.desc);
             assertTrue(ex.desc !~ /closed without an error/, "the stand-in is not used: " + ex.desc);
             assertTrue(ex.desc =~ /H2\/TCP: /, "the TCP candidate's error is reported: " + ex.desc);
+            assertTrue(ex.desc =~ /H3\/QUIC: /, "the HTTP/3 candidate's error is reported: " + ex.desc);
         }
     }
 }

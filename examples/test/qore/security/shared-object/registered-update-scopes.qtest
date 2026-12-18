@@ -179,6 +179,8 @@ string sub change_ref_type(object doc) {
         addTestCase("a registered sandbox check that is not shared decides for every reader",
             \registeredSandboxCheckTest());
         addTestCase("a deserialized document compiles its path patterns for every reader", \deserializedPathTest());
+        addTestCase("a published type that is not frozen yet is frozen in its update scope by every reader",
+            \publishedTypeFreezeTest());
         set_return_value(main());
     }
 
@@ -404,6 +406,44 @@ string sub change_ref_type(object doc) {
         object gt = g.callFunction("make_type");
         registerHostValue({"gt": gt});
         assertEq("ok", g.callFunction("freeze_type", gt));
+    }
+
+    publishedTypeFreezeTest() {
+        Reflection::NormalMember frozen = cast<Reflection::NormalMember>(
+            Reflection::Class::forName("DataProvider::AbstractDataProviderType").getMember("frozen"));
+        foreach string mode in (("restricted", "governed", "isolated")) {
+            # a host type that a publication marked as a shared object before it was frozen: a shared object, not
+            # frozen yet
+            HashDataType t("PublishedType");
+            t.addField(new QoreDataField("a", "a field", AbstractDataProviderType::get("string")));
+            SandboxManager::freezePublishedObjects(t, ("DataProvider::AbstractDataProviderType",
+                "DataProvider::AbstractDataField"));
+            assertTrue(SandboxManager::isSharedObject(t), mode);
+            assertFalse(frozen.getValue(t) ?? False, mode);
+            # its first freeze() is the tenant's: the type is frozen in its update scope, not with the checks of a
+            # registered object that is not shared, which refuse every change of a shared object
+            Program p = tenant(mode);
+            assertEq("ok", p.callFunction("freeze_type", t), mode);
+            assertTrue(frozen.getValue(t), mode);
+            # and again
+            assertEq("ok", p.callFunction("freeze_type", t), mode);
+
+            # a host type that only SandboxManager::shareObject() marked, not frozen yet, which holds another type
+            # that is not frozen through a field that is not shared: the freeze() in the update scope goes on to the
+            # types that the type holds
+            HashDataType inner("InnerType");
+            inner.addField(new QoreDataField("b", "a field", AbstractDataProviderType::get("string")));
+            HashDataType outer("OuterType");
+            outer.addField(new QoreDataField("i", "a field", inner));
+            SandboxManager::shareObject(outer);
+            assertTrue(SandboxManager::isSharedObject(outer), mode);
+            assertFalse(SandboxManager::isRegisteredObject(outer), mode);
+            assertFalse(frozen.getValue(outer) ?? False, mode);
+            assertFalse(frozen.getValue(inner) ?? False, mode);
+            assertEq("ok", p.callFunction("freeze_type", outer), mode);
+            assertTrue(frozen.getValue(outer), mode);
+            assertTrue(frozen.getValue(inner), mode);
+        }
     }
 
     registeredSandboxCheckTest() {

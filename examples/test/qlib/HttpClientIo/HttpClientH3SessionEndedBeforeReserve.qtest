@@ -1,0 +1,262 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - an HTTP/3 connection whose QUIC session the server closes right after the handshake, before the connection manager reserves its first stream
+
+/*  HttpClientH3SessionEndedBeforeReserve.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qoretechnologies/qore#9137: the HTTP/3 winner of a happy-eyeballs race whose QUIC session the server closes right
+    after the handshake (as an mTLS server that refuses a client without a certificate does) refuses the reservation
+    of its first stream once the session has ended, which its I/O thread finds before it records the session's error
+    and marks the connection closed.  The connection manager took a refused reservation for a closed or draining
+    connection (#6193): a debug build failed its assertion, and the request went on with an ended session, whose
+    submit raised an internal error (QUIC-ERROR, HTTP3-STATE-ERROR) instead of the server's.  The manager now closes
+    the connection, which waits for its I/O thread, and the request raises the connection's own error.
+
+    The order is fixed with a latch, without sleeps: the creator thread logs the winner of the race right before it
+    pools it and reserves its first stream; the test's appender then stops the server, which closes the session, and
+    waits until the connection's I/O thread has found that the session ended and holds, with no lock held, before it
+    records the session's error and marks the connection closed ("h3-session-ended", which only the poll operation of
+    an HTTP/3 client connection reaches, so the server's own error handling in this process cannot take the hold); the
+    I/O thread is released when the manager closes the connection (HttpClientConnection::close() logs "closing
+    connection" before it waits for the I/O thread), when the request reaches its submit (a manager that did not stop
+    it in the reservation window), or when the request's attempt has failed, so that a broken manager fails the test
+    at once rather than at the 60 s bound of the hold.
+
+    The close in the reservation window is observed, not only the assertion that it avoids: the manager closes the
+    connection while its I/O thread still holds, before the I/O thread records the session's error (which the
+    request raises, so the raise itself cannot come first), the request does not reach its submit (the handling of
+    the submit window, which would raise the same error, does not run), and the manager's recent closes hold the one
+    close of the reservation window.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class HttpClientH3SessionEndedBeforeReserveTest
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, "ok");
+    }
+}
+
+#! The latch of the creator thread: the manager logs the winner of the race in it, right before it pools the winner
+#! and reserves its first stream
+class SessionEndLatch inherits LoggerAppenderWithLayout {
+    private {
+        Counter io_reached;
+        Counter io_release;
+        HttpServer server;
+        bool latched = False;
+        bool closed = False;
+        #! the ID of the connection whose session ended before its first reservation
+        *int closed_id;
+        #! the manager closed that connection while its I/O thread still held at "h3-session-ended"
+        bool closed_while_held = False;
+        #! the connection was closed by the handling of the submit window
+        bool submit_closed = False;
+        #! the protocol that won the happy-eyeballs race
+        *string winner;
+    }
+
+    constructor(Counter io_reached, Counter io_release, HttpServer server)
+            : LoggerAppenderWithLayout("latch", new LoggerLayoutPattern("%m")) {
+        self.io_reached = io_reached;
+        self.io_release = io_release;
+        self.server = server;
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type != EVENT_LOG) {
+            return;
+        }
+        if (!winner) {
+            winner = (params =~ x/happy eyeballs: (\S+) won for/)[0];
+        }
+        if (!latched && params =~ /happy eyeballs: h3 won for/) {
+            latched = True;
+            # the server closes its connections: the QUIC session with a CONNECTION_CLOSE; the creator goes on once
+            # the connection's I/O thread has found the close and holds before it records the session's error
+            background server.stopImmediate();
+            io_reached.waitForZero(30s);
+        } else if (params =~ /ended before its first stream was reserved; closing it/) {
+            # the manager logs that the session ended before it closes the connection; the I/O thread is still held
+            closed = True;
+            closed_id = (params =~ x/connection ([0-9]+) ended/)[0].toInt();
+        } else if (exists closed_id && (params =~ x/^HttpClientConnection\[([0-9]+)\/[^]]*\]: closing connection$/)[0]
+                == closed_id.toString()) {
+            # the close of that connection by the manager (HttpClientConnection::close(), which waits for the I/O
+            # thread): it is observed while the I/O thread still holds, before the request can raise the session's
+            # error, which the I/O thread records once released (qore#9137)
+            if (io_release.getCount()) {
+                closed_while_held = True;
+            }
+            SessionEndLatch::release(io_release);
+        } else if (params =~ /ended before a request could be submitted/) {
+            submit_closed = True;
+            SessionEndLatch::release(io_release);
+        }
+    }
+
+    *string winner() {
+        return winner;
+    }
+
+    bool submitClosed() {
+        return submit_closed;
+    }
+
+    bool latched() {
+        return latched;
+    }
+
+    bool closed() {
+        return closed;
+    }
+
+    bool closedWhileHeld() {
+        return closed_while_held;
+    }
+
+    static release(Counter c) {
+        if (c.getCount()) {
+            c.dec();
+        }
+    }
+}
+
+class HttpClientH3SessionEndedBeforeReserveTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpClientH3SessionEndedBeforeReserve", "1.0") {
+        addTestCase("session ended before the first reservation", \sessionEndedBeforeReserve());
+        set_return_value(main());
+    }
+
+    sessionEndedBeforeReserve() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hold points and the attempt-failed hook need a debug build of the library");
+        }
+        if (*string why = ServiceTlsPki::unavailable()) {
+            testSkip(why);
+        }
+        TmpDir tmp("h3-session-ended-");
+        ServiceTlsPki pki(tmp.path);
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("h3-session-ended", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        server.setDefaultHandler("ok", new OkHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0, "cert": new SSLCertificate(pki.localhost_cert),
+            "key": new SSLPrivateKey(pki.localhost_key),
+        }).port;
+
+        Counter io_reached(1);
+        Counter io_release(1);
+        on_exit SessionEndLatch::release(io_release);
+        # a point that only the poll operation of an HTTP/3 client connection reaches, before it records the error
+        call_function("dbg_http_hold_at", "h3-session-ended", io_reached, io_release);
+        on_exit call_function("dbg_http_hold_clear");
+        # the I/O thread is released when the request's attempt has failed (an unfixed manager closes nothing)
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAttemptFailedHook",
+            sub (hash<ExceptionInfo> ex, *int deadline) {
+                SessionEndLatch::release(io_release);
+            });
+        on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAttemptFailedHook");
+        # a request that reaches its submit was not stopped in the reservation window: the I/O thread is released
+        # there, so that the test ends at once instead of at the bound of the hold (60 s)
+        bool submitted = False;
+        call_static_method("HttpClientIo::HttpClientStreamHandle", "dbgSetBeforeSubmitHook",
+            sub (HttpClientConnection conn) {
+                submitted = True;
+                SessionEndLatch::release(io_release);
+            });
+        on_exit call_static_method("HttpClientIo::HttpClientStreamHandle", "dbgSetBeforeSubmitHook");
+
+        SessionEndLatch latch(io_reached, io_release, server);
+        Logger logger(LoggerLevel::getLevelDebug());
+        logger.addAppender(latch);
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "ssl_verify_mode": SSL_VERIFY_PEER,
+            "ssl_ca_file": pki.ca_file,
+            "logger": logger,
+            "max_request_retries": 0,
+        });
+        on_exit mgr.closeAll();
+
+        hash<ExceptionInfo> ex;
+        bool reached = False;
+        try {
+            mgr.request(sprintf("https://127.0.0.1:%d", port), "GET", "/", NOTHING, NOTHING, 20s);
+            reached = True;
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        SessionEndLatch::release(io_release);
+        # the case needs HTTP/3 to win the race: the manager has no option to connect with HTTP/3 alone through the
+        # path of a race winner, and its HTTP/2 candidate starts 100 ms after HTTP/3 (HappyEyeballsStaggerMs), so a
+        # machine too loaded for the local HTTP/3 handshake to complete in that time lets HTTP/2 win; that is reported
+        # as such, not as a failure of the manager
+        if (!latch.winner()) {
+            fail(sprintf("no protocol won the happy-eyeballs race: %s: %s", ex.err, ex.desc));
+            return;
+        }
+        if (latch.winner() != "h3") {
+            fail(sprintf("HTTP/3 did not win the happy-eyeballs race (the winner: %y), which this case needs: the "
+                "HTTP/3 handshake did not complete within the 100 ms head start of HTTP/3 (a loaded machine)",
+                latch.winner()));
+            return;
+        }
+        assertFalse(reached, "the request succeeded on a connection whose server closed it");
+        # the race was reached: HTTP/3 won, and the connection's I/O thread had found the close when the creator
+        # reserved its first stream
+        assertTrue(latch.latched(), "HTTP/3 won the race");
+        assertEq(0, io_reached.getCount(), "the I/O thread found the server's close before the reservation");
+        # the request raised the connection's own error, as the manager closed the connection
+        assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, sprintf("%s: %s (%s:%d)", ex.err, ex.desc, ex.file, ex.line));
+        assertRegex("HTTP3-PEER-CLOSE", ex.desc);
+        assertTrue(latch.closed(), "the manager closed the connection whose session ended");
+        assertTrue(latch.closedWhileHeld(), "the manager closed the connection in the reservation window, while its "
+            "I/O thread still held before it recorded the session's error");
+        assertFalse(submitted, "the request did not reach its submit");
+        # ... in the reservation window: the request was not submitted on the ended session, and the one close that
+        # the manager recorded is that of the reservation window
+        assertFalse(latch.submitClosed(), "the submit window did not find the ended session");
+        # the HTTP/2 candidate of the race is closed as the loser when its handshake completes before the race ends
+        # (as it can under load or valgrind): only the closes of the HTTP/3 connection are counted
+        list<hash<auto>> all_closes = mgr.getStats().recent_closes;
+        list<hash<auto>> closes = (select all_closes, $1.protocol == "h3") ?? ();
+        assertEq(1, closes.size(), sprintf("one close of the HTTP/3 connection was recorded: %y", all_closes));
+        assertRegex("before its first stream was reserved", closes[0].reason, "the close of the reservation window");
+    }
+}

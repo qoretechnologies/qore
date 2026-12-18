@@ -234,6 +234,7 @@ struct QoreParquetWriteOptions {
     bool has_use_threads = false;
     bool use_threads = false;
     bool store_schema = false;
+    bool sync = true;
 };
 
 static std::string qoreParquetLower(std::string value) {
@@ -590,6 +591,11 @@ static bool qoreParquetWriteOptions(const QoreHashNode* options, QoreParquetWrit
     QoreValue store_schema = options->getKeyValue("store_schema");
     if (!store_schema.isNullOrNothing()) {
         parsed.store_schema = store_schema.getAsBool();
+    }
+
+    QoreValue sync = options->getKeyValue("sync");
+    if (!sync.isNullOrNothing()) {
+        parsed.sync = sync.getAsBool();
     }
     return true;
 }
@@ -3725,8 +3731,8 @@ void QoreDataFrame::writeParquet(const std::string& path, const QoreHashNode* op
             arrow_properties_builder.build(), xsink)) {
         return;
     }
-    // the file is synced and closed, and it replaces the target
-    out.commit(xsink);
+    // the file is synced (unless the sync option is False) and closed, and it replaces the target
+    out.commit(xsink, write_options.sync);
 }
 
 QoreHashNode* QoreDataFrame::getArrowMemoryPoolInfo(const QoreStringNode* backend, ExceptionSink* xsink) {

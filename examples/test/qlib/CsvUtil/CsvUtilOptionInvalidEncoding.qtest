@@ -1,0 +1,376 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires CsvUtil
+
+%exec-class CsvUtilOptionInvalidEncodingTest
+
+#! The option errors of the CSV writer and iterator for a name or a value that is not valid in its encoding (qore#9006)
+/** The text was written with "%y", which put the invalid bytes of a UTF-8 string in the message and raised
+    ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate (a UTF-16 name cannot exist as a hash key)
+*/
+class CsvUtilOptionInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Name = "a name that is not valid in its encoding";
+        const Value = "a string that is not valid in its encoding";
+    }
+
+    constructor() : QUnit::Test("CsvUtilOptionInvalidEncoding", "1.0") {
+        addTestCase("option names", \optionNames());
+        addTestCase("option values", \optionValues());
+        addTestCase("time zones and number formats", \timeZonesAndFormats());
+        addTestCase("field descriptions", \fieldDescriptions());
+        addTestCase("field time zones in restricted code", \fieldTimeZoneRestricted());
+        addTestCase("datamap option", \datamapOption());
+        addTestCase("data values", \dataValues());
+        set_return_value(main());
+    }
+
+    optionNames() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("CSVFILEWRITER-ERROR", "writer: invalid key", getError(sub () {
+            new CsvFileWriter("/dev/null", {key: 1});
+        }), "^unknown option " + Name + " passed to CsvFileWriter::constructor\\(\\) \\(valid options: ");
+        checkException("CSVFILEWRITER-ERROR", "writer: valid key", getError(sub () {
+            new CsvFileWriter("/dev/null", {"zz": 1});
+        }), "^unknown option \"zz\" passed to CsvFileWriter::constructor\\(\\) \\(valid options: ");
+        checkException("ABSTRACTCSVITERATOR-ERROR", "iterator: invalid key", getError(sub () {
+            new CsvDataIterator("a,b", {key: 1});
+        }), "^unknown option " + Name + " passed to AbstractCsvIterator::constructor\\(\\) \\(valid options: ");
+        checkException("ABSTRACTCSVITERATOR-ERROR", "iterator: valid key", getError(sub () {
+            new CsvDataIterator("a,b", {"zz": 1});
+        }), "^unknown option \"zz\" passed to AbstractCsvIterator::constructor\\(\\) \\(valid options: ");
+    }
+
+    optionValues() {
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("CSVFILEWRITER-ERROR", "writer quote " + e, getError(sub () {
+                new CsvFileWriter("/dev/null", {"quote": (str,)});
+            }), "^expecting a string value to option \"quote\"; got a list that holds " + Value
+                + " \\(type list\\) instead$");
+            checkException("CSVFILEWRITER-ERROR", "writer quote_types " + e, getError(sub () {
+                new CsvFileWriter("/dev/null", {"quote_types": (str,)});
+            }), "^unknown type " + Value + " in option \"quote_types\" \\(known types: ");
+            checkException("CSVFILEWRITER-ERROR", "writer quote_types not a list " + e, getError(sub () {
+                new CsvFileWriter("/dev/null", {"quote_types": {"a": str}});
+            }), "^expecting a list of type names for option \"quote_types\"; got a hash that holds " + Value
+                + " \\(type hash\\) instead$");
+        }
+        # valid values are given as before
+        checkException("CSVFILEWRITER-ERROR", "writer quote valid", getError(sub () {
+            new CsvFileWriter("/dev/null", {"quote": ("a",)});
+        }), "^expecting a string value to option \"quote\"; got \\[\"a\"\\] \\(type list\\) instead$");
+        checkException("CSVFILEWRITER-ERROR", "writer quote_types valid", getError(sub () {
+            new CsvFileWriter("/dev/null", {"quote_types": ("zz",)});
+        }), "^unknown type \"zz\" in option \"quote_types\" \\(known types: ");
+    }
+
+    #! the time zone and the number format options of the writers and the iterators: the time zone was written with
+    #! "%y", and taking the length of a number format that is not valid in its encoding raised INVALID-ENCODING
+    timeZonesAndFormats() {
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("CSVFILEWRITER-ERROR", "writer timezone not a string " + e, getError(sub () {
+                new CsvFileWriter("/dev/null", {"timezone": (str,)});
+            }), "^expecting a string value to option \"timezone\"; got a list that holds " + Value
+                + " \\(type list\\) instead$");
+            checkException("CSVFILEWRITER-ERROR", "writer timezone " + e, getError(sub () {
+                new CsvFileWriter("/dev/null", {"timezone": str});
+            }), "^invalid time zone " + Value + " given for option \"timezone\": TZINFO-ERROR$");
+            checkException("CSVFILEWRITER-ERROR", "writer number_format " + e, getError(sub () {
+                new CsvFileWriter("/dev/null", {"number_format": str});
+            }), "^invalid number format " + Value + " in option \"number_format\": it is not valid in its encoding; ");
+            checkException("ABSTRACTCSVITERATOR-ERROR", "iterator number_format " + e, getError(sub () {
+                new CsvDataIterator("a,b", {"number_format": str});
+            }), "^invalid number format " + Value + " in option \"number_format\": it is not valid in its encoding; ");
+        }
+        # valid values are given and accepted as before
+        checkException("CSVFILEWRITER-ERROR", "writer timezone valid", getError(sub () {
+            new CsvFileWriter("/dev/null", {"timezone": "Zz/Zz"});
+        }), "^invalid time zone \"Zz/Zz\" given for option \"timezone\": TZINFO-ERROR: unknown time zone region "
+            "\"Zz/Zz\"$");
+        checkException("CSVFILEWRITER-ERROR", "writer number_format valid", getError(sub () {
+            new CsvFileWriter("/dev/null", {"number_format": ".."});
+        }), "^invalid number format \"..\" in option \"number_format\": the thousands and decimal separators are ");
+        assertEq("CsvFileWriter", new CsvFileWriter("/dev/null", {"timezone": "Europe/Prague",
+            "number_format": ".,2"}).className());
+    }
+
+    #! the field descriptions of the writers and the iterators: a field type that is not valid in its encoding raised
+    #! when it was looked up, and the names and the values were written with "%y"
+    fieldDescriptions() {
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            checkException("CSV-TYPE-ERROR", "field type " + e, getError(sub () {
+                new CsvDataIterator("a,b", {"fields": {"a": str}});
+            }), "unknown field type " + Value + " for field \"a\" \\(supported types: ");
+            checkException("CSV-TYPE-ERROR", "field type attribute " + e, getError(sub () {
+                new CsvFileWriter("/dev/null", {"fields": {"a": {"type": str}}});
+            }), "unknown field type " + Value + " for field \"a\" \\(supported types: ");
+            checkException("ABSTRACTCSVITERATOR-ERROR", "field number format " + e, getError(sub () {
+                new CsvDataIterator("a,b", {"fields": {"a": {"type": "int", "format": str}}});
+            }), "invalid number format " + Value + " in .*the \"format\" attribute of field \"a\": it is not valid "
+                "in its encoding; ");
+        }
+        foreach string str in (invalidStrings()) {
+            string e = str.encoding();
+            # the time zone of a field raises TZINFO-ERROR, whose message escapes the invalid bytes; the mask was
+            # parsed, which raised
+            checkException("TZINFO-ERROR", "field timezone " + e, getError(sub () {
+                new CsvDataIterator("a,b", {"fields": {"a": {"type": "date", "timezone": str}}});
+            }), "^unknown time zone region ");
+            checkException("ABSTRACTCSVITERATOR-ERROR", "field mask " + e, getError(sub () {
+                new CsvDataIterator("a,b", {"fields": {"a": {"type": "int", "mask": str}}});
+            }), "the \"mask\" attribute of field \"a\": the mask is not valid in its encoding$");
+            # the index of a field in a multi-type spec: comparing it to its integer value raised
+            # ENCODING-CONVERSION-ERROR (UTF-16), and invalid UTF-8 was taken as index 0
+            checkException("ABSTRACTCSVITERATOR-ERROR", "field index " + e, getError(sub () {
+                new CsvDataIterator("a,b", {"x": {"a": {"index": str}}}, {});
+            }), "field \"a\" \"index\" does not contain an integer value; got " + Value + "$");
+            # converting the header to lower case raised INVALID-ENCODING
+            checkException("ABSTRACTCSVITERATOR-ERROR", "field header tolwr " + e, getError(sub () {
+                new CsvDataIterator("a,b", {"fields": {"a": {"header": str}}, "tolwr": True});
+            }), "the header of field \"a\" is not valid in its encoding and cannot be converted to lower case");
+        }
+        string key = binary_to_string(<61ff>, "UTF-8");
+        # the field name was written with "%y" in every error of a field description
+        foreach hash<auto> c in (
+                {"label": "empty", "fields": {key: {}},
+                    "regex": "empty hash passed as description for field " + Name + "$"},
+                {"label": "header type", "fields": {key: {"header": 1}},
+                    "regex": "field " + Name + " \"header\" attributes expects a string value"},
+                {"label": "format of a string", "fields": {key: {"type": "string", "format": "x"}},
+                    "regex": "field " + Name + " is type \"string\", but the \"format\" attribute"},
+                {"label": "description type", "fields": {key: 1},
+                    "regex": "invalid value passed as the field description for field " + Name + ";"},
+                {"label": "mask of a string", "fields": {key: {"type": "string", "mask": "x"}},
+                    "regex": "field " + Name + " is type \"string\", but the \"mask\" attribute"},
+                ) {
+            checkException("ABSTRACTCSVITERATOR-ERROR", "field name: " + c.label, getError(sub () {
+                new CsvDataIterator("a,b", {"fields": c.fields});
+            }), c.regex);
+        }
+        checkException("ABSTRACTCSVITERATOR-ERROR", "field name: tolwr", getError(sub () {
+            new CsvDataIterator("a,b", {"fields": {key: "string"}, "tolwr": True});
+        }), "the header of field " + Name + " is not valid in its encoding and cannot be converted to lower case");
+        checkException("TZINFO-ERROR", "field timezone valid", getError(sub () {
+            new CsvDataIterator("a,b", {"fields": {"a": {"type": "date", "timezone": "Zz/Zz"}}});
+        }), "^unknown time zone region \"Zz/Zz\"$");
+        assertEq("CsvDataIterator", new CsvDataIterator("a,b", {"fields": {"a": {"type": "date",
+            "timezone": "Europe/Prague", "header": "A"}}, "tolwr": True}).className());
+        checkException("ABSTRACTCSVITERATOR-ERROR", "field index valid", getError(sub () {
+            new CsvDataIterator("a,b", {"x": {"a": {"index": "1.5"}}}, {});
+        }), "field \"a\" \"index\" does not contain an integer value; 1 vs. \"1.5\"$");
+        assertEq("CsvDataIterator", new CsvDataIterator("a,b", {"x": {"a": {"index": "0"}}}, {}).className());
+        checkException("ABSTRACTCSVITERATOR-ERROR", "field attribute name", getError(sub () {
+            new CsvDataIterator("a,b", {"fields": {"a": {key: 1}}});
+        }), "unknown field attribute value " + Name + " given for field \"a\" \\(supported attribute values: ");
+        checkException("CSV-TYPE-ERROR", "field name", getError(sub () {
+            new CsvDataIterator("a,b", {"fields": {key: "zz"}});
+        }), "unknown field type \"zz\" for field " + Name + " \\(supported types: ");
+        checkException("ABSTRACTCSVITERATOR-ERROR", "field name of an attribute", getError(sub () {
+            new CsvDataIterator("a,b", {"fields": {key: {"zz": 1}}});
+        }), "unknown field attribute value \"zz\" given for field " + Name + " \\(supported attribute values: ");
+        # valid values are given and accepted as before
+        checkException("CSV-TYPE-ERROR", "field type valid", getError(sub () {
+            new CsvDataIterator("a,b", {"fields": {"a": "zz"}});
+        }), "unknown field type \"zz\" for field \"a\" \\(supported types: ");
+        checkException("ABSTRACTCSVITERATOR-ERROR", "field attribute valid", getError(sub () {
+            new CsvDataIterator("a,b", {"fields": {"a": {"zz": 1}}});
+        }), "unknown field attribute value \"zz\" given for field \"a\" \\(supported attribute values: ");
+        assertEq("CsvDataIterator", new CsvDataIterator("1,2", {"fields": {"a": {"type": "int", "format": ".,2"},
+            "b": "string"}}).className());
+    }
+
+    #! the time zone of a field keeps the error of TimeZone: TZINFO-ERROR, and ILLEGAL-FILESYSTEM-ACCESS in code
+    #! restricted from the file system, which a sandbox relies on (a wrapper error would hide it)
+    fieldTimeZoneRestricted() {
+        Program p(PO_NO_FILESYSTEM | PO_NEW_STYLE | PO_REQUIRE_TYPES);
+        p.loadModule("CsvUtil");
+        p.parse("
+hash<auto> sub iter(string tz) {
+    try {
+        new CsvUtil::CsvDataIterator(\"a,b\", {\"fields\": {\"a\": {\"type\": \"date\", \"timezone\": tz}}});
+        return {};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"err\": ex.err, \"desc\": ex.desc};
+    }
+}
+hash<auto> sub writer(string tz) {
+    try {
+        new CsvUtil::CsvStringWriter({\"fields\": {\"a\": {\"type\": \"date\", \"timezone\": tz}}});
+        return {};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"err\": ex.err, \"desc\": ex.desc};
+    }
+}
+", "restricted");
+        foreach string f in ("iter", "writer") {
+            hash<auto> h = p.callFunction(f, "/etc/localtime");
+            assertEq("ILLEGAL-FILESYSTEM-ACCESS", h.err, f + ": a time zone path in restricted code");
+            h = p.callFunction(f, "Zz/Zz");
+            assertEq("TZINFO-ERROR", h.err, f + ": an unknown region in restricted code");
+            assertEq("unknown time zone region \"Zz/Zz\"", h.desc, f + ": an unknown region in restricted code");
+        }
+        foreach string str in (invalidStrings()) {
+            checkException("TZINFO-ERROR", "writer field timezone " + str.encoding(), getError(sub () {
+                new CsvStringWriter({"fields": {"a": {"type": "date", "timezone": str}}});
+            }), "^unknown time zone region ");
+        }
+    }
+
+    #! the "datamap" option of a writer: its value and its keys were written with "%y"
+    datamapOption() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        foreach string str in (invalidStrings()) {
+            checkException("CSVSTRINGWRITER-ERROR", "datamap not a hash " + str.encoding(), getError(sub () {
+                new CsvStringWriter({"fields": {"a": "string"}, "datamap": str});
+            }), "^expecting a hash value to option \"datamap\"; got " + Value + " \\(type string\\) instead$");
+        }
+        checkException("CSVSTRINGWRITER-ERROR", "datamap key", getError(sub () {
+            new CsvStringWriter({"fields": {"a": "string"}, "datamap": {key: 1}});
+        }), "^\"datamap\" key " + Name + " has a non-string value; got type \"integer\"$");
+        # valid values are given as before, and the option is named
+        checkException("CSVSTRINGWRITER-ERROR", "datamap not a hash valid", getError(sub () {
+            new CsvStringWriter({"fields": {"a": "string"}, "datamap": "x"});
+        }), "^expecting a hash value to option \"datamap\"; got \"x\" \\(type string\\) instead$");
+        checkException("CSVSTRINGWRITER-ERROR", "datamap key valid", getError(sub () {
+            new CsvStringWriter({"fields": {"a": "string"}, "datamap": {"zz": 1}});
+        }), "^\"datamap\" key \"zz\" has a non-string value; got type \"integer\"$");
+    }
+
+    #! the values of the data: an iterator's value, record and header read from the data, and a writer's value and
+    #! column, were written with "%y"
+    dataValues() {
+        string bad = binary_to_string(<61ff>, "UTF-8");
+        # the iterators: a value that is not a number
+        foreach hash<auto> c in (
+                {"label": "int", "type": "int", "fields": {"a": "int"}},
+                {"label": "int format", "type": "int", "fields": {"a": {"type": "int", "format": ".,2"}}},
+                {"label": "float", "type": "float", "fields": {"a": "float"}},
+                {"label": "float format", "type": "float", "fields": {"a": {"type": "float", "format": ".,2"}}},
+                {"label": "number", "type": "number", "fields": {"a": "number"}},
+                {"label": "number format", "type": "number", "fields": {"a": {"type": "number", "format": ".,2"}}},
+                ) {
+            # a value is written as before; the line iterators refuse data that is not valid in its encoding before
+            # a value is read (INVALID-ENCODING), so its error describes such a value only for the iterators' own
+            # subclasses
+            checkException("FIELD-VALUE-ERROR", "iterator value " + c.label + " valid", getError(sub () {
+                CsvDataIterator i("zz", {"fields": c.fields});
+                i.next();
+                i.getValue();
+            }), "^field \"a\" of type \"" + c.type + "\" on line 1: invalid " + c.type + " value: \"zz\"$");
+            checkException("INVALID-ENCODING", "iterator value " + c.label, getError(sub () {
+                CsvDataIterator i(bad, {"fields": c.fields});
+                i.next();
+                i.getValue();
+            }), "invalid UTF-8 encoding");
+        }
+        # the headers that the fields do not match
+        checkException("ABSTRACTCSVITERATOR-ERROR", "iterator headers", getError(sub () {
+            new CsvDataIterator("1,2", {"headers": (bad, "b"), "fields": {"x": "string"}});
+        }), "refers to the following fields not reflected in the header: \\[\"x\"\\]; known fields: a list that holds "
+            "a string that is not valid in its encoding$");
+        checkException("ABSTRACTCSVITERATOR-ERROR", "iterator headers valid", getError(sub () {
+            new CsvDataIterator("1,2", {"headers": ("a", "b"), "fields": {"x": "string"}});
+        }), "refers to the following fields not reflected in the header: \\[\"x\"\\]; known fields: \\[\"a\", "
+            "\"b\"\\]$");
+        # a requested header that does not exist
+        checkException("ABSTRACTCSVITERATOR-FIELD-ERROR", "iterator memberGate", getError(sub () {
+            CsvDataIterator i("1", {"fields": {"a": "int"}});
+            i.next();
+            i.memberGate(bad);
+        }), "^the requested header " + Name + " does not exist \\(known headers: \\[\"a\"\\]\\)$");
+        # the writers: a value or a column given to them
+        checkException("CSVSTRINGWRITER-ERROR", "writer int value", getError(sub () {
+            CsvStringWriter w({"fields": {"a": "int"}});
+            w.writeLine((bad,));
+        }), "^Line \\(1\\), Column \\(0\\) \"a\": does not contain an integer value 0 vs " + Value + "$");
+        checkException("CSVSTRINGWRITER-ERROR", "writer int column", getError(sub () {
+            CsvStringWriter w({"fields": {bad: "int"}, "write_headers": False});
+            w.writeLine(("x",));
+        }), "^Line \\(1\\), Column \\(0\\) " + Name + ": does not contain an integer value 0 vs \"x\"$");
+        # the column name of the errors of each type
+        foreach string type in ("bool", "*bool", "*int", "float", "*float", "number", "*number", "date", "*date") {
+            checkException("CSVSTRINGWRITER-ERROR", "writer " + type + " column", getError(sub () {
+                CsvStringWriter w({"fields": {bad: type}, "write_headers": False});
+                w.writeLine(("x",));
+            }), "^Line \\(1\\), Column \\(0\\) " + Name + ": does not contain a");
+            checkException("CSVSTRINGWRITER-ERROR", "writer " + type + " column valid", getError(sub () {
+                CsvStringWriter w({"fields": {"zz": type}, "write_headers": False});
+                w.writeLine(("x",));
+            }), "^Line \\(1\\), Column \\(0\\) \"zz\": does not contain a");
+        }
+        # the column name of a value that its mask cannot format
+        checkException("CSVSTRINGWRITER-ERROR", "writer mask column", getError(sub () {
+            CsvStringWriter w({"fields": {bad: {"type": "date", "mask": "YYMMDD"}}, "write_headers": False});
+            w.writeLine((1999-01-01,));
+        }), "^Line \\(1\\), Column \\(0\\) " + Name + ": ");
+        # the fields of the field specification that are not headers
+        checkException("ABSTRACTCSVITERATOR-ERROR", "fields not in the headers", getError(sub () {
+            new CsvDataIterator("x\n", {"headers": ("a",), "fields": {bad: "string"}});
+        }), "refers to the following fields not reflected in the header: \\[" + Name + "\\]; known fields: "
+            "\\[\"a\"\\]$");
+        checkException("ABSTRACTCSVITERATOR-ERROR", "fields not in the headers: valid", getError(sub () {
+            new CsvDataIterator("x\n", {"headers": ("a",), "fields": {"zz": "string"}});
+        }), "refers to the following fields not reflected in the header: \\[\"zz\"\\]; known fields: \\[\"a\"\\]$");
+        # the known headers of an unknown header requested from the iterator
+        checkException("ABSTRACTCSVITERATOR-FIELD-ERROR", "known headers", getError(sub () {
+            CsvDataIterator i("x\n", {"headers": (bad,)});
+            i.next();
+            i.memberGate("zz");
+        }), "^the requested header \"zz\" does not exist \\(known headers: \\[" + Name + "\\]\\)$");
+        checkException("CSVSTRINGWRITER-ERROR", "writer bool value", getError(sub () {
+            CsvStringWriter w({"fields": {"a": "bool"}});
+            w.writeLine((bad,));
+        }), "^Line \\(1\\), Column \\(0\\) \"a\": does not contain a boolean value: " + Value + "$");
+        checkException("CSVSTRINGWRITER-ERROR", "writer date value", getError(sub () {
+            CsvStringWriter w({"fields": {"a": "date"}});
+            w.writeLine((bad,));
+        }), "^Line \\(1\\), Column \\(0\\) \"a\": does not contain a date value \\(string\\), " + Value + "$");
+        # the "*number" error named the value where the column belongs
+        checkException("CSVSTRINGWRITER-ERROR", "writer *number value", getError(sub () {
+            CsvStringWriter w({"fields": {"a": "*number"}});
+            w.writeLine(("x",));
+        }), "^Line \\(1\\), Column \\(0\\) \"a\": does not contain a number value 0 vs \"x\"$");
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}

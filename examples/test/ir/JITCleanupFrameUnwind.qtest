@@ -106,9 +106,11 @@ class JITCleanupFrameUnwindTest inherits QUnit::Test {
                 "QORE_IR_OPT_STATS=1 %s -O%d --strip-source -o %s %s 2>&1", quote(libdir), quote(libdir),
                 quote(qcc_bin), level, quote(exe), quote(source)), \status);
             assertEq(0, status, out.substr(-2000));
-            # the function and its fast entry each have a frame
-            checkFrame(out, "rec_int_int__h[0-9a-f]+", "qcc -O" + level);
+            # the fast entry has the function's body and its frame; the normal entry binds the arguments and calls
+            # it (qore#8304)
             checkFrame(out, "rec_int_int__h[0-9a-f]+_fast_h[0-9a-f]+", "qcc -O" + level);
+            assertNRegex("IR-OPT-LLVM: cleanup-frame function=rec_int_int__h[0-9a-f]+ ", out,
+                "qcc -O" + level + ": the normal entry of rec_int_int has no frame");
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("LD_LIBRARY_PATH=%s "
                 "DYLD_LIBRARY_PATH=%s %s", quote(libdir), quote(libdir), quote(exe)), NOTHING, "QORE_JIT_TIMING=1");
             ExecModeHarness::check_loader_warnings(r);

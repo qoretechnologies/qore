@@ -167,6 +167,11 @@ public class QoreRepl {
 
     #! Creates a new REPL instance
     /** @param options Optional configuration:
+        - \c capture_output: Deliver standard output and error as \c output events to session listeners.
+          Requires a Program created by this session. Disabled by default. Before the first listener is
+          added, the queue buffers up to 256 writes. Further writes raise PROGRAM-OUTPUT-ERROR until there
+          is room. Once started, the delivery thread drains the queue until close(), discarding events
+          processed while no listener is registered. Closing the session discards pending events.
         - \c program: Use an existing Program instead of creating a new one
         - \c parse_options: Parse options for the new Program (default: PO_NEW_STYLE)
         - \c thread_notifications: the level of thread notices (see @ref qorerepl_thread_events): \c "all",
@@ -177,10 +182,17 @@ public class QoreRepl {
         @note When creating a new Program, PO_ALLOW_REPARSE is enabled to allow multiple
         parse/commit cycles required for REPL functionality. The Program is created as
         independent (no parent) to avoid inheriting restrictive parse options.
+
+        @par Restrictions:
+        @ref Qore::PO_NO_EMBEDDED_LOGIC: the REPL parses and runs code in its Program, which can be one that the
+        caller gives
     */
-    constructor(*hash<auto> options) {
+    constructor(*hash<auto> options) [dom=EMBEDDED_LOGIC] {
         opts = options ?? {};
         if (opts.program) {
+            if (opts.capture_output) {
+                throw "REPL-ERROR", "output capture requires a session-owned Program";
+            }
             pgm = opts.program;
         } else {
             # Default parse options for REPL:
@@ -191,7 +203,7 @@ public class QoreRepl {
             # Create as independent Program (True = no parent) to avoid inheriting restrictions
             pgm = new Program(parse_opts, True);
         }
-        dispatcher = new ReplEventDispatcher(pgm);
+        dispatcher = new ReplEventDispatcher(pgm, opts.capture_output ?? False);
         if (exists opts.thread_notifications) {
             setThreadNoticeLevel(opts.thread_notifications);
         }
@@ -245,10 +257,10 @@ repl.addEventListener(sub (hash<ReplEvent> ev) { notices.push(ev); });
         - only background threads started in the session's Program are reported: the threads of the embedding
           application, such as a worker that calls @ref QoreRepl::QoreRepl::eval() "eval()" or a thread that reads
           captured output, are not
-        - the session runs a thread that delivers the events while it has listeners; it is stopped before the
+        - the session runs a thread while it has listeners or is draining captured output. It stops before the
           process waits for its threads to end, so a session kept until then does not keep the process from ending
           (unless the module was loaded by code that a sandbox governs, which cannot register the exit hook that
-          stops it: remove the listeners or call @ref QoreRepl::QoreRepl::close() "close()" then)
+          stops it: call @ref QoreRepl::QoreRepl::close() "close()" then)
         - a listener that refers to this object keeps it alive until the listener is removed or the session is
           closed with @ref QoreRepl::QoreRepl::close() "close()"
     */
@@ -267,8 +279,8 @@ repl.addEventListener(sub (hash<ReplEvent> ev) { notices.push(ev); });
     }
 
     #! Removes a listener added with @ref QoreRepl::QoreRepl::addEventListener() "addEventListener()"
-    /** When the last listener is removed, the thread that delivers the events ends (this method waits for it,
-        unless it is called by a listener).
+    /** With output capture enabled the thread keeps draining output until close(). Otherwise the last removal
+        stops the thread and waits for it unless called by a listener.
 
         @return @ref True if the listener was removed, @ref False if there is no such listener
     */

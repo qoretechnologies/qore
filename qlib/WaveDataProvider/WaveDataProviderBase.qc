@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore WaveDataProvider module definition
 
-/*  WaveDataProviderBase.qc Copyright 2025 Qore Technologies, s.r.o.
+/*  WaveDataProviderBase.qc Copyright 2025 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -154,7 +154,7 @@ public class WaveDataProviderBase inherits DataProvider::AbstractDataProvider {
     hash<auto> doGraphQL(string query, *hash<auto> variables) {
         @assert(query.val(), "GraphQL query cannot be empty");
         @assert(rest, "REST client must be initialized before making GraphQL calls");
-        @debug(log(LoggerLevel::DEBUG, "doGraphQL: executing query with variables: %y", variables));
+        @debug(log(LoggerLevel::DEBUG, "doGraphQL: executing query with variables: %y", http_mask_value(variables)));
         hash<auto> response = rest.graphql(query, variables);
         @assert(response.body, "GraphQL response body cannot be null");
         if (response.body.errors) {

@@ -87,24 +87,43 @@ const TypedHashDecl* HashDeclList::find(const char* name) const {
 }
 
 HashDeclList::HashDeclList(const HashDeclList& old, const QoreParseOptions& po, qore_ns_private* ns) {
-    for (auto& i : old.hm) {
-        //printd(5, "HashDeclList::HashDeclList() this: %p hd: %p '%s' po & PO_NO_INHERIT_USER_HASHDECLS: %s sys: %s pub: %s\n", this, i.second, i.second->getName(), po & PO_NO_INHERIT_USER_HASHDECLS ? "true": "false", i.second->isSystem() ? "true": "false", typed_hash_decl_private::get(*i.second)->isPublic() ? "true": "false");
-        if (!i.second->isSystem()) {
-            if (po & PO_NO_INHERIT_USER_HASHDECLS
-                || (!typed_hash_decl_private::get(*i.second)->isPublic() && !q_inherit_all_user_code))
+    // the destructor is not called if the constructor throws, so the hashdecls added are released here
+    try {
+        for (auto& i : old.hm) {
+            //printd(5, "HashDeclList::HashDeclList() this: %p hd: %p '%s' po & PO_NO_INHERIT_USER_HASHDECLS: %s sys: %s pub: %s\n", this, i.second, i.second->getName(), po & PO_NO_INHERIT_USER_HASHDECLS ? "true": "false", i.second->isSystem() ? "true": "false", typed_hash_decl_private::get(*i.second)->isPublic() ? "true": "false");
+            if (!i.second->isSystem()) {
+                if (po & PO_NO_INHERIT_USER_HASHDECLS
+                    || (!typed_hash_decl_private::get(*i.second)->isPublic() && !q_inherit_all_user_code)) {
+                    continue;
+                }
+            } else if (po & PO_NO_INHERIT_SYSTEM_HASHDECLS) {
                 continue;
-        } else
-            if (po & PO_NO_INHERIT_SYSTEM_HASHDECLS)
-                continue;
+            }
 
-        //printd(5, "HashDeclList::HashDeclList() this: %p copying '%s' %p to target\n", this, i.second->getName(), i.second);
-        TypedHashDecl* hd = new TypedHashDecl(*i.second);
-        typed_hash_decl_private::get(*hd)->setNamespace(ns);
-        addInternal(hd);
+            //printd(5, "HashDeclList::HashDeclList() this: %p copying '%s' %p to target\n", this, i.second->getName(), i.second);
+            TypedHashDecl* hd = new TypedHashDecl(*i.second);
+            typed_hash_decl_private* p = typed_hash_decl_private::get(*hd);
+            p->setNamespace(ns);
+            // the Program that the namespace is copied into does not export the public user hashdecls that it
+            // inherited, as it does not export the classes that it inherited (qore#9051); the copy is the list's own
+            if (p->isUserPublic()) {
+                p->setInherited();
+            }
+            // the copy is released if it cannot be added
+            try {
+                addInternal(hd);
+            } catch (...) {
+                p->deref();
+                throw;
+            }
+        }
+        // Update local parent pointers to point to hashdecls in this list (not the source list)
+        // Cross-namespace parents will be resolved later by resolveExternalParentHashDecls()
+        updateLocalParentPointers();
+    } catch (...) {
+        deleteAll();
+        throw;
     }
-    // Update local parent pointers to point to hashdecls in this list (not the source list)
-    // Cross-namespace parents will be resolved later by resolveExternalParentHashDecls()
-    updateLocalParentPointers();
 }
 
 void HashDeclList::mergeUserPublic(const HashDeclList& old, qore_ns_private* ns) {
@@ -308,14 +327,26 @@ void HashDeclList::resolveExternalParentHashDecls(qore_root_ns_private* root) {
                 // Parent pointer is null but parent name is set - needs resolution
                 needs_resolution = true;
             } else {
-                // Check if the current parent is in our namespace tree
-                const qore_ns_private* parent_ns = typed_hash_decl_private::get(*current_parent)->getNamespace();
-                if (parent_ns) {
-                    const qore_root_ns_private* parent_root = parent_ns->getRoot();
-                    if (parent_root != root) {
-                        // Parent is in a different namespace tree - needs resolution
-                        needs_resolution = true;
-                    }
+#ifdef DEBUG
+                // the namespace of the parent is read next (qore#8591)
+                qore_decl_path_test_hook(hdp->getName(), 17);
+#endif
+                // the parent can be a hashdecl of another Program (a copy imported from it keeps its parent), which
+                // destroys its namespace tree in another thread when it is deleted: the root of the parent's namespace
+                // is read under the lock that the root namespace of that Program takes to clear the namespace before
+                // the tree is destroyed (qore#8591); a parent whose namespace has been cleared is not in this tree
+                bool other_tree = true;
+                typed_hash_decl_private::get(*current_parent)->withNamespaceLocked(
+                    [&other_tree, root, hdp](const qore_ns_private& n) {
+#ifdef DEBUG
+                        // the namespace of the parent has been read, and its root is read next (qore#8591)
+                        qore_decl_path_test_hook(hdp->getName(), 18);
+#endif
+                        other_tree = n.getRoot() != root;
+                    });
+                if (other_tree) {
+                    // Parent is in a different namespace tree - needs resolution
+                    needs_resolution = true;
                 }
             }
 

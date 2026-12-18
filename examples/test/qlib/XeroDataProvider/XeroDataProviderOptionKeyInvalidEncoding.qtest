@@ -1,0 +1,71 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires XeroDataProvider
+
+%exec-class XeroDataProviderOptionKeyInvalidEncodingTest
+
+#! The unknown option errors of XeroDataProvider, with an option key that is not valid in its encoding
+#! (qore#9006)
+/** The keys were written with "%y", which put the invalid bytes of a UTF-8 key in the message (a UTF-16 key cannot
+    exist: creating it raises ENCODING-CONVERSION-ERROR)
+*/
+class XeroDataProviderOptionKeyInvalidEncodingTest inherits QUnit::Test {
+    public {
+        const Desc = "a name that is not valid in its encoding";
+
+        #! each provider's constructor that takes its options
+        const Constructors = {
+            "Xero": sub (hash<auto> opts) { new XeroDataProvider::XeroDataProvider(opts); },
+        };
+    }
+
+    constructor() : QUnit::Test("XeroDataProviderOptionKeyInvalidEncoding", "1.0") {
+        addTestCase("unknown option key", \unknownKey());
+        set_return_value(main());
+    }
+
+    unknownKey() {
+        string key = binary_to_string(<61ff>, "UTF-8");
+        foreach hash<auto> i in (Constructors.pairIterator()) {
+            *hash<ExceptionInfo> ex = getError(i.value, {key: 1});
+            checkException("CONSTRUCTOR-ERROR", i.key + ": invalid key", ex, i.key == "PineconeAdmin"
+                ? "^unknown Pinecone Admin option " + Desc + "$"
+                : "^unknown option\\(s\\) \\[" + Desc + "\\]; known options: ");
+            # a valid key is given as before
+            ex = getError(i.value, {"no_such_option": 1});
+            checkException("CONSTRUCTOR-ERROR", i.key + ": valid key", ex, i.key == "PineconeAdmin"
+                ? "^unknown Pinecone Admin option \"no_such_option\"$"
+                : "^unknown option\\(s\\) \\[\"no_such_option\"\\]; known options: ");
+        }
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c, hash<auto> opts) {
+        try {
+            c(opts);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+}

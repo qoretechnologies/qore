@@ -36,8 +36,8 @@
           "message": "Maska glob na vyhľadávanie súborov na sledovanie"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.desc": {
-          "source": "The glob mask to use to match files to poll; will be treated as a regex if `regex` is `true`",
-          "message": "Maska glob na vyhľadávanie súborov na sledovanie; bude sa považovať za regulárny výraz, ak `regex` je `true`"
+          "source": "The glob mask for files to poll. Backslash is literal in a glob, and `*` matches dotfiles. Set `regex` to `true` for a regular expression.",
+          "message": "Maska glob pre súbory na sledovanie. V maske glob je spätná lomka doslovný znak a `*` zodpovedá aj súborom, ktorých názov začína bodkou. Ak chcete použiť regulárny výraz, nastavte `regex` na `true`."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
           "source": "Atomic file transfer",
@@ -50,6 +50,30 @@
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.desc": {
           "source": "Use an atomic transfer mechanism with `local_dir` where remote files are first moved to a temporary location (specified by `tempfile_template`) and then moved to the final location when they have been fully transferred.\n\nThis ensures that files will never be read until they are fully transferred",
           "message": "Použiť mechanizmus atomického prenosu s `local_dir`, kde sa vzdialené súbory najprv presunú do dočasného umiestnenia (určeného parametrom `tempfile_template`) a potom sa po úplnom prenesení presunú do konečného umiestnenia.\n\nTým sa zabezpečí, že súbory sa nebudú čítať, kým nebudú úplne prenesené"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.display_name": {
+          "source": "Binary mode",
+          "message": "Binárny režim"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.short_desc": {
+          "source": "Deliver polled file contents as binary data",
+          "message": "Doručovať obsah sledovaných súborov ako binárne dáta"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.desc": {
+          "source": "If `true` (the default for `FtpPoller`), polled file contents are delivered in the event `data` field as `binary` data with the exact bytes from the server; if `false`, file contents are delivered as a `string` (using `encoding` if set). Note that `SftpPoller` defaults to `false`",
+          "message": "Ak je `true` (predvolené pre `FtpPoller`), obsah sledovaných súborov sa doručí v poli udalosti `data` ako `binary` s presnými bajtmi zo servera; ak je `false`, obsah súboru sa doručí ako `string` (s použitím `encoding`, ak je nastavené). Poznámka: `SftpPoller` má predvolenú hodnotu `false`"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.display_name": {
+          "source": "Text encoding",
+          "message": "Kódovanie textu"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.short_desc": {
+          "source": "The character encoding for text files when binary mode is disabled",
+          "message": "Znakové kódovanie pre textové súbory pri vypnutom binárnom režime"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.desc": {
+          "source": "The character encoding to tag file `data` strings with when `binary` is `false`; ignored when `binary` is `true` (the default)",
+          "message": "Znakové kódovanie na označenie reťazcov v poli `data`, keď je `binary` nastavené na `false`; ignorované, keď je `binary` nastavené na `true` (predvolené)"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.display_name": {
           "source": "Local directory",

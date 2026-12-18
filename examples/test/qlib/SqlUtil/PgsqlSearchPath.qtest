@@ -76,6 +76,8 @@ class PgsqlSearchPathTest inherits QUnit::Test {
             \quotedObjectNames());
         addTestCase("trigger descriptions qualify ON targets when off search_path and stay schema-neutral when visible (qore#8825)",
             \triggerOnTargetVisibility());
+        addTestCase("trigger ON targets without whitespace (on\"t\") converge and negative ON patterns stay untouched (qore#8858)",
+            \triggerOnTargetDelimiters());
 
         {
             on_exit cleanup();
@@ -875,5 +877,126 @@ class PgsqlSearchPathTest inherits QUnit::Test {
         });
         assertTrue(((new PgsqlTable(ds, q_table)).getAlignSql(q_diff_event_tmpl) ?? ()).size() > 0,
             "real trigger event difference still produces alignment SQL");
+    }
+
+    #! Verifies ON target recognition without whitespace (on"t", on"s"."t", on"t"for, on/*c*/"t") and negative cases
+    #! where ON appears inside identifiers, WHEN strings, or function arguments (qore#8858)
+    private triggerOnTargetDelimiters() {
+        if (!ds) {
+            testSkip("no database connection");
+        }
+        on_exit ds.rollback();
+
+        # 1. Direct PgsqlTrigger::getCreateSql() checks for ON delimiter forms & negative cases
+        {
+            PgsqlTrigger t_nospace("trg_ns", "before insert on\"t\" for each row execute function tf()");
+            assertEq(("create trigger trg_ns before insert on sb.t for each row execute function tf()",),
+                t_nospace.getCreateSql("sb.t"),
+                "on\"t\" without whitespace rewrites to 'on sb.t' with separating space");
+
+            PgsqlTrigger t_both_nospace("trg_bns", "before insert on\"t\"for each row execute function tf()");
+            assertEq(("create trigger trg_bns before insert on sb.t for each row execute function tf()",),
+                t_both_nospace.getCreateSql("sb.t"),
+                "on\"t\"for without whitespace on either side inserts spaces around unquoted table_name");
+
+            PgsqlTrigger t_qual_nospace("trg_qns", "before insert on\"sa\".\"t\" for each row execute function tf()");
+            assertEq(("create trigger trg_qns before insert on sb.t for each row execute function tf()",),
+                t_qual_nospace.getCreateSql("sb.t"),
+                "on\"sa\".\"t\" without whitespace replaces schema+table target");
+
+            PgsqlTrigger t_comment("trg_cmt", "before insert on/*c*/\"t\" for each row execute function tf()");
+            # a comment separates tokens: no space is added after it
+            assertEq(("create trigger trg_cmt before insert on/*c*/sb.t for each row execute function tf()",),
+                t_comment.getCreateSql("sb.t"),
+                "on/*c*/\"t\" separated by block comment replaces target");
+
+            # Negative: identifiers containing "on", quoted "on" column, ON inside WHEN string and function args
+            string neg_src = "before update of action, on_col, col_on, \"on\" on\"orig\" for each row "
+                "when (new.val = ' on \"fake\" ') execute function tf(' on \"arg\" ')";
+            PgsqlTrigger t_neg("trg_neg", neg_src);
+            assertEq((
+                "create trigger trg_neg before update of action, on_col, col_on, \"on\" on sb.t for each row "
+                "when (new.val = ' on \"fake\" ') execute function tf(' on \"arg\" ')",
+            ), t_neg.getCreateSql("sb.t"),
+                "identifiers containing 'on', quoted \"on\", WHEN string, and function args stay untouched");
+
+            # Negative: source with no real ON clause, only ON inside WHEN string and function args
+            string no_on_src = "before insert for each row when (new.val = ' on \"fake\" ') "
+                "execute function tf(' on fake ')";
+            PgsqlTrigger t_no_on("trg_noon", no_on_src);
+            assertEq(("create trigger trg_noon " + no_on_src,), t_no_on.getCreateSql("sb.t"),
+                "ON inside WHEN string and function args is never matched when no ON clause exists");
+        }
+
+        # 2. Live PostgreSQL alignment convergence: on"t" template converges after one alignment
+        ds.execRaw(sprintf("create or replace function %s.sp_8858_tf() returns trigger language plpgsql "
+            "as $$ begin return new; end; $$", run_schema));
+        ds.execRaw(sprintf("create table %s.sp_8858_t (id int primary key, val text, action text, "
+            "on_col text, col_on text, \"on\" text)", run_schema));
+
+        PgsqlDatabase db(ds);
+        string tf_src = db.getFunction("sp_8858_tf()").src;
+        ds.execRaw(sprintf("drop function %s.sp_8858_tf()", run_schema));
+        hash<auto> base = {
+            "columns": {
+                "id": {"native_type": "integer", "notnull": True},
+                "val": {"native_type": "text"},
+                "action": {"native_type": "text"},
+                "on_col": {"native_type": "text"},
+                "col_on": {"native_type": "text"},
+                "on": {"native_type": "text"},
+            },
+            "primary_key": {"name": "sp_8858_t_pkey", "columns": ("id",)},
+            "functions": {"sp_8858_tf()": tf_src},
+        };
+
+        # 2a. Align from empty table using on"sp_8858_t" (no space) -> execute -> re-align must yield ()
+        PgsqlTable tmpl_nospace(ds, "sp_8858_t");
+        tmpl_nospace.setupTable(base + {
+            "triggers": {
+                "sp_8858_trg": "before insert on\"sp_8858_t\" for each row execute function sp_8858_tf()",
+            },
+        });
+        list<auto> align1 = (new PgsqlTable(ds, "sp_8858_t")).getAlignSql(tmpl_nospace) ?? ();
+        assertTrue(align1.size() > 0, "initial alignment emits CREATE TRIGGER for on\"t\" template");
+        map ds.execRaw($1), align1;
+
+        assertEq((), (new PgsqlTable(ds, "sp_8858_t")).getAlignSql(tmpl_nospace) ?? (),
+            "on\"t\" template converges with 0 SQL after one alignment");
+
+        # Also check on"t"for (no space on either side), on"schema"."t", and on/*c*/"t" against the same DB trigger
+        foreach hash<auto> variant in ((
+            {"label": "on\"t\"for", "src": "before insert on\"sp_8858_t\"for each row execute function sp_8858_tf()"},
+            {"label": "on\"schema\".\"t\"",
+                "src": sprintf("before insert on\"%s\".\"sp_8858_t\" for each row execute function sp_8858_tf()", decoy_schema)},
+            {"label": "on/*c*/\"t\"",
+                "src": "before insert on/*c*/\"sp_8858_t\" for each row execute function sp_8858_tf()"},
+        )) {
+            PgsqlTable tv(ds, "sp_8858_t");
+            tv.setupTable(base + {"triggers": {"sp_8858_trg": variant.src}});
+            assertEq((), (new PgsqlTable(ds, "sp_8858_t")).getAlignSql(tv) ?? (),
+                sprintf("%s template converges with 0 SQL", variant.label));
+        }
+
+        # 2b. on"t" WITH UPDATE OF (identifiers containing "on" + quoted "on") AND WHEN string containing ON
+        string complex_src = "before update of action, on_col, col_on, \"on\" on\"sp_8858_t\" for each row "
+            "when (new.val = ' on \"fake\" ' and new.id > 1 + 1) execute function sp_8858_tf(' on \"arg\" ')";
+        PgsqlTable tmpl_complex(ds, "sp_8858_t");
+        tmpl_complex.setupTable(base + {
+            "triggers": {
+                "sp_8858_trg": complex_src,
+            },
+        });
+        list<auto> align_c = (new PgsqlTable(ds, "sp_8858_t")).getAlignSql(tmpl_complex) ?? ();
+        assertTrue(align_c.size() > 0, "updating trigger to complex on\"t\" + WHEN + args emits alignment SQL");
+        map ds.execRaw($1), align_c;
+
+        string described_complex = (new PgsqlTable(ds, "sp_8858_t")).getTriggers().sp_8858_trg.src;
+        assertTrue(described_complex.find("' on \"fake\" '") >= 0,
+            "described trigger preserves WHEN string containing ON");
+        assertTrue(described_complex.find("' on \"arg\" '") >= 0,
+            "described trigger preserves function argument containing ON");
+        assertEq((), (new PgsqlTable(ds, "sp_8858_t")).getAlignSql(tmpl_complex) ?? (),
+            "complex on\"t\" + UPDATE OF + WHEN + args template converges with 0 SQL");
     }
 }

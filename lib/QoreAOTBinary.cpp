@@ -3634,7 +3634,7 @@ std::string qore_aot_encode_static_method_ref(const char* method_name,
                 rv += qore_aot_encode_class_ref(variant_class);
             }
             rv += "\n";
-            rv += sig->getSignatureText();
+            rv += sig->getAOTSignatureText();
         }
     } else if (arg_types && !arg_types->empty()) {
         rv += "\n";
@@ -3669,7 +3669,7 @@ std::string qore_aot_get_function_call_signature_ref(const FunctionCallNode* cal
     if (const AbstractQoreFunctionVariant* v = call->getVariant()) {
         if (AbstractFunctionSignature* sig = const_cast<AbstractQoreFunctionVariant*>(v)->getSignature()) {
             rv = "sig:";
-            rv += sig->getSignatureText();
+            rv += sig->getAOTSignatureText();
         }
     }
     // the explicit type arguments of the call (f<T>()), which serialized IR also carries (qore#5865)
@@ -3686,7 +3686,7 @@ std::string qore_aot_dot_method_ref(const char* name, const QoreMethod* method,
             ref += "\n";
             ref += qore_aot_encode_class_ref(variant->getClass(), pseudo);
             ref += "\n";
-            ref += sig->getSignatureText();
+            ref += sig->getAOTSignatureText();
         }
     }
     return ref;
@@ -5500,6 +5500,29 @@ static bool qore_aot_count_exceeds(const QoreAOTSectionBounds& bounds, uint64_t 
     return true;
 }
 
+//! Returns true and sets \a error if \a mname, the name of a member of the \a kind \a owner, is missing or empty, or
+//! repeats a name in \a seen, else adds it to \a seen
+/** A declaration adds a member under its name and asserts that the name is new, as the parser refuses a member
+    without a name and a second member of the same name: data that gives a member no name, or names a member twice,
+    is refused when it is read (qore#9129).  A name reference that a corruption changes can give another member's
+    name through the end of any other string of the pool, which ends with it.  The names point into the string pool
+    of the reader, which outlives \a seen.
+*/
+static bool qore_aot_member_name_invalid(std::unordered_set<std::string_view>& seen, const char* mname,
+        const char* section, const char* kind, const char* owner, const char* member_kind, std::string& error) {
+    if (!mname || !*mname) {
+        error = std::string("invalid ") + section + " section: " + kind + " '" + (owner ? owner : "(null)")
+            + "' has a " + member_kind + " without a name";
+        return true;
+    }
+    if (seen.insert(std::string_view(mname)).second) {
+        return false;
+    }
+    error = std::string("invalid ") + section + " section: " + kind + " '" + (owner ? owner : "(null)")
+        + "' has more than one " + member_kind + " '" + mname + "'";
+    return true;
+}
+
 const uint8_t* QoreAOTBinaryReader::getSectionData(const QoreAOTSectionHeader& section) const {
     if (!data_area) {
         return nullptr;
@@ -5822,7 +5845,15 @@ QoreValue QoreAOTBinaryReader::readValueIntern(const uint8_t*& ptr, const uint8_
             }
             const AbstractQoreZoneInfo* zone = ambient_literal_zone ? *ambient_literal_zone
                 : (loading_pgm ? loading_pgm->currentTZ() : currentTZ());
-            return QoreValue(DateTimeNode::makeAbsolute(zone, year, month, day, hour, minute, second, us));
+            // qcc reading an image (a module that the code it compiles imports) keeps the literal without a zone, as
+            // the parser does for one in the source, so that code compiled with it is resolved in the zone of the
+            // process that runs it, and not with the compiler's zone (qore#9119)
+            if (qore_aot_is_compiler_process()) {
+                return QoreValue(new QoreAmbientDateLiteral(zone, year, month, day, hour, minute, second, us));
+            }
+            // outside qcc it is resolved in the zone of the process and keeps the fields as spelled for the signature
+            // text of a default value (qore#9119)
+            return QoreValue(new QoreResolvedAmbientDate(zone, year, month, day, hour, minute, second, us));
         }
 
         case QoreAOTValueTag::VT_ABS_DATE: {
@@ -11875,8 +11906,26 @@ enum class AOTMemberDefaultEncoding {
     NativeExpr,
 };
 
+namespace {
+struct AOTWriterConstReverseMapScope {
+    QoreAOTBinaryWriter& writer;
+    const AOTConstantReverseMap* old_const_reverse_map;
+
+    AOTWriterConstReverseMapScope(QoreAOTBinaryWriter& n_writer,
+            const AOTConstantReverseMap* const_reverse_map)
+            : writer(n_writer), old_const_reverse_map(n_writer.const_reverse_map) {
+        writer.const_reverse_map = const_reverse_map;
+    }
+
+    ~AOTWriterConstReverseMapScope() {
+        writer.const_reverse_map = old_const_reverse_map;
+    }
+};
+} // anonymous namespace
+
 static bool writeNativeMemberDefaultExpr(QoreAOTBinaryWriter& writer, const QoreValue& v,
-        const std::vector<AOTLocalSlotId>* parent_locals, std::string* error) {
+        const std::vector<AOTLocalSlotId>* parent_locals, std::string* error,
+        const AOTConstantReverseMap* const_reverse_map = nullptr) {
     uint32_t start_pos = writer.position();
     writer.writeU8(static_cast<uint8_t>(QoreAOTValueTag::VT_EXPR_NATIVE));
     uint32_t size_pos = writer.position();
@@ -11888,8 +11937,8 @@ static bool writeNativeMemberDefaultExpr(QoreAOTBinaryWriter& writer, const Qore
     static const std::vector<AOTGlobalSlotId>& no_globals = *new std::vector<AOTGlobalSlotId>;
     const std::vector<AOTLocalSlotId>& locals = parent_locals ? *parent_locals : no_locals;
     qoreAOTClearExprSerializationError();
-    bool ok = classifyAndWriteExpr(writer, v, locals, no_globals,
-        writer.const_reverse_map);
+    const AOTConstantReverseMap* active_crm = const_reverse_map ? const_reverse_map : writer.const_reverse_map;
+    bool ok = classifyAndWriteExpr(writer, v, locals, no_globals, active_crm);
     std::string expr_error;
     bool expr_error_set = qoreAOTTakeExprSerializationError(expr_error);
 
@@ -11964,10 +12013,16 @@ static bool writeMemberDefaultValue(QoreAOTBinaryWriter& writer, const QoreValue
 
 static bool qoreAOTWriteDefaultArgValuePayloadImpl(QoreAOTBinaryWriter& writer, const QoreValue& v,
         const char* owner_kind, const char* owner_name, const char* param_name,
-        std::string* error, const std::vector<AOTLocalSlotId>* parent_locals) {
+        std::string* error, const std::vector<AOTLocalSlotId>* parent_locals,
+        const AOTConstantReverseMap* const_reverse_map = nullptr) {
+    // Use the caller's active constant reverse map (e.g. ctx.const_reverse_map in write_slot_CLOSURE_CREATE
+    // or const_reverse_map in classifyAndWriteExprIntern) and install it on writer.const_reverse_map so both
+    // writeNativeMemberDefaultExpr() and writer.writeValue() resolve class/namespace constants to FQNs (#9021).
+    const AOTConstantReverseMap* active_crm = const_reverse_map ? const_reverse_map : writer.const_reverse_map;
+    AOTWriterConstReverseMapScope crm_scope(writer, active_crm);
     if (v.hasNode() && v.needsEval()) {
         std::string native_error;
-        if (writeNativeMemberDefaultExpr(writer, v, parent_locals, &native_error)) {
+        if (writeNativeMemberDefaultExpr(writer, v, parent_locals, &native_error, active_crm)) {
             return true;
         }
         if (!aotValueTagPreservesMemberDefault(v)) {
@@ -12015,7 +12070,7 @@ static bool qoreAOTWriteDefaultArgValuePayloadImpl(QoreAOTBinaryWriter& writer, 
     }
 
     std::string native_error;
-    if (writeNativeMemberDefaultExpr(writer, v, parent_locals, &native_error)) {
+    if (writeNativeMemberDefaultExpr(writer, v, parent_locals, &native_error, active_crm)) {
         return true;
     }
 
@@ -12364,10 +12419,14 @@ static bool writeClassesSection(QoreAOTBinaryWriter& writer, const AOTSerializeS
             writer.writeStringRef(mi.first);
             writeTypePathRef(writer, mi.second->getTypeInfo());
             writer.writeU8(static_cast<uint8_t>(mi.second->access));
-            // flags byte — bit 0 = transient
-            uint8_t mflags = 0;
+            // flags byte — bit 0 = transient, bits 1 and 2: whether the initialization expression needs an object
+            // (QORE_AOT_MEMBER_FLAG_INIT_NEEDS_OBJECT and QORE_AOT_MEMBER_FLAG_INIT_OBJECT_USE_RECORDED, qore#8987)
+            uint8_t mflags = QORE_AOT_MEMBER_FLAG_INIT_OBJECT_USE_RECORDED;
             if (mi.second->getTransient()) {
                 mflags |= 0x01;
+            }
+            if (mi.second->initNeedsObject()) {
+                mflags |= QORE_AOT_MEMBER_FLAG_INIT_NEEDS_OBJECT;
             }
             writer.writeU8(mflags);
             // default initialization value
@@ -13414,9 +13473,10 @@ void collectDeclaredSourceFiles(qore_ns_private* ns, std::unordered_set<std::str
 
 bool qoreAOTWriteDefaultArgValuePayload(QoreAOTBinaryWriter& writer, const QoreValue& v,
         const char* owner_kind, const char* owner_name, const char* param_name,
-        std::string* error, const std::vector<AOTLocalSlotId>* parent_locals) {
+        std::string* error, const std::vector<AOTLocalSlotId>* parent_locals,
+        const AOTConstantReverseMap* const_reverse_map) {
     return qoreAOTWriteDefaultArgValuePayloadImpl(writer, v, owner_kind, owner_name,
-        param_name, error, parent_locals);
+        param_name, error, parent_locals, const_reverse_map);
 }
 
 //! Lowers a closure with terminating throws, or with debugger continuations using the native slot layout.
@@ -15356,7 +15416,8 @@ static bool classifyAndWriteExprIntern(QoreAOTBinaryWriter& writer, const QoreVa
                         // in the slot domain of the closure's parent, so that a closure in the default value binds
                         // the variables that it captures by their slots, as the closure's own captures do (#5903)
                         if (!qoreAOTWriteDefaultArgValuePayload(writer, sig->getDefaultArgList()[p],
-                                "closure", ucf->getName(), pname, &default_error, &parent_locals)) {
+                                "closure", ucf->getName(), pname, &default_error, &parent_locals,
+                                const_reverse_map)) {
                             qoreAOTSetExprSerializationError(std::move(default_error));
                             return false;
                         }
@@ -18896,6 +18957,9 @@ bool QoreAOTBinaryDeserializer::deserializeClasses(std::string& error) {
         // by the namespace (QoreClass destructor is protected)
         QoreClass* qc = new QoreClass(name, path, domain);
         qore_class_private* priv = qore_class_private::get(*qc);
+        // a user class has the uncontrolled-API domain of the image only from its parent classes, which decide the
+        // restriction classes that it is refused (qore#7832)
+        priv->own_uncontrolled = false;
         priv->loc = getBlobLocation();
         // Older records and embedded foreign classes do not attest a declaration in this Program.
         priv->declaration_owner_known = (flags & QORE_AOT_CLASS_DECLARED_BY_PROGRAM) != 0;
@@ -19013,8 +19077,13 @@ bool QoreAOTBinaryDeserializer::deserializeClasses(std::string& error) {
             // a member has 8 bytes at least: a malformed count allocates no more than the data can hold (qore#5848)
             instance_members.reserve(std::min<size_t>(num_members, ptr < end ? (end - ptr) / 8 : 0));
         }
+        // every member has a name, and only one member has it (qore#9129)
+        std::unordered_set<std::string_view> member_names;
         for (uint32_t j = 0; j < num_members; ++j) {
             const char* mname = reader.readStringRef(ptr);
+            if (qore_aot_member_name_invalid(member_names, mname, "CLASSES", "class", name, "member", error)) {
+                return false;
+            }
             const char* mtype_path = reader.readStringRef(ptr);
             uint8_t maccess = QoreAOTBinaryReader::readU8(ptr);
             uint8_t mflags = QoreAOTBinaryReader::readU8(ptr);
@@ -19060,8 +19129,13 @@ bool QoreAOTBinaryDeserializer::deserializeClasses(std::string& error) {
         if (!class_already_existed) {
             static_members.reserve(num_static);
         }
+        std::unordered_set<std::string_view> static_names;
         for (uint32_t j = 0; j < num_static; ++j) {
             const char* sm_name = reader.readStringRef(ptr);
+            if (qore_aot_member_name_invalid(static_names, sm_name, "CLASSES", "class", name, "static variable",
+                    error)) {
+                return false;
+            }
             const char* sm_type_path = reader.readStringRef(ptr);
             uint8_t sm_access = QoreAOTBinaryReader::readU8(ptr);
             // Read the serialized initial value if present. Matches the
@@ -19113,8 +19187,12 @@ bool QoreAOTBinaryDeserializer::deserializeClasses(std::string& error) {
         // preloaded for a compile (see preload_parse_constant_values)
         const bool has_const_parse_value =
             reader.getHeader().version >= QORE_AOT_CONST_PARSE_VALUE_VERSION;
+        std::unordered_set<std::string_view> const_names;
         for (uint32_t j = 0; j < num_consts; ++j) {
             const char* cname = reader.readStringRef(ptr);
+            if (qore_aot_member_name_invalid(const_names, cname, "CLASSES", "class", name, "constant", error)) {
+                return false;
+            }
             const char* ctype_path = reader.readStringRef(ptr);
             uint8_t caccess = QoreAOTBinaryReader::readU8(ptr);
             uint8_t cflags = has_const_pending_flag ? QoreAOTBinaryReader::readU8(ptr) : 0;
@@ -19624,6 +19702,12 @@ bool QoreAOTBinaryDeserializer::resolveInstanceMembers(std::string& error) {
                         priv->has_transient_member = true;
                     }
                 }
+                // whether the initialization expression needs an object (qore#8987); an image whose writer did
+                // not record it gives an expression that is evaluated as needing one, as it cannot be told
+                if ((pim.flags & QORE_AOT_MEMBER_FLAG_INIT_OBJECT_USE_RECORDED)
+                        ? (pim.flags & QORE_AOT_MEMBER_FLAG_INIT_NEEDS_OBJECT) : new_mi->initIsCode()) {
+                    new_mi->setInitNeedsObject();
+                }
             }
 
             printd(5, "AOT deser: added instance member '%s' to class '%s'\n",
@@ -19803,6 +19887,9 @@ bool QoreAOTBinaryDeserializer::resolveStaticMembers(std::string& error) {
             // at load time (see compileInitExpr / executeInitFunctions).
             QoreVarInfo* vi = new QoreVarInfo(psm.loc ? psm.loc : &loc_builtin, ti, nullptr, QoreValue(),
                 static_cast<ClassAccess>(psm.access));
+            // the initializer is code of this class: a deferred one runs in the class's Program, as for a parsed class
+            // (see QoreVarInfo::evalInit(); qore#9153)
+            vi->decl_cls = priv;
 
             // Run parseInit() first so the QoreMemberInfoBaseAccess::init
             // flag is set and future parseInit() calls (e.g. from
@@ -20580,14 +20667,20 @@ bool QoreAOTBinaryDeserializer::deserializeHashDecls(std::string& error) {
         }
         // a member has 8 bytes at least: a malformed count allocates no more than the data can hold (qore#5848)
         members.reserve(std::min<size_t>(num_members, ptr < end ? (end - ptr) / 8 : 0));
+        std::unordered_set<std::string_view> member_names;
 
         for (uint32_t j = 0; j < num_members; ++j) {
             if (j && !(j % 100) && qore_check_cancel(nullptr, "AOT hashdecl member deserialization")) {
                 error = "AOT hashdecl member deserialization cancelled";
                 return false;
             }
+            const char* mname = reader.readStringRef(ptr);
+            // a member has a name, and only one member has it (qore#9129)
+            if (qore_aot_member_name_invalid(member_names, mname, "HASHDECLS", "hashdecl", name, "member", error)) {
+                return false;
+            }
             PendingHashdeclMember mi;
-            mi.name = makeDeferredStringRef(reader.readStringRef(ptr));
+            mi.name = makeDeferredStringRef(mname);
             mi.type_path = makeDeferredStringRef(reader.readStringRef(ptr));
             uint8_t has_default = QoreAOTBinaryReader::readU8(ptr);
             if (has_default) {
@@ -20760,9 +20853,18 @@ bool QoreAOTBinaryDeserializer::deserializeEnums(std::string& error) {
         }
         // a member has 8 bytes at least: a malformed count allocates no more than the data can hold (qore#5848)
         members.reserve(std::min<size_t>(num_members, ptr < end ? (end - ptr) / 8 : 0));
+        std::unordered_set<std::string_view> member_names;
         for (uint32_t j = 0; j < num_members; ++j) {
+            const char* mname = reader.readStringRef(ptr);
+            // a member has a name, and only one member has it (qore#9129)
+            if (qore_aot_member_name_invalid(member_names, mname, "ENUMS", "enum", name, "member", error)) {
+                for (auto& m : members) {
+                    m.val.discard(nullptr);
+                }
+                return false;
+            }
             EnumMemberInfo emi;
-            emi.name = makeDeferredStringRef(reader.readStringRef(ptr));
+            emi.name = makeDeferredStringRef(mname);
             emi.val = reader.readValue(ptr, end, error, pgm);
             if (!error.empty()) {
                 error = "enum '" + std::string(name ? name : "(null)") + "' member '"
@@ -20906,6 +21008,9 @@ bool QoreAOTBinaryDeserializer::deserializeTypedefs(std::string& error) {
 
     // Store typedefs for later resolution (after all hashdecls/enums exist)
     qoreAOTReserveAdditional(pending_typedefs, count);
+    // the names of the typedefs of each namespace: a namespace adds a typedef under its name, so data that names two
+    // typedefs of a namespace the same is refused, as the parser refuses them (qore#9129)
+    std::unordered_map<uint32_t, std::unordered_set<std::string_view>> typedef_names;
     for (uint32_t i = 0; i < count; ++i) {
         const char* name = reader.readStringRef(ptr);
         const char* type_path = reader.readStringRef(ptr);
@@ -20926,6 +21031,10 @@ bool QoreAOTBinaryDeserializer::deserializeTypedefs(std::string& error) {
         // (qore#6265)
         if (!name || !*name) {
             error = "invalid TYPEDEFS section: typedef " + std::to_string(i) + " has no name";
+            return false;
+        }
+        if (qore_aot_member_name_invalid(typedef_names[ns_idx], name, "TYPEDEFS", "namespace",
+                ns_list[ns_idx]->name.c_str(), "typedef", error)) {
             return false;
         }
         {

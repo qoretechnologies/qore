@@ -1,0 +1,355 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# HttpClientRequestConnectionClose.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# test-platform: macos - the close of HTTP/1.1 client connections, and the reuse of HTTP/2 over TLS and HTTP/3 over QUIC connections of the HTTP client's connection manager
+#
+# qore#9228: an HTTP/1.x request whose Connection header has the close option (RFC 9112 section 9.6) ends its
+# connection with the response, also when the server answers it without one: the client closes the connection after
+# reading the response, and the next request opens a new connection.  A server that keeps the connection open is
+# served by a socket of the test, which reads the next request on the same connection if the client sends it there;
+# the client's close is seen as the end of the data of the connection, so no case depends on timing.  The cases with
+# HttpServer count the connections that the server accepted by the client port of each request (for HTTP/3, by its
+# QUIC session).  HTTP/2 and HTTP/3 have no Connection header (RFC 9113 section 8.2.2, RFC 9114 section 4.2): the
+# client does not send it, and the connection, whose streams other requests can share, is kept.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../../TestCertificates.qm
+
+%exec-class HttpClientRequestConnectionCloseTest
+
+#! a hang guard only
+const Timeout = 20s;
+
+#! answers every request and records the connection of each
+class ConnectionRecordingHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the connection of each request (\c conn: the client port; for HTTP/3, \c session: its QUIC session),
+        #! with the request's Connection header
+        Queue received();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        received.push({
+            "conn": cx."peer-info".port,
+            "session": cx."header-info".session_id,
+            "connection": hdr.connection,
+        });
+        # the server closes the connection after the response to /server-close
+        return <HttpResponseInfo>{"code": 200, "body": "ok", "close": cx.raw_path == "/server-close"};
+    }
+}
+
+class HttpClientRequestConnectionCloseTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpClientRequestConnectionClose", "1.0") {
+        addTestCase("a request with Connection: close ends a connection that the server keeps", \rawServerTest());
+        addTestCase("Connection options of the request are case-insensitive tokens", \rawServerTokenTest());
+        addTestCase("HttpServer: the connections of requests with and without Connection: close",
+            \httpServerTest());
+        addTestCase("HTTP/2 and HTTP/3: the Connection header is not sent, and the connection is kept",
+            \multiplexedTest());
+        set_return_value(main());
+    }
+
+    #! serves two requests: on one connection if the client sends the second on it, else on a second connection
+    /** The server never sends a Connection header, so the connection is kept unless the client closes it.  The
+        result has the keys \c connections, \c first and \c second (the request paths), \c first_connection (the
+        Connection header of the first request), and \c error if the server failed.
+    */
+    private static nothing serve(Socket listener, Queue completed) {
+        hash<auto> result;
+        *Socket first;
+        *Socket second;
+        on_exit {
+            if (first) {
+                first.close();
+            }
+            if (second) {
+                second.close();
+            }
+            listener.close();
+            completed.push(result);
+        }
+        try {
+            first = listener.accept(Timeout);
+            if (!first) {
+                throw "TEST-TIMEOUT", "the first HTTP connection was not established";
+            }
+            hash<auto> hdr = first.readHTTPHeader(Timeout);
+            result.first = hdr.path;
+            result.first_connection = hdr.connection;
+            first.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1\r\n\r\nA", Timeout);
+            # the next request on this connection, or the end of its data when the client closed it
+            *hash<auto> next;
+            try {
+                next = first.readHTTPHeader(Timeout);
+            } catch (hash<ExceptionInfo> ex) {
+                # the end of the data of the connection, as the client closed it
+                if (ex.err != "SOCKET-CLOSED" && ex.err != "SOCKET-NOT-OPEN" && ex.err != "SOCKET-HTTP-ERROR") {
+                    rethrow;
+                }
+            }
+            if (next.path) {
+                result.connections = 1;
+                result.second = next.path;
+                first.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1\r\n\r\nB", Timeout);
+                return;
+            }
+            first.close();
+            second = listener.accept(Timeout);
+            if (!second) {
+                throw "TEST-TIMEOUT", "the second HTTP connection was not established";
+            }
+            result.connections = 2;
+            result.second = second.readHTTPHeader(Timeout).path;
+            second.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 1\r\n\r\nB", Timeout);
+        } catch (hash<ExceptionInfo> ex) {
+            result.error = ex.err;
+            result.description = ex.desc;
+        }
+    }
+
+    #! sends two requests to a server that keeps its connections; the first with \a headers
+    /** @return the number of connections that the server accepted
+    */
+    private int countConnections(*hash<auto> headers, string label, *hash<auto> opts, bool hcio = False,
+            bool via_proxy = False) {
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        Queue completed();
+        background serve(listener, completed);
+        *hash<ExceptionInfo> error;
+        *string first;
+        *string second;
+        string url = sprintf("http://127.0.0.1:%d", port);
+        if (hcio) {
+            # the HTTP/1.1 connections of HttpClientIo are kept or closed alike
+            HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+            try {
+                first = mgr.request(url, "GET", "/first", headers, NOTHING, Timeout).body;
+                second = mgr.request(url, "GET", "/second", NOTHING, NOTHING, Timeout).body;
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            mgr.closeAll();
+        } else {
+            # through a proxy, the server of the test is the proxy, which the client sends the requests to
+            hash<auto> client_opts = via_proxy
+                ? {"url": "http://proxied.example.invalid", "proxy": url}
+                : {"url": url};
+            HTTPClient client(client_opts + {"timeout": Timeout} + (opts ?? {}));
+            try {
+                first = client.send(NOTHING, "GET", "/first", headers).body;
+                second = client.get("/second");
+            } catch (hash<ExceptionInfo> ex) {
+                error = ex;
+            }
+            client.disconnect();
+        }
+        hash<auto> result = completed.get(Timeout * 2);
+        assertNothing(result.error, label + ": " + result.description);
+        assertNothing(error, label);
+        assertEq(via_proxy ? "http://proxied.example.invalid/first" : "/first", result.first, label);
+        assertEq(via_proxy ? "http://proxied.example.invalid/second" : "/second", result.second, label);
+        assertEq("A", first, label);
+        assertEq("B", second, label);
+        return result.connections;
+    }
+
+    rawServerTest() {
+        # the request's close: the client closes the connection after the response, and opens a new one
+        assertEq(2, countConnections({"Connection": "close"}, "Connection: close"));
+        # the same after a request on the connection without it
+        assertEq(1, countConnections(NOTHING, "no Connection header"), "the connection is kept");
+        assertEq(1, countConnections({"Connection": "keep-alive"}, "Connection: keep-alive"),
+            "the connection is kept");
+        # HttpClientIo
+        assertEq(2, countConnections({"Connection": "close"}, "HttpClientIo Connection: close", NOTHING, True));
+        assertEq(1, countConnections(NOTHING, "HttpClientIo no Connection header", NOTHING, True),
+            "the connection is kept");
+        # an HTTP/1.0 client sends the request's close as well
+        assertEq(2, countConnections({"Connection": "close"}, "HTTP/1.0 Connection: close",
+            {"http_version": "1.0"}));
+        # the method does not matter: the request with a body
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        Queue completed();
+        background serve(listener, completed);
+        HTTPClient client({"url": sprintf("http://127.0.0.1:%d", port), "timeout": Timeout});
+        *hash<ExceptionInfo> error;
+        try {
+            assertEq("A", client.send("data", "POST", "/first", {"Connection": "close"}).body);
+            assertEq("B", client.get("/second"));
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        client.disconnect();
+        hash<auto> result = completed.get(Timeout * 2);
+        assertNothing(result.error, result.description);
+        assertNothing(error);
+        assertEq(2, result.connections, "POST with Connection: close");
+
+        # a streamed response
+        assertEq(2, streamedConnections({"Connection": "close"}), "streamed response with Connection: close");
+        assertEq(1, streamedConnections(), "streamed response: the connection is kept");
+    }
+
+    #! sends a request whose response is streamed, with \a headers, then another one; returns the number of
+    #! connections that the server accepted
+    private int streamedConnections(*hash<auto> headers) {
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        Queue completed();
+        background serve(listener, completed);
+        HTTPClient client({"url": sprintf("http://127.0.0.1:%d", port), "timeout": Timeout});
+        *hash<ExceptionInfo> error;
+        try {
+            hash<auto> info;
+            hash<auto> resp = client.sendAndStream("GET", "/first", NOTHING, headers, \info);
+            assertEq(200, resp.status_code);
+            assertEq(binary("A"), client.recvBinary(1, Timeout));
+            assertEq("B", client.get("/second"));
+        } catch (hash<ExceptionInfo> ex) {
+            error = ex;
+        }
+        client.disconnect();
+        hash<auto> result = completed.get(Timeout * 2);
+        assertNothing(result.error, result.description);
+        assertNothing(error);
+        return result.connections;
+    }
+
+    rawServerTokenTest() {
+        assertEq(2, countConnections({"Connection": "Close"}, "Close"));
+        assertEq(2, countConnections({"connection": "CLOSE"}, "lower-case name"));
+        assertEq(2, countConnections({"Connection": "keep-alive, close"}, "keep-alive, close"));
+        assertEq(2, countConnections({"Connection": " te ,\tclose "}, "token list with whitespace"));
+        # a list value is sent as one header field per element
+        assertEq(2, countConnections({"Connection": ("keep-alive", "close")}, "list value"));
+        # a token that only contains the text is not the close option
+        assertEq(1, countConnections({"Connection": "closed"}, "closed"), "the connection is kept");
+        assertEq(1, countConnections({"Connection": "xclose, keep-alive"}, "xclose"), "the connection is kept");
+        # Proxy-Connection: with a proxy, its close option ends the connection to the proxy
+        assertEq(2, countConnections({"Proxy-Connection": "close"}, "Proxy-Connection through a proxy", NOTHING, False,
+            True));
+        assertEq(2, countConnections({"Connection": "close"}, "Connection through a proxy", NOTHING, False, True));
+        assertEq(1, countConnections(NOTHING, "no Connection header through a proxy", NOTHING, False, True),
+            "the connection is kept");
+        # Proxy-Connection is for a proxy only: without one, the connection is kept
+        assertEq(1, countConnections({"Proxy-Connection": "close"}, "Proxy-Connection without a proxy"),
+            "the connection is kept");
+    }
+
+    #! starts an HttpServer with the handler; returns the server and its URL
+    private hash<auto> startServer(ConnectionRecordingHandler handler, bool tls) {
+        HttpServer hs(<HttpServerOptionInfo>{
+            "logger": new Logger("request-connection-close", LoggerLevel::getLevelWarn()),
+        });
+        hs.setDefaultHandler("record", handler);
+        hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+        };
+        if (tls) {
+            opts.cert = new SSLCertificate(TestCertificates::CertPem);
+            opts.key = new SSLPrivateKey(TestCertificates::KeyPem);
+            # no HTTP/3 advertisement, which would move the client to HTTP/3
+            opts.enable_h3 = False;
+        }
+        int port = hs.addListener(opts).port;
+        hs.waitForAsyncIo();
+        return {"server": hs, "url": sprintf("%s://127.0.0.1:%d", tls ? "https" : "http", port)};
+    }
+
+    #! returns the connection that the server recorded for the next request
+    private auto received(ConnectionRecordingHandler handler) {
+        return handler.received.get(Timeout).conn;
+    }
+
+    httpServerTest() {
+        ConnectionRecordingHandler handler();
+        hash<auto> setup = startServer(handler, False);
+        on_exit setup.server.stop();
+        HTTPClient client({"url": setup.url, "timeout": Timeout});
+        on_exit client.disconnect();
+
+        # without Connection: close, both requests use one connection
+        assertEq("ok", client.get("/"));
+        auto conn1 = received(handler);
+        assertEq("ok", client.get("/"));
+        assertEq(conn1, received(handler), "the connection is kept");
+
+        # the request's close (the server answers it with its own close): the next request opens a new connection
+        assertEq("ok", client.send(NOTHING, "GET", "/", {"Connection": "close"}).body);
+        assertEq(conn1, received(handler), "the request with close was sent on the kept connection");
+        assertEq("ok", client.send(NOTHING, "GET", "/", {"Connection": "close"}).body);
+        auto conn2 = received(handler);
+        assertNeq(conn1, conn2, "the request after the one with close opened a new connection");
+        assertEq("ok", client.get("/"));
+        auto conn3 = received(handler);
+        assertNeq(conn2, conn3, "the request after the one with close opened a new connection");
+        assertEq("ok", client.get("/"));
+        assertEq(conn3, received(handler), "the connection is kept");
+
+        # the server's close of a request without one: the next request opens a new connection
+        assertEq("ok", client.get("/server-close"));
+        assertEq(conn3, received(handler), "the request was sent on the kept connection");
+        assertEq("ok", client.get("/"));
+        assertNeq(conn3, received(handler), "the request after the server's close opened a new connection");
+    }
+
+    multiplexedTest() {
+        ConnectionRecordingHandler handler();
+        hash<auto> setup = startServer(handler, True);
+        on_exit setup.server.stop();
+
+        # HTTP/2: the header is not sent, and the connection is kept
+        {
+            HTTPClient client({"url": setup.url, "timeout": Timeout, "ssl_verify_cert": False});
+            on_exit client.disconnect();
+            assertEq("ok", client.send(NOTHING, "GET", "/", {"Connection": "close"}).body);
+            assertEq("HTTP/2", client.getHttpVersion());
+            hash<auto> r = handler.received.get(Timeout);
+            assertNothing(r.connection, "HTTP/2: the Connection header is not sent");
+            assertEq("ok", client.send(NOTHING, "GET", "/", {"Connection": "close"}).body);
+            hash<auto> r2 = handler.received.get(Timeout);
+            assertEq(r.conn, r2.conn, "HTTP/2: the connection is kept");
+        }
+
+        # HTTP/3
+        int h3_port;
+        try {
+            h3_port = setup.server.addQuicListener(<HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "cert": new SSLCertificate(TestCertificates::CertPem),
+                "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            }).port;
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("QUIC is not available: " + ex.desc);
+        }
+        setup.server.waitForAsyncIo();
+        HTTPClient client({"url": sprintf("https://127.0.0.1:%d", h3_port), "http_version": "3.0",
+            "timeout": Timeout, "ssl_verify_cert": False});
+        on_exit client.disconnect();
+        assertEq("ok", client.send(NOTHING, "GET", "/", {"Connection": "close"}).body);
+        assertEq("HTTP/3", client.getHttpVersion());
+        hash<auto> r = handler.received.get(Timeout);
+        assertNothing(r.connection, "HTTP/3: the Connection header is not sent");
+        assertEq(Type::Int, r.session.type(), "HTTP/3: the server reports the QUIC session of the request");
+        assertEq("ok", client.send(NOTHING, "GET", "/", {"Connection": "close"}).body);
+        hash<auto> r2 = handler.received.get(Timeout);
+        assertEq(r.session, r2.session, "HTTP/3: the connection is kept");
+    }
+}

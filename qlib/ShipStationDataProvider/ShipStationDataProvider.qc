@@ -84,6 +84,9 @@ public class ShipStationDataProvider inherits ShipStationDataProviderBase {
 
             # Action providers - Shipments
             "void-label": Class::forName("ShipStationVoidLabelDataProvider"),
+            "get-rates": Class::forName("ShipStationGetRatesDataProvider"),
+            "create-label": Class::forName("ShipStationCreateLabelDataProvider"),
+            "create-label-for-order": Class::forName("ShipStationCreateLabelForOrderDataProvider"),
 
             # Action providers - Stores
             "get-store": Class::forName("ShipStationGetStoreDataProvider"),

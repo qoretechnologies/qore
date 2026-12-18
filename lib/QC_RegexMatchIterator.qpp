@@ -83,8 +83,7 @@ RegexMatchIterator::RegexMatchIterator(const QoreStringNode* s, const QoreRegex*
 
 RegexMatchIterator::RegexMatchIterator(const RegexMatchIterator& old, ExceptionSink* xsink)
         : subject(old.subject), result_encoding(old.result_encoding), regex(old.regex), name_count(old.name_count),
-          name_entry_size(old.name_entry_size), name_table(old.name_table),
-          utf_validated(old.utf_validated) {
+          name_entry_size(old.name_entry_size), name_table(old.name_table) {
     if (subject) {
         subject->ref();
     }
@@ -121,34 +120,24 @@ bool RegexMatchIterator::next(ExceptionSink* xsink) {
         return false;
     }
 
-    const size_t subject_size = subject->size();
-    if (next_offset >= subject_size) {
-        m_valid = false;
-        exhausted = true;
-        return false;
+    if (!matches) {
+        matches = std::make_unique<QoreRegexGlobalMatch>(regex->getPattern(), subject->c_str(), subject->size(), md);
     }
-
-    int rc = qore_pcre2_match(regex->getPattern(),
-        reinterpret_cast<PCRE2_SPTR8>(subject->c_str()), subject_size, next_offset,
-        utf_validated ? PCRE2_NO_UTF_CHECK : 0, md, &scan);
-    assert(rc);
+    int rc = matches->next(xsink);
     if (rc < 1) {
-        if (qore_pcre2_check_match_error(rc, xsink, subject->c_str(), subject_size)) {
-            assert(*xsink);
-        }
+        // an error (rc < 0) has raised an exception
+        assert(rc >= 0 || *xsink);
         m_valid = false;
         exhausted = true;
         return false;
     }
 
-    utf_validated = true;
     match_count = rc;
-    PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
+    const PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
     match_offset = ovector[0];
     match_length = ovector[1] - ovector[0];
-    next_offset = match_length ? ovector[1] : qore_regex_after_empty_match(subject->c_str(), subject_size, ovector[1]);
     m_valid = true;
-    if (!regex->isGlobal() || next_offset > subject_size) {
+    if (!regex->isGlobal() || matches->isDone()) {
         exhausted = true;
     }
     return true;
@@ -323,7 +312,7 @@ QoreValue RegexMatchIterator::getValue(ExceptionSink* xsink) {
 }
 
 void RegexMatchIterator::reset() {
-    next_offset = 0;
+    matches.reset();
     match_offset = 0;
     match_length = 0;
     match_count = 0;

@@ -234,8 +234,8 @@ public class RegexTest inherits QUnit::Test {
 
         Regex ungreedy("a(.*)X", RE_Ungreedy);
         l = ungreedy.extractGroups("aXbXc");
-        # ungreedy: .* matches "" (empty), full match is "aX"; empty-only capture returns NOTHING
-        assertNothing(l);
+        # ungreedy: .* matches "" (empty), full match is "aX"
+        assertEq(list(""), l);
 
         # RE_Ungreedy with match
         assertTrue(ungreedy.match("aXbXc"));

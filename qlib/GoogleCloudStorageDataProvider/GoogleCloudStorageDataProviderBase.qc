@@ -372,6 +372,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         if (!rest) {
             return;
         }
+        # tls-options: none - the manager of the provider's client, with its TLS options
         return new GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo({
             "url": rest.getUrl(),
             "headers": getGcsHeaders(),
@@ -415,7 +416,9 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         int retries = 0;
         while (True) {
             try {
-                debug("GCS %s %y body: %y", method, full_path, body);
+                if (isDebugEnabled()) {
+                    debug("GCS %s %y body: %s", method, http_mask_url(full_path), http_get_value_summary(body));
+                }
                 return rest.restDoRequest(method, full_path, body, getGcsHeaders(hdr));
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
@@ -455,7 +458,9 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         int retries = 0;
         while (True) {
             try {
-                debug("GCS (raw) %s %y %d byte(s) %y", method, full_path, body.size(), content_type);
+                if (isDebugEnabled()) {
+                    debug("GCS (raw) %s %y %d byte(s) %y", method, http_mask_url(full_path), body.size(), content_type);
+                }
                 return rest.restDoRawRequest(method, full_path, body, getGcsHeaders(hdr));
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
@@ -501,8 +506,9 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         \c forbidden, \c invalid), and \c status the canonical error code.
     */
     private string getApiErrorDesc(hash<ExceptionInfo> ex, string path) {
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
         string desc = ex.desc;
-        auto body = ex.arg.body;
+        auto body = arg.body;
         # a media download error arrives as raw bytes rather than a parsed hash, because the client is
         # constructed with allow_any_response so that object content of any type survives
         if (body.typeCode() == NT_STRING || body.typeCode() == NT_BINARY) {
@@ -538,7 +544,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                 desc += ": " + primary;
             }
         }
-        return sprintf("%s (request path: %y)", desc, ex.arg.request_path ?? path);
+        return sprintf("%s (request path: %y)", desc, arg.request_path ?? path);
     }
 
     #! Returns True if the error indicates that the operation should be retried

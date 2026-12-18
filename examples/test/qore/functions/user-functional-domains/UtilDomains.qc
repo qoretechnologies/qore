@@ -33,6 +33,7 @@ class UtilDomainsBase inherits QUnit::Test {
         string data_dir;
         string tmp_dir;
         string cwd_x;
+        *RefusedTcpPort refused;
         int closed_port;
 
         #! the part of the cases that this test runs (see addPartCase())
@@ -100,12 +101,20 @@ class UtilDomainsBase inherits QUnit::Test {
         mkdir(tmp_dir);
         tmp_dir = realpath(tmp_dir);
         cwd_x = normalize_dir(getcwd() + "/x");
-        closed_port = get_free_port("127.0.0.1");
+        refused = new RefusedTcpPort();
+        closed_port = refused.port;
 
         addPartCase(1, "Util from its source", \testUtil(), "source");
         addPartCase(2, "Util from its AOT image", \testUtil(), "qmod");
 
         set_return_value(main());
+    }
+
+    globalTearDown() {
+        if (refused) {
+            refused.close();
+            remove refused;
+        }
     }
 
     #! adds the case if it is in the part that this test runs

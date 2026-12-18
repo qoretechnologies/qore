@@ -11,7 +11,7 @@ module RuntimeTypedHashInit {
     url = "https://qore.org";
 }
 
-%new-style
+%modern
 %require-types
 %strict-args
 %enable-all-warnings

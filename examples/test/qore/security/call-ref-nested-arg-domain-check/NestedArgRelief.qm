@@ -1,0 +1,37 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+# a library module of call-ref-nested-arg-domain-check.qtest that declares the external-information domain and hands
+# out call references that its own code creates (qore#8553, qore#9013)
+
+%modern
+
+module NestedArgRelief {
+    version = "1.0";
+    desc = "a module for call-ref-nested-arg-domain-check.qtest";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+    domains = "EXTERNAL_INFO";
+}
+
+public namespace NestedArgRelief {
+#! returns its argument
+public int sub id(int i) {
+    return i;
+}
+
+#! a reference to getpwuid(), a builtin function of the declared domain with an argument
+public code sub pw_ref() {
+    return \getpwuid();
+}
+
+#! a reference to getuid(), a builtin function of the declared domain
+public code sub uid_ref() {
+    return \getuid();
+}
+
+#! a reference to the module's own function
+public code sub id_ref() {
+    return \id();
+}
+}

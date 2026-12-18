@@ -65,8 +65,8 @@ public const DpqlSandboxDenialErrorCodes = {
 
 # returns True if err is a typed sandbox or security policy denial exception code: one of
 # DpqlSandboxDenialErrorCodes, or a code matching -(ACCESS|REGISTRATION)-DENIED$ or -SANDBOX-ERROR$ (qore#8594); such
-# a denial is raised unchanged by DPQL action sessions and by the record update and delete methods of
-# AbstractDataProvider (qore#8947)
+# a denial is raised unchanged by DPQL action sessions and by the record creation, update and delete methods of
+# AbstractDataProvider (qore#8947, qore#9135)
 /* takes auto because hash<ExceptionInfo>.err is auto: a string parameter would raise RUNTIME-TYPE-ERROR if a provider
    throws a non-string error value, and False for a non-string value avoids implicit string conversion
 */
@@ -202,14 +202,20 @@ public class DpqlActionSession {
     constructor(*hash<auto> opts) {
         if (opts) {
             if (opts.token_format) {
-                if (!TokenFormats{opts.token_format}) {
-                    throw "INVALID-ARGUMENT", sprintf("Unsupported token_format %y", opts.token_format);
+                if (opts.token_format.typeCode() != NT_STRING
+                        || AbstractDataProvider::isEncodingInvalid(opts.token_format)
+                        || !TokenFormats{opts.token_format}) {
+                    throw "INVALID-ARGUMENT", sprintf("Unsupported token_format %s",
+                        AbstractDataProvider::getErrorValue(opts.token_format));
                 }
                 token_format = opts.token_format;
             }
             if (opts.field_format) {
-                if (!FieldFormats{opts.field_format}) {
-                    throw "INVALID-ARGUMENT", sprintf("Unsupported field_format %y", opts.field_format);
+                if (opts.field_format.typeCode() != NT_STRING
+                        || AbstractDataProvider::isEncodingInvalid(opts.field_format)
+                        || !FieldFormats{opts.field_format}) {
+                    throw "INVALID-ARGUMENT", sprintf("Unsupported field_format %s",
+                        AbstractDataProvider::getErrorValue(opts.field_format));
                 }
                 field_format = opts.field_format;
             }
@@ -912,7 +918,7 @@ public class DpqlActionSession {
         hash<string, AbstractDataField> result;
         foreach string name in (keys fields_info) {
             hash<auto> info = fields_info{name};
-            AbstractDataProviderType type = AbstractDataProviderType::get(info.type ?? info."type.name" ?? "any");
+            AbstractDataProviderType type = Priv::get_data_type(info.type ?? info."type.name" ?? "any");
             result{name} = new QoreDataField(name, info.desc ?? info.short_desc, type);
         }
         return result;

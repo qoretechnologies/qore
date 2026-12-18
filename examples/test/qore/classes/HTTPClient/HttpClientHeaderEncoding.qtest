@@ -12,6 +12,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+%requires ../../../EncodingCapability.qm
 
 %exec-class HttpClientHeaderEncodingTest
 
@@ -101,6 +102,61 @@ class RecordingHttpServer {
     }
 }
 
+#! a peer that takes the place of an HTTP proxy: it records the request header that it receives on one connection
+#! and closes the connection
+class ProxyPeer {
+    private {
+        Socket listener();
+        binary received = binary();
+        Counter done(1);
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        background run();
+    }
+
+    int getPort() {
+        return listener.getPort();
+    }
+
+    #! waits for the connection to be closed, and returns the bytes received
+    binary getReceived() {
+        done.waitForZero();
+        return received;
+    }
+
+    #! closes the listener, after the connection was served
+    close() {
+        done.waitForZero();
+        listener.close();
+    }
+
+    private run() {
+        on_exit done.dec();
+        Socket ns;
+        try {
+            ns = listener.accept(30s);
+        } catch (hash<ExceptionInfo> ex) {
+            return;
+        }
+        on_exit ns.close();
+        while (received.find(<0d0a0d0a>) < 0) {
+            binary c;
+            try {
+                c = ns.recvBinary(-1, 30s);
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            if (!c.size()) {
+                return;
+            }
+            received += c;
+        }
+    }
+}
+
 public class HttpClientHeaderEncodingTest inherits QUnit::Test {
     private {
         # the text that would start an injected header
@@ -136,6 +192,8 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
         addTestCase("text in other encodings is sent", \sentTest());
         addTestCase("strings at the edges of the single pass", \edgeTest());
         addTestCase("error descriptions escape C1 controls", \escapeTest());
+        addTestCase("Proxy-Authorization values of the poll operations", \proxyAuthorizationTest());
+        addTestCase("strings that are not valid in their encoding", \invalidTextTest());
         set_return_value(main());
     }
 
@@ -143,6 +201,31 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
     private static string makeBad(binary b, string enc) {
         string s = b.toString(enc);
         return s + convert_encoding(Injected, enc);
+    }
+
+    #! returns the cases whose encoding the iconv library of the platform can convert their text to and from
+    /** @param cases the cases: (description, the bytes of the string, its encoding)
+        @param skipped the reason for each encoding that the platform cannot convert (musl has no EBCDIC or UTF-7) is
+        added here as a key
+    */
+    private static list<list<auto>> usable(list<list<auto>> cases, reference<hash<string, bool>> skipped) {
+        list<list<auto>> rv = ();
+        foreach list<auto> c in (cases) {
+            *string reason = encoding_cannot_convert(c[2], "Basic " + Injected);
+            if (reason) {
+                skipped{reason} = True;
+                continue;
+            }
+            rv += (c,);
+        }
+        return rv;
+    }
+
+    #! skips the test case after its other checks if the platform cannot convert some of the encodings of its checks
+    private skipUnusable(hash<string, bool> skipped) {
+        if (skipped) {
+            testSkip("%s", (keys skipped).join("; "));
+        }
     }
 
     #! asserts that the call raises err for a control, NEL or NUL character
@@ -166,7 +249,8 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
         on_exit server.stop();
         HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
         on_exit h.disconnect();
-        foreach list<auto> c in (Bad) {
+        hash<string, bool> skipped = {};
+        foreach list<auto> c in (usable(Bad, \skipped)) {
             string v = makeBad(c[1], c[2]);
             assertRefused("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {"X-Test": v}); }, c[0] + " get");
             assertRefused("HTTP-CLIENT-HEADER-ERROR", sub () { h.head("/", {"X-Test": v}); }, c[0] + " head");
@@ -186,6 +270,7 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
             }
         }
         assertNotInjected(server, "values");
+        skipUnusable(skipped);
     }
 
     nameTest() {
@@ -194,17 +279,26 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
         HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
         on_exit h.disconnect();
         # a hash key is kept in UTF-8; a NEL character in it is refused as a line end
-        foreach string name in ("X-A\u0085" + Injected, "X-A\n" + Injected, "X-A\r" + Injected,
-                convert_encoding("X-A\u0085" + Injected, "IBM037")) {
+        list<string> names = ("X-A\u0085" + Injected, "X-A\n" + Injected, "X-A\r" + Injected);
+        # why the iconv library of the platform cannot convert to and from IBM037 (musl has no EBCDIC)
+        *string reason = encoding_cannot_convert("IBM037", "X-A\u0085" + Injected);
+        if (!reason) {
+            names += convert_encoding("X-A\u0085" + Injected, "IBM037");
+        }
+        foreach string name in (names) {
             assertRefused("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {name: "v"}); }, sprintf("%y", name));
         }
         assertNotInjected(server, "names");
+        if (reason) {
+            testSkip("%s", reason);
+        }
     }
 
     defaultTest() {
         RecordingHttpServer server();
         on_exit server.stop();
-        foreach list<auto> c in (Bad) {
+        hash<string, bool> skipped = {};
+        foreach list<auto> c in (usable(Bad, \skipped)) {
             string v = makeBad(c[1], c[2]);
             assertRefused("HTTP-CLIENT-OPTION-ERROR", sub () {
                 HTTPClient h({"url": "http://127.0.0.1:" + server.getPort(), "headers": {"X-Test": v}});
@@ -216,6 +310,7 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
             h.disconnect();
         }
         assertNotInjected(server, "default headers");
+        skipUnusable(skipped);
     }
 
     requestTest() {
@@ -223,7 +318,8 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
         on_exit server.stop();
         HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
         on_exit h.disconnect();
-        foreach list<auto> c in (Bad) {
+        hash<string, bool> skipped = {};
+        foreach list<auto> c in (usable(Bad, \skipped)) {
             string v = makeBad(c[1], c[2]);
             # the request target is percent-encoded before it is sent: it is refused only for a NUL byte, which would
             # cut it, and starts no header otherwise
@@ -236,6 +332,7 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
             assertRefused("HTTP-CLIENT-METHOD-ERROR", sub () { h.send(NOTHING, "GET" + v, "/"); }, c[0] + " method");
         }
         assertNotInjected(server, "requests");
+        skipUnusable(skipped);
     }
 
     socketTest() {
@@ -244,12 +341,14 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
         Socket s();
         s.connect("127.0.0.1:" + server.getPort());
         on_exit s.close();
-        foreach list<auto> c in (Bad) {
+        hash<string, bool> skipped = {};
+        foreach list<auto> c in (usable(Bad, \skipped)) {
             string v = makeBad(c[1], c[2]);
             assertRefused("SOCKET-SEND-ERROR", sub () { s.sendHTTPMessage("GET", "/", "1.1", {"X-Test": v}); },
                 c[0] + " sendHTTPMessage");
         }
         assertNotInjected(server, "socket");
+        skipUnusable(skipped);
     }
 
     #! strings that the single pass over the bytes of a string accepts or leaves to the full check
@@ -285,38 +384,52 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
             assertRefused("HTTP-CLIENT-METHOD-ERROR", sub () { h.send(NOTHING, "GET" + v, "/"); },
                 sprintf("method %y", v));
         }
-        # a header name with a character that is not ASCII is accepted
-        h.get("/", {"X-\u00e9": "v"});
-        assertNeq(-1, server.getReceived().find(binary("\r\nX-\u00e9: v\r\n")), "name with a non-ASCII character");
+        # a header name with a character that is not ASCII is refused: a name is an ASCII HTTP token (RFC 9110
+        # section 5.6.2), as over HTTP/2 and HTTP/3, where a peer could fold such a character to another field; the
+        # client refuses it with its own error (qore#9020)
+        try {
+            h.get("/", {"X-\u00e9": "v"});
+            assertTrue(False, "name with a non-ASCII character: no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-CLIENT-HEADER-ERROR", ex.err, "name with a non-ASCII character");
+            assertRegex("not an HTTP token \\(4 bytes, first byte that is not allowed at offset 2\\)", ex.desc,
+                "name with a non-ASCII character");
+        }
+        assertEq(-1, server.getReceived().find(binary("X-\u00e9")), "name with a non-ASCII character: not sent");
         assertEq(-1, server.getReceived().find(binary("X-Bad")), "no refused header sent");
     }
 
-    #! the description of an error for a name or a method shows a C1 control character escaped, not as a line end
+    #! the description of an error for a method shows a C1 control character escaped, not as a line end; the error of a
+    #! name gives no character of it, only its length and the offset of its first byte that is not allowed, as a value
+    #! or a secret can be in a name given as "name: value" (qore#9020)
     escapeTest() {
         RecordingHttpServer server();
         on_exit server.stop();
         HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
         on_exit h.disconnect();
+        try {
+            h.send(NOTHING, "GET\u0085" + Injected, "/");
+            assertTrue(False, "method: no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("contains a NEL character", ex.desc, "method");
+            assertEq(-1, ex.desc.find("\u0085"), "method: no raw NEL");
+            assertNeq(-1, ex.desc.find("\\xc2\\x85"), "method: NEL escaped");
+        }
         foreach list<auto> c in (
-                ("name", sub () { h.get("/", {"X-A\u0085" + Injected: "v"}); }),
-                ("method", sub () { h.send(NOTHING, "GET\u0085" + Injected, "/"); }),
-                ("name with another C1 control", sub () { h.get("/", {"X-A\u0085\u009f": "v"}); }),
+                ("name", sub () { h.get("/", {"X-A\u0085" + Injected: "v"}); }, "3"),
+                ("name with another C1 control", sub () { h.get("/", {"X-A\u0085\u009f": "v"}); }, "3"),
+                ("name with a C1 control before NEL", sub () { h.get("/", {"X-A\u009f\u0085": "v"}); }, "5"),
             ) {
             try {
                 c[1]();
                 assertTrue(False, c[0] + ": no exception");
             } catch (hash<ExceptionInfo> ex) {
-                assertRegex("contains a NEL character", ex.desc, c[0]);
+                assertRegex("name contains a control character or a NEL character.*first byte that is not allowed at "
+                    "offset " + c[2] + "\\)", ex.desc, c[0]);
+                assertEq(-1, ex.desc.find("X-A"), c[0] + ": no character of the name");
                 assertEq(-1, ex.desc.find("\u0085"), c[0] + ": no raw NEL");
-                assertNeq(-1, ex.desc.find("\\xc2\\x85"), c[0] + ": NEL escaped");
+                assertEq(-1, ex.desc.find("\\xc2"), c[0] + ": no escaped character of the name");
             }
-        }
-        try {
-            h.get("/", {"X-A\u009f\u0085": "v"});
-            assertTrue(False, "C1: no exception");
-        } catch (hash<ExceptionInfo> ex) {
-            assertNeq(-1, ex.desc.find("\"X-A\\xc2\\x9f\\xc2\\x85\""), "C1 escaped: " + ex.desc);
-            assertEq(-1, ex.desc.find("\u009f"), "no raw C1");
         }
     }
 
@@ -324,12 +437,182 @@ public class HttpClientHeaderEncodingTest inherits QUnit::Test {
     sentTest() {
         RecordingHttpServer server();
         on_exit server.stop();
+        hash<string, bool> skipped = {};
         foreach string enc in ("IBM037", "IBM500", "UTF-7", "ISO-8859-1") {
+            # musl has no EBCDIC or UTF-7
+            *string reason = encoding_cannot_convert(enc, "val-é-" + enc);
+            if (reason) {
+                skipped{reason} = True;
+                continue;
+            }
             string v = convert_encoding("val-é-" + enc, enc);
             HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
             h.get("/", {"X-Test": v});
             h.disconnect();
             assertNeq(-1, server.getReceived().find(binary("\r\nX-Test: val-é-" + enc + "\r\n")), enc);
         }
+        skipUnusable(skipped);
+    }
+
+    #! creates an HTTP/1.1 or HTTP/2 client poll operation that connects through the proxy at the port with a tunnel
+    /** the caller keeps the connection object while the operation exists: the operation does not hold it
+    */
+    private static object makeProxyOp(string cls, int port, AbstractHttpPollConnection conn) {
+        if (cls == "Http1ClientPollOperationBase") {
+            return new Http1ClientPollOperationBase(new Socket(), "127.0.0.1:" + port, "target.example", 443, True,
+                True, False, conn);
+        }
+        return new Http2ClientPollOperationBase(new Socket(), "127.0.0.1:" + port, "target.example", 443, True, True,
+            conn);
+    }
+
+    #! runs the operation until it ends: the proxy peer reads its CONNECT request and closes the connection
+    private static driveProxyOp(object op) {
+        *hash<SocketPollInfo> info = op.continuePoll();
+        while (info && !op.isReady()) {
+            if (!Socket::poll((info,), 30s)) {
+                throw "TEST-ERROR", sprintf("the operation's socket did not become ready in state %y",
+                    op.getState());
+            }
+            info = op.continuePoll();
+        }
+    }
+
+    #! sets the Proxy-Authorization value of an operation, and returns the CONNECT request that the proxy receives
+    private binary sendProxyConnect(string cls, string value, reference<*hash<ExceptionInfo>> ex) {
+        ProxyPeer peer();
+        on_exit peer.close();
+        AbstractHttpPollConnection conn();
+        object op = HttpClientHeaderEncodingTest::makeProxyOp(cls, peer.getPort(), conn);
+        try {
+            op.setProxyAuthorization(value);
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        try {
+            HttpClientHeaderEncodingTest::driveProxyOp(op);
+        } catch (hash<ExceptionInfo> ex0) {
+            # the proxy closed the connection
+        }
+        delete op;
+        return peer.getReceived();
+    }
+
+    #! the Proxy-Authorization value of the poll operations is checked as the other header values are, as bytes and
+    #! as text in any encoding; a value that is refused is not sent with the CONNECT request
+    proxyAuthorizationTest() {
+        list<list<auto>> bad = Bad + (
+            ("UTF-8 VT", <610b>, "UTF-8"),
+            ("UTF-8 FF", <610c>, "UTF-8"),
+            ("UTF-8 C0", <6101>, "UTF-8"),
+            ("UTF-8 DEL", <617f>, "UTF-8"),
+            ("UTF-8 NUL", <6100>, "UTF-8"),
+        );
+        hash<string, bool> skipped = {};
+        bad = usable(bad, \skipped);
+        foreach string cls in ("Http1ClientPollOperationBase", "Http2ClientPollOperationBase") {
+            foreach list<auto> c in (bad) {
+                string desc = cls + " " + c[0];
+                # the whole value is in the encoding of the case: a string added to a string in another encoding is
+                # converted to it
+                string v = convert_encoding("Basic ", c[2]) + makeBad(c[1], c[2]);
+                assertEq(c[2], v.encoding(), desc + ": encoding of the value");
+                *hash<ExceptionInfo> ex;
+                binary got = sendProxyConnect(cls, v, \ex);
+                assertEq("HTTP-HEADER-ERROR", ex.err, desc);
+                assertRegex("^Proxy-Authorization value contains (a control character|a NEL character|a NUL "
+                    "character)", ex.desc ?? "", desc);
+                # the credentials are not shown
+                assertEq(-1, (ex.desc ?? "").find("Basic"), desc + ": no value in the error");
+                # the CONNECT request was sent, without the value
+                assertEq(0, got.find(binary("CONNECT target.example:443 HTTP/1.1\r\n")), desc + ": CONNECT sent");
+                assertEq(-1, got.find(binary(Injected)), desc + ": no header injected");
+                assertEq(-1, got.find(binary("Proxy-Authorization")), desc + ": no Proxy-Authorization sent");
+            }
+            # a value in UTF-16 is refused for its NUL bytes, as it is written as it is, though its text is clean
+            foreach string enc in ("UTF-16LE", "UTF-16BE") {
+                string desc = cls + " clean " + enc;
+                *hash<ExceptionInfo> ex;
+                binary got = sendProxyConnect(cls, convert_encoding("Basic dXNlcjpwYXNz", enc), \ex);
+                assertEq("HTTP-HEADER-ERROR", ex.err, desc);
+                assertRegex("contains a NUL character", ex.desc ?? "", desc);
+                assertEq(0, got.find(binary("CONNECT target.example:443 HTTP/1.1\r\n")), desc + ": CONNECT sent");
+                assertEq(-1, got.find(<00>), desc + ": no NUL sent");
+                assertEq(-1, got.find(binary("Proxy-Authorization")), desc + ": no Proxy-Authorization sent");
+            }
+            # a value that can be sent is sent as it is
+            foreach string v in ("Basic dXNlcjpwYXNz", "Digest username=\"u\", realm=\"r\"\t") {
+                *hash<ExceptionInfo> ex;
+                binary got = sendProxyConnect(cls, v, \ex);
+                assertEq(NOTHING, ex, cls + " " + v);
+                assertNeq(-1, got.find(binary("\r\nProxy-Authorization: " + v + "\r\n")), cls + " " + v + ": sent");
+            }
+        }
+        skipUnusable(skipped);
+    }
+
+    #! a string that is not valid in its encoding, and so cannot be converted to UTF-8 to be checked as text, is
+    #! refused, though its bytes have no control character; it is not sent
+    invalidTextTest() {
+        # (description, the bytes of the string, its encoding): a lead byte without its trail byte, or a byte that is
+        # not a character of the encoding
+        list<list<auto>> invalid = (
+            ("Shift_JIS lead byte at the end", <6182>, "SHIFT_JIS"),
+            ("Shift_JIS 0xff", <61ff62>, "SHIFT_JIS"),
+            ("GB18030 lead byte at the end", <6181>, "GB18030"),
+            ("ISO-2022-JP 0xff", <61ff62>, "ISO-2022-JP"),
+        );
+        RecordingHttpServer server();
+        on_exit server.stop();
+        HTTPClient h({"url": "http://127.0.0.1:" + server.getPort()});
+        on_exit h.disconnect();
+        Socket s();
+        s.connect("127.0.0.1:" + server.getPort());
+        on_exit s.close();
+        hash<string, bool> skipped = {};
+        code check = sub (string err, code call, string desc) {
+            try {
+                call();
+                assertTrue(False, desc + ": no exception");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(err, ex.err, desc);
+                assertRegex("is not valid in its encoding", ex.desc, desc);
+            }
+        };
+        foreach list<auto> c in (invalid) {
+            string v = c[1].toString(c[2]);
+            # the bytes have no control character, and the string cannot be converted
+            assertEq(-1, c[1].find(<0a>), c[0]);
+            assertThrows("ENCODING-CONVERSION-ERROR", \convert_encoding(), (v, "UTF-8"), c[0]);
+            check("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {"X-Invalid": v}); }, c[0] + " HTTPClient value");
+            check("HTTP-CLIENT-OPTION-ERROR", sub () { h.addDefaultHeaders({"X-Invalid": v}); },
+                c[0] + " default header");
+            # the method and the status message are text in the encoding before the string, which needs its encoder
+            # (musl can decode GB18030 but not encode it)
+            *string reason = encoding_cannot_encode(c[2], "GET OK");
+            if (reason) {
+                skipped{reason} = True;
+            } else {
+                check("HTTP-CLIENT-METHOD-ERROR", sub () { h.send(NOTHING, convert_encoding("GET", c[2]) + v, "/"); },
+                    c[0] + " method");
+            }
+            check("SOCKET-SEND-ERROR", sub () { s.sendHTTPMessage("GET", "/", "1.1", {"X-Invalid": v}); },
+                c[0] + " Socket value");
+            if (!reason) {
+                check("SOCKET-SEND-ERROR", sub () {
+                    s.sendHTTPResponse(200, convert_encoding("OK", c[2]) + v, "1.1", {}, binary());
+                }, c[0] + " Socket status message");
+            }
+            # the connection object is kept while the operation exists: the operation does not hold it
+            AbstractHttpPollConnection conn();
+            Http1ClientPollOperationBase op(new Socket(), "127.0.0.1:1", "target.example", 443, True, True, False,
+                conn);
+            check("HTTP-HEADER-ERROR", sub () { op.setProxyAuthorization(v); }, c[0] + " Proxy-Authorization");
+        }
+        # the client still works, and nothing refused was sent
+        h.get("/");
+        assertEq(-1, server.getReceived().find(binary("X-Invalid")), "no refused header sent");
+        assertEq(-1, server.getReceived().find(binary("OKa")), "no refused status line sent");
+        skipUnusable(skipped);
     }
 }

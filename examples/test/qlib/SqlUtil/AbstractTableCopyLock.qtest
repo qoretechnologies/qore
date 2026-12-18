@@ -1,0 +1,316 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  AbstractTableCopyLock.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+
+%requires ./PgsqlTestIsolation.qm
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires PgsqlSqlUtilBase
+%requires PgsqlSqlUtil
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%try-module pgsql
+%define NoPgsql
+%endtry
+
+%exec-class AbstractTableCopyLockTest
+
+#! Sqlite3Table subclass that exposes its Mutex identity and supports throwing part-way in copy() (qore#9364)
+class CopyHookSqlite3Table inherits Sqlite3SqlUtil::Sqlite3Table {
+    public {
+        #! "none", "delete_and_throw", or "lock_and_throw"
+        string copy_mode = "none";
+    }
+
+    constructor(AbstractDatasource nds, string nname, *hash<auto> opts) : Sqlite3Table(nds, nname, opts) {
+    }
+
+    string getLockHash() {
+        return l.uniqueHash();
+    }
+
+    bool isLockHeld() {
+        return l.lockOwner();
+    }
+
+    nothing lockUnlock() {
+        l.lock();
+        on_exit l.unlock();
+    }
+
+    nothing acquireLock() {
+        l.lock();
+    }
+
+    nothing releaseLock() {
+        l.unlock();
+    }
+
+    private copyImpl(AbstractTable old) {
+        if (copy_mode == "delete_and_throw") {
+            delete l;
+            throw "COPY-HOOK-ERROR", "simulated failure after destroying copy's lock";
+        }
+        if (copy_mode == "lock_and_throw") {
+            l.lock();
+            throw "COPY-HOOK-ERROR", "simulated failure while holding copy's lock";
+        }
+    }
+}
+
+#! Sqlite3Database subclass exposing AbstractSqlUtilBase's Mutex identity
+class LockProbeSqlite3Database inherits Sqlite3SqlUtil::Sqlite3Database {
+    constructor(AbstractDatasource nds, *hash<auto> opts) : Sqlite3Database(nds, opts) {
+    }
+
+    string getLockHash() {
+        return l.uniqueHash();
+    }
+
+    nothing lockUnlock() {
+        l.lock();
+        on_exit l.unlock();
+    }
+}
+
+#! PgsqlTable subclass that exposes both l and pg_state Mutex identities and supports throwing part-way in copy()
+class CopyHookPgsqlTable inherits PgsqlSqlUtilBase::PgsqlTable {
+    public {
+        #! "none", "delete_and_throw", or "lock_and_throw"
+        string copy_mode = "none";
+    }
+
+    constructor(AbstractDatasource nds, string nname, *hash<auto> opts) : PgsqlTable(nds, nname, opts) {
+    }
+
+    string getLockHash() {
+        return l.uniqueHash();
+    }
+
+    string getPgStateLockHash() {
+        return pg_state.uniqueHash();
+    }
+
+    bool isLockHeld() {
+        return l.lockOwner();
+    }
+
+    nothing lockUnlock() {
+        l.lock();
+        on_exit l.unlock();
+    }
+
+    nothing pgStateLockUnlock() {
+        pg_state.lock();
+        on_exit pg_state.unlock();
+    }
+
+    nothing acquireLock() {
+        l.lock();
+    }
+
+    nothing releaseLock() {
+        l.unlock();
+    }
+
+    private copyImpl(AbstractTable old) {
+        PgsqlTable::copyImpl(old);
+        if (copy_mode == "delete_and_throw") {
+            delete l;
+            delete pg_state;
+            throw "COPY-HOOK-ERROR", "simulated failure after destroying copy's locks";
+        }
+        if (copy_mode == "lock_and_throw") {
+            l.lock();
+            pg_state.lock();
+            throw "COPY-HOOK-ERROR", "simulated failure while holding copy's locks";
+        }
+    }
+}
+
+#! PgsqlDatabase subclass exposing AbstractSqlUtilBase's Mutex identity
+class LockProbePgsqlDatabase inherits PgsqlSqlUtilBase::PgsqlDatabase {
+    constructor(AbstractDatasource nds, *hash<auto> opts) : PgsqlDatabase(nds, opts) {
+    }
+
+    string getLockHash() {
+        return l.uniqueHash();
+    }
+
+    nothing lockUnlock() {
+        l.lock();
+        on_exit l.unlock();
+    }
+}
+
+public class AbstractTableCopyLockTest inherits QUnit::Test {
+    constructor() : QUnit::Test("AbstractTableCopyLockTest", "1.0", \ARGV) {
+        addTestCase("SQLite: AbstractTable::copy() own lock and throw-part-way safety (qore#9364)",
+            \sqliteCopyLockTest());
+        addTestCase("SQLite: AbstractDatabase::copy() own lock (qore#9364)",
+            \sqliteDatabaseCopyLockTest());
+        addTestCase("PostgreSQL: AbstractTable::copy() own locks and throw-part-way safety (qore#9364)",
+            \pgsqlCopyLockTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        PgsqlRunSchema::teardown();
+    }
+
+    private runCopyLockAssertions(auto t, string label) {
+        # 1. Normal copy gets its own Mutex, distinct from the original's
+        auto c = t.copy();
+        assertNeq(t.getLockHash(), c.getLockHash(), label + ": copy has its own Mutex");
+
+        # 2. Cross-thread lock independence: holding copy's lock must not block original on another thread
+        c.acquireLock();
+        on_exit c.releaseLock();
+        Counter done(1);
+        *hash<ExceptionInfo> bg_ex;
+        *hash<auto> bg_row;
+        background sub () {
+            on_exit done.dec();
+            try {
+                t.lockUnlock();
+                Columns cols = t.describe();
+                assertTrue(cols.hasKey("id"), label + ": describe() works while copy's lock is held");
+                bg_row = t.selectRow({"where": {"id": 1}});
+            } catch (hash<ExceptionInfo> ex) {
+                bg_ex = ex;
+            }
+        }();
+        assertEq(0, done.waitForZero(5s), label + ": original table did not block on copy's lock");
+        assertNothing(bg_ex, label + ": no exception on background thread");
+        assertEq("alpha", bg_row.val, label + ": selectRow() succeeded while copy's lock was held");
+
+        # 3. Throw part-way after destroying copy's lock: original's lock and operations stay intact
+        t.copy_mode = "delete_and_throw";
+        on_exit t.copy_mode = "none";
+        assertThrows("COPY-HOOK-ERROR", sub () { t.copy(); });
+        t.lockUnlock();
+        Columns cols1 = t.describe();
+        assertTrue(cols1.hasKey("id") && cols1.hasKey("val"),
+            label + ": describe() succeeds after delete_and_throw in copy()");
+        *hash<auto> row1 = t.selectRow({"where": {"id": 1}});
+        assertEq("alpha", row1.val, label + ": selectRow() succeeds after delete_and_throw in copy()");
+
+        # 4. Throw part-way while holding copy's lock: original's lock must remain unlocked and usable
+        t.copy_mode = "lock_and_throw";
+        assertThrows("COPY-HOOK-ERROR", sub () { t.copy(); });
+        assertFalse(t.isLockHeld(), label + ": original lock not held after lock_and_throw in copy()");
+        t.lockUnlock();
+        Columns cols2 = t.describe();
+        assertTrue(cols2.hasKey("id") && cols2.hasKey("val"),
+            label + ": describe() succeeds after lock_and_throw in copy()");
+        *hash<auto> row2 = t.selectRow({"where": {"id": 1}});
+        assertEq("alpha", row2.val, label + ": selectRow() succeeds after lock_and_throw in copy()");
+    }
+
+    sqliteCopyLockTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+        return;
+%endif
+        TmpDir tmp("qore-sqlutil-copy-lock-");
+        Datasource ds("sqlite3:@" + tmp.path + "/test.db");
+        on_exit {
+            ds.close();
+        }
+        ds.exec("create table copy_lock_t (id integer primary key, val text)");
+        ds.exec("insert into copy_lock_t (id, val) values (1, 'alpha')");
+        ds.commit();
+
+        CopyHookSqlite3Table t(ds, "copy_lock_t");
+        runCopyLockAssertions(t, "SQLite");
+    }
+
+    sqliteDatabaseCopyLockTest() {
+%ifdef NoSqlite3
+        testSkip("no sqlite3 module");
+        return;
+%endif
+        TmpDir tmp("qore-sqlutil-db-copy-lock-");
+        Datasource ds("sqlite3:@" + tmp.path + "/db.db");
+        on_exit {
+            ds.close();
+        }
+        LockProbeSqlite3Database db(ds);
+        LockProbeSqlite3Database db_copy = db.copy();
+        assertNeq(db.getLockHash(), db_copy.getLockHash(), "SQLite AbstractDatabase::copy() gets its own Mutex");
+        db.lockUnlock();
+        db_copy.lockUnlock();
+    }
+
+    pgsqlCopyLockTest() {
+%ifdef NoPgsql
+        testSkip("no pgsql module");
+        return;
+%endif
+        *string connstr = ENV.QORE_DB_CONNSTR_PGSQL;
+        if (!connstr.val()) {
+            testSkip("QORE_DB_CONNSTR_PGSQL not set");
+            return;
+        }
+        PgsqlRunSchema::setup(connstr, "AbstractTableCopyLock");
+        Datasource ds(connstr);
+        on_exit {
+            ds.close();
+        }
+        string tname = "qore_copy_lock_t";
+        ds.exec("create table " + tname + " (id integer primary key, val text)");
+        ds.exec("insert into " + tname + " (id, val) values (1, 'alpha')");
+        ds.commit();
+        on_exit {
+            try {
+                ds.exec("drop table if exists " + tname);
+                ds.commit();
+            } catch () {
+                ds.rollback();
+            }
+        }
+
+        CopyHookPgsqlTable t(ds, tname);
+        auto c = t.copy();
+        assertNeq(t.getPgStateLockHash(), c.getPgStateLockHash(),
+            "PostgreSQL: copy has its own pg_state Mutex");
+        runCopyLockAssertions(t, "PostgreSQL");
+        t.pgStateLockUnlock();
+
+        LockProbePgsqlDatabase db(ds);
+        LockProbePgsqlDatabase db_copy = db.copy();
+        assertNeq(db.getLockHash(), db_copy.getLockHash(), "PostgreSQL AbstractDatabase::copy() gets its own Mutex");
+        db.lockUnlock();
+        db_copy.lockUnlock();
+    }
+}

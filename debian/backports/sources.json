@@ -318,7 +318,7 @@
         },
         "c-ares": {
           "extra_patches": ["c-ares/timeout-test-offline.patch"],
-          "changes": ["Backport to {distribution_name} for Qore.", "Carry both Qore c-ares lost-query and query-ID reuse fixes.", "Test timeout selection against the IPv4/IPv6 DNS mock without external network access."]
+          "changes": ["Backport to {distribution_name} for Qore.", "Test timeout selection against the IPv4/IPv6 DNS mock without external network access."]
         },
         "qore-onnx": {
           "upstream_version": "1.20.0",
@@ -370,15 +370,16 @@
   },
   "packages": {
     "c-ares": {
-      "upstream_version": "1.34.8",
+      "upstream_version": "1.34.9",
       "revision": "1~qore1",
-      "orig_url": "https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/c-ares/1.34.8-1/c-ares_1.34.8.orig.tar.gz",
-      "orig_sha256": "c222b6d681096f9444d2c4863d2c1174019e27cacca0a4a5c114d36dd7d7bf78",
-      "signature_url": "https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/c-ares/1.34.8-1/c-ares_1.34.8.orig.tar.gz.asc",
-      "signature_sha256": "06b5fefc70e74ba09f79454876a817ad30d4f648b5a5a175fb5b6c440a58edc0",
-      "packaging_url": "https://launchpad.net/ubuntu/+archive/primary/+sourcefiles/c-ares/1.34.8-1/c-ares_1.34.8-1.debian.tar.xz",
-      "packaging_sha256": "a94195bb26cc3faaceccf85edb7b39b44973c18a353555c144c13cb1cc875aba",
-      "changes": ["Backport to {distribution_name} for Qore.", "Carry both Qore c-ares lost-query and query-ID reuse fixes."]
+      "date": "Wed, 16 Dec 2026 12:00:00 +0000",
+      "orig_url": "https://snapshot.debian.org/archive/debian/20261027T022758Z/pool/main/c/c-ares/c-ares_1.34.9.orig.tar.gz",
+      "orig_sha256": "9364b70a12eb59a06830fb488d9357f90100dff0d98b23ea3593a183d43e6f2f",
+      "signature_url": "https://snapshot.debian.org/archive/debian/20261027T022758Z/pool/main/c/c-ares/c-ares_1.34.9.orig.tar.gz.asc",
+      "signature_sha256": "47c70be87138c8b67c0d7dd5b14557a3f545a7047bd7c28ed5aab1b66aae2f84",
+      "packaging_url": "https://snapshot.debian.org/archive/debian/20261027T022758Z/pool/main/c/c-ares/c-ares_1.34.9-1.debian.tar.xz",
+      "packaging_sha256": "09ff3468804d49b87b8b0cf26d1b4d9e4c494fa36b649c8c8151ea7ca879f2b5",
+      "changes": ["Backport to {distribution_name} for Qore."]
     },
     "nghttp2": {
       "upstream_version": "1.70.0",

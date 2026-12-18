@@ -1,0 +1,30 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+
+#! Test-only module of decl-owner-lifetime.qtest: a class of a user module, whose Program has module lifetime
+/** The test calls the methods of the class from its own Program, which is another one than the module's (qore#8592)
+*/
+module DeclOwnerMod {
+    version = "1.0";
+    desc = "Declaration owner lifetime fixture: a class of a user module";
+    author = "Qore Technologies";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the namespace of the module
+public namespace DeclOwnerMod {
+    #! a class with a normal and a static method
+    public class DeclOwnerModClass {
+        #! returns 1
+        int m() {
+            return 1;
+        }
+
+        #! returns the sum of the arguments
+        static int sm(int a, int b) {
+            return a + b;
+        }
+    }
+}

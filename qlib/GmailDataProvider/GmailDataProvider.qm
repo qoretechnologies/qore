@@ -764,6 +764,9 @@ module GmailDataProvider {
     @section gmaildataprovider_relnotes Release Notes
 
     @subsection gmaildataprovider_v1_2 GmailDataProvider v1.2
+    - the logged URI of the message list request is masked, and the errors that the watch logs are logged with the
+      credentials of their exceptions, such as a response body, masked
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - The \c send-message action accepts \c plain-body with a \c text/html body to send both representations
       with @ref MailMessage::Message::addPlainAlternative().
     - the \c charset of a watched message's attachment selects only an encoding that %Qore knows or a standard
