@@ -47,6 +47,10 @@
 #include <chrono>
 
 #include <sys/stat.h>
+#ifdef __APPLE__
+#include <libproc.h>
+#include <sys/proc_info.h>
+#endif
 #include <algorithm>
 #include <atomic>
 #include <cctype>
@@ -26057,6 +26061,8 @@ public:
 #ifdef DEBUG
             qore_dbg_file_stream_io(rfd);
 #endif
+            // Allocate before taking a byte that must be returned to make.
+            tokens.reserve(tokens.size() + 1);
             char c;
             ssize_t r;
             while ((r = read(rfd, &c, 1)) < 0 && errno == EINTR) {
@@ -26083,11 +26089,13 @@ public:
         std::lock_guard<std::mutex> l(lock);
         while (tokens.size() > keep) {
             char c = tokens.back();
-            tokens.pop_back();
             ssize_t w;
             while ((w = write(wfd, &c, 1)) < 0 && errno == EINTR) {
             }
-            (void)w;  // best-effort; the same token byte is written back
+            if (w != 1) {
+                break;  // retain the token for a later release attempt
+            }
+            tokens.pop_back();
         }
     }
     //! The count of the tokens held
@@ -26173,8 +26181,7 @@ private:
             return false;
         }
         struct stat rst, wst;
-        if (fstat(r, &rst) || fstat(w, &wst) || !S_ISFIFO(rst.st_mode) || !S_ISFIFO(wst.st_mode)
-                || rst.st_dev != wst.st_dev || rst.st_ino != wst.st_ino) {
+        if (fstat(r, &rst) || fstat(w, &wst) || !S_ISFIFO(rst.st_mode) || !S_ISFIFO(wst.st_mode)) {
             return false;
         }
         int rfl = fcntl(r, F_GETFL);
@@ -26182,7 +26189,22 @@ private:
         if (rfl == -1 || wfl == -1) {
             return false;
         }
-        return (rfl & O_ACCMODE) != O_WRONLY && (wfl & O_ACCMODE) != O_RDONLY;
+        if ((rfl & O_ACCMODE) == O_WRONLY || (wfl & O_ACCMODE) == O_RDONLY) {
+            return false;
+        }
+#ifdef __APPLE__
+        // XNU gives anonymous pipe endpoints distinct inode numbers. Match the peers instead.
+        struct pipe_fdinfo ri{}, wi{};
+        int nr = proc_pidfdinfo(getpid(), r, PROC_PIDFDPIPEINFO, &ri, sizeof(ri));
+        int nw = proc_pidfdinfo(getpid(), w, PROC_PIDFDPIPEINFO, &wi, sizeof(wi));
+        if (nr > 0 || nw > 0) {
+            return nr == sizeof(ri) && nw == sizeof(wi)
+                && ri.pipeinfo.pipe_handle == wi.pipeinfo.pipe_peerhandle
+                && wi.pipeinfo.pipe_handle == ri.pipeinfo.pipe_peerhandle;
+        }
+        // A named FIFO opened twice has vnode descriptors.
+#endif
+        return rst.st_dev == wst.st_dev && rst.st_ino == wst.st_ino;
     }
 };
 

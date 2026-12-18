@@ -32,7 +32,7 @@
 
 class AOTJobserverDescriptorsTest inherits QUnit::Test {
     private {
-        # the GNU make version, as [major, minor], or NOTHING if there is no GNU make >= 4.0
+        # the GNU make version, as [major, minor], or NOTHING if there is no GNU make >= 4.2
         *list<int> make_version;
         string qcc;
         TmpDir tmp("aot-jobserver-descriptors");
@@ -49,7 +49,7 @@ class AOTJobserverDescriptorsTest inherits QUnit::Test {
     globalSetUp() {
         hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command("make --version");
         *list<string> v = r.rc ? NOTHING : (r.stdout =~ x/^GNU Make ([0-9]+)\.([0-9]+)/);
-        if (v && v[0].toInt() >= 4) {
+        if (v && (v[0].toInt() > 4 || (v[0].toInt() == 4 && v[1].toInt() >= 2))) {
             make_version = map $1.toInt(), v;
         }
     }
@@ -78,7 +78,7 @@ class AOTJobserverDescriptorsTest inherits QUnit::Test {
     #! runs make with a recipe that runs `cmd` (with `$$r` and `$$w`, the descriptors of MAKEFLAGS); returns its dir
     private string checkMake(string name, string style, string cmd) {
         if (!make_version) {
-            testSkip("needs GNU make >= 4.0");
+            testSkip("needs GNU make >= 4.2");
         }
         bool has_style = make_version[0] > 4 || make_version[1] >= 4;
         if (style == "fifo" && !has_style) {

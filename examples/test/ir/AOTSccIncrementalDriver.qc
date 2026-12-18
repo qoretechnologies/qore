@@ -77,6 +77,8 @@ class AOTSccIncrementalDriverBase inherits QUnit::Test {
             \testScheduledRecipeBuildsAGroupWithoutASharedParse());
         addPartCase(3, "the bootstrap hands the stale set to the coordinator",
             \testBootstrapHandsTheStaleSetToTheCoordinator());
+        addPartCase(3, "the bootstrap preserves descriptor 3 for the batch",
+            \testBootstrapDescriptor());
         addPartCase(3, "a preset contention signal cannot bypass the batch lock",
             \testPresetContentionSignalCannotBypassBatchLock());
         addPartCase(3, "a stale component whose compile moves no contract is compiled without parsing the group",
@@ -869,6 +871,16 @@ class AOTSccIncrementalDriverBase inherits QUnit::Test {
         assertEq(before + 1, compiles(fx).size(),
             "one compile, for the one component that was stale: "
                 + compiles(fx).join(", "));
+    }
+
+    testBootstrapDescriptor() {
+        TmpDir tmp("qore-aot-driver-descriptor-");
+        hash<auto> fx = fixture(tmp.path);
+        string script = writeBatchCompiler(fx);
+        write(script, "[ -e /dev/fd/3 ] || exit 9\n" + read(script));
+        hash<auto> result = bootstrap(fx, sprintf("3<%y", fx.context));
+        assertEq(0, result.rc, "the batch inherits descriptor 3: " + result.output);
+        assertTrue(compiles(fx).size() > 0, "the bootstrap ran the batch");
     }
 
     #! The lock helper's contention result is data, not a re-exec marker.

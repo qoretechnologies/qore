@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - jobserver pipe identity of inherited, swapped and unrelated pipe ends
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # The make jobserver client of qcc's parallel codegen takes the free tokens without changing the jobserver pipe's
