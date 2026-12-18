@@ -544,7 +544,9 @@ A tenant is an isolation domain that trusted host code sets on a sandbox (`QoreS
 once, before the manager governs code (`setGoverns()`, under the same lock: a Program uses it, or a composite contains
 it), so the checks read it without a lock. A manager that sandboxed code creates (also with a preset) or copies inherits
 the domain of the sandbox that governs the creating code (`inheritIsolationDomain()`, in the constructor, `copy()`,
-`createLockdown()` and `createWebSafe()`). A composite has no domain of its own: its members
+`createLockdown()` and `createWebSafe()`); in `copy()` it replaces the domain that the copy took from the original, also
+with none when the creating code's sandbox has none, while a copy that trusted code makes keeps the original's domain.
+A composite has no domain of its own: its members
 are checked. `qore_caller_isolation_domain()` (`SandboxManager::getCallerIsolationDomain()`) is the domain of the
 calling code's sandbox, or, in a trusted build that a tenant entered (whose barrier hides the tenant), the tenant's.
 
