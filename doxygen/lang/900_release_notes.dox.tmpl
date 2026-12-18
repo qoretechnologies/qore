@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par HTTP Request Handlers Read and Change Their Authenticator Through Methods
+    The member \c AbstractHttpRequestHandler::auth is no longer public: use the new final
+    @ref HttpServer::AbstractHttpRequestHandler::getAuthenticator() "getAuthenticator()" and
+    @ref HttpServer::AbstractHttpRequestHandler::setAuthenticator() "setAuthenticator()", which restricted code
+    cannot call (<a href="https://github.com/qoretechnologies/qore/issues/9011">issue 9011</a>).
+
     @par DataFrame Matrices and Vectors Now Have Typed Elements
     @ref Qore::DataFrame::DataFrame::toMatrix() "DataFrame::toMatrix()" now returns @ref list_type "list<list<float>>"
     and @ref Qore::DataFrame::DataFrame::toVector() "DataFrame::toVector()" returns @ref list_type "list<float>",

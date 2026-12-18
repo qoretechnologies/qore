@@ -10985,7 +10985,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         # authenticate (a handler of restricted code could otherwise make the server serve unauthenticated requests
         # that the handler's authenticator would refuse; qore#9041), so a handler that has an authenticator when the
         # request starts, also a deleted one, gets the request on the full path, which authenticates it
-        if (handler && (request_scope ? request_scope.hasAuthenticator() : exists handler.auth)) {
+        if (handler && (request_scope ? request_scope.hasAuthenticator() : exists handler.getAuthenticator())) {
             handler = NOTHING;
         }
         # the same for a handler whose class authenticates in an overridden authenticateRequest() or
