@@ -16799,10 +16799,10 @@ static int qore_aot_script_register_native_impl(QoreProgram* tpgm,
             label ? label : "<script>", read_error.c_str());
         return 3;
     }
-    uint64_t unsupported = reader.getHeader().feature_flags & ~QORE_AOT_SUPPORTED_FEATURES;
-    if (unsupported) {
-        fprintf(stderr, "qore_aot_script_register_native(%s): unsupported feature flags 0x%016llx\n",
-            label ? label : "<script>", static_cast<unsigned long long>(unsupported));
+    std::string feature_error;
+    if (!qore_aot_check_features(reader.getHeader(), label ? label : "<script>", feature_error)) {
+        fprintf(stderr, "qore_aot_script_register_native(%s): %s\n", label ? label : "<script>",
+            feature_error.c_str());
         return 3;
     }
 

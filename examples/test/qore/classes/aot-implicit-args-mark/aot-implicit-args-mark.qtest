@@ -10,8 +10,8 @@
 # (qore#8601), and so does a closure (qore#8613): the same program run from source in each execution mode, compiled
 # with qcc -O0 and -O3, and as a module compiled with qcc -m whose variants and closures code parsed from source
 # calls, gives the same marks, constructor calls on the same paths and the same values.  An image written without the
-# marks (the format before them, made with a debug switch of qcc) is still loaded, and its variants and closures have
-# no mark, as before.
+# marks (a v58 image written without them with a debug switch of qcc; an image of an older format is refused by its
+# version) is still loaded, and its variants and closures have no mark, as before.
 #
 # The marks and the paths are read through the debug functions dbg_user_variant_reads_implicit_args(),
 # dbg_closure_reads_implicit_args() and dbg_direct_user_constructor_calls() (debug builds).
