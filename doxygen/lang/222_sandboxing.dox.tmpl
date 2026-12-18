@@ -4858,6 +4858,12 @@ sm.setMaxStackSize(1024 * 1024);  # 1MB per call
     the limits that a sandbox reports the ones that hold, for the code that reads them or hands the sandbox on.  Code
     that no sandbox limits, and trusted code, sets any limit.
 
+    The cap is checked for the code that calls the constructor or the setter itself: trusted code that sandboxed code
+    calls, such as a function of the host or of a module that creates or configures a sandbox on behalf of its caller,
+    is not capped, and is responsible for the limits that it sets.  A limit that sandboxed code sets on a sandbox
+    that the host gives it is capped as well: a value that is tighter than the sandbox's current limit (or than none)
+    but looser than the code's own is refused, so such code can tighten a sandbox only to its own limit or below.
+
     @code{.py}
 # in sandboxed code whose sandbox has a memory limit of 64MB
 SandboxManager sm();

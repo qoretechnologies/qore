@@ -2576,9 +2576,8 @@ void qore_sandbox_manager_record_creator(const QoreSandboxManager* sm) {
     untrusted_creators[sm] = id;
 }
 
-void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm) {
+void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm, const QoreSandboxLimitCaps& caps) {
     assert(sm);
-    QoreSandboxLimitCaps caps = qore_sandbox_limit_caps();
     // returns true if the limit (0 or less = none) is looser than the cap (0 = none)
     auto looser = [](int64 limit, int64 cap) -> bool {
         return cap > 0 && (limit <= 0 || limit > cap);

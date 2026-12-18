@@ -946,17 +946,18 @@ SandboxManager sm();
     sandboxes that govern the code is set to theirs (see @ref sandbox_limit_caps)
 */
 SandboxManager::constructor() {
-    QoreSandboxManager* nsm = new QoreSandboxManager();
+    // the limits of the sandboxes that govern the calling code, read before anything is created (qore#9420)
+    QoreSandboxLimitCaps caps = qore_sandbox_limit_caps();
+    ReferenceHolder<QoreSandboxManager> nsm(new QoreSandboxManager(), xsink);
     // a sandbox that sandboxed code creates belongs to the tenant of that code (qore#6536)
-    if (QoreSandboxComposition::inheritIsolationDomain(nsm, xsink)) {
-        nsm->deref(xsink);
+    if (QoreSandboxComposition::inheritIsolationDomain(*nsm, xsink)) {
         return;
     }
     // code that is not trusted may change the managers that it creates (issue #5659), which have limits no looser than
     // its own (qore#9420)
-    qore_sandbox_manager_record_creator(nsm);
-    qore_sandbox_manager_cap_limits(nsm);
-    self->setPrivate(CID_SANDBOXMANAGER, nsm);
+    qore_sandbox_manager_record_creator(*nsm);
+    qore_sandbox_manager_cap_limits(*nsm, caps);
+    self->setPrivate(CID_SANDBOXMANAGER, nsm.release());
 }
 
 //! Destroys the sandbox manager
@@ -973,17 +974,18 @@ SandboxManager::destructor() {
     sandboxes that govern the code is set to theirs (see @ref sandbox_limit_caps)
 */
 SandboxManager::copy() {
-    QoreSandboxManager* nsm = sm->copy();
+    // the limits of the sandboxes that govern the calling code, read before anything is created (qore#9420)
+    QoreSandboxLimitCaps caps = qore_sandbox_limit_caps();
+    ReferenceHolder<QoreSandboxManager> nsm(sm->copy(), xsink);
     // a copy that sandboxed code makes belongs to the tenant of that code (qore#6536)
-    if (QoreSandboxComposition::inheritIsolationDomain(nsm, xsink)) {
-        nsm->deref(xsink);
+    if (QoreSandboxComposition::inheritIsolationDomain(*nsm, xsink)) {
         return;
     }
     // code that is not trusted may change the managers that it creates (issue #5659), which have limits no looser than
     // its own (qore#9420)
-    qore_sandbox_manager_record_creator(nsm);
-    qore_sandbox_manager_cap_limits(nsm);
-    self->setPrivate(CID_SANDBOXMANAGER, nsm);
+    qore_sandbox_manager_record_creator(*nsm);
+    qore_sandbox_manager_cap_limits(*nsm, caps);
+    self->setPrivate(CID_SANDBOXMANAGER, nsm.release());
 }
 
 //! Sets the maximum number of threads that code governed by the sandbox may have running at once
@@ -1529,14 +1531,16 @@ SandboxManager sm = SandboxManager::createLockdown();
     sandboxes that govern the code is set to theirs (see @ref sandbox_limit_caps)
 */
 static SandboxManager SandboxManager::createLockdown() {
-    QoreObject* obj = new QoreObject(QC_SANDBOXMANAGER, getProgram());
-    QoreSandboxManager* nsm = QoreSandboxManager::createLockdown();
+    // the limits of the sandboxes that govern the calling code, read before anything is created (qore#9420)
+    QoreSandboxLimitCaps caps = qore_sandbox_limit_caps();
+    ReferenceHolder<QoreObject> obj(new QoreObject(QC_SANDBOXMANAGER, getProgram()), xsink);
+    ReferenceHolder<QoreSandboxManager> nsm(QoreSandboxManager::createLockdown(), xsink);
     // code that is not trusted may change the managers that it creates (issue #5659), which have limits no looser than
     // its own (qore#9420)
-    qore_sandbox_manager_record_creator(nsm);
-    qore_sandbox_manager_cap_limits(nsm);
-    obj->setPrivate(CID_SANDBOXMANAGER, nsm);
-    return obj;
+    qore_sandbox_manager_record_creator(*nsm);
+    qore_sandbox_manager_cap_limits(*nsm, caps);
+    obj->setPrivate(CID_SANDBOXMANAGER, nsm.release());
+    return obj.release();
 }
 
 //! Creates a preset safe for web application sandboxing
@@ -1560,14 +1564,16 @@ SandboxManager sm = SandboxManager::createWebSafe();
     sandboxes that govern the code is set to theirs (see @ref sandbox_limit_caps)
 */
 static SandboxManager SandboxManager::createWebSafe() {
-    QoreObject* obj = new QoreObject(QC_SANDBOXMANAGER, getProgram());
-    QoreSandboxManager* nsm = QoreSandboxManager::createWebSafe();
+    // the limits of the sandboxes that govern the calling code, read before anything is created (qore#9420)
+    QoreSandboxLimitCaps caps = qore_sandbox_limit_caps();
+    ReferenceHolder<QoreObject> obj(new QoreObject(QC_SANDBOXMANAGER, getProgram()), xsink);
+    ReferenceHolder<QoreSandboxManager> nsm(QoreSandboxManager::createWebSafe(), xsink);
     // code that is not trusted may change the managers that it creates (issue #5659), which have limits no looser than
     // its own (qore#9420)
-    qore_sandbox_manager_record_creator(nsm);
-    qore_sandbox_manager_cap_limits(nsm);
-    obj->setPrivate(CID_SANDBOXMANAGER, nsm);
-    return obj;
+    qore_sandbox_manager_record_creator(*nsm);
+    qore_sandbox_manager_cap_limits(*nsm, caps);
+    obj->setPrivate(CID_SANDBOXMANAGER, nsm.release());
+    return obj.release();
 }
 
 //! Adds an allowed filesystem path with specific access modes
