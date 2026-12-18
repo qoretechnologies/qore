@@ -1044,7 +1044,8 @@ int SandboxManager::getMaxThreads() {
     through them, threads and other continuations that it starts, nested builds), with a \c SANDBOX-ISOLATION-ERROR
     exception; see @ref sandbox_isolation_domains.
 
-    A sandbox that sandboxed code creates (or copies) belongs to the domain of the sandbox that governs that code.
+    A sandbox that sandboxed code creates (also with createLockdown() or createWebSafe()) or copies belongs to the
+    domain of the sandbox that governs that code.
     A sandbox without a domain belongs to none: no code is refused for it, as for every sandbox of a host that does
     not set domains.
 
@@ -1528,13 +1529,20 @@ SandboxManager sm = SandboxManager::createLockdown();
     @endcode
 
     @note in sandboxed or restricted code, each limit of the new sandbox that is missing or looser than that of the
-    sandboxes that govern the code is set to theirs (see @ref sandbox_limit_caps)
+    sandboxes that govern the code is set to theirs (see @ref sandbox_limit_caps); a sandbox that sandboxed code
+    creates belongs to the isolation domain of the sandbox that governs that code (see setIsolationDomain())
+
+    @throw SANDBOX-ISOLATION-ERROR the sandboxes of different isolation domains govern the calling code together
 */
 static SandboxManager SandboxManager::createLockdown() {
     // the limits of the sandboxes that govern the calling code, read before anything is created (qore#9420)
     QoreSandboxLimitCaps caps = qore_sandbox_limit_caps();
     ReferenceHolder<QoreObject> obj(new QoreObject(QC_SANDBOXMANAGER, getProgram()), xsink);
     ReferenceHolder<QoreSandboxManager> nsm(QoreSandboxManager::createLockdown(), xsink);
+    // a sandbox that sandboxed code creates belongs to the tenant of that code (qore#6536, qore#9502)
+    if (QoreSandboxComposition::inheritIsolationDomain(*nsm, xsink)) {
+        return QoreValue();
+    }
     // code that is not trusted may change the managers that it creates (issue #5659), which have limits no looser than
     // its own (qore#9420)
     qore_sandbox_manager_record_creator(*nsm);
@@ -1561,13 +1569,20 @@ SandboxManager sm = SandboxManager::createWebSafe();
     @endcode
 
     @note in sandboxed or restricted code, each limit of the new sandbox that is missing or looser than that of the
-    sandboxes that govern the code is set to theirs (see @ref sandbox_limit_caps)
+    sandboxes that govern the code is set to theirs (see @ref sandbox_limit_caps); a sandbox that sandboxed code
+    creates belongs to the isolation domain of the sandbox that governs that code (see setIsolationDomain())
+
+    @throw SANDBOX-ISOLATION-ERROR the sandboxes of different isolation domains govern the calling code together
 */
 static SandboxManager SandboxManager::createWebSafe() {
     // the limits of the sandboxes that govern the calling code, read before anything is created (qore#9420)
     QoreSandboxLimitCaps caps = qore_sandbox_limit_caps();
     ReferenceHolder<QoreObject> obj(new QoreObject(QC_SANDBOXMANAGER, getProgram()), xsink);
     ReferenceHolder<QoreSandboxManager> nsm(QoreSandboxManager::createWebSafe(), xsink);
+    // a sandbox that sandboxed code creates belongs to the tenant of that code (qore#6536, qore#9502)
+    if (QoreSandboxComposition::inheritIsolationDomain(*nsm, xsink)) {
+        return QoreValue();
+    }
     // code that is not trusted may change the managers that it creates (issue #5659), which have limits no looser than
     // its own (qore#9420)
     qore_sandbox_manager_record_creator(*nsm);

@@ -68,6 +68,25 @@ auto sub child_call(code cap, code c, softlist<auto> args) {
     Qore::SandboxManager m();
     return m.getIsolationDomain();
 }
+Qore::SandboxManager sub preset(string how) {
+    return how == 'lockdown' ? Qore::SandboxManager::createLockdown() : Qore::SandboxManager::createWebSafe();
+}
+*string sub preset_domain(string how) {
+    return preset(how).getIsolationDomain();
+}
+# the child Programs of preset_child_closure(), which are kept so that their closures can be called
+our list<Program> preset_children = ();
+# a closure of the code of a child Program under a preset sandbox that calls a build; the host calls it later, when
+# only the preset sandbox governs it (qore#9502)
+code sub preset_child_closure(string how, code build, code c) {
+    Qore::SandboxManager m = preset(how);
+    m.setUncontrolledApiPolicy(True);
+    Program child(PO_MODERN);
+    child.setSandboxManager(m);
+    child.parse(\"code sub mk(code build, code c) { return auto sub () { return build(c, 10); }; }\", \"child\");
+    push preset_children, child;
+    return child.callFunction(\"mk\", build, c);
+}
 string sub set_domain(Qore::SandboxManager m, string domain) {
     try {
         m.setIsolationDomain(domain);
@@ -782,6 +801,14 @@ class SandboxIsolationDomainTest inherits QUnit::Test {
         # a sandbox that sandboxed code creates belongs to the tenant of that code
         assertEq("a", a.callFunction("new_manager_domain"));
         assertEq("b", b.callFunction("new_manager_domain"));
+        # also one that it creates with a preset (qore#9502)
+        foreach string how in (("lockdown", "websafe")) {
+            assertEq("a", a.callFunction("preset_domain", how), how);
+            assertEq("b", b.callFunction("preset_domain", how), how);
+        }
+        # a preset that the host creates has no domain
+        assertNothing(SandboxManager::createLockdown().getIsolationDomain());
+        assertNothing(SandboxManager::createWebSafe().getIsolationDomain());
     }
 
     refused() {
@@ -832,6 +859,14 @@ class SandboxIsolationDomainTest inherits QUnit::Test {
         # a child Program of the tenant (a composite of its sandboxes) calls the build
         assertThrows("SANDBOX-ISOLATION-ERROR", \a.callFunction(), ("child_call", BuildCallArgs, b_ref, 10));
         assertEq(10, a.callFunction("child_call", BuildCallArgs, a.getCallReference("make"), 10).size());
+        # the code of a child Program of the tenant under a preset sandbox, which the host calls later: only the preset
+        # sandbox governs it, which belongs to the tenant (qore#9502)
+        foreach string how in (("lockdown", "websafe")) {
+            code refused_closure = a.callFunction("preset_child_closure", how, BuildCallArgs, b_ref);
+            assertThrows("SANDBOX-ISOLATION-ERROR", "isolation domain 'b'.*isolation domain 'a'", refused_closure);
+            code own_closure = a.callFunction("preset_child_closure", how, BuildCallArgs, a.getCallReference("make"));
+            assertEq(10, own_closure().size(), how);
+        }
         # and the tenant can still call its own code through the build
         assertEq(10, a.callFunction("call", BuildCallArgs, (a.getCallReference("make"), 10)).size());
     }

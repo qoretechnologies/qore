@@ -542,8 +542,9 @@ examples/test/qore/functions/user-functional-domains/lent-client-creator-proof.q
 
 A tenant is an isolation domain that trusted host code sets on a sandbox (`QoreSandboxManager::setIsolationDomain()`):
 once, before the manager governs code (`setGoverns()`, under the same lock: a Program uses it, or a composite contains
-it), so the checks read it without a lock. A manager that sandboxed code creates or copies inherits the domain of the
-sandbox that governs the creating code (`inheritIsolationDomain()`). A composite has no domain of its own: its members
+it), so the checks read it without a lock. A manager that sandboxed code creates (also with a preset) or copies inherits
+the domain of the sandbox that governs the creating code (`inheritIsolationDomain()`, in the constructor, `copy()`,
+`createLockdown()` and `createWebSafe()`). A composite has no domain of its own: its members
 are checked. `qore_caller_isolation_domain()` (`SandboxManager::getCallerIsolationDomain()`) is the domain of the
 calling code's sandbox, or, in a trusted build that a tenant entered (whose barrier hides the tenant), the tenant's.
 
