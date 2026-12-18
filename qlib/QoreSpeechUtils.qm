@@ -29,7 +29,7 @@
 %requires SandboxPublication
 
 module QoreSpeechUtils {
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing the provider-neutral abstraction layer for "
         "automatic speech recognition (ASR) and text-to-speech (TTS) backends";
     author = "Qore Technologies, s.r.o.";
@@ -96,6 +96,12 @@ hash<QoreSpeechUtils::SynthesisResult> s = tts.synthesize("Hello, world!");
     @endcode
 
     @section qorespeechutilsrelnotes Release Notes
+
+    @subsection qorespeechutils_1_2 QoreSpeechUtils v1.2
+    - \c QoreSpeechUtils::SpeechProviderRegistry publishes each factory before it stores it, so that restricted code that gets a factory cannot
+      change, delete, copy or serialize it; a refused publication (\c SANDBOX-REGISTRATION-ERROR, or
+      \c SANDBOX-REGISTRATION-BUSY) fails the registration and stores nothing (see @ref sandbox_published_objects;
+      <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @subsection qorespeechutils_1_1 QoreSpeechUtils v1.1
     - added the \c tls_options field to @ref QoreSpeechUtils::TranscriberConfig "TranscriberConfig" and

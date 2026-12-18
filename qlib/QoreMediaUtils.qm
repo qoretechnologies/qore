@@ -29,7 +29,7 @@
 %requires SandboxPublication
 
 module QoreMediaUtils {
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing the provider-neutral abstraction layer for "
         "image and video generation backends";
     author = "Qore Technologies, s.r.o.";
@@ -91,6 +91,12 @@ f.write(r.image);
     files containing multiple video tracks are rejected explicitly.
 
     @section qoremediautilsrelnotes Release Notes
+
+    @subsection qoremediautils_1_2 QoreMediaUtils v1.2
+    - \c QoreMediaUtils::MediaProviderRegistry publishes each factory before it stores it, so that restricted code that gets a factory cannot
+      change, delete, copy or serialize it; a refused publication (\c SANDBOX-REGISTRATION-ERROR, or
+      \c SANDBOX-REGISTRATION-BUSY) fails the registration and stores nothing (see @ref sandbox_published_objects;
+      <a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @subsection qoremediautils_1_1 QoreMediaUtils v1.1
     - added the \c tls_options field to @ref QoreMediaUtils::ImageGeneratorConfig "ImageGeneratorConfig" and
