@@ -1315,6 +1315,22 @@ its value is published to every caller.  Rules:
   that would close a cycle of builders' waits raises `SHARED-INIT-ERROR` instead, but locks of the module's own are
   not seen).
 
+A static cache of data types that the module builds on demand and freezes (`AbstractDataProviderType::freeze()`) is
+filled with `DataProvider::runLibraryBuild()` when every input of the build is library code (a name that the build
+looks up in the module's own data, a document that trusted code published), and never when the caller supplies the
+input (a schema, a type, options, a connection or its data). A first call by code that the sandbox of an isolation
+domain governs would otherwise build the types for that tenant (qore#8966), which `freeze()` refuses to share, so a
+domain tenant could not use the module until code that no sandbox governs filled the cache. The helper runs the
+build through a `SandboxManager::createTrustedBuildCall()` capability that the module creates in a `private:internal`
+static member (`SandboxManager::callDetached()` refuses code that a sandbox with an isolation domain governs, and
+restricted code), whose callback validates its arguments, builds into local variables and stores the result once
+under the module's lock, keeping the value that another thread stored first. The module records why it could not
+create the capability (the code that loads it first may be unable to) and passes the reason to the helper, so that a
+tenant's fill fails with `DATA-PROVIDER-LIBRARY-BUILD-ERROR` naming it, not with the error of `freeze()` and no trace.
+What such builds keep is charged to no caller: a module whose library-only key space a caller can walk (the Discovery
+APIs of `GoogleDataProviderBase`) bounds it by its own data, here Google's catalog. `GoogleDataProviderBase` and
+`GmailMessageWatchDataProvider::getMessageEventType()` are the examples (qore#8971).
+
 ### Destructors of Builtin Classes in the Uncontrolled-API Domain
 
 A sandbox that refuses uncontrolled APIs refuses, at run time, every builtin variant in the `QDOM_UNCONTROLLED_API`

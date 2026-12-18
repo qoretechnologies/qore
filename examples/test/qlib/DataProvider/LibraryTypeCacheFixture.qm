@@ -1,0 +1,170 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# LibraryTypeCacheFixture.qm keeps frozen data types in process-wide caches, as a module such as GoogleDataProvider
+# does, for LibraryStaticTypeCaches.qtest (qore#8971)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires DataProvider
+
+module LibraryTypeCacheFixture {
+    version = "1.0";
+    desc = "a fixture: process-wide caches of frozen data types, one built from library data only, one from the caller's";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the fixture's namespace
+public namespace LibraryTypeCacheFixture {
+#! two process-wide caches of frozen data types
+public class LibraryTypeCache {
+    public {
+        #! the names of the types that the library knows: the only input of the library-only cache
+        const Names = ("t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8");
+    }
+
+    private:internal {
+        # the library-only cache: a name that the library knows -> a frozen type
+        static hash<string, HashDataType> cache;
+
+        # the cache of the caller's input: a key that the caller chooses -> a frozen type with a field named by the caller
+        static hash<string, HashDataType> caller_cache;
+
+        static Mutex lck();
+
+        # the number of builds that stored a type in the library-only cache
+        static int builds = 0;
+
+        # called by a build of the library-only cache before it takes the lock: lets a test hold two builds at the
+        # same point (a test hook; the host sets it)
+        static *code before_lock_hook;
+
+        # why a capability could not be created, if it could not
+        static *string build_error;
+
+        # the capability that runs the library-only build as library code; created when the module is initialized
+        static *code build = LibraryTypeCache::initBuild(\LibraryTypeCache::buildIntern());
+
+        # a capability that cannot be created (the callback of a capability is not a plain callback), so that the
+        # failure of a module that has none can be tested
+        static *string broken_error;
+        static *code broken_build = LibraryTypeCache::initBrokenBuild(build);
+    }
+
+    #! returns the type for the name, which the library builds and freezes on the first call for any caller
+    static HashDataType get(string name) {
+        return cache{name} ?? cast<HashDataType>(DataProvider::runLibraryBuild(build,
+            \LibraryTypeCache::buildIntern(), (name,), build_error));
+    }
+
+    #! returns True if the library-only cache has a type for the name
+    static bool has(string name) {
+        AutoLock al(lck);
+        return exists cache{name};
+    }
+
+    #! returns the number of types that builds stored in the library-only cache
+    static int getBuilds() {
+        AutoLock al(lck);
+        return builds;
+    }
+
+    #! returns the type for the name, as get(), for a module whose capability could not be created
+    static HashDataType getBroken(string name) {
+        return cache{name} ?? cast<HashDataType>(DataProvider::runLibraryBuild(broken_build,
+            \LibraryTypeCache::buildIntern(), (name,), broken_error));
+    }
+
+    #! returns why the capability of getBroken() could not be created
+    static *string getBrokenError() {
+        return broken_error;
+    }
+
+    #! returns why the capability of get() could not be created, if it could not
+    static *string getBuildError() {
+        return build_error;
+    }
+
+    #! sets the hook that the builds of the library-only cache call before they take the lock
+    /** @throw LIBRARY-CACHE-HOOK-ERROR the caller is sandboxed or restricted: code that a tenant installs would run
+        in the builds that every later caller starts, trusted builds, so only the host sets it
+    */
+    static setBeforeLockHook(*code hook) {
+        if (SandboxManager::isSandboxed() || SandboxManager::isRestricted()) {
+            throw "LIBRARY-CACHE-HOOK-ERROR", "only code that no sandbox governs sets the hook";
+        }
+        before_lock_hook = hook;
+    }
+
+    #! returns the type for a key and a field name that the caller supplies; built as the caller's code, never as
+    #! library code: the input is the caller's
+    static HashDataType getForCaller(string key, string field_name) {
+        return caller_cache{key} ?? LibraryTypeCache::buildForCaller(key, field_name);
+    }
+
+    #! returns True if the cache of the caller's input has a type for the key
+    static bool hasForCaller(string key) {
+        AutoLock al(lck);
+        return exists caller_cache{key};
+    }
+
+    #! runs the build that the caller supplies, as DataProvider::runLibraryBuild() does for a module that has no capability
+    static auto runCallerBuild(code c) {
+        return DataProvider::runLibraryBuild(NOTHING, c);
+    }
+
+    #! the callback of the capability: the only input is the name, which it looks up in the names of the library
+    private:internal static HashDataType buildIntern(string name) {
+        if (!inlist(name, Names)) {
+            throw "LIBRARY-CACHE-NAME-ERROR", sprintf("the library has no type %y", name);
+        }
+        *code hook = before_lock_hook;
+        if (hook) {
+            hook(name);
+        }
+        AutoLock al(lck);
+        # check again in the lock: the first type that a thread stored is kept
+        if (*HashDataType t = cache{name}) {
+            return t;
+        }
+        HashDataType t();
+        t.addField(new QoreDataField("f", "a field", AbstractDataProviderType::get(SoftStringType,
+            {"string.max_size_chars": 10})));
+        t.freeze();
+        ++builds;
+        return cache{name} = t;
+    }
+
+    private:internal static HashDataType buildForCaller(string key, string field_name) {
+        AutoLock al(lck);
+        if (*HashDataType t = caller_cache{key}) {
+            return t;
+        }
+        HashDataType t();
+        t.addField(new QoreDataField(field_name, "a field", AbstractDataProviderType::get(SoftStringType,
+            {"string.max_size_chars": 10})));
+        t.freeze();
+        return caller_cache{key} = t;
+    }
+
+    #! creates the capability; the method is called by name, so that the module can be loaded by any Program
+    private:internal static *code initBuild(code callback) {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall", callback);
+        } catch (hash<ExceptionInfo> ex) {
+            build_error = sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+
+    #! tries to create a capability whose callback is a capability, which is refused (a callback must be a plain one)
+    private:internal static *code initBrokenBuild(*code callback) {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall", callback);
+        } catch (hash<ExceptionInfo> ex) {
+            broken_error = sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+}
+}
