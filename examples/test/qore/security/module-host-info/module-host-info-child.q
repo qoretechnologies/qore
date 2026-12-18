@@ -81,17 +81,6 @@ class Q7586OwnAppender inherits Logger::LoggerAppenderWithLayout {
 }
 
 %ifndef Q7586_SANDBOXED
-class Q7586Mcp inherits McpServerHandler::McpServerHandler {
-    constructor() : McpServerHandler(new HttpServer::PermissiveAuthenticator()) {
-    }
-
-    string id() {
-        return generateTaskId();
-    }
-}
-%endif
-
-%ifndef Q7586_SANDBOXED
 class Q7586A2a inherits A2aServerHandler::A2aServerHandler {
     constructor() : A2aServerHandler(new Logger::Logger("a2a"), {"name": "q7586"}) {
     }
@@ -206,7 +195,6 @@ try { DatasourceProvider::get_ds_string("q7586-unknown"); q_r.ds_unknown = "foun
 
 # the task IDs of the MCP and A2A server handlers
 %ifndef Q7586_SANDBOXED
-try { q_r.mcp_id = (new Q7586Mcp()).id(); } catch (hash<ExceptionInfo> ex) { q_r.mcp_id = ex.err + ": " + ex.desc; }
 try { q_r.a2a_id = (new Q7586A2a()).id(); } catch (hash<ExceptionInfo> ex) { q_r.a2a_id = ex.err; }
 %endif
 

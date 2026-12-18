@@ -196,7 +196,7 @@ module McpServerHandler {
     - \c tasks/get: Get task status by ID
     - \c tasks/result: Block until task completes and return result
     - \c tasks/cancel: Cancel a running task
-    - \c tasks/list: List all tasks for the session
+    - \c tasks/list: List the caller's tasks of the session
 
     To execute a tool call as a background task, send the \c task augmentation with
     \c tools/call (\c _meta.task is accepted from older clients for backwards compatibility).
@@ -211,6 +211,64 @@ module McpServerHandler {
     Tasks created by a modern (stateless) request are held in a session-free store and
     survive without a session, while requests on earlier protocol versions use the
     session-scoped store and require a session.
+
+    @subsection mcpserverhandler_task_owner Task Owners, Session Owners and Task IDs
+    Every task belongs to the caller that created it: when a task is created, the handler records the owner identity
+    of the request (@ref McpServerHandler::McpServerHandler::getTaskOwner() "getTaskOwner()") as the
+    @ref McpServerHandler::McpTaskInfo::owner "owner" of the task.  By default it is the authenticated principal of
+    the request (@ref McpServerHandler::McpServerHandler::getRequestPrincipal() "getRequestPrincipal()") or, for a
+    request without one, its session; a modern request without an authenticated principal has neither, and its tasks
+    are accessible to every request without an identity that knows their ID.
+
+    Every request for an existing task must come from its owner, as decided by
+    @ref McpServerHandler::McpServerHandler::isTaskOwner() "isTaskOwner()": \c tasks/get, \c tasks/update,
+    \c tasks/cancel, \c tasks/result, \c tasks/list (which lists only the caller's tasks), a \c tools/call whose
+    \c clientOperationId names an existing task (the keys are scoped by owner, so the same key of another caller
+    creates a new task), \c notifications/cancelled, and the \c notifications/tasks notifications of a
+    \c subscriptions/listen stream, which only the streams of the owner get.  A task of another owner gets exactly
+    the same answer as a task ID that does not exist, so a caller cannot find out whether another caller's task
+    exists.  A task resumed by \c tasks/update runs with the request context of its creator.
+
+    An application that identifies its callers in another way, such as by tenant, reimplements
+    @ref McpServerHandler::McpServerHandler::getTaskOwner() "getTaskOwner()" to return its owner identity, and
+    @ref McpServerHandler::McpServerHandler::isTaskOwner() "isTaskOwner()" to compare it in another way than by
+    equality.  Both are called outside the handler's locks, with the request context as the handler's methods get
+    it; an exception that they raise when a task is accessed is logged and the task is treated as not owned by the
+    caller.
+
+    @code{.py}
+class TenantMcpServer inherits McpServerHandler {
+    constructor(LoggerInterface logger, AbstractAuthenticator auth) : McpServerHandler(logger, auth) {
+    }
+
+    # the tasks of a tenant are shared by its users
+    *string getTaskOwner(hash<auto> cx) {
+        return cx.tenant ? "tenant:" + cx.tenant : McpServerHandler::getTaskOwner(cx);
+    }
+}
+    @endcode
+
+    Task IDs are \c "task-" followed by 128 random bits from a cryptographically secure random number generator in
+    hexadecimal, so they cannot be guessed, and they hold no information about the host
+    (@ref McpServerHandler::McpServerHandler::generateTaskId() "generateTaskId()").
+
+    A legacy session belongs to the caller that opened it, with \c initialize or with an event stream (\c GET)
+    without a session: the handler records the owner identity of the request
+    (@ref McpServerHandler::McpServerHandler::getSessionOwner() "getSessionOwner()"), which by default is
+    @ref McpServerHandler::McpServerHandler::getTaskOwner() "getTaskOwner()" for the request without its session, so
+    that an application's own owner identity applies to sessions as well: the authenticated principal, or none.
+    Every legacy request that names a session, in the \c Mcp-Session-Id header or in the \c session query parameter
+    (\c POST, \c GET and \c DELETE), must come from its owner, as decided by
+    @ref McpServerHandler::McpServerHandler::isSessionOwner() "isSessionOwner()"; a session of another owner gets
+    exactly the same answer as a session that does not exist (HTTP 404).  A session opened by a request without an
+    identity is accessible to every request without an identity that knows its ID.
+
+    The methods that an application may already override to add its own checks keep their signatures and are still
+    called for every request: @ref McpServerHandler::McpServerHandler::generateTaskId() "generateTaskId()",
+    \c requireModernTask(), \c getModernTaskByOperationId(),
+    @ref McpServerHandler::McpServerHandler::getSessionId() "getSessionId()" and \c handleLegacyRequest().  The owner
+    checks are made after them; the idempotency key that \c getModernTaskByOperationId() gets is scoped to the owner
+    identity of the request, and is not the key as the client sent it.
 
     @subsection McpServer_intro_cancel Cancellation
     A tool implementation (or a resource reader or prompt handler) learns that its request was cancelled in one

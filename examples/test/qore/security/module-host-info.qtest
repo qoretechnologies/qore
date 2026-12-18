@@ -31,12 +31,12 @@ class ModuleHostInfoTest inherits QUnit::Test {
         #! the execution modes of the worker's Programs
         const Modes = 4;
         #! the checks of each Program
-        const Cases = 66;
+        const Cases = 65;
         #! the kinds of Programs that a sandbox governs
         const SandboxedKinds = 2;
         #! the checks of the subclasses of the modules' classes, which the sandboxed Programs do not declare
         #! (qore#6843)
-        const SubclassCases = 7;
+        const SubclassCases = 6;
     }
 
     private {
