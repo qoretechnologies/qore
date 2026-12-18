@@ -365,10 +365,11 @@ bool sub sf_stack_may_receive_secrets() {
 # receive the host's secrets (sf_stack_may_receive_secrets()): not for restricted code, also when it owns the client
 # or calls library code (a data provider given the client) that compares them, nor for sandboxed or tenant code that
 # calls host code that compares them, as the result would tell it whether a guessed credential or account is the
-# client's (qore#9187)
+# client's; a credential option given with no value counts as given, as its comparison tells whether the
+# client has the credential (qore#9187)
 sub sf_check_client_options(hash<auto> opts, hash<auto> current) {
     foreach string key in (SfCredentialOptions) {
-        if (exists opts{key} && current.hasKey(key) && !sf_stack_may_receive_secrets()) {
+        if (opts.hasKey(key) && current.hasKey(key) && !sf_stack_may_receive_secrets()) {
             throw "PERMISSION-DENIED", sprintf("code that a sandbox restricts, that is restricted from external "
                 "information, or that belongs to a tenant, cannot check the SalesforceRestClient option %y of a "
                 "client", key);
@@ -1319,6 +1320,11 @@ sfrest.logout();
         \c oauth2_client_secret, \c oauth2_logout_url, \c oauth2_token_url, \c password and \c username); other keys,
         such as the other options of a data provider that is given the client, are ignored.
 
+        A credential option given with no value (@ref nothing) is a credential option given: it is compared, and refused
+        as the others (a comparison with no value tells whether the client has the credential; qore#9187).  A client
+        that was given \c oauth2_sealed_credentials holds no client secret of its own: an \c oauth2_client_secret
+        option given to it does not match unless it has no value, and the sealed credentials are never compared.
+
         @param opts the options to compare
 
         @throw SALESFORCE-REST-OPTION-ERROR one or more options does not match; the message names the option and never
@@ -1958,6 +1964,11 @@ public class SalesforceRestClientIo inherits RestClientIo::RestClientIo, Salesfo
     /** Only the options that configure the client are compared (\c api, \c oauth2_auth_url, \c oauth2_client_id,
         \c oauth2_client_secret, \c oauth2_token_url, \c password and \c username); other keys, such as the other
         options of a data provider that is given the client, are ignored.
+
+        A credential option given with no value (@ref nothing) is a credential option given: it is compared, and refused
+        as the others (a comparison with no value tells whether the client has the credential; qore#9187).  A client
+        that was given \c oauth2_sealed_credentials holds no client secret of its own: an \c oauth2_client_secret
+        option given to it does not match unless it has no value, and the sealed credentials are never compared.
 
         @param opts the options to compare
 
