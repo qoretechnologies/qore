@@ -26,6 +26,8 @@ class DropsSensitiveConnection inherits AbstractConnection {
     public {
         #! the option whose sensitive flag the connection drops
         static string option = "api_token";
+        #! if the connection drops the flag; False: it keeps the flag that the registered scheme declares
+        static bool drop = True;
     }
 
     constructor(hash<auto> config, *hash<auto> attr) : AbstractConnection(config, attr) {
@@ -38,7 +40,9 @@ class DropsSensitiveConnection inherits AbstractConnection {
     hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
         hash<ConnectionSchemeInfo> rv = ConnectionSchemeSensitiveOptionsTest::getTestSchemeInfo(
             Class::forName("DropsSensitiveConnection"), {DropsSensitiveConnection::option: True});
-        rv.options{DropsSensitiveConnection::option}.sensitive = False;
+        if (DropsSensitiveConnection::drop) {
+            rv.options{DropsSensitiveConnection::option}.sensitive = False;
+        }
         return rv;
     }
 
@@ -372,9 +376,14 @@ class ConnectionSchemeSensitiveOptionsTest inherits QUnit::Test {
         assertEq("SECRET", conn.getInfo().opts.extra);
 
         # a connection that keeps the flag is not reported
-        DropsSensitiveConnection::option = "api_token";
+        DropsSensitiveConnection::drop = False;
+        on_exit DropsSensitiveConnection::drop = True;
         assertEq((), ConnectionSchemeOptionAudit::checkScheme("audit-drop", getTestSchemeInfo(
             Class::forName("DropsSensitiveConnection"), {"extra": True})));
+        # and its value is masked
+        conn = new DropsSensitiveConnection({"name": "x", "desc": "x", "url": "audit-drop://localhost",
+            "opts": {"extra": "SECRET"}});
+        assertNeq("SECRET", conn.getInfo().opts.extra);
     }
 
     noCreateTest() {
