@@ -1,0 +1,88 @@
+# Copyright 2026 Qore Technologies, s.r.o.
+# the fixture of sandbox-registered-weak-alloc.qtest (qore#8936): a write through a weak alias of a hash of a
+# registered object, with the n-th creation of a hash member armed to fail (dbg_fail_allocation(n, -1)), for n = 1, 2,
+# ...: the write is either made in full (the member is stored, its object is marked as registered) or not at all (the
+# hash is as it was), the alias still designates the member's hash, and the write after the failures works.  One line
+# per run: n, "applied" or "failed", "ok" or "BAD:<what>"; then "final ok" and "done"
+
+%modern
+%allow-weak-references
+
+class Box {
+    public {
+        auto v;
+    }
+}
+
+class Rec {
+    public {
+        hash<auto> hv = {"a": 1, "sub": {"x": 1, "y": "s"}};
+    }
+}
+
+# the debug-only builtin is called only in a debug build of the library
+%ifdef QoreDebug
+sub arm(int n) {
+    dbg_fail_allocation(n, -1);
+}
+%else
+sub arm(int n) {
+}
+%endif
+
+const MaxSteps = 12;
+
+# the write runs in a function: the runtime helpers of the compiled modes raise MEMORY-ALLOCATION-ERROR in the calling
+# code of a function, as the other fixtures of failed allocations do
+sub write_member(hash<auto> w, string k, auto v) {
+    w{k} = v;
+}
+
+# arms the n-th failure, makes the write, disarms: returns "applied", "failed", or "failed:<error>" for another error
+string sub attempt(int n, hash<auto> w, string k, auto v) {
+    string status = "applied";
+    arm(n);
+    try {
+        write_member(w, k, v);
+    } catch (hash<ExceptionInfo> ex) {
+        status = ex.err == "MEMORY-ALLOCATION-ERROR" ? "failed" : "failed:" + ex.err;
+    }
+    arm(0);
+    return status;
+}
+
+Rec rec();
+SandboxManager::checkProcessWideRegistrationOf("q8936-weak-alloc", rec);
+hash<auto> w := rec.hv;
+
+for (int n = 1; n <= MaxSteps; ++n) {
+    hash<auto> before = rec.hv;
+    Box b();
+    string k = "k" + n;
+    string status = attempt(n, w, k, b);
+    string check = "ok";
+    if (rec.hv.hasKey(k)) {
+        if (!(rec.hv{k} == b)) {
+            check = "BAD:member";
+        } else if (!SandboxManager::isRegisteredObject(b)) {
+            check = "BAD:unmarked";
+        } else if (rec.hv.size() != before.size() + 1) {
+            check = "BAD:size";
+        }
+    } else if (rec.hv != before) {
+        check = "BAD:changed";
+    }
+    if (w.size() != rec.hv.size()) {
+        check = "BAD:alias";
+    }
+    printf("%d %s %s\n", n, status, check);
+    # the first run that meets no failure ends the sweep
+    if (status == "applied") {
+        break;
+    }
+}
+# the write after the failures works
+Box c();
+w.final = c;
+printf("final %s\n", (rec.hv.final == c && SandboxManager::isRegisteredObject(c)) ? "ok" : "BAD");
+print("done\n");

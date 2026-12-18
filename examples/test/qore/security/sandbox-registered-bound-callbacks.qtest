@@ -1009,7 +1009,9 @@ string sub delete_object(object h) {
         object t = p.callFunction("tenant_app");
         hash<auto> x := h.oh;
         x.k2 = t;
-        assertFalse(SandboxManager::isRegisteredObject(t), "stored through a weak reference: not marked");
+        # the host's write through a weak reference to the member's hash follows the rule of its owner: the object is
+        # marked (qore#8936); its deletion is still refused, as it would drop the object
+        assertTrue(SandboxManager::isRegisteredObject(t), "stored through a weak reference: marked");
         assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("delete_weak_stored", h), "refused");
         assertTrue(h.oh.k2 === t, "the member keeps the object");
         # an object that was deleted throws OBJECT-ALREADY-DELETED here

@@ -6712,6 +6712,9 @@ private:
                     if (seen(v)) {
                         break;
                     }
+                    // a list of the graph that a weak reference designates: a write through the weak reference
+                    // applies the rule of its owner (qore#8936)
+                    qore_weak_target_mark_registered_if_pinned(v);
                     ConstListIterator i(v.get<const QoreListNode>());
                     while (i.next()) {
                         work.push_back(i.getValue());
@@ -6726,6 +6729,8 @@ private:
                     if (seen(v)) {
                         break;
                     }
+                    // as for a list
+                    qore_weak_target_mark_registered_if_pinned(v);
                     ConstHashIterator i(v.get<const QoreHashNode>());
                     while (i.next()) {
                         work.push_back(i.get());

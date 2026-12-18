@@ -24537,10 +24537,9 @@ extern "C" DLLEXPORT uint64_t qore_rt_lv_path_unary(
             case LVUnaryOp::EnsureUnique:
                 // the container of a variable that a weak reference is taken of (qore#5756)
                 if (lvh.getType() == NT_HASH || lvh.getType() == NT_LIST) {
-                    lvh.ensureUnique();
                     // the weak reference designates it: it is pinned, and the helper writes the change of its state
-                    // up the path (qore#7318)
-                    qore_weak_target_pin(lvh.getValue());
+                    // up the path (qore#7318); marked if it is part of a registered graph (qore#8936)
+                    lvh.pinWeakSource();
                 }
                 // the value of the variable as it is read, taken under the lock of the variable (qore#5847); a weak
                 // reference to an object that the variable holds reads as its target; a list or a hash is held weakly

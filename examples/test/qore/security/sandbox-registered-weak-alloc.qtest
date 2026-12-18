@@ -1,0 +1,64 @@
+#!/usr/bin/env qore
+# test-exec-mode: children - its checks run the fixture in child processes, in each execution mode
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class SandboxRegisteredWeakAllocTest
+
+#! A write through a weak alias of a registered hash that meets a failed allocation is made in full or not at all (qore#8936)
+/** The fixture makes the n-th creation of a hash member fail during the write, for n = 1, 2, ...: the hash is either as
+    it was or holds the member in full with its object marked as registered, the alias still designates the hash, and
+    the write after the failures works.  The failure is armed with a debug-only builtin, so the case is skipped in a
+    release build of the library.
+*/
+class SandboxRegisteredWeakAllocTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string source = get_script_dir() + "/sandbox-registered-weak-alloc.qr";
+    }
+
+    constructor() : Test("sandbox registered weak alias allocation failure", "1.0", \ARGV) {
+        addTestCase("a write through a weak alias that meets a failed allocation", \allocFailureTest());
+        set_return_value(main());
+    }
+
+    private string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    allocFailureTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_fail_allocation() is in the debug library only");
+        }
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(
+                (map quote($1), (qore, "--exec-mode=" + mode, "--enable-debug", source)).join(" "));
+            assertEq(0, r.rc, mode + ": " + r.out);
+            assertEq("", r.stderr, mode + ": stderr");
+            list<string> lines = r.stdout.split("\n");
+            assertEq("done", pop lines, mode + ": the fixture ended");
+            assertEq("final ok", pop lines, mode + ": the write after the failures works");
+            int failed = 0;
+            int applied = 0;
+            foreach string line in (lines) {
+                list<string> f = line.split(" ");
+                assertEq(3, f.size(), mode + ": " + line);
+                assertEq("ok", f[2], mode + ": " + line);
+                if (f[1] == "failed") {
+                    ++failed;
+                } else {
+                    assertEq("applied", f[1], mode + ": " + line);
+                    ++applied;
+                }
+            }
+            assertTrue(failed > 0, mode + ": at least one allocation failed");
+            assertEq(1, applied, mode + ": the sweep ends with the first write that meets no failure");
+        }
+    }
+}

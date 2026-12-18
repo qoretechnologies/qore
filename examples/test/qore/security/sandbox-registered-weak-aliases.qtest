@@ -1,0 +1,1385 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-weak-references
+%allow-opaque-references
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class SandboxRegisteredWeakAliasesTest
+
+#! A write through a weak alias of a container of a registered graph follows the rule of its owner (qore#8936)
+/** A list or a hash that a member of a registered object or a variable that a closure of a registered graph captured
+    holds can be the target of a weak container reference (\c :=) made elsewhere.  A write through such an alias
+    changes the container without resolving its owner, so the container carries the mark of the registered graph: code
+    that a sandbox governs (isolation, trusted or restricted) cannot change it through the alias, and host code that
+    does has the graph of its change marked before it is made, keeping the container's identity for every alias.
+*/
+
+#! an object of the host
+class HostBox {
+    public {
+        auto v;
+    }
+}
+
+#! the host object that holds the closures that read the captured variables
+class HostHolder {
+    public {
+        auto v;
+    }
+}
+
+#! a host object whose members hold containers
+class HostRec {
+    public {
+        hash<auto> hv = {"a": 1, "sub": {"x": 1, "y": "s"}};
+        list<auto> lv = (1, "s");
+        auto x;
+        hash<string, hash<auto>> th = {};
+    }
+
+    #! sets member x in an update scope, with the C++ member API (QoreObject::setValue()) or by a member write
+    updateX(auto v, bool set_value) {
+        SandboxManager::updateSharedObject(self, sub () {
+            if (set_value) {
+                HostHolder t();
+                t.v = self;
+                call_function("dbg_object_set_value", (t,), "v", "x", v);
+            } else {
+                x = v;
+            }
+        });
+    }
+}
+
+#! a host object that holds a hash through an opaque reference; counts its destruction
+class OpaqueHolder {
+    public {
+        hash<auto> hv = {};
+    }
+
+    destructor() {
+        ++opaque_destroyed;
+    }
+}
+
+#! the number of OpaqueHolder objects destroyed
+our int opaque_destroyed;
+
+#! the closures of the host that captured the variables
+our hash<string, code> fn;
+
+#! the registered holder of the closures
+our *HostHolder holder;
+
+#! the registered object whose members hold containers
+our *HostRec rec;
+
+#! a value of the host that the host registers on its own
+our *HostBox registered_box;
+
+#! makes the closures of a test: \a registered: the holder is registered
+sub make_closures(bool registered = True) {
+    hash<auto> hcap = {"a": 1, "sub": {"x": 1, "y": "s"}};
+    # a variable whose type needs no scan of its values
+    hash<string, int> ncap = {"a": 1};
+    list<auto> lcap = (1, "s");
+    auto cap = 1;
+    auto other;
+    fn = {
+        "get": hash<auto> sub () { return hcap; },
+        "nget": hash<string, int> sub () { return ncap; },
+        "lget": list<auto> sub () { return lcap; },
+        "cap": auto sub () { return cap; },
+        "other": auto sub () { return other; },
+        # the host passes references to the variables to code of the tenant
+        "give": sub (code cb) { cb(\hcap); },
+        "cgive": sub (code cb) { cb(\cap); },
+        "ngive": sub (code cb) { cb(\ncap); },
+        "lgive": sub (code cb) { cb(\lcap); },
+        # weak source reads of the host, which pin the containers
+        "pin": sub () { hash<auto> w := hcap; },
+        "lpin": sub () { list<auto> w := lcap; },
+        "npin": sub () { hash<string, int> w := ncap; },
+        # the host writes through weak aliases
+        "alias_write": sub (string k, auto x) { hash<auto> w := hcap; w{k} = x; },
+        "nested_alias_write": sub (string k, auto x) { hash<auto> w := hcap; hash<auto> w2 := w.sub; w2{k} = x; },
+        "alias_push": sub (auto x) { list<auto> w := lcap; push w, x; },
+        "assign": sub (auto x) { cap = x; },
+        "remove": sub () { remove cap; },
+        # a list assignment whose first element is the registered variable
+        "pair": sub (auto x) { (cap, other) = (x, 1); },
+    };
+    holder = new HostHolder();
+    holder.v = fn;
+    if (registered) {
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak", holder);
+    }
+}
+
+#! returns a closure of the host for the tenant
+code sub host_fn(string name) {
+    return fn{name};
+}
+
+#! returns the hash that the registered variable holds
+hash<auto> sub host_get() {
+    return fn.get();
+}
+
+#! returns the hash that the registered variable whose type needs no scan holds
+hash<string, int> sub host_nget() {
+    return fn.nget();
+}
+
+#! returns the list that the registered variable holds
+list<auto> sub host_lget() {
+    return fn.lget();
+}
+
+#! returns the registered object
+object sub host_rec() {
+    return rec;
+}
+
+#! returns the hash that a member of the registered object holds
+hash<auto> sub host_rec_hv() {
+    return rec.hv;
+}
+
+#! returns the list that a member of the registered object holds
+list<auto> sub host_rec_lv() {
+    return rec.lv;
+}
+
+#! returns the nested hash of the member hash of the registered object
+*hash<auto> sub host_rec_sub() {
+    return rec.hv.sub;
+}
+
+#! returns the inner hash that a merge stored in the registered object
+*hash<auto> sub host_rec_inner() {
+    return rec.x.i ?? rec.th.o.i;
+}
+
+#! returns a registered object of the host
+HostBox sub host_registered_box() {
+    return registered_box;
+}
+
+#! the registered holder of a file and of its event queue
+our *HostHolder file_holder;
+
+#! returns the file and the event queue of the registered holder
+hash<auto> sub host_file_holder() {
+    return file_holder.v;
+}
+
+class SandboxRegisteredWeakAliasesTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SandboxRegisteredWeakAliasesTest", "1.0", \ARGV) {
+        opaque_destroyed = 0;
+        registered_box = new HostBox();
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-box", registered_box);
+
+        addTestCase("a governed write through a weak alias of a captured variable", \capturedGovernedTest());
+        addTestCase("a restricted write through a weak alias of a captured variable", \capturedRestrictedTest());
+        addTestCase("an isolation write through a weak alias of a captured variable", \capturedIsolationTest());
+        addTestCase("a weak alias of a captured variable whose type needs no scan", \capturedNoScanTest());
+        addTestCase("a nested weak alias of a captured variable", \capturedNestedTest());
+        addTestCase("a container pinned before its graph was registered", \pinnedBeforeRegistrationTest());
+        addTestCase("a host write through a weak alias of a captured variable", \capturedHostTest());
+        addTestCase("a host write through a weak alias that cannot be marked", \hostMarkFailureTest());
+        addTestCase("a host write through a weak alias whose objects another thread locks", \hostContentionTest());
+        addTestCase("a governed write through a weak alias of a member", \memberGovernedTest());
+        addTestCase("an isolation write through a weak alias of a member", \memberIsolationTest());
+        addTestCase("a host write through a weak alias of a member", \memberHostTest());
+        addTestCase("weak aliases of containers that no registered graph holds", \plainTest());
+        addTestCase("a list assignment refused for its first element", \listAssignmentTest());
+        addTestCase("the text of the refusals of a captured variable", \refusalTextTest());
+        addTestCase("a pinned container that a governed write stores in a registered graph", \storedPinnedTest());
+        addTestCase("nested weak aliases keep their identity after a host write", \nestedIdentityTest());
+        addTestCase("a weak alias of the nested hash of an alias of a registered member designates it", \nestedPinnedAliasTest());
+        addTestCase("a host write through a weak alias held by a registered object that a registered variable "
+            "holds is marked", \multiHopWeakTest());
+        addTestCase("a host write through a weak alias held by a registered captured variable fails closed",
+            \weakCellFailClosedTest());
+        addTestCase("an iterator of the target of a host write through a weak alias", \iteratorTest());
+        addTestCase("the value of an operator assignment through a weak alias", \operatorResultTest());
+        addTestCase("a copy of a container of a registered graph is not part of it", \privateCopyTest());
+        addTestCase("pinned containers that a merge stores in a registered object", \mergeTest());
+        addTestCase("a pinned container that governed code stores in the private data of a registered object",
+            \fileEventArgTest());
+        addTestCase("a pinned container that governed code stores with the C++ member API", \setValueTest());
+        addTestCase("a nested container held through an opaque reference", \opaqueTest());
+        addTestCase("a pinned container that governed code stores through an opaque reference", \opaqueGovernedTest());
+        addTestCase("a pinned container stored with the C++ member API in an update scope", \updateScopeSetValueTest());
+        addTestCase("a nested container that a weak reference designates is copied for a registered graph",
+            \nestedDetachTest());
+        addTestCase("writes through weak aliases racing with the store of their container in a registered graph",
+            \nestedDetachStressTest());
+        addTestCase("the copy of a pinned container of a registered graph stays part of it", \cowCopyMarkedTest());
+        addTestCase("the tenant Programs run in the mode of the test", \execModeTest());
+        set_return_value(main());
+    }
+
+    private static SandboxManager manager(*string domain, bool trusted = True) {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        if (trusted) {
+            sm.setUncontrolledApiPolicy(True);
+        }
+        if (domain) {
+            sm.setIsolationDomain(domain);
+        }
+        return sm;
+    }
+
+    private static Program tenant(*string domain, bool trusted = True, bool opaque = False) {
+        # %modern, so that the tenant inherits the execution mode of the test
+        Program p = opaque
+            ? new Program(new ParseOptions(("modern", "allow-weak-references", "allow-opaque-references")))
+            : new Program(PO_MODERN | PO_ALLOW_WEAK_REFERENCES);
+        foreach string f in (("host_fn", "host_get", "host_nget", "host_lget", "host_rec", "host_rec_hv",
+                "host_rec_lv", "host_registered_box", "host_rec_inner", "host_rec_sub", "host_file_holder")) {
+            p.importFunction(f);
+        }
+        p.setSandboxManager(manager(domain, trusted));
+        p.parse(opaque ? TenantSource + OpaqueTenantSource : TenantSource, "tenant");
+        return p;
+    }
+
+    #! the functions of a tenant that may make opaque references
+    const OpaqueTenantSource = "
+#! keeps a pinned list of its own in a hash of its own through an opaque reference, stores the hash in the registered
+#! object by an assignment or a merge, then writes an object of its own through its weak alias of the list
+string sub opaque_then_alias(string how) {
+    list<auto!> pl = (1, 2);
+    hash<auto> arg = {};
+    arg.p @= pl;
+    remove pl;
+    auto w := arg.p;
+    object r = host_rec();
+    string s = run(sub () {
+        switch (how) {
+            case 'assign': r.x = arg; break;
+            case 'merge': r += {'x': arg}; break;
+        }
+    });
+    return s + ' / ' + run(sub () { w[0] = new TBox(); });
+}
+";
+
+    const TenantSource = "
+class TBox {}
+
+string sub run(code c) {
+    try {
+        c();
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err + ': ' + ex.desc;
+    }
+}
+
+auto sub value(string what) {
+    return what == 'obj' ? new TBox() : 5;
+}
+
+#! makes a weak alias of the variable from a reference that the host passes, and writes through it
+string sub ref_alias(string give, string what) {
+    return run(sub () {
+        call_function(host_fn(give), sub (reference<auto> r) { auto w := r; w.k = value(what); });
+    });
+}
+
+#! the same for a variable whose type needs no scan
+string sub ref_alias_noscan() {
+    return run(sub () {
+        call_function(host_fn('ngive'), sub (reference<hash<string, int>> r) { hash<string, int> w := r; w.k = 5; });
+    });
+}
+
+#! pushes to the list of the variable through a weak alias
+string sub ref_alias_push(string what) {
+    return run(sub () {
+        call_function(host_fn('lgive'), sub (reference<auto> r) { auto w := r; push w, value(what); });
+    });
+}
+
+#! a weak alias of a hash inside the variable's hash
+string sub ref_alias_nested(string what) {
+    return run(sub () {
+        call_function(host_fn('give'), sub (reference<auto> r) { auto w := r; auto w2 := w.sub; w2.k = value(what); });
+    });
+}
+
+#! makes a weak alias of the value that a host function returns, and writes through it
+string sub getter_alias(string getter, string what) {
+    return run(sub () { auto w := call_function(getter); w.gI = value(what); });
+}
+
+#! pushes through a weak alias of the list that a host function returns
+string sub getter_alias_push(string getter, string what) {
+    return run(sub () { auto w := call_function(getter); push w, value(what); });
+}
+
+#! writes a member's hash through a weak alias
+string sub member_alias(string what) {
+    return run(sub () { object r = host_rec(); auto w := r.hv; w.k = value(what); });
+}
+
+#! writes the member's hash directly
+string sub member_direct(string what) {
+    return run(sub () { object r = host_rec(); r.hv.d = value(what); });
+}
+
+#! calls a closure of the host with the arguments that the tenant makes
+string sub call(string name, *list<auto> args) {
+    return run(sub () { call_function_args(host_fn(name), args); });
+}
+
+#! keeps a weak alias of a hash of its own, stores the hash in a registered graph, then writes through the alias, which
+#! designates the tenant's hash only
+string sub store_keep(string how, string what) {
+    return run(sub () {
+        hash<auto!> h = {'t': 1};
+        hash<auto!> w := h;
+        switch (how) {
+            case 'assign': call_function(host_fn('assign'), h); break;
+            case 'ref': call_function(host_fn('cgive'), sub (reference<auto> r) { r = h; }); break;
+            case 'member': object r = host_rec(); r.x = h; break;
+        }
+        w.k = value(what);
+    });
+}
+
+#! stores a hash of its own that it pinned and dropped the alias of, then writes through an alias of the getter
+string sub store_then_alias(string what) {
+    return run(sub () {
+        hash<auto!> h = {'t': 1};
+        sub () { hash<auto!> w := h; }();
+        call_function(host_fn('assign'), h);
+        auto w := call_function(host_fn('cap'));
+        w.k = value(what);
+    });
+}
+
+#! writes through a weak alias of the value of the captured variable 'cap'
+string sub cap_alias(string what) {
+    return run(sub () { auto w := call_function(host_fn('cap')); w.k = value(what); });
+}
+
+#! writes through a weak alias of its own copy of the member's hash
+string sub own_copy(string what) {
+    return run(sub () {
+        hash<auto> h = host_rec_hv();
+        h.x = 1;
+        hash<auto> w := h;
+        w.k = value(what);
+    });
+}
+
+#! keeps a weak alias of a hash inside a hash of its own, stores the outer hash in the registered object by a merge,
+#! then writes an object of its own through the alias
+string sub merge_then_alias(string how) {
+    hash<auto!> inner = {'z': 1};
+    hash<auto!> outer = {'i': inner};
+    remove inner;
+    auto wi := outer.i;
+    object r = host_rec();
+    string s = run(sub () {
+        switch (how) {
+            case 'objmerge': r += {'x': outer}; break;
+            # the second key is refused (its value is not a hash) after the first is stored
+            case 'partial': r.th += {'o': outer, 'bad': 1}; break;
+        }
+    });
+    return s + ' / ' + run(sub () { wi.k = new TBox(); });
+}
+
+#! stores a hash that holds a pinned list of its own as the event argument of the host's registered file, then writes an
+#! object of its own through its weak alias of the list
+string sub file_event_alias() {
+    list<auto!> pl = (1, 2);
+    hash<auto!> arg = {'p': pl};
+    remove pl;
+    auto w := arg.p;
+    hash<auto> fh = host_file_holder();
+    string s = run(sub () { File f = fh.f; f.setEventQueue(fh.q, arg); });
+    return s + ' / ' + run(sub () { w[0] = new TBox(); });
+}
+
+#! an object of the tenant whose member holds the host's registered object, for dbg_object_set_value()
+class TRef {
+    public {
+        auto v;
+    }
+}
+
+#! stores a hash that holds a pinned list of its own in a member of the registered object with the C++ API
+#! (QoreObject::setValue()), then writes an object of its own through its weak alias of the list
+string sub set_value_alias() {
+    list<auto!> pl = (1, 2);
+    hash<auto!> arg = {'p': pl};
+    remove pl;
+    auto w := arg.p;
+    TRef t();
+    t.v = host_rec();
+    string s = run(sub () { call_function('dbg_object_set_value', (t,), 'v', 'x', arg); });
+    return s + ' / ' + run(sub () { w[0] = new TBox(); });
+}
+
+string sub pair_own_object() {
+    return run(sub () { call_function(host_fn('pair'), new TBox()); });
+}
+";
+
+    #! asserts a refusal and that the variable's hash is unchanged
+    private assertRefused(string rv, string label, hash<auto> expected = {"a": 1, "sub": {"x": 1, "y": "s"}}) {
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", rv, label);
+        assertEq(expected, fn.get(), label + ": the hash is unchanged");
+    }
+
+    capturedGovernedTest() {
+        make_closures();
+        Program p = tenant();
+        # an object of the tenant and plain data: a weak alias is not the owner, so both are refused
+        assertRefused(p.callFunction("ref_alias", "give", "obj"), "object");
+        assertRefused(p.callFunction("ref_alias", "give", "data"), "data");
+        assertRegex("through a weak reference", p.callFunction("ref_alias", "give", "data"), "the refusal");
+        # a pinned container is returned by the getter: an alias of it is refused too
+        assertRefused(p.callFunction("getter_alias", "host_get", "obj"), "getter object");
+        assertRefused(p.callFunction("getter_alias", "host_get", "data"), "getter data");
+        # the list
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("ref_alias_push", "obj"), "push");
+        assertEq((1, "s"), fn.lget(), "push: the list is unchanged");
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias_push", "host_lget", "data"),
+            "getter push");
+        assertEq((1, "s"), fn.lget(), "getter push: the list is unchanged");
+        # the direct write of the variable through the host closure is checked as before: plain data passes
+        assertEq("ok", p.callFunction("call", "assign", (2,)));
+        assertEq(2, fn.cap());
+        # a host write through its alias of the variable's hash makes its change on a copy of it (committed after its
+        # graph is marked): the hash that the variable holds then is marked as before, an alias of it is refused
+        fn.alias_write("hk", 1);
+        assertEq(1, fn.get().hk);
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias", "host_get", "obj"),
+            "getter object after a host write");
+        assertFalse(fn.get().hasKey("gI"), "the hash is unchanged by the tenant");
+    }
+
+    capturedRestrictedTest() {
+        make_closures();
+        Program p = tenant(NOTHING, False);
+        assertRefused(p.callFunction("ref_alias", "give", "obj"), "object");
+        assertRefused(p.callFunction("ref_alias", "give", "data"), "data");
+        assertRefused(p.callFunction("getter_alias", "host_get", "obj"), "getter object");
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("ref_alias_push", "obj"), "push");
+        assertEq((1, "s"), fn.lget(), "push: the list is unchanged");
+    }
+
+    capturedIsolationTest() {
+        make_closures();
+        # the host pins the containers: the getters return them
+        fn.pin();
+        fn.lpin();
+        Program p = tenant("q8936-weak-domain");
+        assertRefused(p.callFunction("getter_alias", "host_get", "obj"), "getter object");
+        assertRefused(p.callFunction("getter_alias", "host_get", "data"), "getter data");
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias_push", "host_lget", "obj"),
+            "getter push");
+        assertEq((1, "s"), fn.lget(), "getter push: the list is unchanged");
+        # the weak source read of the variable itself is refused under an isolation domain
+        assertRefused(p.callFunction("ref_alias", "give", "data"), "reference");
+    }
+
+    capturedNoScanTest() {
+        make_closures();
+        # the variable's type needs no scan of its values: its container is still part of the registered graph
+        foreach hash<auto> c in ({"label": "governed", "p": tenant()}, {"label": "restricted", "p": tenant(NOTHING,
+                False)}) {
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("ref_alias_noscan"), c.label);
+            assertEq({"a": 1}, fn.nget(), c.label + ": the hash is unchanged");
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("getter_alias", "host_nget", "data"),
+                c.label + ": getter");
+            assertEq({"a": 1}, fn.nget(), c.label + ": getter: the hash is unchanged");
+        }
+        # the host pins it too
+        make_closures();
+        fn.npin();
+        Program p = tenant();
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias", "host_nget", "data"),
+            "host pin");
+        assertEq({"a": 1}, fn.nget(), "host pin: the hash is unchanged");
+    }
+
+    capturedNestedTest() {
+        make_closures();
+        foreach hash<auto> c in ({"label": "governed", "p": tenant()}, {"label": "restricted", "p": tenant(NOTHING,
+                False)}) {
+            assertRefused(c.p.callFunction("ref_alias_nested", "obj"), c.label + ": object");
+            assertRefused(c.p.callFunction("ref_alias_nested", "data"), c.label + ": data");
+        }
+        # the host writes the nested hash through two aliases: the change reaches the variable, and is marked
+        HostBox b();
+        fn.nested_alias_write("k", b);
+        assertTrue(fn.get().sub.k == b);
+        assertTrue(SandboxManager::isRegisteredObject(b));
+        # the nested hash is pinned now: a tenant's alias of it from the getter is refused
+        Program p = tenant();
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("ref_alias_nested", "data"), "after");
+        assertTrue(fn.get().sub.k == b);
+        assertEq(3, fn.get().sub.size());
+    }
+
+    pinnedBeforeRegistrationTest() {
+        make_closures(False);
+        # the host pins the containers before the graph is registered
+        fn.pin();
+        fn.lpin();
+        fn.npin();
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak", holder);
+        # the registration's walk marks the pinned containers that it visits
+        foreach hash<auto> c in ({"label": "governed", "p": tenant()}, {"label": "isolation",
+                "p": tenant("q8936-weak-domain")}) {
+            assertRefused(c.p.callFunction("getter_alias", "host_get", "obj"), c.label + ": hash");
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("getter_alias_push", "host_lget",
+                "data"), c.label + ": list");
+            assertEq((1, "s"), fn.lget(), c.label + ": the list is unchanged");
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("getter_alias", "host_nget", "data"),
+                c.label + ": no-scan hash");
+            assertEq({"a": 1}, fn.nget(), c.label + ": the no-scan hash is unchanged");
+        }
+
+        # a member's container pinned before its object is registered
+        rec = new HostRec();
+        hash<auto> w := rec.hv;
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+        Program p = tenant();
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias", "host_rec_hv", "obj"),
+            "member");
+        assertFalse(rec.hv.hasKey("gI"), "member: the hash is unchanged");
+        assertFalse(w.hasKey("gI"), "member: the alias sees no change");
+    }
+
+    capturedHostTest() {
+        make_closures();
+        Program p = tenant();
+        # a governed pin first, so that the governed alias and the host's alias designate the same container
+        assertRefused(p.callFunction("ref_alias", "give", "data"), "governed");
+        # the host writes through an alias: the change is made, its graph is marked
+        HostBox b();
+        b.v = new HostBox();
+        fn.alias_write("k", b);
+        assertTrue(fn.get().k == b);
+        assertTrue(SandboxManager::isRegisteredObject(b));
+        assertTrue(SandboxManager::isRegisteredObject(b.v));
+        # the alias that a tenant makes after the host's change sees it: the container kept its identity
+        assertTrue(fn.get().k == b);
+        HostBox c();
+        fn.alias_push(c);
+        assertEq(3, fn.lget().size());
+        assertTrue(fn.lget()[2] == c);
+        assertTrue(SandboxManager::isRegisteredObject(c));
+        # a governed change that would drop the host's object is still refused through the variable
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias", "host_get", "data"),
+            "governed after");
+        assertTrue(fn.get().k == b);
+        # host plain data
+        fn.alias_write("n", 7);
+        assertEq(7, fn.get().n);
+    }
+
+    hostMarkFailureTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        make_closures();
+        # the thread holds the lock of the object that the change adds: the walk cannot read it, nothing is changed,
+        # and the write fails
+        HostBox b();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "itself",
+            sub () { call_function("dbg_with_object_storage_locked", b, sub () { fn.alias_write("k", b); }); });
+        assertEq({"a": 1, "sub": {"x": 1, "y": "s"}}, fn.get(), "the hash is unchanged");
+        # the object found was marked before it was read (over-marking, as for a member write)
+        assertTrue(SandboxManager::isRegisteredObject(b));
+        # without the lock, the change is made and marked
+        fn.alias_write("k", b);
+        assertTrue(fn.get().k == b);
+
+        # a member's container
+        rec = new HostRec();
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+        hash<auto> w := rec.hv;
+        HostBox m();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "itself",
+            sub () { call_function("dbg_with_object_storage_locked", m, sub () { w.k = m; }); });
+        assertFalse(rec.hv.hasKey("k"), "member: the hash is unchanged");
+        assertFalse(w.hasKey("k"), "member: the alias sees no change");
+        # the change is made without the lock
+        w.k = m;
+        assertTrue(rec.hv.k == m);
+        assertTrue(SandboxManager::isRegisteredObject(m));
+    }
+
+    hostContentionTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        make_closures();
+        # the alias is made first (through the variable's owner, whose own registered write would take the debug hooks
+        # below), so that the hooks act on the commit of the write through the alias only
+        fn.pin();
+        hash<auto> w := fn.get();
+        # the walk finds the lock of the object that the change adds held by another thread: it waits for it, and the
+        # change is made
+        HostBox b();
+        call_function("dbg_registration_walk_busy");
+        w.k = b;
+        assertTrue(fn.get().k == b);
+        assertTrue(SandboxManager::isRegisteredObject(b));
+
+        # another change of the hash is committed through the same alias while it waits (the alias is a variable that a
+        # closure captured, whose lock is released during the wait): the change, computed from the contents that the
+        # hash had before, is refused
+        HostBox b2();
+        call_function("dbg_registered_write_wait_hook", sub () { runInThread(sub () { w.m = 1; }); });
+        on_exit call_function("dbg_registered_write_wait_hook");
+        call_function("dbg_registration_walk_busy");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "changed meanwhile", sub () { w.k2 = b2; });
+        assertEq(1, fn.get().m, "the other change is kept");
+        assertFalse(fn.get().hasKey("k2"), "the change is not made");
+
+        # a weak reference held by a member of an object: the object's lock is released while the thread waits (the
+        # other thread writes through the same member), and taken again
+        HostBox holder_box();
+        holder_box.v := fn.get();
+        HostBox b3();
+        call_function("dbg_registered_write_wait_hook", sub () { runInThread(sub () { holder_box.v.m2 = 2; }); });
+        call_function("dbg_registration_walk_busy");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "changed meanwhile", sub () { holder_box.v.k3 = b3; });
+        assertEq(2, fn.get().m2, "member: the other change is kept");
+        assertFalse(fn.get().hasKey("k3"), "member: the change is not made");
+        # with no change meanwhile, the write waits and is made; the object's lock is held again after the wait
+        call_function("dbg_registration_walk_busy");
+        holder_box.v.k4 = b3;
+        assertTrue(fn.get().k4 == b3);
+        assertTrue(SandboxManager::isRegisteredObject(b3));
+        holder_box.v.k5 = 5;
+        assertEq(5, fn.get().k5);
+
+        # objects that another thread writes while the host stores them through the alias: every write is made
+        int failures = 0;
+        for (int i = 0; i < 100; ++i) {
+            HostBox o();
+            bool stop = False;
+            Counter done(1);
+            Counter started(1);
+            background sub () {
+                on_exit done.dec();
+                started.dec();
+                int n = 0;
+                while (!stop) {
+                    o.v = ++n;
+                }
+            }();
+            started.waitForZero();
+            try {
+                fn.alias_write("s" + i, o);
+            } catch (hash<ExceptionInfo> ex) {
+                ++failures;
+            }
+            stop = True;
+            done.waitForZero();
+            assertTrue(fn.get(){"s" + i} == o);
+            assertTrue(SandboxManager::isRegisteredObject(o));
+        }
+        assertEq(0, failures);
+    }
+
+    #! runs \a c in another thread and waits for it
+    private static runInThread(code c) {
+        Counter done(1);
+        code thread_code = sub () {
+            on_exit done.dec();
+            c();
+        };
+        background thread_code();
+        done.waitForZero();
+    }
+
+    memberGovernedTest() {
+        rec = new HostRec();
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+        # the host pins the list: the getter returns it
+        list<auto> lw := rec.lv;
+        foreach hash<auto> c in ({"label": "governed", "p": tenant()}, {"label": "restricted", "p": tenant(NOTHING,
+                False)}) {
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("member_alias", "obj"),
+                c.label + ": object");
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("member_alias", "data"),
+                c.label + ": data");
+            assertFalse(rec.hv.hasKey("k"), c.label + ": the hash is unchanged");
+            # the container is pinned now: the getter returns it
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("getter_alias", "host_rec_hv", "obj"),
+                c.label + ": getter");
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("getter_alias_push", "host_rec_lv",
+                "obj"), c.label + ": getter push");
+            assertFalse(rec.hv.hasKey("gI"), c.label + ": getter: the hash is unchanged");
+            assertEq((1, "s"), rec.lv, c.label + ": getter push: the list is unchanged");
+        }
+        assertEq((1, "s"), lw, "the host's list alias sees no change");
+        # a direct write of the member is checked as before: plain data passes
+        Program p = tenant();
+        assertEq("ok", p.callFunction("member_direct", "data"));
+        assertEq(5, rec.hv.d);
+        # the direct write made its change on a copy of the member's pinned hash: the copy is marked as the original
+        # is, so an alias of it is refused (qore#8936)
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias", "host_rec_hv", "obj"),
+            "the copy of the member's hash stays marked");
+        assertFalse(rec.hv.hasKey("gI"), "the copy is unchanged by the alias");
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("member_direct", "obj"));
+        assertEq(5, rec.hv.d);
+    }
+
+    memberIsolationTest() {
+        rec = new HostRec();
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+        # the host pins the containers: the getters return them
+        hash<auto> hw := rec.hv;
+        list<auto> lw := rec.lv;
+        Program p = tenant("q8936-weak-domain");
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias", "host_rec_hv", "data"),
+            "hash");
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias_push", "host_rec_lv",
+            "data"), "list");
+        assertFalse(rec.hv.hasKey("gI"), "the hash is unchanged");
+        assertEq((1, "s"), rec.lv, "the list is unchanged");
+        assertFalse(hw.hasKey("gI"), "the host's alias sees no change");
+        assertEq(2, lw.size(), "the host's list alias sees no change");
+    }
+
+    memberHostTest() {
+        rec = new HostRec();
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+        hash<auto> w1 := rec.hv;
+        hash<auto> w2 := rec.hv;
+        HostBox b();
+        b.v = new HostBox();
+        w1.k = b;
+        # the change reached the member, every alias sees it, and its graph is marked
+        assertTrue(rec.hv.k == b);
+        assertTrue(w2.k == b);
+        assertTrue(SandboxManager::isRegisteredObject(b));
+        assertTrue(SandboxManager::isRegisteredObject(b.v));
+        # nested: an alias of the nested hash taken through the first alias
+        hash<auto> n := w1.sub;
+        HostBox c();
+        n.k = c;
+        assertTrue(rec.hv.sub.k == c);
+        assertTrue(w2.sub.k == c);
+        assertTrue(SandboxManager::isRegisteredObject(c));
+        # a list
+        list<auto> l := rec.lv;
+        HostBox d();
+        push l, d;
+        assertTrue(rec.lv[2] == d);
+        assertTrue(SandboxManager::isRegisteredObject(d));
+        # removals through the alias
+        remove w1.k;
+        assertFalse(rec.hv.hasKey("k"));
+        pop l;
+        assertEq(2, rec.lv.size());
+        # a governed write through the host's pinned container is refused
+        Program p = tenant();
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias", "host_rec_hv", "data"));
+        assertFalse(rec.hv.hasKey("gI"));
+    }
+
+    plainTest() {
+        # no registered graph holds the containers: weak aliases write them freely, and nothing is marked
+        make_closures(False);
+        fn.pin();
+        # the Programs stay alive while their objects are checked
+        Program gov = tenant();
+        Program iso = tenant("q8936-weak-domain");
+        foreach hash<auto> c in ({"label": "governed", "p": gov}, {"label": "isolation", "p": iso}) {
+            assertEq("ok", c.p.callFunction("getter_alias", "host_get", "obj"), c.label);
+            auto v = fn.get().gI;
+            assertEq("TBox", v.className(), c.label);
+            assertFalse(SandboxManager::isRegisteredObject(v), c.label);
+        }
+        assertEq("ok", gov.callFunction("ref_alias", "give", "obj"));
+        assertEq("TBox", fn.get().k.className());
+        HostBox b();
+        fn.alias_write("h", b);
+        assertTrue(fn.get().h == b);
+        assertFalse(SandboxManager::isRegisteredObject(b));
+
+        # an unregistered object of the host
+        HostRec r();
+        hash<auto> w := r.hv;
+        HostBox c();
+        w.k = c;
+        assertTrue(r.hv.k == c);
+        assertFalse(SandboxManager::isRegisteredObject(c));
+    }
+
+    listAssignmentTest() {
+        make_closures();
+        Program p = tenant();
+        # the first element's write is refused: the assignment ends there, and the second element is not assigned
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("pair_own_object"));
+        assertEq(1, fn.cap());
+        assertEq(NOTHING, fn.other());
+        # plain data passes
+        assertEq("ok", p.callFunction("call", "pair", (3,)));
+        assertEq(3, fn.cap());
+        assertEq(1, fn.other());
+    }
+
+    refusalTextTest() {
+        make_closures();
+        # the removal of a variable that holds a registered object names the variable
+        fn.assign(registered_box);
+        Program p = tenant();
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: .*drops an object or code that the variable held",
+            p.callFunction("call", "remove"));
+        assertTrue(fn.cap() == registered_box);
+        # a write under an isolation domain
+        Program iso = tenant("q8936-weak-domain");
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR: code that a sandbox governs cannot change the variable "
+            + "'cap' that a closure registered process-wide captured", iso.callFunction("call", "assign", (2,)));
+        assertTrue(fn.cap() == registered_box);
+    }
+
+    storedPinnedTest() {
+        foreach hash<auto> c in ({"label": "governed", "p": tenant()}, {"label": "restricted", "p": tenant(NOTHING,
+                False)}) {
+            # the tenant keeps an alias of its own hash while it stores the hash in a registered captured variable:
+            # the variable takes a copy (the hash is shared, qore#7342), so the alias changes only the tenant's hash
+            foreach string how in (("assign", "ref")) {
+                make_closures();
+                assertEq("ok", c.p.callFunction("store_keep", how, "obj"), c.label + ": " + how);
+                assertEq({"t": 1}, fn.cap(), c.label + ": " + how + ": the variable's hash is unchanged");
+            }
+            # through an alias of the getter, after the tenant dropped its own
+            make_closures();
+            assertRegex("^error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("store_then_alias", "obj"),
+                c.label + ": getter");
+            assertEq({"t": 1}, fn.cap(), c.label + ": getter: the variable's hash is unchanged");
+        }
+        # a member of a registered object
+        rec = new HostRec();
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+        Program p = tenant();
+        assertEq("ok", p.callFunction("store_keep", "member", "obj"), "member");
+        assertEq({"t": 1}, rec.x, "member: the hash is unchanged");
+        # the host stores a hash of its own that a weak reference pinned: a tenant's alias of it from the getter is
+        # refused
+        make_closures();
+        hash<auto!> h = {"t": 1};
+        sub () { hash<auto!> hw := h; }();
+        fn.assign(h);
+        remove h;
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("cap_alias", "data"), "host store");
+        assertEq({"t": 1}, fn.cap(), "host store: the variable's hash is unchanged");
+        # a host alias of it writes it by the host's rule: the change is made in place and marked
+        hash<auto> hw := fn.cap();
+        HostBox b();
+        hw.k = b;
+        assertTrue(fn.cap().k == b);
+        assertTrue(SandboxManager::isRegisteredObject(b));
+    }
+
+    nestedIdentityTest() {
+        rec = new HostRec();
+        rec.hv.l = (1,);
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+        hash<auto> w3 := rec.hv.sub;
+        hash<auto> w1 := rec.hv;
+        # a write of the nested hash through the outer alias reaches the nested hash itself
+        w1.sub.q = 1;
+        assertEq(1, rec.hv.sub.q);
+        assertEq(1, w3.q, "the nested alias sees the change");
+        # the nested alias still designates the member's nested hash
+        w3.after = 2;
+        assertEq(2, rec.hv.sub.after);
+        assertEq(2, w1.sub.after);
+        w1.top = 1;
+        w3.after2 = 3;
+        assertEq(3, rec.hv.sub.after2);
+        assertEq(1, rec.hv.top);
+        # an object stored through the nested hash of the outer alias is marked
+        HostBox b();
+        w1.sub.obj = b;
+        assertTrue(w3.obj == b);
+        assertTrue(SandboxManager::isRegisteredObject(b));
+        # a nested list
+        list<auto> lw := rec.hv.l;
+        push w1.l, 2;
+        assertEq((1, 2), lw);
+        assertEq((1, 2), rec.hv.l);
+        # a governed write through the nested alias's container is refused
+        Program p = tenant();
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("member_alias", "data"));
+    }
+
+    nestedPinnedAliasTest() {
+        # a weak alias of the nested hash of an alias, when the nested hash is pinned already, designates the member's
+        # nested hash, and not a copy that the end of the statement frees
+        rec = new HostRec();
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+        hash<auto> w3 := rec.hv.sub;
+        hash<auto> w1 := rec.hv;
+        hash<auto> w2 := w1.sub;
+        assertEq({"x": 1, "y": "s"}, w2, "the typed alias holds the nested hash");
+        auto w2a := w1.sub;
+        assertEq({"x": 1, "y": "s"}, w2a, "the untyped alias holds the nested hash");
+        # a write through each reaches the member's nested hash
+        w2.p = 1;
+        w2a.q = 2;
+        assertEq(1, rec.hv.sub.p);
+        assertEq(2, rec.hv.sub.q);
+        assertEq(1, w3.p, "the first alias sees the change");
+        # an object stored through the new alias is marked
+        HostBox b();
+        w2.obj = b;
+        assertTrue(rec.hv.sub.obj == b);
+        assertTrue(SandboxManager::isRegisteredObject(b));
+        # a list in the same position
+        rec.hv.l = (1, "s");
+        list<auto> l3 := rec.hv.l;
+        hash<auto> h1 := rec.hv;
+        list<auto> l2 := h1.l;
+        push l2, 3;
+        assertEq((1, "s", 3), rec.hv.l);
+        assertEq((1, "s", 3), l3);
+    }
+
+    multiHopWeakTest() {
+        # a registered closure variable holds a registered object whose member is a weak alias of a container of
+        # another registered object: the write through the path is a write of that container
+        rec = new HostRec();
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-o2", rec);
+        HostRec o1();
+        o1.lv := rec.lv;
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-o1", o1);
+        hash<auto> v = {"o1": o1};
+        code write = sub (auto x) { v.o1.lv[0] = x; };
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-fn", write);
+        HostBox b();
+        write(b);
+        assertTrue(rec.lv[0] == b, "the object is stored");
+        assertTrue(SandboxManager::isRegisteredObject(b), "the object stored through the path is marked");
+    }
+
+    weakCellFailClosedTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the debug hooks are only available in debug builds");
+        }
+        rec = new HostRec();
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+        # a weak alias that a registered closure captured, in a hash and as a variable
+        hash<auto> v = {};
+        v.w := rec.lv;
+        list<auto> w := rec.lv;
+        code write_hash = sub (auto x) { v.w[0] = x; };
+        code write_var = sub (auto x) { w[0] = x; };
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-fn1", write_hash);
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-fn2", write_var);
+        HostBox b1();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "itself",
+            sub () { call_function("dbg_with_object_storage_locked", b1, sub () { write_hash(b1); }); });
+        assertEq(1, rec.lv[0], "the list in the hash is unchanged");
+        HostBox b2();
+        assertThrows("SANDBOX-REGISTRATION-ERROR", "itself",
+            sub () { call_function("dbg_with_object_storage_locked", b2, sub () { write_var(b2); }); });
+        assertEq(1, rec.lv[0], "the list of the variable is unchanged");
+        # without the lock, the changes are made and marked
+        write_hash(b1);
+        assertTrue(rec.lv[0] == b1);
+        assertTrue(SandboxManager::isRegisteredObject(b1));
+        write_var(b2);
+        assertTrue(rec.lv[0] == b2);
+        assertTrue(SandboxManager::isRegisteredObject(b2));
+    }
+
+    iteratorTest() {
+        # an iterator of the target of a write through a weak alias behaves as it does for a container that no
+        # registered graph holds: the host's write keeps the entries of the original, which the iterator designates
+        hash<string, list<auto>> plain = iterate(new HostRec());
+        HostRec r();
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-it", r);
+        hash<string, list<auto>> registered = iterate(r);
+        assertEq(plain, registered);
+        assertEq(("a", "sub"), registered.keys);
+        assertEq((1, "s"), registered.vals);
+        assertEq(5, r.hv.k5);
+        assertEq((1, "s", 0, 1, 2, 3), r.lv);
+        # a key removed behind an iterator
+        hash<auto> w := r.hv;
+        HashIterator it(w);
+        it.next();
+        remove w.k0;
+        assertEq("a", it.getKey());
+        assertFalse(r.hv.hasKey("k0"));
+        it.next();
+        assertEq("sub", it.getKey());
+    }
+
+    #! writes through weak aliases of the containers of \a r while iterators of them are active
+    private static hash<string, list<auto>> iterate(HostRec r) {
+        hash<auto> w := r.hv;
+        HashIterator it(w);
+        list<auto> seen_keys = ();
+        int n = 0;
+        while (it.next()) {
+            w{"k" + n} = n;
+            push seen_keys, it.getKey();
+            if (++n > 5) {
+                break;
+            }
+        }
+        # the iterator ended: the remaining writes are made without it
+        while (n <= 5) {
+            w{"k" + n} = n;
+            ++n;
+        }
+        list<auto> lw := r.lv;
+        ListIterator lit(lw);
+        list<auto> vals = ();
+        n = 0;
+        while (lit.next()) {
+            push lw, n;
+            push vals, lit.getValue();
+            if (++n > 3) {
+                break;
+            }
+        }
+        while (n <= 3) {
+            push lw, n;
+            ++n;
+        }
+        return {"keys": seen_keys, "vals": vals};
+    }
+
+    operatorResultTest() {
+        foreach bool registered in ((False, True)) {
+            HostRec r();
+            if (registered) {
+                SandboxManager::checkProcessWideRegistrationOf("q8936-weak-op", r);
+            }
+            string label = registered ? "registered" : "plain";
+            hash<auto> w := r.hv;
+            hash<auto> res = (w += {"k": 1});
+            assertEq(1, res.k, label + ": the value of the hash assignment");
+            assertEq(1, r.hv.k, label);
+            list<auto> lw := r.lv;
+            list<auto> lres = (lw += 2);
+            assertEq((1, "s", 2), lres, label + ": the value of the list assignment");
+            assertEq((1, "s", 2), r.lv, label);
+        }
+    }
+
+    privateCopyTest() {
+        rec = new HostRec();
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+        # the member's hash is pinned and marked
+        hash<auto> pin := rec.hv;
+        # a tenant's own copy of it is not part of the graph: its alias writes it freely
+        Program p = tenant();
+        assertEq("ok", p.callFunction("own_copy", "obj"));
+        assertEq("ok", p.callFunction("own_copy", "data"));
+        assertFalse(rec.hv.hasKey("k"));
+        # the host's own copy: an object stored through its alias is not registered
+        hash<auto> mine = rec.hv;
+        mine.x = 1;
+        hash<auto> w := mine;
+        HostBox b();
+        w.k = b;
+        assertTrue(mine.k == b);
+        assertFalse(SandboxManager::isRegisteredObject(b));
+        assertFalse(rec.hv.hasKey("k"));
+    }
+
+    fileEventArgTest() {
+        TmpDir tmp("q8936-weak-file-");
+        int n = 0;
+        foreach hash<auto> c in ({"label": "governed", "p": tenant()}, {"label": "restricted", "p": tenant(NOTHING,
+                False)}) {
+            File f();
+            Queue q();
+            file_holder = new HostHolder();
+            file_holder.v = {"f": f, "q": q};
+            SandboxManager::checkProcessWideRegistrationOf("q8936-weak-file", file_holder);
+            # the event argument is plain data, which is stored: the tenant's alias of its pinned list is refused
+            assertRegex("^ok / error: SANDBOX-REGISTRATION-ERROR", c.p.callFunction("file_event_alias"), c.label);
+            # the event that the file posts carries the argument as it was stored
+            string fn = sprintf("%s/f%d.txt", tmp.path, ++n);
+            {
+                File o();
+                o.open2(fn, O_CREAT | O_WRONLY | O_TRUNC);
+                o.write("x");
+            }
+            f.open2(fn);
+            f.close();
+            *list<auto> p;
+            while (q.size()) {
+                hash<auto> e = q.get();
+                if (exists e.arg) {
+                    p = e.arg.p;
+                    break;
+                }
+            }
+            assertEq((1, 2), p, c.label + ": the argument is unchanged");
+        }
+    }
+
+    setValueTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug builds only (dbg_object_set_value())");
+        }
+        # trusted code only: the debug function is an uncontrolled API function, which restricted code cannot call
+        Program p = tenant();
+        rec = new HostRec();
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+        # the member write is plain data, which is stored: the list that the tenant's alias designates is copied for
+        # the object (a value stored in a registered graph holds no container that a weak reference designates), so
+        # the tenant's write through the alias changes only its own list
+        assertRegex("^ok / ok", p.callFunction("set_value_alias"));
+        assertEq((1, 2), rec.x.p, "the list is unchanged");
+    }
+
+    mergeTest() {
+        foreach hash<auto> c in ({"label": "governed", "p": tenant()}, {"label": "restricted", "p": tenant(NOTHING,
+                False)}) {
+            # a merge into the object stores a hash that holds the tenant's pinned hash: the object gets a copy of it, so
+            # a write through the tenant's alias does not reach the object
+            rec = new HostRec();
+            SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+            assertRegex("^ok / ok", c.p.callFunction("merge_then_alias", "objmerge"), c.label + ": object merge");
+            assertEq({"z": 1}, rec.x.i, c.label + ": object merge: the hash is unchanged");
+            # a merge into a member's hash refused for its second key keeps the first: its pinned hash is marked too
+            rec = new HostRec();
+            SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+            assertRegex("^error: .* / error: SANDBOX-REGISTRATION-ERROR",
+                c.p.callFunction("merge_then_alias", "partial"), c.label + ": partial merge");
+            assertEq({"z": 1}, rec.th.o.i, c.label + ": partial merge: the hash is unchanged");
+        }
+        # the host merges a hash that holds its own pinned hash: the object gets a copy of it, so a tenant's alias of
+        # it from a getter (a private copy of what the getter returns, or refused) and the host's own alias of the
+        # original change nothing that the object holds
+        rec = new HostRec();
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+        hash<auto!> inner = {"z": 1};
+        hash<auto!> outer = {"i": inner};
+        remove inner;
+        hash<auto> wi := outer.i;
+        rec += {"x": outer};
+        Program p = tenant();
+        p.callFunction("getter_alias", "host_rec_inner", "obj");
+        assertEq({"z": 1}, rec.x.i, "host merge: the hash is unchanged");
+        # the host's own alias designates the original, which the object does not hold
+        HostBox b();
+        wi.k = b;
+        # (the walk that precedes the merge marked the original too: the write registers its object, which is more than
+        # needed and harmless)
+        assertEq({"z": 1}, rec.x.i, "host merge: the host's alias does not reach the object");
+        assertTrue(outer.i.k == b, "the alias changes the original");
+    }
+
+    opaqueTest() {
+        # a host write through an alias of the outer hash changes the nested hash that the object holds through an
+        # opaque reference in place: the reference stays opaque, so the collector does not follow it, as for an object
+        # that is not registered (the cycle through it is broken explicitly below)
+        foreach bool registered in ((False, True)) {
+            string label = registered ? "registered" : "plain";
+            int before = opaque_destroyed;
+            hash<auto> outside;
+            {
+                OpaqueHolder o();
+                hash<auto!> s = {"x": 1};
+                o.hv.sub @= s;
+                remove s;
+                if (registered) {
+                    SandboxManager::checkProcessWideRegistrationOf("q8936-weak-opaque", o);
+                }
+                hash<auto> ws := o.hv.sub;
+                hash<auto> w := o.hv;
+                outside := o.hv.sub;
+                # a cycle through the opaque reference
+                ws.o = o;
+                w.sub.y = 2;
+                assertEq(2, ws.y, label + ": the nested alias sees the change");
+                assertEq(2, o.hv.sub.y, label);
+            }
+            assertEq(before, opaque_destroyed, label + ": the cycle through the opaque reference is not collected");
+            # the hash is still there: the cycle is broken through the alias
+            assertEq(2, outside.y, label);
+            remove outside.o;
+            assertEq(before + 1, opaque_destroyed, label + ": destroyed once the cycle is broken");
+        }
+    }
+
+    opaqueGovernedTest() {
+        foreach hash<auto> c in ({"label": "governed", "trusted": True}, {"label": "restricted", "trusted": False}) {
+            Program p = tenant(NOTHING, c.trusted, True);
+            foreach string how in (("assign", "merge")) {
+                string label = c.label + ": " + how;
+                # the pinned list is held through an opaque reference, which no scan count of the hash covers: it is
+                # marked all the same, and the tenant's alias of it is refused
+                rec = new HostRec();
+                SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+                assertRegex("^ok / ok", p.callFunction("opaque_then_alias", how), label);
+                assertEq((1, 2), rec.x.p, label + ": the list is unchanged");
+            }
+        }
+    }
+
+    updateScopeSetValueTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("debug builds only (dbg_object_set_value())");
+        }
+        foreach string how in (("setValue", "member write")) {
+            rec = new HostRec();
+            SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+            # an update scope is only for a shared object
+            SandboxManager::shareObject(rec);
+            list<auto!> pl = (1, 2);
+            hash<auto!> arg = {"p": pl};
+            remove pl;
+            auto w := arg.p;
+            # an update scope stores the value without the rules of the registration, with the C++ API or by a member
+            # write of Qore code: either way, the pinned list that it holds is marked
+            rec.updateX(arg, how == "setValue");
+            # the object holds a copy of the list: the host's write through its alias changes the original that the
+            # alias designates (still held by arg), not what the object holds
+            HostBox b();
+            w[0] = b;
+            assertEq((1, 2), rec.x.p, how + ": the object's list is unchanged");
+            assertFalse(SandboxManager::isRegisteredObject(b), how + ": not registered");
+            assertTrue(arg.p[0] == b, how + ": the original is changed");
+        }
+    }
+
+    nestedDetachTest() {
+        # a value stored on a registered path (a member of a registered object, a variable that a closure of a
+        # registered graph captured) holds no container that a weak reference designates, nested or not: the graph
+        # gets a copy of it and of the containers on the path to it, so that no write through the alias, made outside
+        # the graph, reaches it (qore#8936)
+        foreach string how in (("member", "nested member", "captured")) {
+            rec = new HostRec();
+            SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+            make_closures();
+            hash<auto!> inner = {"z": 1};
+            hash<auto!> mid = {"i": inner};
+            hash<auto!> outer = {"m": mid, "n": 2};
+            remove inner;
+            remove mid;
+            hash<auto> wi := outer.m.i;
+            switch (how) {
+                case "member": rec.x = outer; break;
+                case "nested member": rec.th.o = outer; break;
+                case "captured": fn.assign(outer); break;
+            }
+            HostBox b();
+            wi.k = b;
+            hash<auto> held;
+            switch (how) {
+                case "member": held = rec.x; break;
+                case "nested member": held = rec.th.o; break;
+                case "captured": held = fn.cap(); break;
+            }
+            assertEq({"m": {"i": {"z": 1}}, "n": 2}, held, how + ": the graph's value is unchanged");
+            assertFalse(SandboxManager::isRegisteredObject(b), how + ": the object is not registered");
+            assertTrue(outer.m.i.k == b, how + ": the alias changed the original");
+            # what the graph holds is its own: a write of the original does not reach it either
+            outer.n = 3;
+            assertEq(2, held.n, how + ": the copy is its own");
+        }
+        # a value that holds no designated container is stored as it is (no copy): the graph holds the host's container
+        rec = new HostRec();
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+        hash<auto!> plain = {"a": {"b": 1}};
+        rec.x = plain;
+        rec.x.a.c = 2;
+        assertEq({"a": {"b": 1, "c": 2}}, rec.x);
+    }
+
+    nestedDetachStressTest() {
+        # a host thread writes through its alias of a nested hash while another stores the container that holds it in a
+        # registered object, again and again.  The write lands either before the store (the graph then holds the
+        # object, which the store registers) or after it (nothing that the graph holds is reachable through the alias:
+        # the graph is unchanged and the object is not registered); the state that the store leaves must not change
+        # afterwards, and the object must be registered when the graph holds it; bounded (a fixed number of
+        # rounds, each synchronized by a barrier)
+        const int Rounds = 200;
+        rec = new HostRec();
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+        int bad_later = 0;
+        int bad_registered = 0;
+        for (int i = 0; i < Rounds; ++i) {
+            hash<auto!> inner = {"z": i};
+            hash<auto!> outer = {"i": inner};
+            remove inner;
+            hash<auto> wi := outer.i;
+            HostBox b();
+            Queue go();
+            Counter wdone();
+            wdone.inc();
+            background sub () {
+                go.get();
+                wi.k = b;
+                wdone.dec();
+            }();
+            go.push(1);
+            rec.x = outer;
+            # the write creates the key and then sets its value: the store can copy the hash between the two steps, so
+            # the graph then holds the key with no value
+            bool at_key = rec.x.i.hasKey("k");
+            bool at_obj = rec.x.i.k.typeCode() == NT_OBJECT;
+            wdone.waitForZero();
+            if (rec.x.i.hasKey("k") != at_key || (rec.x.i.k.typeCode() == NT_OBJECT) != at_obj) {
+                ++bad_later;
+            }
+            # (a write after the store may register the object too: the store's walk marked the original, which the
+            # alias designates; that is conservative, the graph does not hold it)
+            if (at_obj && !SandboxManager::isRegisteredObject(b)) {
+                ++bad_registered;
+            }
+        }
+        assertEq(0, bad_later, "no write through an alias reached the registered object after the store");
+        assertEq(0, bad_registered, "an object that the graph holds is registered");
+    }
+
+    cowCopyMarkedTest() {
+        # a container of a registered graph that a weak reference designates, shared through an opaque reference and
+        # copied by a write of the host, stays marked as part of the graph: a tenant's write through an alias of the
+        # copy is refused
+        rec = new HostRec();
+        hash<auto!> s = {"x": 1};
+        rec.hv.sub @= s;
+        SandboxManager::checkProcessWideRegistrationOf("q8936-weak-rec", rec);
+        hash<auto> ws := rec.hv.sub;
+        # the host's write copies the shared hash (s holds it too)
+        rec.hv.sub.y = 2;
+        assertEq({"x": 1}, s, "the other holder is unchanged");
+        Program p = tenant();
+        assertRegex("^error: SANDBOX-REGISTRATION-ERROR", p.callFunction("getter_alias", "host_rec_sub", "obj"),
+            "the alias of the copy is refused");
+        assertEq({"x": 1, "y": 2}, rec.hv.sub, "the hash is unchanged by the tenant");
+    }
+
+    execModeTest() {
+        Program p = tenant();
+        assertEq(new Program(PO_MODERN).getExecMode(), p.getExecMode());
+    }
+}

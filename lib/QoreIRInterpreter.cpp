@@ -23807,10 +23807,10 @@ load_local_done:
                                 // reference held by the variable and a value of another type are left as they are
                                 qore_type_t t = lvh.getType();
                                 if (t == NT_HASH || t == NT_LIST) {
-                                    lvh.ensureUnique();
                                     // the weak reference designates it: it is pinned, and the helper writes the
-                                    // change of its state up the path (qore#7318)
-                                    qore_weak_target_pin(lvh.getValue());
+                                    // change of its state up the path (qore#7318); marked if it is part of a
+                                    // registered graph (qore#8936)
+                                    lvh.pinWeakSource();
                                 }
                                 // the value of the variable as it is read, taken under the lock of the variable: the
                                 // weak assignment assigns it, so that a variable that another thread assigns is not

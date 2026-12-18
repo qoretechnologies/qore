@@ -1476,6 +1476,20 @@ int qore_object_private::checkSharedMergeChange(const QoreHashNode* h, Exception
     return 0;
 }
 
+//! marks the pinned lists and hashes of \a v, which governed code or a merge stores in a registered object (in a
+//! member or in its private data), as part of its graph: a write through a weak reference to one applies the rule of
+//! its owner (qore#8936); reads no object; returns -1 with the exception raised if they cannot be marked, before
+//! anything is stored
+static int qore_registered_mark_stored_pinned(const QoreValue& v, ExceptionSink* xsink) {
+    try {
+        qore_weak_target_mark_pinned_graph(v);
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+        return -1;
+    }
+    return 0;
+}
+
 int qore_object_private::registeredMergeValuesCheck(const QoreHashNode* h, std::string& desc,
         ExceptionSink* xsink, const qore_class_private* class_ctx, SandboxWrite sandbox_write) const {
     // the members are checked together: the new values in one check that visits each list and hash once, and each
@@ -1820,6 +1834,9 @@ int qore_object_private::checkSharedLValueChangeIntern(const char* mem, LValueHe
         }
         return 0;
     }
+    // a path of the registered graph, whatever the rule of the caller: the pinned containers that the write leaves and
+    // the container that the source of a weak assignment designates are marked as part of the graph (qore#8936)
+    lvh.noteRegisteredPath();
     int decision = registeredCallerDecision();
     if (decision == 2 || (!decision && for_remove)) {
         return 0;
@@ -2463,7 +2480,9 @@ int qore_registered_object_mark_store(const QoreObject* parent, const QoreValue 
         xsink->outOfMemory();
         return -1;
     }
-    return 0;
+    // the value passed the check: its pinned lists and hashes become part of the graph, so that a write through a
+    // weak reference that the caller kept to one applies the rule (qore#8936)
+    return qore_registered_mark_stored_pinned(value, xsink);
 }
 
 int qore_registered_object_hand_out(const QoreObject* parent, const QoreValue child, ExceptionSink* xsink) {
@@ -2764,6 +2783,8 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeInternImpl(ExceptionSin
 
     QoreHashNode* id = nullptr;
     const qore_class_private* old_member_class_ctx = nullptr;
+    // read once, with the object's lock held (a registration takes it)
+    const bool registered = isRegistered();
 
     if (h) {
         size_t count = 0;
@@ -2813,6 +2834,11 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeInternImpl(ExceptionSin
                 odata = data;
             }
 
+            if (registered && (qore_weak_target_detach(*qv, xsink) || qore_registered_mark_stored_pinned(*qv, xsink)))
+                    [[unlikely]] {
+                return;
+            }
+
             QoreValue nv = qv.release();
             QoreValue n = odata->priv->swapKeyValue(hi.getKey(), nv, this);
             if (!check_recursive && (needs_scan(n) || needs_scan(nv))) {
@@ -2841,7 +2867,12 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::mergeInternImpl(ExceptionSin
                     return;
                 }
             }
-            QoreValue nv = hi.getReferenced();
+            ValueHolder nvh(hi.getReferenced(), xsink);
+            if (registered && (qore_weak_target_detach(*nvh, xsink) || qore_registered_mark_stored_pinned(*nvh, xsink)))
+                    [[unlikely]] {
+                return;
+            }
+            QoreValue nv = nvh.release();
             QoreValue n = id->priv->swapKeyValue(hi.getKey(), nv, this);
             if (!check_recursive && (needs_scan(n) || needs_scan(nv))) {
                 check_recursive = true;
@@ -4661,6 +4692,14 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::setValueStoreIntern(const qo
             return;
         }
     }
+    // what a registered object holds is a container that no weak reference designates: the value is copied if it holds
+    // one (qore#8936); decided here for every rule of the write, as the later marks of the graph assume it
+    if (qore_weak_container_holders.load(std::memory_order_relaxed) && isRegistered()) [[unlikely]] {
+        if (qore_weak_target_detach(val, xsink)) {
+            val.discard(xsink);
+            return;
+        }
+    }
     QoreValue old_value{};
 
     // initial count (true = possible recursive cycle, false = no cycle possible)
@@ -4714,10 +4753,18 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::setValueStoreIntern(const qo
 
         QoreHashNode* odata = class_ctx ? getCreateInternalData(class_ctx) : data;
 
-        // registered since the decision before the lock (qore#7882)
+        // registered since the decision before the lock (qore#7882), or written in an update scope, whose decision is
+        // made here, with the lock held (qore#8936)
         if (registered < 0 && isRegistered()) [[unlikely]] {
             registered = registeredCallerDecision();
             if (registered == 2) {
+                // an update scope stores the value without the rules; the pinned containers it holds are marked as
+                // the member write of Qore code marks them, so that their weak aliases keep the rule of the graph
+                // (this reads no object and takes no lock)
+                if (qore_registered_mark_stored_pinned(val, xsink)) {
+                    unused_val = val;
+                    return;
+                }
                 registered = -1;
             } else if (registered < 0) {
                 unused_val = val;
@@ -4752,6 +4799,12 @@ QORE_INTERN_ALWAYS_INLINE void qore_object_private::setValueStoreIntern(const qo
                     what += "' of";
                     raiseRegisteredChangeError(what.c_str(), desc.c_str(), xsink);
                 }
+                return;
+            }
+            // the value passed the check: its pinned lists and hashes become part of the graph, so that a write
+            // through a weak reference that the caller kept to one applies the rule (qore#8936)
+            if (qore_registered_mark_stored_pinned(val, xsink)) {
+                unused_val = val;
                 return;
             }
         }
@@ -4824,6 +4877,8 @@ void qore_object_private::setValueIntern(const qore_class_private* class_ctx, co
         if (isRegistered()) {
             registered = registeredCallerDecision();
             if (registered == 2) {
+                // an update scope stores the value without the rules; the pinned containers it holds are marked with
+                // the object's lock held, by the decision that setValueStoreIntern() makes again then (qore#8936)
                 registered = -1;
             } else if (registered < 0) {
                 val.discard(xsink);
