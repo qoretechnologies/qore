@@ -1984,9 +1984,10 @@ authenticate();
     of an object cannot be read now, memory runs out, or the thread is cancelled or interrupted), the change is not made
     and \c SANDBOX-REGISTRATION-ERROR says why; the objects marked before stay marked, and code that a sandbox governs
     cannot use them as registered objects: storing one in another registered object with a builtin method (such as
-    adding it to a registered queue) reads it first, and is refused if the object holds an object or code that a
-    registration by governed code would refuse or if the read cannot finish, while a member write or a merge refuses it
-    without reading it.  Its own changes by code that a sandbox governs do not read it, and are judged by the rules
+    adding it to a registered queue) reads it first when it is itself an object value that the method stores, and is
+    refused if the object holds an object or code that a registration by governed code would refuse or if the read
+    cannot finish; one held in a list or hash value that the method stores is refused without being read, as is one
+    that a member write or a merge stores.  Its own changes by code that a sandbox governs do not read it, and are judged by the rules
     above: plain data can be stored in it, while what it holds that is not marked yet cannot be stored elsewhere in it,
     nor removed from it other than by a replacement with a registered object.  A store of host code that reaches the
     object marks it, such as assigning the same value to the member that holds it again; an object whose graph holds the
