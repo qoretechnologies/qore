@@ -96,6 +96,12 @@
     @ref ConnectionProvider::AbstractConnection::setPostProcessing() "AbstractConnection::setPostProcessing()" (see
     @ref connectionprovider_3_6 "ConnectionProvider 3.6"; <a href="https://github.com/qoretechnologies/qore/issues/9491">issue 9491</a>).
 
+    @par HTTP Request Handlers Read and Change Their Authenticator Through Methods
+    The member \c AbstractHttpRequestHandler::auth is private: use the new final \c getAuthenticator() and
+    @ref HttpServer::AbstractHttpRequestHandler::setAuthenticator() "setAuthenticator()", which restricted code cannot
+    call; a host gives a handler of restricted code its authenticator in the constructor and checks it before
+    registering (<a href="https://github.com/qoretechnologies/qore/issues/9011">issue 9011</a>).
+
     @par DataFrame Matrices and Vectors Now Have Typed Elements
     @ref Qore::DataFrame::DataFrame::toMatrix() "DataFrame::toMatrix()" now returns @ref list_type "list<list<float>>"
     and @ref Qore::DataFrame::DataFrame::toVector() "DataFrame::toVector()" returns @ref list_type "list<float>",

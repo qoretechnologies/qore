@@ -215,8 +215,8 @@ list<string> types = http_split_list(accept);
     (@ref HttpServer::AbstractHttpRequestHandler::authenticateRestrictedRequest() "authenticateRestrictedRequest()"),
     while every handler hook (including handleExpectHeader() and preprocessRequest(), which run before
     authentication) gets the request with the declared credentials withheld.
-    The authenticator a request starts with serves the whole request: the server reads the handler's \c auth member
-    once before any handler code runs, so lazily assigning or swapping \c auth later in the request has no effect on
+    The authenticator a request starts with serves the whole request: the server reads the handler's authenticator
+    once before any handler code runs, so changing it later in the request (setAuthenticator()) has no effect on
     how that request is authenticated or filtered.  The handler's code gets the platform context keys that the
     trusted authenticator sets, but not the other keys that it adds, such as a session token; an authenticator of
     restricted code gets the request without its credentials.  Because restricted (tenant) code receives and can
@@ -280,7 +280,7 @@ list<string> types = http_split_list(accept);
       recorded when the authenticator is given to it with its constructor or
       @ref HttpServer::AbstractHttpRequestHandler::setAuthenticator() "setAuthenticator()", when it is registered with
       the server, and for each request), and the stream requests that it creates withhold them from their trailer
-      fields whatever the code of the handler does to its \c auth member; a declaration that cannot be read refuses the
+      fields whatever the code of the handler does to its authenticator; a declaration that cannot be read refuses the
       request (\c HTTP-AUTHENTICATOR-ERROR) until it can.  A call that filters without a handler (the metadata of
       a gRPC method of restricted code, or the default of the \c TemplateManager) takes the options as a parameter, or
       has no declaration to apply
@@ -500,6 +500,15 @@ class MyHandler inherits AbstractHttpRequestHandler {
       8965</a>)
 
     @section httputil1_9 HttpServerUtil 1.9
+    - the member \c AbstractHttpRequestHandler::auth is no longer public (\c private:internal): a handler class and
+      other code read the authenticator with the new final
+      @ref HttpServer::AbstractHttpRequestHandler::getAuthenticator() "AbstractHttpRequestHandler::getAuthenticator()"
+      and change it with @ref HttpServer::AbstractHttpRequestHandler::setAuthenticator() "setAuthenticator()", which
+      restricted code can no longer call (\c REQUEST-ERROR), also when it is trusted code that calls it on a handler
+      object of a restricted class; a restricted subclass gives its authenticator to the constructor, and a host that
+      attaches an authenticator to such a handler passes it to the constructor and checks getAuthenticator() before
+      it registers the handler
+      (<a href="https://github.com/qoretechnologies/qore/issues/9011">issue 9011</a>)
     - added @ref HttpServer::ServerFrameMarker::needsFrame() "ServerFrameMarker::needsFrame()", which tells whether
       the server modules enter frames for a handler (see @ref hsu_handler_context_boundary;
       <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
@@ -625,7 +634,7 @@ class MyHandler inherits AbstractHttpRequestHandler {
       before, the persistence and the notification were removed without the call; added
       @ref HttpServer::AbstractHttpRequestHandler::threadHasPersistence() "AbstractHttpRequestHandler::threadHasPersistence()"
       (<a href="https://github.com/qoretechnologies/qore/issues/7011">issue 7011</a>)
-    - a request to a handler whose authenticator (@ref HttpServer::AbstractHttpRequestHandler::auth "auth") was
+    - a request to a handler whose authenticator (see @ref HttpServer::AbstractHttpRequestHandler::getAuthenticator() "getAuthenticator()") was
       deleted fails closed with the response of an authenticator that raises an exception, instead of being served
       without authentication (see
       @ref HttpServer::AbstractHttpRequestHandler::authenticateRequest() "AbstractHttpRequestHandler::authenticateRequest()";
@@ -4686,9 +4695,9 @@ public class HttpListenerInterface inherits AbstractLogger {
       handler hook (including @ref HttpServer::AbstractHttpRequestHandler::handleExpectHeader() "handleExpectHeader()"
       and @ref HttpServer::AbstractHttpRequestHandler::preprocessRequest() "preprocessRequest()", which run before
       authentication) gets the request with the declared credentials withheld.
-    - The authenticator a request starts with serves the whole request: the server captures the handler's
-      @ref HttpServer::AbstractHttpRequestHandler::auth "auth" member once before any handler code runs, so lazily
-      swapping \c auth later during the request has no effect on authentication or credential filtering for that
+    - The authenticator a request starts with serves the whole request: the server reads the handler's
+      authenticator once before any handler code runs, so changing it later (see
+      @ref HttpServer::AbstractHttpRequestHandler::setAuthenticator() "setAuthenticator()") during the request has no effect on authentication or credential filtering for that
       request.
     - Because restricted (tenant) code receives and can modify \c cx.user, a platform does not take user identity
       from \c cx.user after tenant code has run, and declares its authentication header fields and query parameters
@@ -4727,10 +4736,10 @@ public class AbstractAuthenticator {
         %Program declares none.  The request fails closed: if this method raises an exception, or it cannot be
         decided whether the authenticator is of restricted code, the request is refused
         (\c HTTP-AUTHENTICATOR-ERROR).  A name that the handler has withheld stays withheld for the handler, also
-        after its authenticator is replaced or removed (the member \c auth is public, and code that is not trusted
-        can assign it): the handler records the declaration when the authenticator is given to it (its constructor,
-        AbstractHttpRequestHandler::setAuthenticator()), when it is registered with the server and for each request,
-        and an authenticator whose declaration could not be read is read again for each request, which is refused until
+        after its authenticator is replaced or removed (the member \c auth is private; the declaration does not
+        depend on what it holds): the handler records the declaration when the authenticator is given to it
+        (its constructor, AbstractHttpRequestHandler::setAuthenticator()), when it is registered with the server and
+        for each request, and an authenticator whose declaration could not be read is read again for each request, which is refused until
         it can be read.  The names are not secret: code that can call the method of the authenticator reads them.
 
         @return the names of the request header fields that the platform's authentication reads or sets; by default
@@ -5459,8 +5468,9 @@ class HttpRawRequestScope {
         that serves it in the dispatch, and of the stream request's own handler declared
         (AbstractAuthenticator::getPlatformCredentialHeaders()).  Each handler keeps the names that its trusted
         authenticators declared (read when the authenticator is given to the handler, when the handler is registered
-        with the server, and for each request), so that the member \c auth, which restricted code can assign, does not
-        change them.  The handler of the stream request is used also in a host's dispatch without a handler.  Fails
+        with the server, and for each request), so that a later change of the handler's authenticator does not
+        change them.
+        The handler of the stream request is used also in a host's dispatch without a handler.  Fails
         closed: an exception (a declaration that cannot be read) is not caught, so the stream request is refused.
 
         @param raw the raw request, as current() gives it
@@ -5844,7 +5854,7 @@ class HttpServerDispatchCapability {
     #! Starts the request of a handler: reads the handler's authenticator once for the request
     /** Returns an object that holds it until it is destroyed, on the thread that called this method: the
         authentication of the request, the request filter and the trailer fields read on this thread use that value
-        instead of the member \c auth, and its endRequest() tells the authenticator that the request ended.  Only the
+        instead of the handler's authenticator member, and its endRequest() tells the authenticator that the request ended.  Only the
         holder of the capability can call it, so that no other code can give a request an authenticator of its own.  A
         dispatch creates it before any code of the handler runs for the request, and keeps it until the request ends
         (see HttpRequestAuthScope).
@@ -8489,7 +8499,7 @@ class HttpRequestAuthScope {
 
     #! Creates the scope on this thread: reads the handler's authenticator once, and keeps the request's target
     constructor(AbstractHttpRequestHandler handler, *hash<auto> request) {
-        configured = handler.auth;
+        configured = handler.getAuthenticator();
         *HttpRequestTarget target;
         if (exists request.id && request.raw_path.typeCode() == NT_STRING) {
             target = new HttpRequestTarget(request.id, request.raw_path,
@@ -8860,23 +8870,20 @@ public class AbstractHttpRequestHandler {
     private:internal {
         #! the keys of the request context that withholdCredentialsForDispatch() takes from the request filter
         const FilteredContextKeys = ("hdr", "trailers", "masked_path", "orig_path", "raw_path", "url");
+
+        #! the optional AbstractAuthenticator for requests to this handler (qore#9011)
+        /** @ref nothing: no authentication is required; a request to a handler whose authenticator was deleted fails
+            closed (see authenticateRequest()).  The member is not visible to subclasses or to other code: read it
+            with getAuthenticator() and change it with setAuthenticator(), which records the credential header fields
+            and query parameters that the authenticator declares
+            (AbstractAuthenticator::getPlatformCredentialHeaders(),
+            AbstractAuthenticator::getPlatformCredentialQueryParams()) and refuses restricted callers; a restricted
+            subclass gives its authenticator to the constructor
+        */
+        *AbstractAuthenticator auth;
     }
 
     public {
-        #! the optional AbstractAuthenticator for requests to this handler
-        /** @ref nothing: no authentication is required; a request to a handler whose authenticator was deleted fails
-            closed (see authenticateRequest())
-
-            @warning Trusted code that attaches an authenticator to a handler after the handler was created, a handler
-            that code under a sandbox restriction can reach, <b>must</b> use setAuthenticator() (or give it to the
-            constructor): assigning this member directly skips the recording of the credential header fields and
-            query parameters that the authenticator declares (AbstractAuthenticator::getPlatformCredentialHeaders(),
-            AbstractAuthenticator::getPlatformCredentialQueryParams()).  A directly assigned
-            authenticator is recorded only when the handler is registered with the server or serves a request, so
-            restricted code that clears the member in between makes the handler forget the declaration
-        */
-        *AbstractAuthenticator auth;
-
         #! if POSTed data should be decompressed automatically if there is content-encoding
         bool decompress = True;
 
@@ -8974,8 +8981,8 @@ public class AbstractHttpRequestHandler {
 
     private:internal {
         #! the (lower-case) names of the header fields that a trusted authenticator of the handler declared as
-        #! credentials of the platform (qore#8946): only added to, as the member \c auth that restricted code can
-        #! assign is not a state that the declaration may depend on
+        #! credentials of the platform (qore#8946): only added to, as the declaration may not depend on the
+        #! authenticator that the handler holds later
         hash<string, bool> platform_names;
         #! the keys of platform_names
         *list<string> platform_list;
@@ -8985,7 +8992,7 @@ public class AbstractHttpRequestHandler {
         #! the keys of platform_query_names
         *list<string> platform_query_list;
         #! the authenticators whose declaration could not be read: each is read again, and the request is refused until
-        #! it can be, whatever the member \c auth holds then
+        #! it can be, whatever authenticator the handler holds then
         list<AbstractAuthenticator> platform_owed();
         #! protects the five members above
         Mutex platform_lck();
@@ -9009,25 +9016,43 @@ public class AbstractHttpRequestHandler {
 
     #! Sets the authenticator of the handler, and records the credential header fields and query parameters that it
     #! declares
-    /** Trusted code that attaches an authenticator to a handler after it was created uses this method instead of
-        assigning the public member \c auth: the declaration of the authenticator
-        (AbstractAuthenticator::getPlatformCredentialHeaders(),
-        AbstractAuthenticator::getPlatformCredentialQueryParams()) is then read at once, so that restricted code that
-        assigns the member before the handler serves a request cannot make the handler forget it.  The declaration of
-        an authenticator that was assigned to the member is recorded when the handler is registered with the server
-        or serves a request; restricted code that assigns the member in between is not prevented from
-        dropping it.  A declaration that cannot be read now makes the handler refuse requests until it can be; the
-        obligation is not cancelled by setting another authenticator (or none), so the handler refuses requests
-        until the declaration of that authenticator can be read.
+    /** Trusted code that attaches an authenticator to a handler after it was created uses this method: the
+        declaration of the authenticator (AbstractAuthenticator::getPlatformCredentialHeaders(),
+        AbstractAuthenticator::getPlatformCredentialQueryParams()) is read at once and recorded.  The member that
+        holds the authenticator is private (read it with getAuthenticator()), and restricted code cannot call this
+        method: a restricted caller is refused, also trusted code that calls it on a handler object whose class is of
+        a restricted %Program (a restricted subclass gives its authenticator to the constructor, and a host that
+        creates such a handler checks getAuthenticator() before it registers the handler).  A declaration that cannot
+        be read now makes the handler refuse requests until it can be; the obligation is not cancelled by setting
+        another authenticator (or none), so the handler refuses requests until the declaration of that authenticator
+        can be read.
 
         @param n_auth the authenticator, or @ref nothing for none
 
-        @since HttpServerUtil 1.6
+        @throw REQUEST-ERROR the caller is restricted code (@ref Qore::SandboxManager::isRestricted()
+        "SandboxManager::isRestricted()", also through the provenance of the handler object)
+
+        @since HttpServerUtil 1.6; refuses restricted callers since HttpServerUtil 1.9
     */
     final setAuthenticator(*AbstractAuthenticator n_auth) {
+        # restricted code cannot clear or replace the authenticator of a handler (qore#9011)
+        if (HttpRawRequestScope::callerIsRestricted()) {
+            throw "REQUEST-ERROR", "restricted code cannot set the authenticator of a handler";
+        }
         # the declaration is recorded before the member is set: no request can see the authenticator without it
         recordPlatformDeclaration(n_auth);
         auth = n_auth;
+    }
+
+    #! Returns the authenticator of the handler
+    /** @return the AbstractAuthenticator of the handler, or @ref nothing if it has none; an authenticator that was
+        deleted is returned as it is (it fails closed where it is used: see authenticateRequest()), so do not store
+        the result in a variable of type \c *AbstractAuthenticator
+
+        @since HttpServerUtil 1.9
+    */
+    final auto getAuthenticator() {
+        return auth;
     }
 
     #! Makes the handler's code get the socket of its HTTP/1.x request instead of the connection's socket (qore#7305)
@@ -9482,15 +9507,15 @@ public class AbstractHttpRequestHandler {
 
         When authenticateRestrictedRequest() dispatches the request to the handler's authenticateRequest(), this
         method uses the authenticator that authenticateRestrictedRequest() decided for the request, or none if it
-        decided that there is none, not the current value of @ref auth; otherwise it uses the authenticator that the
-        request started with, which the server reads from @ref auth once, before any code of the handler runs for the
-        request (so lazily swapping @ref auth later in the request has no effect on that request); for a request that
+        decided that there is none, not the authenticator that the handler holds now; otherwise it uses the authenticator that the
+        request started with, which the server reads once, before any code of the handler runs for the
+        request (so changing the handler's authenticator later in the request has no effect on that request); for a request that
         is dispatched without that (a host that does not start the request with its dispatch capability: see
-        claimHostDispatch()), it reads @ref auth once for each call
+        claimHostDispatch()), it reads the handler's authenticator once for each call
 
         @note A subclass that authenticates the request itself calls this method of the base class for the
-        authenticator (@ref auth): a subclass that calls \c auth.authenticateRequest() itself gives an authenticator
-        of restricted code the raw request with its credentials, as this method does not filter it then
+        authenticator (getAuthenticator()): a subclass that calls \c getAuthenticator().authenticateRequest()
+        itself gives an authenticator of restricted code the raw request with its credentials, as this method does not filter it then
 
         @note A handler whose class overrides this method, also one whose base class does, is never answered inline
         (see canHandleInline()): the inline path does not call it, so the request goes through the full path, which
@@ -9506,7 +9531,7 @@ public class AbstractHttpRequestHandler {
         @return a return value indicates an authentication error and will be returned to the caller immediately, and
         the connection will be closed; returning no value indicates the request was authenticated
 
-        @throw HTTP-AUTHENTICATOR-DELETED the handler's authenticator (@ref auth) was deleted: the request is refused
+        @throw HTTP-AUTHENTICATOR-DELETED the handler's authenticator (getAuthenticator()) was deleted: the request is refused
         as when the authenticator raises an exception (the server answers it with a \c 501 response), never served
         without authentication
     */
@@ -9543,7 +9568,7 @@ public class AbstractHttpRequestHandler {
     #! Authenticates the request when authenticateRequest() cannot use a decision kept for the handler's
     #! authenticator at the current restriction epoch (qore#7303, qore#7856)
     /** Uses the authenticator that authenticateRestrictedRequest() decided for a request that it dispatches, else
-        @ref auth; decides whether the authenticator is of a restricted %Program unless a decision is kept for it at
+        getAuthenticator(); decides whether the authenticator is of a restricted %Program unless a decision is kept for it at
         the current epoch (authenticatorIsRestricted(), which keeps a decision that it is trusted), and authenticates
         the request as authenticateRequest() does
     */
@@ -9998,10 +10023,10 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         ordinary handler.
 
         @note The inline path does not authenticate the request: it calls neither authenticateRequest() nor
-        preprocessRequest().  A handler that has an authenticator (@ref auth) when the request starts (also one that
+        preprocessRequest().  A handler that has an authenticator (getAuthenticator()) when the request starts (also one that
         is deleted later), or whose class overrides authenticateRequest() or preprocessRequest() (also one that a
         base class of it defines), is never asked, and its request is served by the full path, which authenticates
-        it; only a handler without an authenticator (@ref auth) and without such an override is answered inline.
+        it; only a handler without an authenticator (getAuthenticator()) and without such an override is answered inline.
         The class of the handler is examined once, with the \c reflection module; without that module no handler is
         answered inline
 
@@ -10023,7 +10048,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         The default implementation calls handleRequest() for compatibility.
         Override for maximum performance.
 
-        @note A handler that has an authenticator (@ref auth) when the request starts, also one that is deleted later,
+        @note A handler that has an authenticator (getAuthenticator()) when the request starts, also one that is deleted later,
         or whose class overrides authenticateRequest() or preprocessRequest(), is never handled inline: the inline
         path does not authenticate, so its request goes through the normal authenticated path (see
         canHandleInline())
@@ -10276,7 +10301,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
     #! Authenticates a request of a handler whose class is of a restricted %Program (qore#7303)
     /** The server calls it for such a handler (see handlerClassIsRestricted()) instead of the handler's
-        authenticateRequest(): the authenticator of the handler (@ref auth), if its class is not of a restricted
+        authenticateRequest(): the authenticator of the handler (getAuthenticator()), if its class is not of a restricted
         %Program (@ref Qore::SandboxManager::isFromRestrictedProgram() "SandboxManager::isFromRestrictedProgram()",
         failing closed), authenticates the raw request first, consuming its credentials and adding its context keys;
         then the handler's own authenticateRequest() is called with the request without its credentials and without
@@ -10288,7 +10313,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
         The mark of the authenticated request exists only while this method calls the handler's authenticateRequest(),
         so no other code can keep it; it carries the authenticator decided here, which the authenticateRequest() of
-        this class uses for the request instead of reading @ref auth again.  Calling it with other request header
+        this class uses for the request instead of reading the handler's authenticator again.  Calling it with other request header
         fields than those of a request gives nothing that sending such a request does not give, so it is not
         restricted.
 
@@ -10996,7 +11021,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
     #! records the declaration of an authenticator given to the handler, without failing
     /** Called when an authenticator is given to the handler (the constructor and setAuthenticator()) and when the
-        handler is registered with the server, before restricted code can change the member \c auth.  A declaration
+        handler is registered with the server, before the handler's authenticator can be changed.  A declaration
         that cannot be read is owed: the handler refuses requests until it can be read (see platformDeclaration()).
 
         @param configured the authenticator, which is read once
@@ -11018,7 +11043,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
 
     #! returns the names that the handler withholds as credentials of the platform: the declarations of its
     #! authenticator and of the authenticators that it was given, which stay recorded (qore#8946, qore#9161)
-    /** The names are only added to: restricted code that assigns or removes the member \c auth does not shrink them,
+    /** The names are only added to: a later change of the handler's authenticator does not shrink them,
         and an authenticator whose declaration could not be read is read again until it can be, so that the request
         fails closed also after the member was changed.
 
@@ -11196,7 +11221,7 @@ hs.setHandler("health", "/health", NOTHING, new HealthHandler());
         used by the thread that created it): the handler's authentication of the request, the request filter and the
         trailer fields that are read on that thread then use the authenticator that the handler had when the request
         started, whatever
-        the code of the handler or other threads do with the member \c auth meanwhile.  A host that does not call it
+        the code of the handler or other threads do meanwhile.  A host that does not call it
         gets the authenticator of the member at each of those points.
 
         @return the capability, which is of a class that is not public
