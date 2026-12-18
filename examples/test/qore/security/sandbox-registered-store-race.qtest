@@ -34,6 +34,14 @@ Program sub host_program() {
     return lent_program;
 }
 
+#! a Queue of the host, which is not registered
+our Queue lent_queue;
+
+#! the host lends its caller a Queue of its own that is not registered
+Queue sub host_queue() {
+    return lent_queue;
+}
+
 class SandboxRegisteredStoreRaceTest inherits QUnit::Test {
     private {
         hash<string, bool> reg_keys;
@@ -64,6 +72,10 @@ string sub program_set_global(auto v) {
 string sub program_set_global_code() {
     return program_set_global(tenant_code());
 }
+
+string sub program_set_global_host_queue() {
+    return program_set_global(host_queue());
+}
 ";
     }
 
@@ -76,6 +88,8 @@ string sub program_set_global_code() {
         addTestCase("a registration of another thread waits for the store and refuses tenant code",
             \storeOtherThreadTest());
         addTestCase("a registration of another thread waits for the store of plain data", \storeOtherThreadDataTest());
+        addTestCase("a registration of another thread fails when the recheck of the store refuses its value",
+            \storeOtherThreadRefusedTest());
         set_return_value(main());
     }
 
@@ -89,6 +103,7 @@ string sub program_set_global_code() {
         Program p(PO_NEW_STYLE);
         p.importFunction("host_registry_get");
         p.importFunction("host_program");
+        p.importFunction("host_queue");
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
@@ -233,6 +248,25 @@ string sub program_set_global_code() {
         Program rp = get_app_registry(sprintf("q6948fu8-other-thread-data-%d", getpid()));
         assertEq(42, rp.getGlobalVariable("g"));
         assertTrue(SandboxManager::isRegisteredObject(hp));
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
+    #! the tenant stores a Queue of the host that is not registered, which host code may register and code that a
+    #! sandbox governs may not store in a registered object: the store was checked before the registration, and its
+    #! recheck refuses the value while the store is still pinned, so the registration, which waited for the store,
+    #! fails with it instead of accepting what the tenant's call reports as refused (qore#6948)
+    storeOtherThreadRefusedTest() {
+%ifdef QoreDebug
+        lent_queue = new Queue();
+        Program t = tenant();
+        Program hp = hostProgram();
+        hash<auto> r = registerDuringStore(t, "other-thread-refused", hp, "program_set_global_host_queue");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", r.store);
+        assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, "registration refused");
+        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-other-thread-refused-%d", getpid())));
+        assertFalse(SandboxManager::isRegisteredObject(hp));
 %else
         testSkip("needs a debug build (dbg_registered_store_hook())");
 %endif

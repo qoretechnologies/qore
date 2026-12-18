@@ -6639,7 +6639,7 @@ public:
             qore_object_private::get(*blocked_obj)->waitForUnlocked();
             // and for the store of another thread that pinned it (qore#6948); a store that does not end is waited for
             // again when the object is read again
-            qore_registered_store_wait_unpinned(blocked_obj, false);
+            qore_registered_store_wait_unpinned(blocked_obj, false, false);
             ExceptionSink xs;
             blocked_obj->deref(&xs);
             blocked_obj = nullptr;
@@ -7103,14 +7103,26 @@ private:
             return false;
         }
         // a handle of a sandboxed Program that code that no sandbox governs registers is not marked: the check
-        // accepted it as an opaque handle, and its contents are the Program's own (qore#6948); marked as any object
-        // if its lock is not free now
-        if (!checked && opriv->isSandboxedProgramHandle() > 0) {
-            // kept referenced with the visited nodes, as below
-            keep.push_back(QoreValue());
-            obj->ref();
-            keep.back() = QoreValue(obj);
-            return true;
+        // accepted it as an opaque handle, and its contents are the Program's own (qore#6948).  The decision does not
+        // depend on whether its lock is free now: the walk waits for a lock of another thread when it may wait, and
+        // fails as busy otherwise, as for any lock that it cannot wait for
+        if (!checked) {
+            int handle = opriv->isSandboxedProgramHandle();
+            if (handle == -1 && !no_wait) {
+                opriv->waitForUnlocked();
+                handle = opriv->isSandboxedProgramHandle();
+            }
+            if (handle < 0) {
+                setFailure(QRMR_BUSY, obj);
+                return false;
+            }
+            if (handle) {
+                // kept referenced with the visited nodes, as below
+                keep.push_back(QoreValue());
+                obj->ref();
+                keep.back() = QoreValue(obj);
+                return true;
+            }
         }
         // an object that holds nothing that the walk reads (no members, and private data whose contents it does not
         // read, such as a queue's) is done at once, so that it never stays pending (qore#7882); not with the contents
@@ -8368,8 +8380,9 @@ std::string qore_registered_mark_failure_desc(const QoreRegisteredMarkFailure& f
         case QRMR_STORE_PENDING:
             return "busy: a builtin method is storing a value in an object of class '" + fail.class_name + "' that it "
                 "did not check, as the object was not registered then: a method of this thread, whose store runs the "
-                "code that made this change, or of another thread that did not end its store in time; the change can "
-                "be made again once that store has ended";
+                "code that made this change, or of another thread that did not end its store in time or whose recheck "
+                "refused the value that it stored, as the object was registered meanwhile; the change can be made "
+                "again once that store has ended";
         case QRMR_LVALUE_LOCKED:
             return "the object was registered while the change was set up, with the lock of the lvalue that holds it "
                 "taken, which the walk cannot run with; the change can be made again";

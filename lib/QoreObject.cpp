@@ -2356,7 +2356,7 @@ bool qore_private_data_is_sandboxed_program(qore_classid_t cid, const AbstractPr
 int qore_object_private::isSandboxedProgramHandle() {
     int tid = q_gettid();
     if (rml.hasWriteLock(tid) || rml.hasRSectionLock(tid)) {
-        return -1;
+        return -2;
     }
     QoreVarRWLock& lock = rml;
     if (qore_var_rwlock_ops(&lock).tryrdlock()) {
@@ -2559,6 +2559,20 @@ struct QoreRegisteredStorePinStripe {
     QoreRegisteredStore* head = nullptr;
     //! the number of walks that wait for a pin of the entry
     unsigned waiters = 0;
+    //! the objects of the entry whose store ended with a recheck that refused its values while a walk waited for it:
+    //! the next read of the object by a marking walk fails (qore#6948); one entry per refused store
+    std::vector<const QoreObject*> refused;
+
+    //! removes one record of a refused store of \a obj; returns true if there was one
+    bool takeRefused(const QoreObject* obj) {
+        for (auto i = refused.begin(), e = refused.end(); i != e; ++i) {
+            if (*i == obj) {
+                refused.erase(i);
+                return true;
+            }
+        }
+        return false;
+    }
 
     void link(QoreRegisteredStore* rs) {
         rs->pin_next = head;
@@ -2616,10 +2630,20 @@ QoreRegisteredStore::QoreRegisteredStore(const QoreObject* self) : self(self) {
     }
 }
 
-void QoreRegisteredStore::unpin() {
+void QoreRegisteredStore::unpin(bool refused) {
     assert(pinned);
     QoreRegisteredStorePinStripe& st = qore_registered_store_pin_stripe(self);
     std::lock_guard<std::mutex> lk(st.m);
+    if (refused) {
+        // the walk that marked the object meanwhile waits for this pin (or failed already): it fails, so the value
+        // that the recheck refused is in no registration; a record that no walk takes fails the next read of the
+        // object once, which fails closed
+        try {
+            st.refused.push_back(self);
+        } catch (const std::bad_alloc&) {
+            // the walk then reads the value and judges it itself
+        }
+    }
     st.unlink(this);
     pinned = false;
     if (st.waiters) {
@@ -2640,12 +2664,15 @@ int QoreRegisteredStore::pinnedBy(const QoreRegisteredStore* head, const QoreObj
     return rc;
 }
 
-int qore_registered_store_wait_unpinned(const QoreObject* obj, bool no_wait) {
+int qore_registered_store_wait_unpinned(const QoreObject* obj, bool no_wait, bool take_refused) {
     QoreRegisteredStorePinStripe& st = qore_registered_store_pin_stripe(obj);
     int tid = q_gettid();
     std::unique_lock<std::mutex> lk(st.m);
     int rc = QoreRegisteredStore::pinnedBy(st.head, obj, tid);
     if (!rc) [[likely]] {
+        if (!st.refused.empty() && take_refused && st.takeRefused(obj)) [[unlikely]] {
+            return -3;
+        }
         return 0;
     }
     if (rc == 2) {
@@ -2666,6 +2693,9 @@ int qore_registered_store_wait_unpinned(const QoreObject* obj, bool no_wait) {
                 && QoreRegisteredStore::pinnedBy(st.head, obj, tid)) {
             return -2;
         }
+    }
+    if (take_refused && st.takeRefused(obj)) {
+        return -3;
     }
     return 0;
 }
@@ -2716,35 +2746,40 @@ bool QoreRegisteredStore::registeredMeanwhile() const {
 }
 
 int QoreRegisteredStore::recheck(const QoreValue* values, size_t count, ExceptionSink* xsink) {
-    if (pinned) {
-        unpin();
-    }
-    if (!registeredMeanwhile()) [[likely]] {
-        return 0;
-    }
-    for (size_t i = 0; i < count; ++i) {
-        if (values[i].hasNode() && qore_registered_object_mark_store(self, values[i], xsink)) {
-            return -1;
+    // judged while the object is still pinned: a walk that marked the object meanwhile waits for the pin, and fails
+    // if the values are refused, so that the caller's error and the registration agree (qore#6948)
+    int rc = 0;
+    if (registeredMeanwhile()) [[unlikely]] {
+        for (size_t i = 0; i < count; ++i) {
+            if (values[i].hasNode() && qore_registered_object_mark_store(self, values[i], xsink)) {
+                rc = -1;
+                break;
+            }
         }
     }
-    return 0;
+    if (pinned) {
+        unpin(rc != 0);
+    }
+    return rc;
 }
 
 int QoreRegisteredStore::recheck(const QoreListNode* args, ExceptionSink* xsink) {
-    if (pinned) {
-        unpin();
-    }
-    if (!args || !registeredMeanwhile()) [[likely]] {
-        return 0;
-    }
-    ConstListIterator i(args);
-    while (i.next()) {
-        const QoreValue v = i.getValue();
-        if (v.hasNode() && qore_registered_object_mark_store(self, v, xsink)) {
-            return -1;
+    // see recheck(const QoreValue*, size_t, ExceptionSink*)
+    int rc = 0;
+    if (args && registeredMeanwhile()) [[unlikely]] {
+        ConstListIterator i(args);
+        while (i.next()) {
+            const QoreValue v = i.getValue();
+            if (v.hasNode() && qore_registered_object_mark_store(self, v, xsink)) {
+                rc = -1;
+                break;
+            }
         }
     }
-    return 0;
+    if (pinned) {
+        unpin(rc != 0);
+    }
+    return rc;
 }
 
 int qore_registered_object_hand_out(const QoreObject* parent, const QoreValue child, ExceptionSink* xsink) {

@@ -139,7 +139,10 @@ DLLLOCAL int qore_registered_object_store_args(const QoreObject* self, const Qor
     (tenant code, for one).  The test of the mark and the pin are made under the lock of the pin table, which the walk
     takes after it marked the object: either the method sees the mark (and checks the values), or the walk sees the
     pin.  A walk of the thread that holds the pin (code that the store runs) or one that cannot wait fails closed
-    (\c QRMR_STORE_PENDING, \c QRMR_BUSY).  Usage:
+    (\c QRMR_STORE_PENDING, \c QRMR_BUSY).  If the object was registered meanwhile, recheck() checks the values
+    as for a registered object before it releases the pin; if it refuses them, the walk that waits for the pin
+    fails too, so that the caller's error and the registration agree: the value stays in an object that no
+    registration accepted.  Usage:
     @code{.cpp}
 QoreRegisteredStore rs(self);
 if (rs.check(args, "set the event queue of", xsink)) {
@@ -204,7 +207,9 @@ private:
 
     friend struct QoreRegisteredStorePinStripe;
 
-    DLLLOCAL void unpin();
+    //! Releases the pin; \a refused records that the recheck refused the values stored, which fails the walk that
+    //! waits for the pin
+    DLLLOCAL void unpin(bool refused = false);
     DLLLOCAL bool registeredMeanwhile() const;
 
     //! after a check that passed: runs the debug hook of a test (qore_dbg_set_registered_store_hook())
@@ -223,10 +228,15 @@ private:
 /** @param obj the object to read
     @param no_wait true if the thread holds a lock that it cannot release: it does not wait
 
+    @param take_refused true if the walk reads \a obj next (not only waits before it reads it again): a store whose
+    recheck refused its values, as \a obj was registered meanwhile, is then reported once
+
     @return 0 if no such store is pending, 1 if one of another thread is and \a no_wait is true, -1 if one of the
-    calling thread is (code that its store runs), -2 if one of another thread did not end within the wait limit
+    calling thread is (code that its store runs), -2 if one of another thread did not end within the wait limit, -3
+    if the store of another thread ended with a recheck that refused the values that it stored: the walk fails, as
+    the caller got the refusal (qore#6948)
 */
-DLLLOCAL int qore_registered_store_wait_unpinned(const QoreObject* obj, bool no_wait);
+DLLLOCAL int qore_registered_store_wait_unpinned(const QoreObject* obj, bool no_wait, bool take_refused = true);
 
 //! Returns the number of marking walks that wait for the store of a builtin method now (tests, qore#6948)
 DLLLOCAL int64 qore_registered_store_pin_waiters();
@@ -1047,7 +1057,8 @@ public:
     DLLLOCAL bool markRegisteredIfNothingToRead(bool (*reads)(qore_classid_t));
 
     //! Returns 1 if the object is a handle of a sandboxed Program and holds nothing else (no members), 0 if not, -1 if
-    //! its lock is not free now; decided with its read lock held, taken only if it is free (qore#6948)
+    //! another thread holds its lock now, -2 if the calling thread does; decided with its read lock held, taken only
+    //! if it is free (qore#6948)
     /** A marking walk of a registration of code that no sandbox governs leaves such an object unmarked: the Program is
         an opaque handle, whose entry points check the isolation of the caller, and its contents are not the contents
         of the registry
