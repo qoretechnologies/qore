@@ -21407,7 +21407,7 @@ bool qore_dbg_process_end_cbs_wait_waiter(void* cbs, int64 timeout_ms) {
 #ifdef DEBUG
 //! The debug hold points of the exit decision and of the registration of a foreign thread, and the races with exit()
 //! that dbg_exit_registration_race() sets up (qore#8294); never freed, as the threads it starts can outlive static data
-struct QoreDbgExitRace {
+struct DLLLOCAL QoreDbgExitRace {
     //! guards the hold state below
     std::mutex m;
     std::condition_variable cv;
