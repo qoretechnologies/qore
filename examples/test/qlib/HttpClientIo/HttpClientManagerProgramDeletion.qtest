@@ -1,0 +1,365 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - exercise a refused loopback connection and the async I/O completion of its poll operation
+
+/*  HttpClientManagerProgramDeletion.qtest
+
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires HttpClientIo
+%requires ../../RefusedQuicPort.qm
+
+%exec-class HttpClientManagerProgramDeletionTest
+
+#! records the exceptions of callbacks that the async I/O controller reports
+class ControllerReports inherits LoggerInterfaceBase {
+    public {
+        #! the level at which the controller logs the exception of a callback (QORE_LOG_LEVEL_ERROR)
+        const ErrorLevel = 40000;
+    }
+
+    private {
+        Mutex m();
+        list<string> reports = ();
+    }
+
+    nothing logArgs(int level, string message, *softlist<auto> format_args) {
+        if (level < ErrorLevel) {
+            return;
+        }
+        string msg = format_args ? vsprintf(message, format_args) : message;
+        m.lock();
+        on_exit m.unlock();
+        push reports, msg;
+    }
+
+    bool isEnabledFor(int level) {
+        return level >= ErrorLevel;
+    }
+
+    #! returns the reports recorded so far and forgets them
+    list<string> take() {
+        m.lock();
+        on_exit m.unlock();
+        list<string> rv = reports;
+        reports = ();
+        return rv;
+    }
+}
+
+#! the logger of a manager: holds the processing of a failed connection until the test releases it
+/** The manager logs the failure of a connection first when it processes it in the completion of the connection's poll
+    operation (HttpClientConnectionManager::handleConnectionResult()), after the request waiting for the connection was
+    woken; holding that log call holds the rest of the processing, which calls methods of the manager.
+*/
+class HoldingLogger inherits LoggerInterface {
+    public {
+        #! one entry for each held log call; False if the code that the test runs failed before the failure was held
+        Queue entered();
+    }
+
+    private {
+        #! released when it reaches zero
+        Counter gate(1);
+        int guard_ms;
+        #! the messages that the logger was given, for the messages of the assertions
+        Mutex m();
+        list<string> seen = ();
+    }
+
+    constructor(int guard_ms) {
+        self.guard_ms = guard_ms;
+    }
+
+    #! returns the messages that the logger was given
+    list<string> getSeen() {
+        m.lock();
+        on_exit m.unlock();
+        return seen;
+    }
+
+    #! releases the held log calls and the later ones
+    release() {
+        if (gate.getCount()) {
+            gate.dec();
+        }
+    }
+
+    # the manager passes its messages through its masking and deferring wrappers, which can forward a message
+    # formatted or with its format string and arguments, by any of these methods: every one checks the formatted text
+    log(Qore::Logger::LoggerLevel level, string message, ...) {
+        check(message, argv);
+    }
+    log(int level, string message, ...) {
+        check(message, argv);
+    }
+    log(string level, string message, ...) {
+        check(message, argv);
+    }
+    logArgs(Qore::Logger::LoggerLevel level, string message, *softlist<auto> args) {
+        check(message, args);
+    }
+    logArgs(int level, string message, *softlist<auto> args) {
+        check(message, args);
+    }
+    logArgs(string level, string message, *softlist<auto> args) {
+        check(message, args);
+    }
+    logPreformatted(Qore::Logger::LoggerLevel level, string message) {
+        hold(message);
+    }
+    logPreformatted(int level, string message) {
+        hold(message);
+    }
+    logEvent(LoggerEvent event) {
+        hold(event.getMessage());
+    }
+    trace(string message, ...) {
+        check(message, argv);
+    }
+    debug(string message, ...) {
+        check(message, argv);
+    }
+    info(string message, ...) {
+        check(message, argv);
+    }
+    warn(string message, ...) {
+        check(message, argv);
+    }
+    error(string message, ...) {
+        check(message, argv);
+    }
+    fatal(string message, ...) {
+        check(message, argv);
+    }
+    assertLog(bool assertion, string message, ...) {
+    }
+    traceVar(string var_name, auto value) {
+    }
+    debugVar(string var_name, auto value) {
+    }
+    bool isEnabledFor(Qore::Logger::LoggerLevel level) {
+        return True;
+    }
+    bool isEnabledFor(int level) {
+        return True;
+    }
+    bool isEnabledFor(string level) {
+        return True;
+    }
+    bool isTraceEnabled() {
+        return True;
+    }
+    bool isDebugEnabled() {
+        return True;
+    }
+    bool isInfoEnabled() {
+        return True;
+    }
+    bool isWarnEnabled() {
+        return True;
+    }
+    bool isErrorEnabled() {
+        return True;
+    }
+    bool isFatalEnabled() {
+        return True;
+    }
+    setLevel(*Qore::Logger::LoggerLevel level) {
+    }
+    setLevel(string level) {
+    }
+    setLevel(int level) {
+    }
+    *LoggerLevel decLevel() {
+    }
+    *LoggerLevel incLevel() {
+    }
+    *LoggerLevel getLevel(bool effective = True) {
+    }
+
+    private check(string message, *softlist<auto> args) {
+        hold(args ? vsprintf(message, args) : message);
+    }
+
+    #! holds the processing of a failed connection: the first message that the manager logs for it
+    /** HttpClientConnectionManager::handleConnectionResult() logs "connection <id> error: ..." for a poll operation
+        that raised an exception, and "connection <id> closed" for one that closed or failed (as a refused connection
+        does), before it closes the connection and removes it from the pool
+    */
+    private hold(string text) {
+        {
+            m.lock();
+            on_exit m.unlock();
+            push seen, text;
+        }
+        if (text !~ /connection [0-9]+ (error: |closed$)/) {
+            return;
+        }
+        entered.push(True);
+        # the guard only ends a hold that the test never releases after a failure of the test; no ordering depends on
+        # it
+        gate.waitForZero(guard_ms);
+    }
+}
+
+#! Tests that a connection manager whose class a Program declares may outlive its request (qore#8879)
+/** The request of a manager is woken when its connection fails, before the manager has processed the failure in the
+    completion of the connection's poll operation.  A manager whose class a Program declares that is dropped without
+    closeAll() can therefore still process the failure, calling methods of its class, after the Program has been
+    deleted, which raises \c PROGRAM-ERROR in the completion (see "Threads in a Program That Is Deleted").  closeAll()
+    waits for the calls of other threads inside the manager, such as that processing, so a manager closed before its
+    Program is deleted raises nothing.  A host logger holds the processing of the failure, so that the failure is
+    processed after the request returned, and after the Program was deleted or while closeAll() is called, without
+    depending on timing.
+*/
+class HttpClientManagerProgramDeletionTest inherits QUnit::Test {
+    private {
+        const Modes = {"ast": EM_AST, "ir": EM_IR, "jit": EM_JIT, "tiered": EM_TIERED};
+
+        #! the guard of a wait that only a failure of the test makes expire
+        const GuardMs = 30000;
+
+        #! the error of a request whose connection fails (see HttpClientConnectionManager::request())
+        const RefusedErr = "HTTPCLIENT-CONNECT-ERROR";
+
+        #! the code of the Program: a manager of the Program's own class makes a request to a refused port
+        /** With \a closing, the manager is closed before run() returns, and \a closing is given an entry when
+            closeAll() is called.  Returns the error of the request, which fails.
+        */
+        const Code = "%modern\n%requires Logger\n%requires HttpClientIo\n"
+            "class M inherits HttpClientConnectionManager {\n"
+            "    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {}\n"
+            "}\n"
+            "string sub run(int port, LoggerInterface logger, *Queue closing) {\n"
+            "    M m(<HttpClientConnectionManagerOptions>{\"logger\": logger});\n"
+            "    on_exit if (exists closing) {\n"
+            "        closing.push(True);\n"
+            "        m.closeAll();\n"
+            "    }\n"
+            "    try {\n"
+            "        m.request(\"http://127.0.0.1:\" + port, \"GET\", \"/\", NOTHING, NOTHING, 2s);\n"
+            "    } catch (hash<ExceptionInfo> ex) {\n"
+            "        return ex.err;\n"
+            "    }\n"
+            "    return \"connected\";\n"
+            "}\n";
+    }
+
+    private {
+        ControllerReports reports();
+        #! the async I/O logger before the test set its own
+        *object saved_logger;
+        RefusedTcpPort refused();
+    }
+
+    constructor() : QUnit::Test("HttpClientManagerProgramDeletion", "1.0", \ARGV) {
+        foreach string mode in (keys Modes) {
+            string m = mode;
+            addTestCase("a manager dropped without closeAll() processes its failure after its Program is deleted, "
+                + m, sub () { testDropped(m); });
+            addTestCase("a manager closed while it processes its failure raises nothing after its Program is "
+                "deleted, " + m, sub () { testClosed(m); });
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the controller logs the exception of a callback with its own logger if it has one: then the reports would
+        # not reach the async I/O logger
+        assertEq(NOTHING, AsyncIoController::getLogger(), "the controller has no logger of its own");
+        saved_logger = get_async_io_logger();
+        set_async_io_logger(reports);
+    }
+
+    globalTearDown() {
+        on_exit set_async_io_logger(saved_logger);
+        refused.close();
+    }
+
+    #! the request returns while the failure is held; the Program is deleted before the failure is processed
+    private testDropped(string mode) {
+        HoldingLogger logger(GuardMs);
+        on_exit logger.release();
+        {
+            Program p(PO_NEW_STYLE);
+            p.setExecMode(Modes{mode});
+            p.parse(Code, "manager");
+            # the request returns while the processing of its failure is held: the manager is still referenced by the
+            # completion
+            assertEq(RefusedErr, p.callFunction("run", refused.port, logger), "the request fails, " + mode);
+            assertEq(True, logger.entered.get(GuardMs), sprintf("the failure is processed after the request "
+                "returned, %s; the logger was given: %y", mode, logger.getSeen()));
+            delete p;
+        }
+        logger.release();
+        AsyncIoController::flushCallbacks();
+        list<string> rv = reports.take();
+        assertEq(True, (foldl $1 || $2, (map $1 =~ /PROGRAM-ERROR/, rv)) ?? False,
+            sprintf("the processing of the failure after the Program was deleted raises PROGRAM-ERROR, %s: %y", mode,
+            rv));
+    }
+
+    #! closeAll() is called while the failure is held; the Program is deleted after run() returned
+    /** closeAll() waits for the processing of the failure (it waits for the calls of other threads inside the manager):
+        no method of the Program's class runs after the Program is deleted.  The case shows the order of the calls; that
+        closeAll() waits is its documented contract, which no ordering of the test can show without timing.
+    */
+    private testClosed(string mode) {
+        HoldingLogger logger(GuardMs);
+        on_exit logger.release();
+        Queue closing();
+        # the result of run(): a string, or the exception that it raised
+        Queue done();
+        {
+            Program p(PO_NEW_STYLE);
+            p.setExecMode(Modes{mode});
+            p.parse(Code, "manager");
+            background sub () {
+                try {
+                    done.push(p.callFunction("run", refused.port, logger, closing));
+                    # closeAll() returned: the failure was processed without a hold if none came before
+                    logger.entered.push(False);
+                } catch (hash<ExceptionInfo> ex) {
+                    done.push(ex);
+                    # the case does not wait for a hold that cannot come
+                    logger.entered.push(False);
+                }
+            }();
+            assertEq(True, logger.entered.get(GuardMs), sprintf("the failure is held before run() returns, %s; the "
+                "logger was given: %y; run() returned: %y", mode, logger.getSeen(), done.size() > 0));
+            assertEq(True, closing.get(GuardMs), "closeAll() is called while the failure is held, " + mode);
+            logger.release();
+            # a timeout raises QUEUE-TIMEOUT here, and an exception of closeAll() is not the error of the request
+            assertEq(RefusedErr, done.get(GuardMs), "the request fails and closeAll() raises nothing, " + mode);
+            delete p;
+        }
+        AsyncIoController::flushCallbacks();
+        assertEq((), reports.take(), "no callback raises an exception, " + mode);
+    }
+}

@@ -186,6 +186,10 @@ class HttpClientIoCallerDomainsTest inherits QUnit::Test {
             "        *hash<HttpClientConnectionManagerOptions> opts = ca ? <HttpClientConnectionManagerOptions>{"
             "\"ssl_ca_file\": ca} : NOTHING;\n"
             "        object m;\n"
+            # the manager is closed before the function returns: closeAll() waits for the completion of its connection
+            # attempt, which can still be running after request() has returned (qore#8879); an object of class M
+            # cannot run a method after the test deletes the Program that declares M
+            "        on_exit if (m) { m.closeAll(); }\n"
             "        switch (how) {\n"
             "            case \"new\": m = new HttpClientConnectionManager(opts); break;\n"
             "            case \"create_object\": m = create_object(\"HttpClientIo::HttpClientConnectionManager\", opts); "
