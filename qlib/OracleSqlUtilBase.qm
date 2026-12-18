@@ -26,7 +26,10 @@
 %requires qore >= 1.14
 
 # requires the SqlUtil module
-%requires(reexport) SqlUtil >= 1.9
+%requires(reexport) SqlUtil >= 3.12
+
+# requires the DataProvider module, for the description of a value that is not valid in its encoding
+%requires DataProvider >= 3.14
 
 # requires the Util module
 %requires Util >= 1.0
@@ -44,7 +47,7 @@
 # enable all warnings
 
 module OracleSqlUtilBase {
-    version = "1.7";
+    version = "1.8";
     desc = "user module for working with Oracle SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -100,6 +103,23 @@ ds.vselectRows("select * from (select /*+ first_rows(100) *<!--%%-->/ a.*, rownu
     @code{.py}
 ds.vselectRows("select * from schema.table where type = %v order by type offset %v rows
     fetch next %v rows only", ("user", 200, 100));
+    @endcode
+
+    A select with \c limit and without \c orderby is limited with \c ROWNUM in its where clause before 12c (and with
+    the \c forupdate option, as <tt>FETCH NEXT ... ROWS ONLY</tt> cannot be combined with <tt>FOR UPDATE</tt>):
+    @code{.py}
+*list<auto> rows = table.selectRows({"where": {"type": "user"}, "limit": 100});
+    @endcode
+    gives:
+    @code{.py}
+ds.vselectRows("select /*+ first_rows(100) *<!--%%-->/ * from schema.table where (type = %v) and rownum <= %v",
+    ("user", 100));
+    @endcode
+    and such a select with \c groupby or \c having is limited by a select from it, as \c ROWNUM in its where clause
+    would limit the rows that are grouped:
+    @code{.py}
+ds.vselectRows("select /*+ first_rows(100) *<!--%%-->/ * from (select type, count(*) as n from schema.table
+    group by type) where rownum <= %v", (100,));
     @endcode
 
     @section ora_in_operator IN Operator on Oracle
@@ -391,7 +411,37 @@ hash schema = (
 */
 /** @page ora_relnotes Release Notes
 
+    @section oracle18 OracleSqlUtilBase v1.8
+    - implemented @ref SqlUtil::AbstractDatabase::listTablespaces() "OracleDatabase::listTablespaces()" and
+      @ref SqlUtil::AbstractDatabase::tablespaceExists() "OracleDatabase::tablespaceExists()" querying
+      \c user_tablespaces with Oracle identifier-folding and quoting rules
+      (<a href="https://github.com/qoretechnologies/qore/issues/9256">issue 9256</a>)
+    - wrapped Oracle \c ROWNUM-limited queries containing \c DISTINCT, aggregate functions without \c GROUP BY, or
+      window functions in an inline view so \c ROWNUM is applied after aggregation/deduplication, and moved user
+      optimizer hints to the inner select while combining hints before plain comments on unwrapped queries
+      (<a href="https://github.com/qoretechnologies/qore/issues/8967">issue 8967</a>)
+    - refused populated zone-aware timestamp alignments to non-temporal types (such as @c VARCHAR2 or @c NUMBER)
+      with @c TIMESTAMP-ZONE-ALIGNMENT-ERROR / @c TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED while keeping plain
+      <tt>ALTER TABLE MODIFY</tt> for empty columns
+      (<a href="https://github.com/qoretechnologies/qore/issues/8739">issue 8739</a>)
+    - @ref OracleSqlUtilBase::OracleDatabase "OracleDatabase" reimplements the private method \c getTableImpl() of
+      @ref SqlUtil::AbstractDatabase "AbstractDatabase" instead of
+      @ref SqlUtil::AbstractDatabase::getTable() "getTable()", which is final, so that a table that it gives belongs to
+      the database object's owner (<a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
+    - \c getSqlName() of @ref OracleSqlUtilBase::OracleTable "OracleTable" is final, so that a subclass does not
+      change the SQL that the library builds (see @ref sqlutil_sandbox_subclasses;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - creating an @ref OracleSqlUtilBase::OracleTable "OracleTable" without the \c oracle module loaded raises
+      \c MISSING-ORACLE-DRIVER instead of an internal \c RUNTIME-OVERLOAD-ERROR
+
     @section oracle17 OracleSqlUtilBase v1.7
+    - selects with the SqlUtil @ref select_option_forshare "forshare" select option raise \c FORSHARE-NOT-SUPPORTED,
+      as Oracle does not have a shared row lock clause (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
+    - a select limited with \c ROWNUM (see @ref ora_paging) and a page selected with \c forupdate are generated from
+      their parts, so a value or a quoted name with an SQL keyword in the select list is given as in the select list;
+      a select with \c groupby or \c having is limited by a select from it
+    - populated timestamp conversions with an explicit zone use @c DBMS_REDEFINITION on eligible tables;
+      see @ref oracle_timestamp_migration (<a href="https://github.com/qoretechnologies/qore/issues/8685">issue 8685</a>)
     - fixed multi-byte UTF-8 character offset handling when parsing Oracle database link names
       (<a href="https://github.com/qoretechnologies/qore/issues/8606">issue 8606</a>)
     - @ref OracleSqlUtilBase::OracleDatabase::OracleDatabaseOptions "base_tables_only" limits table listings and
@@ -522,6 +572,21 @@ hash schema = (
       (<a href="https://github.com/qoretechnologies/qore/issues/1483">issue 1483</a>)
     - the views of a schema description are aligned, with their comments (see @ref schema_views)
       (<a href="https://github.com/qoretechnologies/qore/issues/1427">issue 1427</a>)
+    - the index option errors
+      (@ref OracleSqlUtilBase::OracleTable::checkIndexOptions() "OracleTable::checkIndexOptions()")
+      describe an index name, an option name or a value that is not valid in its encoding and raise
+      \c INDEX-OPTION-ERROR for it, where they gave its invalid bytes or raised \c INVALID-ENCODING or
+      \c ENCODING-CONVERSION-ERROR; the module requires DataProvider 3.14
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the \c upsert_columns error of an upsert describes a column name that is not valid in its encoding instead of
+      giving its invalid bytes, and a \c returning column name that is not valid in its encoding raises the
+      \c KEY-ERROR of an unknown column without its bytes (a UTF-16 name raised \c ENCODING-CONVERSION-ERROR)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the errors for a sequence, package, materialized view, temporary table, index or partition name, a partition
+      bound or a date truncation format describe a string that is not valid in its encoding instead of giving its
+      invalid bytes; such a date truncation format or constraint index raises the error of an unknown one (a UTF-16
+      string raised \c ENCODING-CONVERSION-ERROR)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @section oracle16 OracleSqlUtilBase v1.6
     - fixed a bug in the IN operator
@@ -641,6 +706,25 @@ string sub oracle_get_sql_identifier(string name) {
     return AbstractSqlUtilBase::getDelimitedIdentifier(name.upr(), "\"", "\"", "Oracle");
 }
 
+# resolves a tablespace name (quoted or unquoted) to its Oracle catalog tablespace_name matching CREATE TABLE ... TABLESPACE
+string sub oracle_resolve_tablespace_name(string name) {
+    if (name =~ /\A"(.*)"\z/s) {
+        string inner = name.substr(1, name.length() - 2);
+        AbstractSqlUtilBase::checkIdentifier(inner, "Oracle");
+        if (inner.find("\"") >= 0) {
+            throw "IDENTIFIER-ERROR", sprintf("Oracle: the tablespace name %s has a double quote inside quotes, "
+                "which Oracle does not allow in an identifier",
+                DataProvider::AbstractDataProvider::getErrorName(name));
+        }
+        return inner;
+    }
+    if (name.find("\"") >= 0) {
+        throw "IDENTIFIER-ERROR", sprintf("Oracle: the tablespace name %s has a double quote, which Oracle does not "
+            "allow in an identifier", DataProvider::AbstractDataProvider::getErrorName(name));
+    }
+    return name.upr();
+}
+
 # returns a name in the form "name" or "schema.name", where the schema is a name of word characters, for SQL, each part
 # as oracle_get_sql_identifier() returns it
 string sub oracle_get_sql_object_name(string name) {
@@ -686,13 +770,30 @@ bool sub oracle_supports_lock_wait(AbstractDatasource ds, string mode) {
 # (ex: "OCI-00054"); the jdbc driver gives the Java exception, whose getErrorCode() gives it
 bool sub oracle_is_lock_not_available(hash<ExceptionInfo> ex) {
     *int code = sqlutil_get_vendor_error_code(ex);
-    if (!exists code && ex.arg.typeCode() == NT_HASH && ex.arg.alterr.typeCode() == NT_STRING) {
-        *list<auto> m = (ex.arg.alterr =~ x/^(?:OCI|ORA)-([0-9]+)$/);
-        if (m) {
-            code = m[0].toInt();
+    if (!exists code) {
+        # never raises, whatever the type of ex.arg (qore#9047)
+        *string alterr = sqlutil_get_sql_state(ex);
+        if (alterr) {
+            *list<auto> m = (alterr =~ x/^(?:OCI|ORA)-([0-9]+)$/);
+            if (m) {
+                code = m[0].toInt();
+            }
         }
     }
     return code == 54 || code == 30006;
+}
+
+# returns True if the exception is ORA-00942 (table or view does not exist) or ORA-01031 (insufficient privileges): the
+# oracle driver gives the code in the "alterr" key of the exception's argument; the description is checked too
+# never raises, whatever the type of the exception's argument (qore#9047)
+bool sub oracle_is_no_access_error(hash<ExceptionInfo> ex) {
+    return inlist(sqlutil_get_sql_state(ex), ("OCI-00942", "OCI-01031")) || ex.desc =~ /ORA-0(0942|1031)\b/;
+}
+
+# returns True if the exception is ORA-01031 (insufficient privileges) of the oracle driver; never raises, whatever
+# the type of the exception's argument (qore#9047)
+bool sub oracle_is_insufficient_privileges(hash<ExceptionInfo> ex) {
+    return sqlutil_get_sql_state(ex) == "OCI-01031";
 }
 
 # returns a database link name for SQL, where it is not quoted: letters, digits, underscores, dollar and pound signs,
@@ -767,6 +868,33 @@ public class OracleColumn inherits SqlUtil::AbstractColumn {
         return NOTHING;
     }
 
+    bool changesTimestampZone(AbstractColumn target) {
+        if (AbstractColumn::changesTimestampZone(target)) {
+            return True;
+        }
+        return timestampHasZone() && cast<OracleColumn>(target).timestampHasZone()
+            && (native_type =~ /\s+with\s+local\s+time\s+zone\s*$/i) != (target.native_type =~ /\s+with\s+local\s+time\s+zone\s*$/i);
+    }
+
+    private bool supportsTimestampSourceZone(AbstractTable t, AbstractColumn target, string zone) {
+        if (!exists cast<OracleColumn>(target).timestampHasZone()) {
+            return False;
+        }
+        OracleTable table = t;
+        if (table.inDb() || table.checkExistence()) {
+            int rows = countTimestampValues(t);
+            if (rows) {
+                if (target.native_type =~ /\s+with\s+local\s+time\s+zone\s*$/i) {
+                    throw "TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", sprintf("%s.%s has %d non-NULL timestamp row(s); "
+                        + "%s to %s: Oracle rejects the interim column mapping (ORA-42016); see the Oracle manual "
+                        + "timestamp migration", table.getSqlName(), name, rows, native_type, target.native_type);
+                }
+                table.checkTimestampRedefinition(name, rows, target.native_type);
+            }
+        }
+        return True;
+    }
+
     public {
         #! the column uses character semantics
         bool char_used;
@@ -793,6 +921,10 @@ public class OracleColumn inherits SqlUtil::AbstractColumn {
     string getNativeTypeString() {
         if (char_used) {
             return sprintf("%s(%d char)", native_type, size);
+        }
+        if (native_type =~ /^timestamp( with (local )?time zone)?$/i) {
+            # Oracle places fractional precision before the time-zone qualifier.
+            return sprintf("timestamp(%d)%s", size, native_type.substr(9));
         }
         return AbstractColumn::getNativeTypeString();
     }
@@ -840,7 +972,11 @@ list<string> l = col.getModifySql(t, newcol);
 
         # get new native type declaration string
         string nts = c.getNativeTypeString();
-        if (getNativeTypeString() != nts) {
+        *string zone = opt.timestamp_source_zones{t.getName()}{c.name};
+        if (exists zone && changesTimestampZone(c) && exists c.timestampHasZone()) {
+            OracleTable table = t;
+            l += table.getTimestampRedefinitionSql(ddl_name, native_type, nts, timestampHasZone(), zone);
+        } else if (getNativeTypeString() != nts) {
             sql += sprintf(" %s", nts);
             modified = True;
         }
@@ -1716,8 +1852,8 @@ public class OracleSequence inherits SqlUtil::AbstractSequence {
     #! checks a cache value: Oracle caches at least 2 values or none
     private static checkCache(string name, int cache) {
         if (cache < 0 || cache == 1) {
-            throw "SEQUENCE-ERROR", sprintf("sequence %y: Oracle caches at least 2 sequence values, or none with a "
-                "cache of 0; got a cache of %d", name, cache);
+            throw "SEQUENCE-ERROR", sprintf("sequence %s: Oracle caches at least 2 sequence values, or none with a "
+                "cache of 0; got a cache of %d", DataProvider::AbstractDataProvider::getErrorName(name), cache);
         }
     }
 
@@ -2282,15 +2418,12 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
         return OracleDatabaseOptions;
     }
 
-    #! Returns the named table, honoring the database's base_tables_only option
-    /** @copydetails SqlUtil::AbstractDatabase::getTable()
+    #! Returns an object of the named table for getTable(), honoring the database's base_tables_only option
+    /** @since OracleSqlUtilBase 1.8
     */
-    *AbstractTable getTable(string name) {
-        if (!opts.base_tables_only) {
-            return AbstractDatabase::getTable(name);
-        }
-        AbstractTable t = AbstractTable::getTable(ds, name, {"base_tables_only": True});
-        return t.checkExistence() ? t : NOTHING;
+    private AbstractTable getTableImpl(string name) {
+        return AbstractTable::getTable(ds, name, {"datasource_of": self}
+            + (opts.base_tables_only ? {"base_tables_only": True} : NOTHING));
     }
 
     #! returns a name as an SQL identifier for Oracle
@@ -2455,7 +2588,8 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
     private OraclePackage makePackageFromDescription(string name, hash ph, *hash opts) {
         validateOptionsIntern("PACKAGE-DESCRIPTION-ERROR", OraclePackageDescriptionOptions, \ph);
         if (!ph.src)
-            throw "PACKAGE-DESCRIPTION-ERROR", sprintf("package %y: description hash has no 'src' key (keys: %y)", name, ph.keys());
+            throw "PACKAGE-DESCRIPTION-ERROR", sprintf("package %s: description hash has no 'src' key (keys: %y)",
+                DataProvider::AbstractDataProvider::getErrorName(name), ph.keys());
 
         checkSource("package", name, \ph.src);
         if (ph.body)
@@ -2476,7 +2610,8 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
     private OracleMaterializedView makeMaterializedViewFromDescription(string name, hash mvh, *hash opts) {
         validateOptionsIntern("MATERIALIZEDVIEW-DESCRIPTION-ERROR", OracleMaterializedViewDescriptionOptions, \mvh);
         if (!mvh.src)
-            throw "MATERIALIZEDVIEW-DESCRIPTION-ERROR", sprintf("materialized view %y: description hash has no 'src' key (keys: %y)", name, mvh.keys());
+            throw "MATERIALIZEDVIEW-DESCRIPTION-ERROR", sprintf("materialized view %s: description hash has no "
+                "'src' key (keys: %y)", DataProvider::AbstractDataProvider::getErrorName(name), mvh.keys());
 
         return new OracleMaterializedView(name, mvh.src, mvh.logging, mvh.use_index, mvh.tablespace);
     }
@@ -2688,6 +2823,31 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
         return getListIntern("VIEW");
     }
 
+    #! returns a list of Oracle tablespace names from \c user_tablespaces
+    /** Queries \c user_tablespaces rather than \c dba_tablespaces because \c user_tablespaces is accessible to every
+        Oracle role without extra dictionary privileges, reports the tablespaces actually usable by the connected
+        user, and returns the same tablespaces as \c dba_tablespaces for DBA users with unlimited tablespace access.
+        Honors the \c native_case option like @ref listTables().
+
+        @since OracleSqlUtilBase 1.8
+    */
+    private *list<string> listTablespacesImpl() {
+        return getListIntern(ds.select("select tablespace_name from user_tablespaces order by tablespace_name").tablespace_name ?? ());
+    }
+
+    #! returns @ref True if the named tablespace exists in \c user_tablespaces
+    /** Queries \c user_tablespaces (see @ref SqlUtil::AbstractDatabase::listTablespaces() "listTablespaces()" for
+        rationale) using Oracle identifier-folding
+        and quoting rules: double-quoted names preserve case as given (inner double quotes are refused with
+        \c IDENTIFIER-ERROR), and unquoted names fold to uppercase.
+
+        @since OracleSqlUtilBase 1.8
+    */
+    private *bool tablespaceExistsImpl(string name) {
+        string target = oracle_resolve_tablespace_name(name);
+        return exists ds.selectRow("select 1 as found from user_tablespaces where tablespace_name = %v", target);
+    }
+
     private list<string> getListIntern(string type) {
         return getListIntern(ds.select("select object_name from user_objects where object_type = %v order by 1", type).object_name);
     }
@@ -2822,9 +2982,11 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
         # runtime temporary tables require Oracle 18c+ private temporary tables
         int major = oracle_get_server_major_version(ds);
         if (major < 18) {
-            throw "TEMP-TABLE-ERROR", sprintf("cannot create temporary table %y at runtime: the Oracle server "
+            throw "TEMP-TABLE-ERROR", sprintf("cannot create temporary table %s at runtime: the Oracle server "
                 "(major version %d) does not support private temporary tables (Oracle 18c or later is required); "
-                "use a pre-created global temporary table with the \"precreated\" option instead", name, major);
+                "use a pre-created global temporary table with the \"precreated\" option instead",
+                DataProvider::AbstractDataProvider::getErrorName(name),
+                major);
         }
         return name =~ /^ora\$ptt_/i ? name : "ora$ptt_" + name;
     }
@@ -3029,7 +3191,7 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
         } catch (hash<ExceptionInfo> ex) {
             # ORA-00942 (table or view does not exist) or ORA-01031 (insufficient privileges): dba_segments needs a
             # privilege that the user does not have, so the schema cannot be measured
-            if (inlist(ex.arg.alterr, ("OCI-00942", "OCI-01031")) || ex.desc =~ /ORA-0(0942|1031)\b/) {
+            if (oracle_is_no_access_error(ex)) {
                 return GET_PHYSICAL_DB_SIZE_NOVAL;
             }
             rethrow;
@@ -3039,7 +3201,7 @@ public class OracleDatabase inherits SqlUtil::AbstractDatabase {
     private oracleErrorCallback(int ac, string type, string name, *string table, *string new_name, *string info, string sql, hash<ExceptionInfo> ex) {
         # issue #2643: if there is an ORA-01031 "insufficient privileges" error creating a materialized view,
         # try to drop any table possibly created due to an Oracle bug
-        if (ac == AC_Create && type == "materialized_view" && ex.arg.alterr == "OCI-01031") {
+        if (ac == AC_Create && type == "materialized_view" && oracle_is_insufficient_privileges(ex)) {
             # try to drop any table created to back the materialized view, ignoring ORA-00942
             # "table or view does not exist" errors but rethrowing all others
             # the name is in a string literal, where each single quote is doubled
@@ -3060,9 +3222,6 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         #! The leading keyword of a select query; an optimizer hint is only recognized directly after it
         const SelectKeyword = "select";
 
-        #! The keyword introducing the "from" clause of a select query
-        const FromKeyword = " from ";
-
         #! The alias of the base table in a locked page query; see doSelectForUpdateWithLimitSqlIntern()
         const ForUpdatePageTableAlias = "qore_fu_t";
 
@@ -3072,7 +3231,8 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         #! The column of the page view holding the \c ROWID of each row of the page
         const ForUpdatePageRowidColumn = "qore_fu_rid";
 
-        #! The join predicate that identifies a locked page query; see doForUpdate()
+        #! The join predicate of a locked page query, which joins the base table to the page view; see
+        #! doSelectForUpdateWithLimitSqlIntern()
         const ForUpdatePageJoin = " where " + ForUpdatePageTableAlias + ".rowid = " + ForUpdatePageViewAlias + "."
             + ForUpdatePageRowidColumn + " order by ";
 
@@ -3119,9 +3279,9 @@ public class OracleTable inherits SqlUtil::AbstractTable {
                 "default_size": AbstractColumn::DefaultVarcharSize,
             },
             "date": ("qore": Type::Date,),
-            "timestamp": ("qore": Type::Date, "size": SZ_OPT, "size_range": (0, 9)),
-            "timestamp with time zone": ("qore": Type::Date, "size": SZ_OPT, "size_range": (0, 9)),
-            "timestamp with local time zone": ("qore": Type::Date, "size": SZ_OPT, "size_range": (0, 9)),
+            "timestamp": ("qore": Type::Date, "size": SZ_OPT, "size_range": (0, 9), "default_size": 6),
+            "timestamp with time zone": ("qore": Type::Date, "size": SZ_OPT, "size_range": (0, 9), "default_size": 6),
+            "timestamp with local time zone": ("qore": Type::Date, "size": SZ_OPT, "size_range": (0, 9), "default_size": 6),
             "interval year to month": ("qore": Type::Date,),
             "interval day to second": ("qore": Type::Date,),
             "timestamp(0)": ("qore": Type::Date,),
@@ -3490,10 +3650,13 @@ public class OracleTable inherits SqlUtil::AbstractTable {
                     "return_type": AbstractDataProviderTypeMap."date",
                 },
                 "code": string sub(reference<hash<QueryInfo>> info, int role, list<auto> args) {
-                    *string str = OracleTruncDate{args[1]};
-                    if (!str && !OracleTruncDate.hasKey(args[1])) {
-                        throw "TRUNC-DATE-ERROR", sprintf("unknown date truncation format argument %y; "
-                            "supported date format arguments: %y", args[1], keys OracleTruncDate);
+                    bool invalid = DataProvider::AbstractDataProvider::isEncodingInvalid(args[1]);
+                    *string str = invalid ? NOTHING : OracleTruncDate{args[1]};
+                    if (!str && (invalid || !OracleTruncDate.hasKey(args[1]))) {
+                        throw "TRUNC-DATE-ERROR", sprintf("unknown date truncation format argument %s; "
+                            "supported date format arguments: %y",
+                            DataProvider::AbstractDataProvider::getErrorValue(args[1]),
+                            keys OracleTruncDate);
                     }
                     string exp0 = info.table.getExpressionArg(\info, role, args[0],
                         AbstractDataProviderTypeMap."date");
@@ -4035,9 +4198,9 @@ public class OracleTable inherits SqlUtil::AbstractTable {
             ),
             COP_TRUNC_DATE: (
                 "code": string sub(string arg1, auto arg) {
-                    if (!OracleTruncDate.hasKey(arg)) {
-                        throw "COP-TRUNC-DATE-ERROR", sprintf("Not allowed format argument: %y: allowed: %y", arg,
-                            OracleTruncDate.keys());
+                    if (DataProvider::AbstractDataProvider::isEncodingInvalid(arg) || !OracleTruncDate.hasKey(arg)) {
+                        throw "COP-TRUNC-DATE-ERROR", sprintf("Not allowed format argument: %s: allowed: %y",
+                            DataProvider::AbstractDataProvider::getErrorValue(arg), OracleTruncDate.keys());
                     }
                     # seconds are not part of TRUNC() in oracle
                     if (exists OracleTruncDate{arg}) {
@@ -4237,6 +4400,22 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         return sql ? exp + " in (" + sql.join(" union all ") + ")" : NOTHING;
     }
 
+    #! creates the object, reads the server version and checks which system catalog views it can read
+    /** @param nds the datasource of the table
+        @param nname the name of the table, optionally with a schema prefix (\c schema.table) or a database link
+        suffix (\c table@dblink)
+        @param opts the table options
+
+        @throw OPTION-ERROR an unknown option was given in \a opts
+        @throw IDENTIFIER-ERROR the database link name in \a nname is not a valid identifier
+        @throw TABLE-ERROR the database link in \a nname is unknown
+        @throw MISSING-ORACLE-DRIVER the \c oracle module is not loaded; the system catalogs are read through it
+        @throw ORACLE-DRIVER-ERROR the \c oracle module loaded is older than version 3.0, which cannot select from
+        the \c LONG columns of the system catalogs
+
+        Errors of the database driver while reading the server version and the system catalog views are passed
+        through.
+    */
     constructor(AbstractDatasource nds, string nname, *hash opts) : AbstractTable(nds, nname, opts) {
         if (opts.driver) {
             AbstractDatabase::checkDriverOptions(\self.opts, getDriverOptionKeys());
@@ -4261,12 +4440,18 @@ public class OracleTable inherits SqlUtil::AbstractTable {
             }
         }
 
+        # the system catalogs are read through the oracle module (see introspectSystemViews()), which is optional
+        # when this module is loaded
+        *hash<auto> oracle_module = get_module_hash().oracle;
+        if (!oracle_module) {
+            throw "MISSING-ORACLE-DRIVER", "OracleTable requires the oracle module to query Oracle's system catalogs, "
+                "but the oracle module is not loaded";
+        }
         # the oracle driver >= 3.0 supports selecting from LONG columns
-        if (compare_version("3.0", get_module_hash().oracle.version) > 0) {
+        if (compare_version("3.0", oracle_module.version) > 0) {
             throw "ORACLE-DRIVER-ERROR", sprintf("OracleSqlUtilBase requires oracle module 3.0+ to query system "
                 "catalogs since LONG support was added in oracle module version 3.0; current module version: %s; "
-                "upgrade your oracle module to at least 3.0 to use OracleSqlUtilBase",
-                get_module_hash().oracle.version);
+                "upgrade your oracle module to at least 3.0 to use OracleSqlUtilBase", oracle_module.version);
         }
 
         ora_major = oracle_get_server_major_version(nds);
@@ -4404,7 +4589,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
 
         @since OracleSqlUtilBase 1.7 a schema or table name that is not an ordinary name is quoted in upper case
     */
-    string getSqlName() {
+    final string getSqlName() {
         # issue #3544: the common table expression of a recursive query has no schema
         if (recursive_cte) {
             return oracle_get_sql_identifier(name);
@@ -4700,9 +4885,484 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         return ds.getMaskedDescription();
     }
 
+    #! Runs the SQL of a change in the database
+    /** A failed online timestamp redefinition reports a materialized view log that it created and could not drop
+        with \c ORA-20014: Oracle keeps the table locked until the call that started the redefinition ends. The drop
+        is run here as a separate call, only if the table's log is still the object that the redefinition created
+        when it is checked just before the drop, and the original error is then raised again with a note; if the
+        drop fails too, both errors are reported.
+        See @ref oracle_timestamp_migration.
+
+        @since OracleSqlUtilBase 1.7
+    */
+    private execSql(softlist lsql) {
+        try {
+            AbstractTable::execSql(lsql);
+        } catch (hash<ExceptionInfo> ex) {
+            *int log_id = timestampMvLogRemains(ex, lsql);
+            if (!exists log_id) {
+                rethrow;
+            }
+            throw ex.err, sprintf("%s; %s", ex.desc, dropTimestampMvLog(log_id)), ex.arg;
+        }
+    }
+
+    #! Drops this table's materialized view log if it is still the object \a log_id; returns a note for the error
+    /** Oracle cannot drop a log by its object id, and commits (releasing any table lock) before the DDL starts, so
+        the check and the drop cannot be made atomic: another session that drops and recreates the log between them
+        is not detected.  The drop does not wait for locks on the table: with the default \c DDL_LOCK_TIMEOUT it
+        fails with \c ORA-00054 while a transaction of another session has changes on the table, and the note then
+        names the statement to run.
+    */
+    private string dropTimestampMvLog(int log_id) {
+        string sql = "drop materialized view log on " + getSqlName();
+        try {
+            # a table has at most one materialized view log
+            *hash<auto> row = ds.selectRow("select o.object_id as id from all_mview_logs l join all_objects o "
+                + "on o.owner=l.log_owner and o.object_name=l.log_table and o.object_type='TABLE' "
+                + "where l.log_owner=%v and l.master=%v", schema.upr(), name.upr());
+            if (!row || row.id.toInt() != log_id) {
+                rollbackQuietly();
+                return row
+                    ? sprintf("the materialized view log on %s is no longer the one that this operation created "
+                        + "(object %d); SqlUtil did not drop it", getSqlName(), log_id)
+                    : sprintf("the materialized view log that this operation created on %s no longer exists; no "
+                        + "cleanup is left to do", getSqlName());
+            }
+            ds.execRaw(sql);
+            ds.commit();
+        } catch (hash<ExceptionInfo> drop_ex) {
+            rollbackQuietly();
+            return sprintf("running %s as a separate call also failed: %s: %s", sql, drop_ex.err, drop_ex.desc);
+        }
+        return sprintf("SqlUtil dropped the materialized view log as a separate call (%s); no cleanup is left to do",
+            sql);
+    }
+
+    #! Rolls back, ignoring a failure, so that the error being reported is not replaced
+    private rollbackQuietly() {
+        try {
+            ds.rollback();
+        } catch (hash<ExceptionInfo> ex) {
+            # the error of the redefinition is reported; this one cannot be
+        }
+    }
+
+    #! Returns the log's object id if \a ex is this table's online timestamp redefinition reporting a
+    #! materialized view log it created
+    /** Only the plan's own report qualifies: the top-level error is ORA-20014 with the marker that names this
+        table's interim, raised by this table's redefinition plan, so an ORA-20014 raised by other code (a trigger,
+        for example) never drops a log.
+    */
+    private *int timestampMvLogRemains(hash<ExceptionInfo> ex, softlist lsql) {
+        string interim = timestampInterimTable();
+        # The report must be the top-level error: the first Oracle error in the description.
+        *list<*string> m = (ex.desc =~ x/^(?:(?!ORA-).)*ORA-20014: QORE-TZ-MVLOG\(([A-Z0-9_]+),([0-9]+)\): /s);
+        if (!m || m[0] != interim) {
+            return;
+        }
+        foreach auto sql in (lsql) {
+            if (sql.typeCode() == NT_STRING && sql.find("'QORE-TZ-MVLOG('") >= 0 && sql.find(interim) >= 0) {
+                return m[1].toInt();
+            }
+        }
+    }
+
+    #! Reserved interim-table name, stable across process restarts and the final segment swap
+    private string timestampInterimTable() {
+        return "QORE_TZ_" + SHA256(name.upr()).substr(0, 22).upr();
+    }
+
+    #! Checks the reserved interim name even when an interrupted cutover already installed the target type
+    /** @since OracleSqlUtilBase 1.7 */
+    checkAlignmentRecovery() {
+        if (!dblink && ds.selectRow("select 1 as found from all_objects where owner=%v and object_name=%v "
+                + "and rownum=1", schema.upr(), timestampInterimTable())) {
+            throw "TIMESTAMP-ZONE-ALIGNMENT-RECOVERY", sprintf("%s: inspect %s before resuming; see the Oracle "
+                + "timestamp migration recovery procedure", getSqlName(), timestampInterimTable());
+        }
+    }
+
+    # Shared by plan generation and execution: columns and indexes can change after the plan is saved.
+    # The caller declares own, src, target_col, target_tstz (the target type is TIMESTAMP WITH TIME ZONE) and mode_.
+    # Each restriction that DBMS_REDEFINITION reports only after it has started is refused here with its own code.
+    private static string timestampEligibilitySql() {
+        return "select case when count(*)=0 then sys.dbms_redefinition.cons_use_rowid
+               else sys.dbms_redefinition.cons_use_pk end into mode_
+          from all_constraints where owner=own and table_name=src and constraint_type='P' and status='ENABLED';
+        -- Privileges that the redefinition needs and Oracle reports as a raw error: ORA-01031 from CAN_REDEF_TABLE
+        -- or START (CREATE MATERIALIZED VIEW, CREATE TRIGGER), ORA-31603 from DBMS_METADATA (SELECT_CATALOG_ROLE) and
+        -- ORA-41900 on the interim's comments or on the log that the plan creates on another owner's table
+        -- (COMMENT ANY TABLE).
+        declare
+            missing varchar2(4000);
+            procedure need(priv varchar2, any_priv varchar2) is
+                n pls_integer;
+            begin
+                select count(*) into n from session_privs where privilege in (priv,any_priv);
+                if n=0 then missing := missing || case when missing is null then '' else ', ' end || priv; end if;
+            end;
+        begin
+            if own = sys_context('USERENV','SESSION_USER') then
+                need('CREATE TABLE','CREATE ANY TABLE');
+                need('CREATE MATERIALIZED VIEW','CREATE ANY MATERIALIZED VIEW');
+                need('CREATE TRIGGER','CREATE ANY TRIGGER');
+            else
+                need('CREATE ANY TABLE',null);
+                need('ALTER ANY TABLE',null);
+                need('DROP ANY TABLE',null);
+                need('LOCK ANY TABLE',null);
+                need('SELECT ANY TABLE',null);
+                need('CREATE ANY INDEX',null);
+                need('CREATE ANY TRIGGER',null);
+                -- the interim gets the comments of the table and its columns, and the materialized view log that the
+                -- plan creates on a table without one gets Oracle's comment on its MLOG$ table (ORA-41900)
+                for r in (select 1 from dual where exists (select 1 from all_tab_comments where owner=own
+                          and table_name=src and comments is not null) or exists (select 1 from all_col_comments
+                          where owner=own and table_name=src and comments is not null) or not exists
+                          (select 1 from all_mview_logs where log_owner=own and master=src)) loop
+                    need('COMMENT ANY TABLE',null);
+                end loop;
+                for r in (select 1 from dual where not exists
+                          (select 1 from session_roles where role='SELECT_CATALOG_ROLE')) loop
+                    missing := missing || case when missing is null then '' else ', ' end || 'SELECT_CATALOG_ROLE';
+                end loop;
+            end if;
+            if missing is not null then
+                raise_application_error(-20015,'Missing privileges for DBMS_REDEFINITION: ' || missing);
+            end if;
+        end;
+        sys.dbms_redefinition.can_redef_table(own,src,mode_);
+        $if dbms_db_version.version >= 12 $then
+        for r in (select column_name from all_tab_identity_cols where owner=own and table_name=src) loop
+            raise_application_error(-20006,'Mapped identity column ' || r.column_name || ' requires manual migration');
+        end loop;
+        $end
+        -- START_REDEF_TABLE fails with ORA-42045 after creating the materialized view log.
+        for r in (select policy_name from all_policies where object_owner=own and object_name=src) loop
+            raise_application_error(-20008,'Row-level security (VPD) policy ' || r.policy_name
+                || ' requires manual migration');
+        end loop;
+        -- ORA-42008/ORA-12016 at START: the interim key cannot map the converted column.
+        for r in (select c.constraint_name from all_constraints c join all_cons_columns cc
+                  on cc.owner=c.owner and cc.constraint_name=c.constraint_name
+                  where c.owner=own and c.table_name=src and c.constraint_type='P' and cc.column_name=target_col) loop
+            raise_application_error(-20009,'Primary key ' || r.constraint_name || ' includes column ' || target_col);
+        end loop;
+        -- ORA-02329 while copying dependents: Oracle cannot enforce uniqueness on TIMESTAMP WITH TIME ZONE.
+        if target_tstz then
+            for r in (select c.constraint_name from all_constraints c join all_cons_columns cc
+                      on cc.owner=c.owner and cc.constraint_name=c.constraint_name
+                      where c.owner=own and c.table_name=src and c.constraint_type='U' and cc.column_name=target_col) loop
+                raise_application_error(-20010,'Unique constraint ' || r.constraint_name || ' on column ' || target_col
+                    || ' cannot be enforced on TIMESTAMP WITH TIME ZONE');
+            end loop;
+        end if;
+        -- ORA-00997 at START.
+        for r in (select column_name,data_type from all_tab_cols where owner=own and table_name=src
+                  and data_type in ('LONG','LONG RAW')) loop
+            raise_application_error(-20012,r.data_type || ' column ' || r.column_name || ' requires manual migration');
+        end loop;
+        -- ORA-00955 at interim creation: the interim's nested table storage name clashes with the original's.
+        for r in (select table_name from all_nested_tables where owner=own and parent_table_name=src) loop
+            raise_application_error(-20013,'Nested table storage ' || r.table_name || ' requires manual migration');
+        end loop;
+        declare
+            quoted_col varchar2(300) := sys.dbms_assert.enquote_name(target_col,false);
+            expr varchar2(32767);
+            -- Oracle quotes column identifiers in catalog expressions. Consume whole identifiers and string
+            -- literals. A qualifier or function name ends with a dot or opening parenthesis.
+            function uses_target(expr varchar2) return boolean is
+                token varchar2(32767);
+                pos_ pls_integer := 1;
+            begin
+                loop
+                    token := regexp_substr(expr,q'~\"[^\"]*\"([[:space:]]*[.(])?|'(''|[^'])*'~',1,pos_);
+                    exit when token is null;
+                    if token = quoted_col then return true; end if;
+                    pos_ := pos_ + 1;
+                end loop;
+                return false;
+            end;
+        begin
+            for r in (select index_name,column_expression from all_ind_expressions
+                      where table_owner=own and table_name=src) loop
+                expr := r.column_expression;
+                -- Oracle represents a descending column as the bare quoted identifier. Its index is copyable.
+                if expr <> quoted_col and uses_target(expr) then
+                    raise_application_error(-20007,'Unsupported function-based index ' || r.index_name
+                        || ' on column ' || target_col);
+                end if;
+            end loop;
+            -- ORA-54033 at the interim ALTER. Hidden virtual columns belong to function-based indexes (above).
+            for r in (select column_name,data_default from all_tab_cols where owner=own and table_name=src
+                      and virtual_column='YES' and user_generated='YES') loop
+                expr := r.data_default;
+                if uses_target(expr) then
+                    raise_application_error(-20011,'Virtual column ' || r.column_name || ' uses column ' || target_col);
+                end if;
+            end loop;
+        end;";
+    }
+
+    #! A PL/SQL boolean literal: true when the target type is TIMESTAMP WITH TIME ZONE (not LOCAL)
+    private static string timestampTargetZonedSql(string target_type) {
+        return (target_type =~ /\s+with\s+time\s+zone\s*$/i) ? "true" : "false";
+    }
+
+    private static string timestampCatalogColumn(string ddl_column) {
+        return ddl_column.startsWith("\"") ? ddl_column.substr(1, ddl_column.size() - 2) : ddl_column.upr();
+    }
+
+    #! Asks the package about this session and table before returning SQL or invoking DDL callbacks
+    /** @param column the column to convert
+        @param rows the number of its non-NULL values, for the message
+        @param target_type the column's native target type
+
+        @throw TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED the table or a dependent object cannot be redefined
+        @since OracleSqlUtilBase 1.7
+    */
+    checkTimestampRedefinition(string column, int rows, string target_type) {
+        string reason;
+        if (dblink) {
+            reason = "a local Oracle table is required";
+        } else {
+            try {
+                ds.exec("declare own constant varchar2(128) := %v; src constant varchar2(128) := %v; "
+                    + "target_col constant varchar2(128) := %v; target_tstz constant boolean := "
+                    + timestampTargetZonedSql(target_type) + "; mode_ pls_integer; begin "
+                    + timestampEligibilitySql() + " end;", schema.upr(), name.upr(),
+                    timestampCatalogColumn(oracle_get_sql_identifier(column)));
+                return;
+            } catch (hash<ExceptionInfo> ex) {
+                reason = ex.desc;
+            }
+        }
+        throw "TIMESTAMP-ZONE-ALIGNMENT-NOT-SUPPORTED", sprintf("%s.%s has %d non-NULL timestamp row(s); "
+            + "online redefinition unavailable: %s; see the documented Oracle manual timestamp migration",
+            getSqlName(), column, rows, reason);
+    }
+
+    #! Builds a server-side online redefinition of one timestamp column
+    /** @since OracleSqlUtilBase 1.7 */
+    string getTimestampRedefinitionSql(string column, string source_type, string target_type, bool source_zoned,
+            string zone) {
+        string original = getSqlName();
+        string interim = timestampInterimTable();
+        string shadow = oracle_get_sql_identifier(schema) + "." + interim;
+        # Oracle DATE carries hours, minutes and seconds. FROM_TZ takes an unzoned TIMESTAMP.
+        string wall_time = source_type.lwr() == "date" ? sprintf("cast(%s as timestamp(0))", column) : column;
+        string value = source_zoned
+            ? sprintf("(%s at time zone %s)", column, getSqlValue(zone))
+            : sprintf("from_tz(%s,%s)", wall_time, getSqlValue(zone));
+        string conversion = sprintf("cast(%s as %s)", value, target_type);
+        string redefine = sprintf("declare
+    own constant varchar2(128) := %s;
+    src constant varchar2(128) := %s;
+    tmp constant varchar2(30) := %s;
+    target_col constant varchar2(128) := %s;
+    original_type constant varchar2(128) := %s;
+    target_tstz constant boolean := %s;
+    h number;
+    m number;
+    d number;
+    ddl clob;
+    mapping varchar2(32767);
+    col varchar2(300);
+    mode_ pls_integer;
+    errors pls_integer;
+    found_target boolean := false;
+    created_interim boolean := false;
+    attempted_start boolean := false;
+    attempted_finish boolean := false;
+    finished boolean := false;
+    unchanged_source pls_integer := 1;
+    had_mvlog pls_integer;
+    created_mvlog boolean := false;
+    -- the object id of the MLOG$ table of the log that this plan created; null if it created none
+    log_id number;
+    failure varchar2(1024);
+    -- the object id of the MLOG$ table of the original table's materialized view log, if it has one
+    function mvlog_id return number is
+        id_ number;
+    begin
+        select max(o.object_id) into id_ from all_mview_logs l join all_objects o
+            on o.owner=l.log_owner and o.object_name=l.log_table and o.object_type='TABLE'
+            where l.log_owner=own and l.master=src;
+        return id_;
+    end;
+    -- The preflight needs COMMENT ANY TABLE for another owner's table only for the comments and the log that the
+    -- table has when the plan starts; comments added, or a log dropped, since then need it where the plan comments
+    -- (ORA-41900 otherwise), so it is checked again in each statement's own step: before each comment is copied, so
+    -- that a comment added at any point before its copy is covered, and before the log is created.
+    procedure check_comment_priv is
+        n pls_integer;
+    begin
+        if own <> sys_context('USERENV','SESSION_USER') then
+            select count(*) into n from session_privs where privilege='COMMENT ANY TABLE';
+            if n=0 then
+                raise_application_error(-20015,'Missing privileges for DBMS_REDEFINITION: COMMENT ANY TABLE');
+            end if;
+        end if;
+    end;
+begin
+    %s
+    for r in (select column_name,data_type from all_tab_cols where owner=own and table_name=src
+              and user_generated='YES' and virtual_column='NO' order by internal_column_id) loop
+        col := sys.dbms_assert.enquote_name(r.column_name,false);
+        if mapping is not null then mapping := mapping || ','; end if;
+        if r.column_name=target_col then
+            if r.data_type <> original_type then raise_application_error(-20002,'Source timestamp type changed'); end if;
+            found_target := true;
+            mapping := mapping || %s;
+        else
+            mapping := mapping || col;
+        end if;
+        mapping := mapping || ' ' || col;
+    end loop;
+    if not found_target then raise_application_error(-20002,'Source timestamp column changed'); end if;
+    h := sys.dbms_metadata.open('TABLE');
+    begin
+        sys.dbms_metadata.set_filter(h,'SCHEMA',own);
+        sys.dbms_metadata.set_filter(h,'NAME',src);
+        m := sys.dbms_metadata.add_transform(h,'MODIFY');
+        sys.dbms_metadata.set_remap_param(m,'REMAP_NAME',src,tmp,'TABLE');
+        d := sys.dbms_metadata.add_transform(h,'DDL');
+        sys.dbms_metadata.set_transform_param(d,'CONSTRAINTS',false);
+        sys.dbms_metadata.set_transform_param(d,'REF_CONSTRAINTS',false);
+        ddl := sys.dbms_metadata.fetch_clob(h);
+    exception when others then sys.dbms_metadata.close(h); raise;
+    end;
+    sys.dbms_metadata.close(h);
+    execute immediate ddl;
+    created_interim := true;
+    execute immediate %s;
+    -- the comments are copied to the interim table; the privilege is checked for each comment that the copy reads
+    for r in (select comments from all_tab_comments where owner=own and table_name=src and comments is not null) loop
+        check_comment_priv;
+        execute immediate 'comment on table ' || %s || ' is ' || chr(39)
+            || replace(r.comments,chr(39),chr(39)||chr(39)) || chr(39);
+    end loop;
+    for r in (select column_name,comments from all_col_comments where owner=own and table_name=src
+              and comments is not null) loop
+        check_comment_priv;
+        execute immediate 'comment on column ' || %s || '.' || sys.dbms_assert.enquote_name(r.column_name,false)
+            || ' is ' || chr(39) || replace(r.comments,chr(39),chr(39)||chr(39)) || chr(39);
+    end loop;
+    -- A table has at most one materialized view log, and START needs one. A table without one gets the log of this
+    -- plan before START, so that the log that the failure handler may drop is known to be this plan's: the CREATE
+    -- fails with ORA-12000 when a log exists, also one that another session created after the count, and then
+    -- nothing of another session's is touched.
+    select count(*) into had_mvlog from all_mview_logs where log_owner=own and master=src;
+    if had_mvlog=0 then
+        -- Oracle comments on the MLOG$ table of the log
+        check_comment_priv;
+        execute immediate 'create materialized view log on ' || sys.dbms_assert.enquote_name(own,false) || '.'
+            || sys.dbms_assert.enquote_name(src,false)
+            || case when mode_=sys.dbms_redefinition.cons_use_rowid then ' with rowid' else ' with primary key' end;
+        created_mvlog := true;
+        log_id := mvlog_id;
+    end if;
+    attempted_start := true;
+    sys.dbms_redefinition.start_redef_table(own,src,tmp,mapping,mode_);
+    -- the log of this plan moves to the interim table at FINISH and is dropped with it; a log that the table had
+    -- is copied to the interim, which keeps the log on the table
+    sys.dbms_redefinition.copy_table_dependents(own,src,tmp,num_errors=>errors,copy_statistics=>true,
+        copy_mvlog=>not created_mvlog);
+    if errors <> 0 then raise_application_error(-20001,'Oracle could not copy every table dependency'); end if;
+    attempted_finish := true;
+    sys.dbms_redefinition.finish_redef_table(own,src,tmp);
+    finished := true;
+    -- Oracle leaves disabled copies of inbound foreign keys pointing at the old primary key.
+    -- An enabled reference still pointing there requires inspection before cleanup.
+    select count(*) into errors from all_constraints fk join all_constraints pk
+      on pk.owner=fk.r_owner and pk.constraint_name=fk.r_constraint_name
+      where pk.owner=own and pk.table_name=tmp and fk.status='ENABLED' and fk.constraint_type='R';
+    if errors <> 0 then raise_application_error(-20003,'Enabled reference to interim table after switch'); end if;
+    execute immediate %s;
+exception when others then
+    if created_interim and not finished then
+        failure := substr(sqlerrm,1,1000);
+        begin
+            -- FINISH may fail during synchronization. Only discard the interim when the live
+            -- column still has its original type. Preserve the old copy if cutover already happened.
+            if attempted_finish then
+                select count(*) into unchanged_source from all_tab_cols where owner=own
+                    and table_name=src and column_name=target_col and data_type=original_type;
+            end if;
+            if unchanged_source=1 then
+                if attempted_start then
+                    begin
+                        sys.dbms_redefinition.abort_redef_table(own,src,tmp);
+                    exception when others then
+                        if sqlcode not in (-23540,-42024) then raise; end if;
+                    end;
+                end if;
+                execute immediate %s;
+                -- Only the log that this plan created is dropped, and only if it is still the same object (log_id
+                -- is set only by the plan's own CREATE). If Oracle keeps the table locked until the call that ran
+                -- START ends, the drop fails with ORA-04020: ORA-20014 then names the drop that must run as a
+                -- separate call (OracleTable::execSql() runs it).
+                if log_id is not null and mvlog_id = log_id then
+                    begin
+                        execute immediate 'drop materialized view log on '
+                            || sys.dbms_assert.enquote_name(own,false) || '.'
+                            || sys.dbms_assert.enquote_name(src,false);
+                    exception when others then
+                        -- The marker identifies this operation's report and its log to OracleTable::execSql().
+                        -- The statement comes before the original failure, so that truncation cannot cut it.
+                        raise_application_error(-20014,substrb('QORE-TZ-MVLOG(' || tmp || ',' || log_id
+                            || '): the materialized view log that this operation created remains; drop it with '
+                            || 'DROP MATERIALIZED VIEW LOG ON ' || sys.dbms_assert.enquote_name(own,false) || '.'
+                            || sys.dbms_assert.enquote_name(src,false) || ' (' || sqlerrm || '); the operation '
+                            || 'failed: ' || failure,1,1800),true);
+                    end;
+                end if;
+            end if;
+        exception when others then
+            if sqlcode = -20014 then raise; end if;
+            -- The log that this plan created may remain: the statement to drop it comes first, so that
+            -- truncation cannot cut it.
+            raise_application_error(-20005,substrb(case when log_id is not null then
+                'the materialized view log that this operation created may remain: check ALL_MVIEW_LOGS and drop it '
+                || 'with DROP MATERIALIZED VIEW LOG ON ' || sys.dbms_assert.enquote_name(own,false) || '.'
+                || sys.dbms_assert.enquote_name(src,false) || '; ' end || failure || '; cleanup of ' || own || '.'
+                || tmp || ' failed: ' || sqlerrm,1,1800),true);
+        end;
+    end if;
+    raise;
+end;", getSqlValue(schema.upr()), getSqlValue(name.upr()), getSqlValue(interim),
+            getSqlValue(timestampCatalogColumn(column)), getSqlValue(source_type.upr()),
+            timestampTargetZonedSql(target_type), timestampEligibilitySql(),
+            getSqlValue(conversion),
+            getSqlValue(sprintf("alter table %s modify (%s %s)", shadow, column, target_type)),
+            getSqlValue(shadow), getSqlValue(shadow), getSqlValue("drop table " + shadow + " cascade constraints purge"),
+            getSqlValue("drop table " + shadow + " purge"));
+
+        if (target_type =~ /\s+with\s+local\s+time\s+zone\s*$/i) {
+            string reason = sprintf("%s.%s: %s to %s: Oracle rejects the interim column mapping (ORA-42016)",
+                original, column, source_type, target_type);
+            redefine = sprintf("begin raise_application_error(-20004,%s); end;", getSqlValue(reason));
+        }
+
+        # An empty column needs no package privilege. Compile the privileged branch only when it will run.
+        return sprintf("declare n number; begin select count(*) into n from %s where %s is not null and rownum=1; "
+            + "if n=0 then execute immediate %s; else execute immediate %s; end if; end;", original, column,
+            getSqlValue(sprintf("alter table %s modify (%s %s)", original, column, target_type)), getSqlValue(redefine));
+    }
+
     #! returns the schema name
     string getSchemaName() {
         return schema;
+    }
+
+    #! Returns the schema of the table for a name of the table with a schema (see SqlUtil::AbstractTable::isOwnTableName())
+    /** @return the schema of the table, or @ref nothing for a table of a database link, whose own name has the link
+
+        @since %OracleSqlUtilBase 1.7
+    */
+    private *string getOwnTableSchemaName() {
+        return dblink ? NOTHING : schema;
     }
 
     #! returns the data tablespace name for the table if any or @ref nothing if none is known
@@ -4758,12 +5418,125 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         return False;
     }
 
-    private insertLimitOptimizerHint(hash<auto> qh, reference<string> sql) {
+    private:internal {
+        #! Column operators whose result changes if ROWNUM is evaluated in the same query block's WHERE clause
+        const RownumWrapColumnOperators = {
+            COP_DISTINCT: True,
+            COP_MIN: True,
+            COP_MAX: True,
+            COP_AVG: True,
+            COP_SUM: True,
+            COP_COUNT: True,
+            COP_OVER: True,
+            COP_CUME_DIST: True,
+            COP_DENSE_RANK: True,
+            COP_FIRST_VALUE: True,
+            COP_LAST_VALUE: True,
+            COP_NTILE: True,
+            COP_PERCENT_RANK: True,
+            COP_RANK: True,
+            COP_ROW_NUMBER: True,
+        };
+    }
+
+    #! Returns True if a column specification (or list of specifications) uses DISTINCT, an aggregate, or a window function
+    private:internal static bool hasDistinctOrAggregateColumn(auto col) {
+        switch (col.typeCode()) {
+            case NT_LIST: {
+                foreach auto elem in (col) {
+                    if (OracleTable::hasDistinctOrAggregateColumn(elem)) {
+                        return True;
+                    }
+                }
+                return False;
+            }
+            case NT_HASH: {
+                if (col instanceof hash<DataProviderExpression>) {
+                    if (RownumWrapColumnOperators{col.exp}
+                            || (exists OperatorAliasMap{col.exp}
+                                && RownumWrapColumnOperators{OperatorAliasMap{col.exp}})) {
+                        return True;
+                    }
+                    return exists col.args ? OracleTable::hasDistinctOrAggregateColumn(col.args) : False;
+                }
+                if (col.hasKey("cop")) {
+                    if (RownumWrapColumnOperators{col.cop}) {
+                        return True;
+                    }
+                    if (col.hasKey("column") && exists col.column
+                            && OracleTable::hasDistinctOrAggregateColumn(col.column)) {
+                        return True;
+                    }
+                    if (col.hasKey("arg") && exists col.arg
+                            && OracleTable::hasDistinctOrAggregateColumn(col.arg)) {
+                        return True;
+                    }
+                    return False;
+                }
+                # Plain helper hashes inside column operator args (for example cop_coalesce's {"args": (...)})
+                foreach auto v in (col.iterator()) {
+                    if (OracleTable::hasDistinctOrAggregateColumn(v)) {
+                        return True;
+                    }
+                }
+                return False;
+            }
+        }
+        return False;
+    }
+
+    #! Moves a caller-supplied hint onto the inner select before wrapping it in an outer ROWNUM query
+    private:internal static insertUserHint(reference<hash<QueryInfo>> info, reference<string> sql) {
+        if (info.query_hash.hint) {
+            string hint = AbstractTable::checkCommentText("hint", remove info.query_hash.hint);
+            @assert(sql.substr(0, SelectKeyword.size()) == SelectKeyword);
+            sql = sprintf("%s /*+ %s */%s", SelectKeyword, hint, sql.substr(SelectKeyword.size()));
+        }
+    }
+
+    private insertLimitOptimizerHint(hash<auto> qh, reference<string> sql, *string user_hint) {
         # http://www.oracle.com/technetwork/issue-archive/2006/06-sep/o56asktom-086197.html
         # /*+ first_rows(n) */ is an optimizer hint that we want the first rows as fast as possible
         # NOTE: an optimizer hint is only recognized directly after the leading SQL keyword; when placed anywhere
         # else (such as after the "from" clause) Oracle silently treats it as a plain comment and ignores it
-        splice sql, SelectKeyword.size(), 0, sprintf(" /*+ first_rows(%d) */", qh.limit);
+        # the select generated here starts with the select keyword
+        @assert(sql.substr(0, SelectKeyword.size()) == SelectKeyword);
+        string hint = exists user_hint
+            ? sprintf("%s first_rows(%d)", user_hint, qh.limit)
+            : sprintf("first_rows(%d)", qh.limit);
+        sql = sprintf("%s /*+ %s */%s", SelectKeyword, hint, sql.substr(SelectKeyword.size()));
+    }
+
+    #! Returns @ref True if the rows of a select are limited with \c ROWNUM in its where clause
+    /** A select with \c limit and without \c orderby, when the limit cannot be given with
+        <tt>FETCH NEXT ... ROWS ONLY</tt> (see optimizedLimit()); a select with \c groupby, \c having,
+        \c DISTINCT, an aggregate, or a window function is limited by an outer select from it instead, as
+        \c ROWNUM in its where clause would restrict the rows before grouping, deduplication, aggregation,
+        or windowing
+    */
+    private bool rownumInWhere(*hash<auto> qh) {
+        return qh.limit && !qh.orderby && !optimizedLimit(qh) && !qh.groupby && !qh.having
+            && !OracleTable::hasDistinctOrAggregateColumn(qh.columns);
+    }
+
+    #! Returns @ref True if a select is a locked page: a select with \c forupdate, \c orderby and \c limit or
+    #! \c offset, whose rows are locked through a join to a page view (see doSelectForUpdateWithLimitSqlIntern())
+    private bool lockedPage(*hash<auto> qh) {
+        return qh.forupdate && qh.orderby && (qh.limit || qh.offset) && !optimizedLimit(qh);
+    }
+
+    #! Writes the where clause of a select; with a limit given by \c ROWNUM, the limit is in the where clause
+    private getSelectWhereSqlIntern(reference<hash<QueryInfo>> info, reference<string> sql) {
+        if (!rownumInWhere(info.query_hash)) {
+            AbstractTable::getSelectWhereSqlIntern(\info, \sql);
+            return;
+        }
+        # the arguments of the condition are added first, as its placeholders come first
+        *string cond = getWhereConditionIntern(\info, info.query_hash."where");
+        sql += exists cond
+            ? " where (" + cond + ") and rownum <= %v"
+            : " where rownum <= %v";
+        info.args += info.query_hash.limit.toInt();
     }
 
     #! Oracle accepts non-unique orderby + offset/limit at the SQL level;
@@ -4809,6 +5582,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         # is calculated; see:
         # - https://docs.oracle.com/en/database/oracle/oracle-database/21/sqlrf/ROWNUM-Pseudocolumn.html#GUID-2E40EC12-3FCF-4A4F-B5F2-6BC669021726
         # - https://stackoverflow.com/questions/15091849/how-to-use-oracle-order-by-and-rownum-correctly/15091900
+        OracleTable::insertUserHint(\info, \sql);
         sql = sprintf("select * from (select /*+ first_rows(%d) */ a.*, rownum rnum from (%s order by %s) a "
             "where rownum <= %v) where rnum > %v", limit, sql, sort);
         if (offset) {
@@ -4851,7 +5625,7 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         cannot be locked by the query that selects them.
 
         Instead the page is reduced to the \c ROWIDs of its rows in an inline view, which is joined to the base
-        table by \c ROWID; @ref doForUpdate() then locks only the rows of the base table with
+        table by \c ROWID; @ref doForUpdateQueryIntern() then locks only the rows of the base table with
         <tt>FOR UPDATE OF</tt>, which Oracle allows.
 
         The page view must be joined rather than used as a <tt>rowid in (subquery)</tt> predicate: the optimizer
@@ -4873,10 +5647,12 @@ public class OracleTable inherits SqlUtil::AbstractTable {
     */
     private doSelectForUpdateWithLimitSqlIntern(reference<hash<QueryInfo>> info, reference<string> sql, string sort,
             softint limit, softint offset) {
-        int fpos = sql.find(FromKeyword);
-        if (fpos < 0) {
-            throw "ORACLE-SELECT-ERROR", sprintf("cannot generate a 'for update' query with 'limit' or 'offset' "
-                "from %y; no 'from' clause found", sql);
+        # the select generated so far is the select keyword, the select list and the rest of the select from the
+        # from clause on
+        string select_prefix = SelectKeyword + " " + info.select_list;
+        if (sql.substr(0, select_prefix.size()) != select_prefix) {
+            throw "ORACLE-SELECT-ERROR", sprintf("%s: cannot generate a 'for update' query with 'limit' or 'offset': "
+                "the select does not start with its select list", getDesc());
         }
         if (info.query_hash.join) {
             throw "ORACLE-SELECT-ERROR", sprintf("%s: 'forupdate' cannot be combined with 'limit' or 'offset' in a "
@@ -4888,16 +5664,20 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         # any bind arguments they contain keep the same relative order as the arguments added for limit / offset;
         # the page view's only column has a reserved name, so unqualified column references still resolve to the
         # base table, except for a bare "*", which would also return the page view's column
-        string collist = sql.substr(0, fpos);
-        if (collist =~ /^select\s+\*\s*$/) {
-            collist = SelectKeyword + " " + ForUpdatePageTableAlias + ".*";
-        }
-        string from = sql.substr(fpos);
+        string collist = info.select_list == "*"
+            ? SelectKeyword + " " + ForUpdatePageTableAlias + ".*"
+            : select_prefix;
+        string from = sql.substr(select_prefix.size());
+        # Place a caller-supplied hint on the innermost driving table scan, where the base table is unaliased
+        # and the WHERE / ORDER BY clauses execute
+        string inner_hint = info.query_hash.hint
+            ? sprintf(" /*+ %s */", AbstractTable::checkCommentText("hint", remove info.query_hash.hint))
+            : "";
 
         sql = sprintf("%s from %s %s, (select %s from (select /*+ first_rows(%d) */ %s, rownum rnum from "
-            "(select rowid %s%s order by %s) where rownum <= %v) where rnum > %v) %s%s%s",
+            "(select%s rowid %s%s order by %s) where rownum <= %v) where rnum > %v) %s%s%s",
             collist, getSqlName(), ForUpdatePageTableAlias, ForUpdatePageRowidColumn, limit,
-            ForUpdatePageRowidColumn, ForUpdatePageRowidColumn, from, sort, ForUpdatePageViewAlias,
+            ForUpdatePageRowidColumn, inner_hint, ForUpdatePageRowidColumn, from, sort, ForUpdatePageViewAlias,
             ForUpdatePageJoin, sort);
 
         if (offset) {
@@ -4907,11 +5687,6 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         info.args += offset;
     }
 
-    #! Appends the \c FOR UPDATE clause to a select query
-    /** A locked page (see doSelectForUpdateWithLimitSqlIntern()) joins the base table to an inline view, which
-        a plain \c FOR UPDATE would also try to lock (\c ORA-02014), so only the base table's rows are locked
-        with <tt>FOR UPDATE OF</tt> there.
-    */
     #! NOWAIT and WAIT n are supported by every version; SKIP LOCKED needs Oracle 11g
     /** @since OracleSqlUtilBase 1.7
     */
@@ -4933,12 +5708,18 @@ public class OracleTable inherits SqlUtil::AbstractTable {
         return True;
     }
 
-    private doForUpdate(reference<string> sql) {
-        if (sql.find(ForUpdatePageJoin) >= 0) {
-            sql += sprintf(" for update of %s.%s", ForUpdatePageTableAlias, getColumnSqlName(describe().keys()[0]));
+    #! Appends the \c FOR UPDATE clause to a select query
+    /** A locked page (see doSelectForUpdateWithLimitSqlIntern()) joins the base table to an inline view, which
+        a plain \c FOR UPDATE would also try to lock (\c ORA-02014), so only the base table's rows are locked
+        with <tt>FOR UPDATE OF</tt> there.
+    */
+    private doForUpdateQueryIntern(hash<QueryInfo> info, reference<string> sql) {
+        if (lockedPage(info.query_hash)) {
+            sql += sprintf(" for update of %s.%s", ForUpdatePageTableAlias,
+                getColumnSqlName(describeForLibrary().keys()[0]));
             return;
         }
-        sql += " for update";
+        doForUpdate(\sql);
     }
 
     #! processes a string for use in SQL select statements when there is a "limit" argument, but no "orderby" or "offset" arguments
@@ -4953,18 +5734,18 @@ public class OracleTable inherits SqlUtil::AbstractTable {
             return;
         }
 
-        if (!info.query_hash."where") {
-            sql += " where ";
-        } else {
-            int i = sql.find(" where ");
-            splice sql, i + 7, 0, "(";
-            sql += ") and ";
+        # the limit of a select without groupby, having, DISTINCT, aggregates, or window functions is in its
+        # where clause (see getSelectWhereSqlIntern()); otherwise it is limited by an outer select so ROWNUM does
+        # not restrict input rows before grouping, deduplication, aggregation, or windowing
+        *string user_hint;
+        if (!rownumInWhere(info.query_hash)) {
+            OracleTable::insertUserHint(\info, \sql);
+            sql = sprintf("select * from (%s) where rownum <= %%v", sql);
+            info.args += info.query_hash.limit.toInt();
+        } else if (info.query_hash.hint) {
+            user_hint = AbstractTable::checkCommentText("hint", remove info.query_hash.hint);
         }
-        sql += "rownum <= %v";
-        info.args += info.query_hash.limit.toInt();
-        if (sql.find(" /*+ first_rows(") == -1) {
-            insertLimitOptimizerHint(info.query_hash, \sql);
-        }
+        insertLimitOptimizerHint(info.query_hash, \sql, user_hint);
     }
 
     #! returns the types that the "delete_others" upsert option converts the values of numeric, date, time and fixed-length character key columns to (issues #6635, #6675)
@@ -5537,10 +6318,10 @@ group by p.index_name", schema.upr(), name.upr());
     }
 
     private OracleIndex getConstraintIndex(string cname, hash<auto> ch, string iname, *string requested_scope) {
-        Indexes all_indexes = getIndexes();
-        if (!all_indexes.hasKey(iname)) {
-            throw "CONSTRAINT-OPTION-ERROR", sprintf("Oracle constraint %y references unknown index %y", cname,
-                iname);
+        Indexes all_indexes = getIndexesForLibrary();
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(iname) || !all_indexes.hasKey(iname)) {
+            throw "CONSTRAINT-OPTION-ERROR", sprintf("Oracle constraint %y references unknown index %s", cname,
+                DataProvider::AbstractDataProvider::getErrorName(iname));
         }
 
         OracleIndex ix = cast<OracleIndex>(all_indexes{iname});
@@ -5578,22 +6359,30 @@ group by p.index_name", schema.upr(), name.upr());
         a domain index parameter name is not a name, or its value is not a scalar value
     */
     static checkIndexOptions(string iname, *hash<auto> opt) {
+        # the index name, and below the option names, as an error writes them: a name that is not valid in its
+        # encoding is described (qore#9006)
+        string name = DataProvider::AbstractDataProvider::getErrorName(iname);
         # the method and the domain parameter names are written into the DDL as they are (qore#6577)
         if (exists opt.method && (opt.method.typeCode() != NT_STRING
+                || DataProvider::AbstractDataProvider::isEncodingInvalid(opt.method)
                 || !regex(opt.method, "\\A[A-Za-z_][A-Za-z0-9_$#]*(?:\\.[A-Za-z_][A-Za-z0-9_$#]*)?\\z"))) {
-            throw "INDEX-OPTION-ERROR", sprintf("index %y: the index method %y is not bitmap, btree, normal, reverse "
-                "or the name of a domain indextype", iname, opt.method);
+            throw "INDEX-OPTION-ERROR", sprintf("index %s: the index method %s is not bitmap, btree, normal, reverse "
+                "or the name of a domain indextype", name,
+                DataProvider::AbstractDataProvider::getErrorValue(opt.method));
         }
         foreach hash<auto> i in (opt.with.pairIterator()) {
-            if (!regex(i.key, "\\A[A-Za-z_][A-Za-z0-9_]*\\z")) {
-                throw "INDEX-OPTION-ERROR", sprintf("index %y: the domain index parameter %y is not a name", iname,
-                    i.key);
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(i.key)
+                    || !regex(i.key, "\\A[A-Za-z_][A-Za-z0-9_]*\\z")) {
+                throw "INDEX-OPTION-ERROR", sprintf("index %s: the domain index parameter %s is not a name", name,
+                    DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
             # a value is one word: one with a space would add other parameters to the parameters string
             if (!exists i.value || i.value.typeCode() == NT_HASH || i.value.typeCode() == NT_LIST
-                    || i.value.typeCode() == NT_OBJECT || !regex(i.value.toString(), "\\A[A-Za-z0-9_.$#]+\\z")) {
-                throw "INDEX-OPTION-ERROR", sprintf("index %y: the value %y of the domain index parameter %y is not "
-                    "one word", iname, i.value, i.key);
+                    || i.value.typeCode() == NT_OBJECT || DataProvider::AbstractDataProvider::isEncodingInvalid(i.value)
+                    || !regex(i.value.toString(), "\\A[A-Za-z0-9_.$#]+\\z")) {
+                throw "INDEX-OPTION-ERROR", sprintf("index %s: the value %s of the domain index parameter %s is not "
+                    "one word", name, DataProvider::AbstractDataProvider::getErrorValue(i.value),
+                    DataProvider::AbstractDataProvider::getErrorName(i.key));
             }
         }
     }
@@ -6384,7 +7173,8 @@ group by p.index_name", schema.upr(), name.upr());
     private hash<PartitionInfo> resolveOraclePartitionInfoUnlocked(string partition_name) {
         *hash<PartitionInfo> info = getPartitionByNameUnlocked(partition_name);
         if (!info) {
-            throw "PARTITION-ERROR", sprintf("%s: partition %y does not exist", getDesc(), partition_name);
+            throw "PARTITION-ERROR", sprintf("%s: partition %s does not exist", getDesc(),
+                DataProvider::AbstractDataProvider::getErrorName(partition_name));
         }
         return info;
     }
@@ -6404,18 +7194,22 @@ group by p.index_name", schema.upr(), name.upr());
             return;
         }
 
+        # the name as the errors write it: a spec without a name, which only a direct call of a subclass gives, is
+        # written "null", as before (qore#9006)
+        string pname = exists spec.name ? DataProvider::AbstractDataProvider::getErrorName(spec.name) : "null";
+
         hash<string, PartitionInfo> ph = getPartitionsUnlocked();
         if (!ph) {
             # Oracle's first RANGE partition starts at MINVALUE.  A finite typed lower bound would describe a
             # logical range that Oracle does not physically create.
             if (exists spec.bound_from) {
-                throw err, sprintf("%s: first Oracle range partition %y cannot declare finite lower bound %y; "
-                    "use a native %y expression so its physical lower bound is MINVALUE", getDesc(), spec.name,
-                    spec.bound_from, "bound_sql");
+                throw err, sprintf("%s: first Oracle range partition %s cannot declare finite lower bound %s; "
+                    "use a native %y expression so its physical lower bound is MINVALUE", getDesc(), pname,
+                    DataProvider::AbstractDataProvider::getErrorValue(spec.bound_from), "bound_sql");
             }
             if (exists spec.bound_from_sql && !(spec.bound_from_sql =~ /^\s*minvalue(?:\s*,\s*minvalue)*\s*$/i)) {
-                throw err, sprintf("%s: first Oracle range partition %y must start at MINVALUE, got %y", getDesc(),
-                    spec.name, spec.bound_from_sql);
+                throw err, sprintf("%s: first Oracle range partition %s must start at MINVALUE, got %y", getDesc(),
+                    pname, spec.bound_from_sql);
             }
             return;
         }
@@ -6432,12 +7226,13 @@ group by p.index_name", schema.upr(), name.upr());
                 }
             }
             if (!exists preceding) {
-                throw err, sprintf("%s: cannot compare lower bound for Oracle partition %y with existing partition "
-                    "metadata", getDesc(), spec.name);
+                throw err, sprintf("%s: cannot compare lower bound for Oracle partition %s with existing partition "
+                    "metadata", getDesc(), pname);
             }
             if (spec.bound_from != preceding) {
-                throw err, sprintf("%s: Oracle partition %y must start at the preceding upper bound %y; got %y",
-                    getDesc(), spec.name, preceding, spec.bound_from);
+                throw err, sprintf("%s: Oracle partition %s must start at the preceding upper bound %y; got %s",
+                    getDesc(), pname, preceding,
+                    DataProvider::AbstractDataProvider::getErrorValue(spec.bound_from));
             }
             return;
         }
@@ -6446,20 +7241,21 @@ group by p.index_name", schema.upr(), name.upr());
             *string preceding_sql = getLastOraclePartitionUpperSqlUnlocked(ph);
             string requested_sql = spec.bound_from_sql;
             if (!preceding_sql) {
-                throw err, sprintf("%s: cannot resolve the preceding Oracle partition upper SQL bound for %y",
-                    getDesc(), spec.name);
+                throw err, sprintf("%s: cannot resolve the preceding Oracle partition upper SQL bound for %s",
+                    getDesc(), pname);
             }
             trim preceding_sql;
             trim requested_sql;
             if (requested_sql != preceding_sql) {
-                throw err, sprintf("%s: Oracle partition %y must start at preceding upper SQL bound %y; got %y",
-                    getDesc(), spec.name, preceding_sql, requested_sql);
+                throw err, sprintf("%s: Oracle partition %s must start at preceding upper SQL bound %y; got %y",
+                    getDesc(), pname, preceding_sql,
+                    requested_sql);
             }
             return;
         }
 
-        throw err, sprintf("%s: cannot add Oracle partition %y with %y after existing partitions because the "
-            "logical lower bound cannot be verified", getDesc(), spec.name, "bound_sql");
+        throw err, sprintf("%s: cannot add Oracle partition %s with %y after existing partitions because the "
+            "logical lower bound cannot be verified", getDesc(), pname, "bound_sql");
     }
 
     private *auto getOraclePartitionTypedUpperBoundUnlocked(hash<PartitionInfo> pi) {
@@ -6545,8 +7341,10 @@ group by p.index_name", schema.upr(), name.upr());
         }
         foreach hash<PartitionInfo> pi in (getPartitionsUnlocked().iterator()) {
             if (pi.is_default) {
-                throw "PARTITION-ERROR", sprintf("%s: cannot add partition %y after catch-all partition %y; "
-                    "split the catch-all partition explicitly", getDesc(), spec.name, pi.name);
+                throw "PARTITION-ERROR", sprintf("%s: cannot add partition %s after catch-all partition %s; "
+                    "split the catch-all partition explicitly", getDesc(),
+                    exists spec.name ? DataProvider::AbstractDataProvider::getErrorName(spec.name) : "null",
+                    DataProvider::AbstractDataProvider::getErrorName(pi.name));
             }
         }
     }
@@ -6753,7 +7551,8 @@ group by p.index_name", schema.upr(), name.upr());
             hash<auto> uch = map {$1: True}, opt.upsert_columns;
             if (*hash<auto> invalid_cols = (uch - keys row)) {
                 throw "UPSERT-ERROR", sprintf("%s: 'upsert_columns' contains the following columns not referenced in "
-                    "the row data: %y", getDesc(), keys invalid_cols);
+                    "the row data: %s", getDesc(),
+                    DataProvider::AbstractDataProvider::getErrorNames(keys invalid_cols));
             }
             upsert_row = map {$1: NOTHING}, opt.upsert_columns;
         } else {
@@ -6937,6 +7736,12 @@ group by p.index_name", schema.upr(), name.upr());
             if (!rh.key.val() || rh.key.typeCode() != NT_STRING)
                 throw "RETURNING-ERROR", sprintf("got %y for \"returning\" option key value instead of name of output column", rh.key.type());
 
+            # a name that is not valid in its encoding is not looked up, which raises for a UTF-16 string; it gets
+            # the KEY-ERROR of the lookup of an unknown column, without its bytes (qore#9006)
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(rh.key)) {
+                throw "KEY-ERROR", sprintf("cannot access unknown column %s; expecting one of: %y",
+                    DataProvider::AbstractDataProvider::getErrorName(rh.key), columns.keys());
+            }
             *OracleColumn c = columns{rh.key};
             if (!c)
                 throw "COLUMN-ERROR", sprintf("%s.%s is not a valid column for the \"returning\" clause (valid columns: %y)", name, rh.key, columns.keys());

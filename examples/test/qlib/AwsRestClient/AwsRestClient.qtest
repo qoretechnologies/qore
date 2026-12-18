@@ -62,10 +62,6 @@ class FakeAwsRestHandler inherits AbstractHttpRequestHandler {
     }
 }
 
-sub log(string str) {
-    delete argv;
-}
-
 const VALUE_JSON = {
     "input": "{\"foo\":{\"bar\":1}}",
     "output": {"foo": {"bar": 1}},
@@ -629,7 +625,7 @@ class AwsTest inherits QUnit::Test {
         instead.
     */
     s3ContentSha256Test() {
-        HttpServer srv(\log(), \log());
+        HttpServer srv(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelInfo())});
         int port = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
         on_exit srv.stop();
         srv.setDefaultHandler("cap", new HeaderCaptureHandler());
@@ -680,7 +676,7 @@ class AwsTest inherits QUnit::Test {
 
     #! The I/O client must retain AWS credentials when copied and sign pre-serialized bodies
     ioRawCopyTest() {
-        HttpServer srv(\log(), \log());
+        HttpServer srv(<HttpServerOptionInfo>{"logger": new Logger("test", LoggerLevel::getLevelInfo())});
         int port = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
         on_exit srv.stop();
         srv.setDefaultHandler("cap", new HeaderCaptureHandler());

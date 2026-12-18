@@ -197,8 +197,6 @@ and can be disabled.
   example; the vendored line editor of the linenoise module is one).  Such a descriptor from an external library can
   still take a closed standard number, and hold it across an activation; the reopening at activation and the host
   descriptor table rule cover them.
-- The parse-time `%include` path in `lib/scanner.lpp` still opens files with `fopen()` (tracked separately in
-  qore#8652).
 - The remaining direct opens of the library run only at process startup, before a sandbox can exist (the
   relocation check of the `qore` command, `qore_ensure_standard_fds()`, the `/etc/TIMEZONE` read on Solaris), or on
   Windows, or in debug test code (`lib/ql_debug.cpp`); the `popen()` fallback of `backquote()` is used only where

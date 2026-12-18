@@ -1,0 +1,339 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# a URL in the url or proxy option of an HTTPClient, or given to setURL() or setProxyURL(), in an encoding whose bytes
+# are not those of its characters in UTF-8 (EBCDIC, UTF-16, UTF-32) is read as text, so that its host is found in it
+# and its password is not given as a host name; a URL that is not valid in its encoding is refused without its text
+# (qore#9022)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires ../../../EncodingCapability.qm
+
+%exec-class HttpClientUrlEncodingTest
+
+#! a minimal HTTP server that records the bytes of each request header block received on one connection
+class RawHttpServer {
+    private {
+        Socket listener();
+        Queue requests();
+        Counter done(1);
+    }
+
+    constructor() {
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        background run();
+    }
+
+    int getPort() {
+        return listener.getPort();
+    }
+
+    #! returns the header blocks received, after the client has disconnected
+    list<binary> getRequests() {
+        done.waitForZero();
+        list<binary> rv = ();
+        while (requests.size()) {
+            rv += requests.get();
+        }
+        return rv;
+    }
+
+    #! serves one connection: each request (without a body) is answered with an empty response
+    private run() {
+        on_exit done.dec();
+        Socket ns;
+        try {
+            ns = listener.accept(30s);
+        } catch (hash<ExceptionInfo> ex) {
+            # no client connected
+            return;
+        }
+        binary buf = binary();
+        while (True) {
+            binary c;
+            try {
+                c = ns.recvBinary(-1, 30s);
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            if (!c.size()) {
+                return;
+            }
+            buf += c;
+            int end;
+            while ((end = buf.find(<0d0a0d0a>)) >= 0) {
+                requests.push(buf.substr(0, end + 4));
+                buf = buf.substr(end + 4);
+                ns.send("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+            }
+        }
+    }
+}
+
+public class HttpClientUrlEncodingTest inherits QUnit::Test {
+    public {
+        # the encodings of the URLs; UTF-16 and UTF-32 have NUL bytes, the others not
+        const Encodings = ("IBM037", "IBM500", "CP1026", "IBM1047", "UTF-16", "UTF-16LE", "UTF-16BE", "UTF-32LE",
+            "UTF-7", "ISO-8859-1");
+    }
+
+    constructor() : Test("HttpClientUrlEncodingTest", "1.0") {
+        addTestCase("URLs in other encodings", \encodingTest());
+        addTestCase("URLs that are not valid in their encoding", \invalidTest());
+        addTestCase("URLs with a CR, LF or NUL character in other encodings", \lineTest());
+        addTestCase("short URLs in the options", \shortTest());
+        addTestCase("the bytes sent for URLs in other encodings", \wireTest());
+        addTestCase("a cancellation while a URL is converted", \cancelTest());
+        set_return_value(main());
+    }
+
+    #! runs the call in a thread with a pending cancellation request and returns the error it raises, or "ok"
+    /** the thread is cancelled while it waits; it catches the cancellation of the wait, and the request stays
+        pending for the call
+    */
+    private static string runCancelled(code call) {
+        Counter never(1);
+        Queue started();
+        Queue result();
+        int tid = background sub () {
+            started.push(True);
+            try {
+                never.waitForZero();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            try {
+                call();
+                result.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        started.get();
+        cancel_thread(tid);
+        return result.get();
+    }
+
+    #! a cancellation during the conversion of a URL is raised as a cancellation, not as a URL that is not valid
+    cancelTest() {
+        # a URL long enough that its conversion checks for cancellation where the platform validates the encoding
+        # while it converts it (ex: UCS-4 with glibc); the conversion of the URL alone in the same state gives the
+        # expected result on each platform
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC
+        # or UTF-7)
+        hash<string, bool> skipped = {};
+        foreach string enc in ("UCS-4", "UCS-4LE", "UTF-16LE", "UTF-32LE", "IBM037") {
+            if (cannot(enc, "http://usr:pw@127.0.0.1:1/x", \skipped)) {
+                continue;
+            }
+            string url = convert_encoding("http://usr:pw@127.0.0.1:1/" + strmul("x", 200000), enc);
+            string expected = runCancelled(sub () { string utf8 = convert_encoding(url, "UTF-8"); remove utf8; });
+            if (expected != "ok") {
+                assertRegex("^THREAD-CANCELLED: ", expected, enc + " conversion");
+                expected = "THREAD-CANCELLED";
+            }
+            foreach list<auto> c in (
+                    ("url option", sub () { HTTPClient h({"url": url}); }),
+                    ("proxy option", sub () { HTTPClient h({"url": "http://127.0.0.1:1", "proxy": url}); }),
+                ) {
+                string rv = runCancelled(c[1]);
+                assertEq(expected, rv == "ok" ? rv : rv.split(":")[0], enc + " " + c[0] + ": " + rv);
+            }
+        }
+        skipUnusable(skipped);
+    }
+
+    #! returns True if the iconv library of the platform cannot convert the text to and from the encoding
+    /** the reason is then added to \a skipped as a key
+    */
+    private static bool cannot(string enc, string text, reference<hash<string, bool>> skipped) {
+        *string reason = encoding_cannot_convert(enc, text);
+        if (reason) {
+            skipped{reason} = True;
+            return True;
+        }
+        return False;
+    }
+
+    #! skips the test case after its other checks if the platform cannot convert some of the encodings of its checks
+    private skipUnusable(hash<string, bool> skipped) {
+        if (skipped) {
+            testSkip("%s", (keys skipped).join("; "));
+        }
+    }
+
+    #! compares the bytes of the text, so that a string with bytes that are not valid in its encoding is shown too
+    private assertText(string expected, *string actual, string label) {
+        assertEq(binary(expected), exists actual ? binary(actual) : NOTHING, label);
+    }
+
+    #! returns True if the text gives the password in any of the encodings of the test
+    private bool hasSecret(string text, string secret) {
+        binary b = binary(text);
+        foreach string enc in (("UTF-8",) + Encodings) {
+            # no text of the test is in an encoding that the platform cannot convert the password to
+            if (encoding_cannot_encode(enc, secret)) {
+                continue;
+            }
+            if (b.find(binary(convert_encoding(secret, enc))) >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    encodingTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        string expected = "http://usr:<masked>@127.0.0.1:8081/dir";
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC
+        # or UTF-7)
+        hash<string, bool> skipped = {};
+        foreach string enc in (Encodings) {
+            if (cannot(enc, "http://usr:pw@127.0.0.1:2121/dir", \skipped)) {
+                continue;
+            }
+            string url = convert_encoding("http://usr:" + secret + "@127.0.0.1:8081/dir", enc);
+            string label = enc;
+
+            HTTPClient c({"url": url});
+            assertText(expected, c.getSafeURL(), label + " url option");
+            assertText("http://usr:" + secret + "@127.0.0.1:8081/dir", c.getURL(), label + " url option");
+
+            HTTPClient p({"url": "http://127.0.0.1:8082", "proxy": url});
+            assertText(expected, p.getSafeProxyURL(), label + " proxy option");
+
+            HTTPClient s({"url": "http://127.0.0.1:8082"});
+            s.setURL(url);
+            assertText(expected, s.getSafeURL(), label + " setURL()");
+            s.setProxyURL(url);
+            assertText(expected, s.getSafeProxyURL(), label + " setProxyURL()");
+        }
+        skipUnusable(skipped);
+    }
+
+    invalidTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        # UTF-16 text with an odd number of bytes
+        list<string> urls = map binary_to_string(binary(convert_encoding("http://usr:" + secret + "@127.0.0.1/", $1))
+            + <41>, $1), ("UTF-16LE", "UTF-16BE");
+        foreach string url in (urls) {
+            foreach string opt in ("url", "proxy") {
+                string label = sprintf("invalid %s %s", url.encoding(), opt);
+                try {
+                    HTTPClient c({"url": "http://127.0.0.1:8082"} + {opt: url});
+                    fail(label + ": expected an exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("HTTP-CLIENT-URL-ERROR", ex.err, label);
+                    assertFalse(hasSecret(get_exception_string(ex), secret), label);
+                }
+            }
+        }
+    }
+
+    #! a CR, LF or NUL character is refused also where it is another byte than in UTF-8
+    lineTest() {
+        # a fake password
+        string secret = "pw" + get_random_string(12);
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC
+        # or UTF-7)
+        hash<string, bool> skipped = {};
+        foreach string enc in ("IBM037", "IBM500", "CP1026", "UTF-16LE") {
+            if (cannot(enc, "http://usr:pw\r\nX@127.0.0.1:1/", \skipped)) {
+                continue;
+            }
+            foreach string c in ("\r", "\n", chr(0)) {
+                string url = convert_encoding("http://usr:" + secret + "@127.0.0.1:1/a" + c + "X-Test: 1", enc);
+                string label = sprintf("%s %y", enc, c);
+                list<code> calls = (
+                    sub () { HTTPClient h({"url": url}); },
+                    sub () { HTTPClient h({"url": "http://127.0.0.1:1", "proxy": url}); },
+                    sub () { HTTPClient h({"url": "http://127.0.0.1:1"}); h.setURL(url); },
+                    sub () { HTTPClient h({"url": "http://127.0.0.1:1"}); h.setProxyURL(url); },
+                    sub () { HTTPClient h({"url": "http://127.0.0.1:1"}); h.sendUrl("", "GET", url); },
+                );
+                foreach code call in (calls) {
+                    string l = sprintf("%s call %d", label, $#);
+                    try {
+                        call();
+                        fail(l + ": expected an exception");
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("HTTP-CLIENT-URL-ERROR", ex.err, l);
+                        assertFalse(hasSecret(get_exception_string(ex), secret), l);
+                    }
+                }
+            }
+        }
+        skipUnusable(skipped);
+    }
+
+    #! returns \a str as an inline short string (a debug build only; issue #7038)
+    static string short(string str) {
+        string rv = call_function("dbg_make_short_string", str);
+        if (!call_function("dbg_is_short_string", rv)) {
+            throw "TEST-ERROR", sprintf("%y is not an inline short string", str);
+        }
+        return rv;
+    }
+
+    #! a URL of up to six bytes can be an inline string value, which has no QoreStringNode (issue #7038)
+    shortTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("inline short strings are made only in a debug build");
+        }
+        HTTPClient c({"url": short("h:81")});
+        assertEq("http://h:81", c.getSafeURL());
+        HTTPClient p({"url": "http://h:82", "proxy": short("p:83")});
+        assertEq("http://p:83", p.getSafeProxyURL());
+    }
+
+    #! returns the decoded credentials of the Basic Authorization header of a request
+    private *binary getBasicCredentials(binary request) {
+        int i = request.find(binary("\r\nAuthorization: Basic "));
+        if (i < 0) {
+            return;
+        }
+        i += 23;
+        int e = request.find(<0d0a>, i);
+        return parse_base64_string(request.substr(i, e - i).toString());
+    }
+
+    #! the user name and password of a URL in the url option are sent with the bytes of a URL in an encoding whose
+    #! ASCII characters are ASCII bytes, as in Qore 2, and with the text in UTF-8 of a URL in another encoding
+    #! (qore#9022)
+    wireTest() {
+        # (encoding, the bytes of the credentials)
+        list<list<auto>> cases = (
+            ("ISO-8859-1", <7573e9723a7077e958>),
+            ("CP1252", <7573e9723a7077e958>),
+            ("UTF-8", <7573c3a9723a7077c3a958>),
+            ("IBM037", <7573c3a9723a7077c3a958>),
+            ("UTF-16LE", <7573c3a9723a7077c3a958>),
+        );
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC
+        # or UTF-7)
+        hash<string, bool> skipped = {};
+        foreach list<auto> c in (cases) {
+            if (cannot(c[0], "http://us\u00e9r:pw\u00e9X@127.0.0.1:1/", \skipped)) {
+                continue;
+            }
+            RawHttpServer server();
+            string url = convert_encoding(sprintf("http://us\u00e9r:pw\u00e9X@127.0.0.1:%d/", server.getPort()),
+                c[0]);
+            HTTPClient h({"url": url});
+            h.get("/");
+            h.disconnect();
+            list<binary> reqs = server.getRequests();
+            assertEq(1, reqs.size(), c[0]);
+            assertEq(c[1], getBasicCredentials(reqs[0]), c[0]);
+        }
+        skipUnusable(skipped);
+    }
+}

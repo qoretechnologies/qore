@@ -326,6 +326,7 @@ private:
 */
 class QoreNetworkSecurityManager : public AbstractPrivateData {
     friend class qore_network_security_manager_ops;
+    friend class QoreSandboxManager;
 public:
     //! Creates a new network security manager with default deny policy
     DLLEXPORT QoreNetworkSecurityManager();
@@ -410,11 +411,37 @@ public:
     //! Gets the current default policy
     DLLEXPORT bool getDefaultPolicy() const;
 
+    //! Sets the default policy for binding and listening, separate from the default policy for connections
+    /** @param allow if true, a bind is allowed unless a denied range or a denied port denies it (the allowed IP
+        ranges, which describe destinations, do not apply to it); if false, every bind is denied
+
+        Until it is set, the policy for binds of a manager at the enforcement level @ref QSEL_TENANT_ISOLATION is deny,
+        and that of a manager at @ref QSEL_CODE_SAFETY follows the rules of connections (see checkBind()).  A wildcard
+        bind (\c 0.0.0.0 or <tt>::</tt>) is refused when the rules hold a denied range, unless the bind policy has been
+        set to allow explicitly.
+
+        @since Qore 3.0
+    */
+    DLLEXPORT void setBindDefaultPolicy(bool allow);
+
+    //! Returns the bind default policy that was set, or the default policy for connections if none was set
+    /** @note a manager of the enforcement level @ref QSEL_TENANT_ISOLATION denies binds when none was set; see
+        QoreSandboxManager::getNetworkBindDefaultPolicy() for the effective value
+
+        @since Qore 3.0
+    */
+    DLLEXPORT bool getBindDefaultPolicy() const;
+
+    //! Returns true if the bind default policy was set
+    DLLEXPORT bool isBindDefaultPolicySet() const;
+
     //! Returns @ref true if the manager restricts network access
     /** @return @ref true if the default policy denies access, or if there are allowed IP ranges, denied IP ranges
         (blockPrivateNetworks() and blockLocalhost() add denied ranges), or allowed port rules; @ref false otherwise.
         Allowed host patterns alone do not count: with the default policy "allow" they restrict nothing, and with
-        "deny" the default policy already counts
+        "deny" the default policy already counts.  The bind policy is not part of it (a bind policy of deny is
+        reported by QoreSandboxManager::networkRestricts(), which knows the enforcement level that decides what an
+        unset bind policy means)
 
         @note
         - for the network manager of a composition of sandbox managers, the result is the OR over the members
@@ -487,9 +514,39 @@ public:
         not restricted); an address outside all configured allowed IP ranges denies the bind; otherwise the default
         policy decides.  A wildcard address (\c 0.0.0.0 or <tt>::</tt>) binds all interfaces, so it is allowed by an
         allowed IP range only if the range contains the wildcard address itself (\c 0.0.0.0/0 or <tt>::/0</tt>).
+
+        The rules of a QoreSandboxManager (QoreSandboxManager::network()) apply the enforcement level of that manager:
+        at @ref QSEL_TENANT_ISOLATION a bind policy that was not set denies the bind, as
+        QoreSandboxManager::checkNetworkBind() does, whoever calls this method (a binary module that checks a listener
+        with it gets the answer that the sandbox's own checks give); rules of their own, not owned by a manager, follow
+        the rules of connections (see the overload that names the kind of bind).
     */
     DLLEXPORT bool checkBind(const struct sockaddr* addr, socklen_t len,
                              int proto, ExceptionSink* xsink);
+
+    //! What a bind is for, which decides the bind policy that applies to it (qore#9158)
+    enum BindKind {
+        //! a listener, at an enforcement level where a bind policy that was not set follows the rules of connections
+        BK_LISTENER = 0,
+        //! a listener, at the enforcement level @ref QSEL_TENANT_ISOLATION: a bind policy that was not set denies
+        BK_LISTENER_TENANT = 1,
+    };
+
+    //! Checks if binding a local address is allowed, for a given kind of bind
+    /** @param addr The address to bind
+        @param len Length of the address structure
+        @param proto Protocol (QSEC_NET_TCP, QSEC_NET_UDP, QSEC_NET_UNIX)
+        @param kind what the bind is for; the rules of a QoreSandboxManager at the enforcement level
+        @ref QSEL_TENANT_ISOLATION apply @ref BK_LISTENER_TENANT whatever kind is passed (the stricter of the kind and
+        the level of the owner applies, so a caller cannot skip the default of a tenant manager)
+        @param xsink Exception sink for error reporting
+
+        @return true if the bind is allowed, false if denied (exception raised)
+
+        @since Qore 3.0
+    */
+    DLLEXPORT bool checkBind(const struct sockaddr* addr, socklen_t len, int proto, BindKind kind,
+                             ExceptionSink* xsink);
 
     //! Checks if a host name can be allowed before it is resolved
     /** @param hostname The hostname to check
@@ -498,10 +555,23 @@ public:
 
         @return false if a connection to @a hostname is denied whatever address it resolves to: the port is not
         allowed for the protocol, or the host name matches no allowed host pattern while no allowed IP range and no
-        default allow policy could allow its addresses; true otherwise
+        default allow policy could allow its addresses; true otherwise.  A numeric IPv4 or IPv6 address (as
+        \c inet_pton() reads it) is also allowed when an active network fixture lease allows a connection to it with
+        @a port and @a proto, as checkConnect() decides; a host name is never allowed by a lease here, as a lease names
+        an address: its resolved addresses are compared with the leases by checkConnect().  The other numeric forms
+        that a resolver accepts (octal or shortened IPv4 forms such as \c "0177.0.0.1" or \c "127.1", a decimal
+        number, an IPv6 zone or brackets) are not numeric addresses here, so a lease never allows them here, which
+        fails closed: the address that they resolve to is still checked by checkConnect()
 
         @note This is a preliminary check. The final check using checkConnect(const char*, const struct sockaddr*,
         socklen_t, int, ExceptionSink*) MUST still be performed on every resolved address.
+
+        @note The host is read up to its first NUL character: a caller that gets the host name from a string that can
+        contain one (a Java or Qore string, for example) must refuse such a host name instead of checking it, as the
+        check would decide for its prefix
+
+        @note A manager that is the composition of other managers (an intersection) is not checked member by member
+        here, unlike by checkConnect(): call this method on each member manager
     */
     DLLEXPORT bool checkHostname(const char* hostname, int port, int proto) const;
 
@@ -519,10 +589,19 @@ public:
     DLLEXPORT QoreNetworkSecurityManager* copy() const;
 
     //! Clears all rules and resets to default state
+    /** Revokes the network fixture leases granted on this manager (also in the copies that share them); the leases of
+        another manager that this one shares as its copy are not revoked, only no longer honored by this manager
+        (unless the change of the rules that drops them cannot be allocated: then they are revoked, so that this
+        manager does not go on honoring them; \c std::bad_alloc is thrown if the change of the rules still cannot be
+        made)
+    */
     DLLEXPORT void reset();
 
     //! Copies configuration from another security manager
     /** @param other The security manager to copy from
+
+        Revokes the network fixture leases granted on this manager, as reset() does; this manager then shares the
+        active leases of \a other until they end
 
         @note The rules are replaced in one change, but the composition of a manager is copied as well, which may
         only be set before the manager is shared: call this only on a manager that no other thread uses yet
@@ -764,6 +843,11 @@ public:
         code to use uncontrolled APIs, allows them.  When more than one sandbox governs the code, the uncontrolled
         APIs are allowed only if every one of them allows them.
 
+        A sandbox that allows them and whose filesystem or network policy restricts the code (filesystemRestricts(),
+        networkRestricts(); a new sandbox restricts both until its default policies allow access) still refuses the
+        uncontrolled APIs whose modules do not enforce that restriction class (see
+        qore_sandbox_refuses_uncontrolled_api_classes() and @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS).
+
         @since %Qore 3.0
     */
     DLLEXPORT void setUncontrolledApiPolicy(bool allow);
@@ -802,16 +886,20 @@ public:
 
         The policy is checked when a datasource connects: the connection is refused (\c DATASOURCE-ACCESS-DENIED) if
         any of the code that chose its target is governed by a sandbox that denies raw datasources
-        (Datasource::getConnectChoosers()).  A sandbox that allows uncontrolled APIs allows raw datasources effectively
-        (getRawDatasourcePolicy()), as uncontrolled APIs reach any database.
+        (Datasource::getConnectChoosers()).  A sandbox that allows uncontrolled APIs and restricts no restriction class
+        (neither files nor the network) allows raw datasources effectively (getRawDatasourcePolicy()), as uncontrolled
+        APIs reach any database; one that restricts a class refuses the uncontrolled APIs that do not enforce it
+        (qore#7832), so its setting applies, as it does for code that its parse options, or those of the code that it
+        acts for, restrict from a class.
 
         @since %Qore 3.0 (qore#8320)
     */
     DLLEXPORT void setRawDatasourcePolicy(bool allow);
 
     //! Returns the effective raw datasource policy; see setRawDatasourcePolicy()
-    /** @return true if the stored setting allows raw datasources or the manager allows uncontrolled APIs; for a
-        composition, true only if every member's effective policy is true (an empty composition denies)
+    /** @return true if the stored setting allows raw datasources (for a composition, every member's setting; an empty
+        composition denies), or if the manager allows uncontrolled APIs and restricts neither files nor the network
+        (for a composition, every member allows them and none restricts)
 
         @since %Qore 3.0 (qore#8320)
     */
@@ -824,6 +912,27 @@ public:
         @since %Qore 3.0 (qore#8320)
     */
     DLLEXPORT bool getRawDatasourcePolicySetting() const;
+
+    //! Sets whether code that the sandbox governs may give SQL text (an SQL statement or query that the code gives,
+    //! which the database runs as it is) to the library's SQL text paths
+    /** @param allow true (the default) if the code may give SQL text where the rules of the library allow it (on a
+        connection that it was given or owns), false if it may give none, also on a connection that it owns; the
+        library's own SQL (the SQL that it writes for a structured operation) is not affected
+
+        The library decides with qore_caller_program_allows_raw_sql(); only code that no sandbox governs allows it
+        (see qore_sandbox_manager_check_change())
+
+        @since %Qore 3.0 (qore#9135)
+    */
+    DLLEXPORT void setRawSqlPolicy(bool allow);
+
+    //! Returns the raw SQL policy (setRawSqlPolicy()); for a composition, true only if every member's is true (an
+    //! empty composition denies)
+    /** copy() and getConfiguration() carry it
+
+        @since %Qore 3.0 (qore#9135)
+    */
+    DLLEXPORT bool getRawSqlPolicy() const;
 
     //! @name Enforcement level (QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL)
     //@{
@@ -986,9 +1095,30 @@ public:
     DLLEXPORT bool checkNetworkBind(const struct sockaddr* addr, socklen_t len,
                                      int proto, ExceptionSink* xsink);
 
+    //! Sets the default policy for binding and listening, separate from the default policy for connections
+    /** @see QoreNetworkSecurityManager::setBindDefaultPolicy()
+
+        @since Qore 3.0
+    */
+    DLLEXPORT void setNetworkBindDefaultPolicy(bool allow);
+
+    //! Returns the effective default policy for binds
+    /** the value that was set; otherwise @ref false at the enforcement level @ref QSEL_TENANT_ISOLATION, and the
+        default policy for connections at @ref QSEL_CODE_SAFETY; for a composition, @ref true only if every member
+        allows
+
+        @since Qore 3.0
+    */
+    DLLEXPORT bool getNetworkBindDefaultPolicy() const;
+
     //! Returns @ref true if the sandbox restricts network access
-    /** @return the result of QoreNetworkSecurityManager::isRestricting(); the OR over the members for a composition
-        of sandbox managers
+    /** @return the result of QoreNetworkSecurityManager::isRestricting(), or @ref true if the effective bind policy
+        denies binds (see getNetworkBindDefaultPolicy()); the OR over the members for a composition of sandbox
+        managers
+
+        @note this counts the bind policy, so a tenant sandbox that allows every connection but has not set it
+        restricts; a check that is about outgoing connections only (the destinations of a datasource connection, for
+        example) asks <tt>network().isRestricting()</tt> instead, which does not
 
         @since Qore 3.0
     */
@@ -1043,7 +1173,7 @@ public:
 
         Lockdown mode:
         - No filesystem access (empty allow list)
-        - No network access (empty allow list)
+        - No network access (empty allow list), and no binds
         - Wall time limit per call: 5000ms
         - CPU time limit per call: 1000ms
         - Stack size limit per call: 1MB
@@ -1057,7 +1187,7 @@ public:
 
         Web-safe mode:
         - No filesystem access
-        - Network allowed but private networks blocked
+        - Network allowed but private networks blocked, and no binds
         - Wall time limit per call: 30000ms
         - CPU time limit per call: 10000ms
         - Stack size limit per call: 2MB
@@ -1244,11 +1374,24 @@ DLLEXPORT bool qore_sandbox_allows_uncontrolled_apis(QoreSandboxManagerHelper::P
 
 //! Returns true if the code running on the current thread may choose the connection target of a datasource
 /** Every sandbox that governs the code, resolved as for qore_sandbox_allows_uncontrolled_apis(), must allow raw
-    datasources (QoreSandboxManager::getRawDatasourcePolicy()); fails closed as that function does
+    datasources (QoreSandboxManager::getRawDatasourcePolicySetting()), or the code must be able to use uncontrolled APIs
+    with no restriction class restricted, by a governing sandbox or by the parse options of the code or of the code
+    that it acts for (qore#7832; the confinements of calls are not one, see
+    QoreSandboxManager::getRawDatasourcePolicy()); fails closed as qore_sandbox_allows_uncontrolled_apis() does
 
     @since %Qore 3.0 (qore#8320)
 */
 DLLEXPORT bool qore_sandbox_allows_raw_datasources(QoreSandboxManagerHelper::Purpose purpose);
+
+//! Returns true if the code that the library acts for may give SQL text, as the sandboxes that govern its %Program
+//! decide (QoreSandboxManager::getRawSqlPolicy())
+/** The code is decided as for the isolation domain of the caller's %Program (host code that sandboxed code calls is
+    the host's); a %Program that several sandboxes govern may give SQL text only if every one of them allows it, and
+    fails closed
+
+    @since %Qore 3.0 (qore#9135)
+*/
+DLLEXPORT bool qore_caller_program_allows_raw_sql();
 
 //! Returns true if the code that calls into library code on the current thread is restricted from a functional domain
 /** A module is a capability: its code runs with its own Program's options, whatever the restrictions of the code that
@@ -1674,6 +1817,28 @@ DLLEXPORT QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram
 //! defined if qore_program_get_creator_sandbox() is available (qore#7028)
 #define _QORE_HAS_PROGRAM_CREATOR_SANDBOX 1
 
+//! defined if a deleted Program whose sandboxes trusted its code does not make the work that continues it restricted
+//! (qore#9373)
+/** A sandboxed %Program keeps, once it is deleted, the trust of the sandboxes that governed it as they were when it
+    released them (qore#9373): if every one of them (its own, the sandbox of the code that created it or added code to
+    it, and that code's policy sandbox) trusted its code with uncontrolled APIs, code that runs with the deleted
+    %Program on its call stack (for example the host calling a method of a Program object that the code of the deleted
+    %Program created, and parsing code in that %Program) is not restricted code for what it captures and marks: a
+    thread, a closure or a parse context that it creates is not restricted by the rule that restricts the work that
+    trusted code continues for restricted code, and so, for example, qore_sandbox_allows_uncontrolled_apis() allows
+    uncontrolled APIs there as it did while the creator existed.  Before, such a %Program counted as restricted code (it
+    could not be told trusted), and a binary module that refuses uncontrolled APIs to restricted code (a class handler
+    that loads foreign classes, for example) refused code in a %Program whose creator %Program was deleted, also when
+    the creator's sandbox trusted its code.
+
+    The questions about the code of the deleted %Program itself still fail closed:
+    SandboxManager::isFromRestrictedProgram() and SandboxManager::isCodeFromRestrictedProgram() report it restricted.
+    A deleted %Program whose released sandboxes did not all trust its code is restricted code, as before.
+
+    @since %Qore 3.0
+*/
+#define _QORE_HAS_SANDBOX_RELEASED_PROGRAM_TRUST 1
+
 //! defined if the library withholds the non-public state of a lent object from code restricted from a lent domain
 /** The formatting, serialization and deserialization of an object with lent state withhold the non-public state of
     the classes that trusted code declared from code that is restricted from the file system, the network or external
@@ -1701,6 +1866,122 @@ DLLEXPORT QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram
 */
 #define _QORE_HAS_SANDBOX_UNCONTROLLED_API_POLICY 1
 
+// ---- restriction classes of uncontrolled APIs (QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT, qore#7832) ----
+//! The restriction classes that the runtime of an uncontrolled API may enforce itself (qore#7832)
+/** The builtins of the @ref QDOM_UNCONTROLLED_API functional domain (the JavaScript and TypeScript programs of the
+    \c v8 module, the Python objects of the \c python module, the Java classes of the \c jni module) run code that
+    %Qore's restrictions do not see.  Code that is restricted from one of these classes (by its parse options:
+    \c PO_NO_FILESYSTEM, \c PO_NO_NETWORK, \c PO_NO_EXTERNAL_PROCESS) is refused such a builtin, exactly where and as
+    \c PO_NO_UNCONTROLLED_APIS refuses it, unless the module that provides the builtin declares that its runtime
+    enforces that class itself (qore_module_declare_enforced_domains(), QoreClass::setEnforcedDomains()).
+
+    Process control (\c PO_NO_PROCESS_CONTROL) and thread control (\c PO_NO_THREAD_CONTROL) are not classes: code with
+    those restrictions may still use uncontrolled APIs, whose runtimes do not apply them (a known gap).
+
+    @since %Qore 3.0
+*/
+#define QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS (QDOM_FILESYSTEM | QDOM_NETWORK | QDOM_EXTERNAL_PROCESS)
+
+//! Returns the restrictions that refuse an uncontrolled API whose runtime enforces the given classes
+/** @param restrictions parse options or functional-domain restrictions (\c PO_* / \c QDOM_* bits, for example the
+    parse options of a Program, or QoreModuleCommandRestrictions::getParseOptions())
+    @param enforced the restriction classes that the runtime enforces (bits of
+    @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS; other bits are ignored)
+
+    @return the bits of \a restrictions that refuse the API: \c PO_NO_UNCONTROLLED_APIS, and the classes of
+    @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that are restricted and not in \a enforced; 0 if the API is allowed
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int64 qore_uncontrolled_api_refused_options(int64 restrictions, int64 enforced);
+
+//! Returns true if the code of a Program is refused an uncontrolled API whose runtime enforces the given classes
+/** Decided by the parse options of the Program as for the builtins of the domain at parse time: a library module's
+    Program that its module header trusts with \c UNCONTROLLED_API is not refused for the classes (its module is
+    trusted with what the APIs reach).  A module uses it where it runs foreign code for a Program outside the checks
+    of the builtins, for example while it resolves a name in the Program's namespace (a class handler).
+
+    @param pgm the Program; nullptr is refused (fail closed)
+    @param enforced the restriction classes that the runtime enforces
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_program_refuses_uncontrolled_apis(const QoreProgram* pgm, int64 enforced);
+
+//! Returns the restriction classes that the code running on the current thread is restricted from
+/** The bits of @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS in the effective run-time parse options of the running
+    code and in the restrictions of its calling code (the qore_caller_restricts_domain() rule).  It allocates nothing,
+    so a runtime can check it at each entry from %Qore code.  On a thread that %Qore does not know it returns every
+    class (fail closed).
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int64 qore_caller_uncontrolled_api_restricted_classes();
+
+class QoreClass;
+class QoreExternalVariant;
+
+//! Returns the restriction classes that code restricted from them is refused a class for, in addition to its
+//! functional domain (QoreClass::getDomain())
+/** The classes of @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that the runtime of a class of the
+    @ref QDOM_UNCONTROLLED_API domain does not enforce, with those of its parent classes of the domain; 0 for a class
+    without the domain.  Code that checks the functional domain of a class itself (reflection) checks these bits as
+    well, as restricting domains.  The relief of library code is not applied: code that checks the domains itself for
+    another caller (reflection) refuses library code these classes as well (fail closed).
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int64 qore_class_uncontrolled_api_refused_classes(const QoreClass& cls);
+
+//! Returns the restriction classes that code restricted from them is refused a function or method variant for, in
+//! addition to its functional domain (QoreExternalVariant::getDomain())
+/** The classes of @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS that the runtime of a builtin variant of the
+    @ref QDOM_UNCONTROLLED_API domain does not enforce (for a method: its class's runtime); 0 for a user variant and
+    for a variant without the domain; without the relief of library code, as
+    qore_class_uncontrolled_api_refused_classes()
+
+    @since %Qore 3.0
+*/
+DLLEXPORT int64 qore_variant_uncontrolled_api_refused_classes(const QoreExternalVariant& variant);
+
+//! Returns true if the sandboxes that govern the calling code refuse an uncontrolled API whose runtime enforces the
+//! given restriction classes
+/** True if a governing sandbox refuses uncontrolled APIs (see qore_sandbox_allows_uncontrolled_apis()), or allows them
+    but restricts a class that \a enforced does not have: its file-system policy restricts
+    (QoreSandboxManager::filesystemRestricts(): \c FILESYSTEM) or its network policy does
+    (QoreSandboxManager::networkRestricts(): \c NETWORK); a sandbox has no process policy.  The sandboxes are
+    resolved as qore_sandbox_allows_uncontrolled_apis() resolves them for \a purpose.  Fails closed: true on a
+    thread that %Qore does not know.
+
+    A module uses it where it runs foreign code for its caller outside the checks of the builtins (the builtins of
+    the \c UNCONTROLLED_API domain and the module commands are checked by %Qore), with the classes that its runtime
+    enforces (qore_module_get_enforced_domains()).
+
+    @param enforced the restriction classes that the runtime enforces (bits of
+    @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)
+    @param purpose how the governing sandboxes are resolved: QoreSandboxManagerHelper::Policy for the check of an
+    operation (a policy barrier or system-policy capability of trusted code lifts the policy), as the builtins use
+
+    @return true if an uncontrolled API whose runtime enforces \a enforced is refused to the calling code
+
+    @since %Qore 3.0
+*/
+DLLEXPORT bool qore_sandbox_refuses_uncontrolled_api_classes(int64 enforced,
+        QoreSandboxManagerHelper::Purpose purpose);
+
+//! defined if qore_sandbox_refuses_uncontrolled_api_classes() and
+//! QoreModuleCommandContext::getSandboxRestrictedClasses() are available
+#define QORE_HAVE_SANDBOX_UNCONTROLLED_API_CLASSES 1
+
+//! defined if @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS, qore_uncontrolled_api_refused_options(),
+//! qore_program_refuses_uncontrolled_apis(), qore_caller_uncontrolled_api_restricted_classes(),
+//! qore_class_uncontrolled_api_refused_classes(), qore_variant_uncontrolled_api_refused_classes(),
+//! QoreCallerRestrictionSnapshot, qore_module_declare_enforced_domains(), qore_module_get_enforced_domains(),
+//! QoreModuleEnforcementScope, QoreModuleCommandRestrictions::getCallerRestrictions(int64),
+//! QoreClass::setEnforcedDomains() and QoreClass::getEnforcedDomains() are available
+#define QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT 1
+// ---- end of restriction classes of uncontrolled APIs ----
+
 //! defined if the raw datasource policy of sandboxes is available (qore#8320)
 /** QoreSandboxManager::setRawDatasourcePolicy(), QoreSandboxManager::getRawDatasourcePolicy(),
     QoreSandboxManager::getRawDatasourcePolicySetting() and qore_sandbox_allows_raw_datasources()
@@ -1708,6 +1989,14 @@ DLLEXPORT QoreSandboxManager* qore_program_get_creator_sandbox(const QoreProgram
     @since %Qore 3.0
 */
 #define _QORE_HAS_SANDBOX_RAW_DATASOURCE_POLICY 1
+
+//! defined if the raw SQL policy of sandboxes is available (qore#9135)
+/** QoreSandboxManager::setRawSqlPolicy(), QoreSandboxManager::getRawSqlPolicy() and
+    qore_caller_program_allows_raw_sql()
+
+    @since %Qore 3.0
+*/
+#define _QORE_HAS_SANDBOX_RAW_SQL_POLICY 1
 
 // ---- sandbox enforcement level (QORE_HAVE_SANDBOX_ENFORCEMENT_LEVEL): caller query ----
 //! Returns true if the owner rules apply to the code running on the current thread
@@ -1784,7 +2073,8 @@ DLLEXPORT int qore_check_caller_owns_object(const QoreObject& obj, const char* w
     reflection API).  The checks are made in the order of the \c delete operator: a system constant object is never
     deleted (\c SYSTEM-OBJECT-ERROR); code that is restricted or acts for restricted code cannot delete a shared object
     (\c SHARED-OBJECT-ERROR, see \c SandboxManager::shareObject()), whoever created it; then the owner check of
-    qore_check_caller_owns_object() (\c SANDBOX-OBJECT-ACCESS-ERROR)
+    qore_check_caller_owns_object() (\c SANDBOX-OBJECT-ACCESS-ERROR); then the functional domains that deleting an
+    object of its class needs, such as \c EMBEDDED_LOGIC for a \c Program (\c INVALID-FUNCTION-ACCESS)
 
     @param obj the object to delete
     @param xsink for the exception if the deletion is refused
@@ -2091,6 +2381,124 @@ private:
     // non-copyable
     QoreSandboxCaptureHelper(const QoreSandboxCaptureHelper&) = delete;
     QoreSandboxCaptureHelper& operator=(const QoreSandboxCaptureHelper&) = delete;
+};
+
+class QoreModuleCommandContext;
+class qore_caller_restriction_snapshot_private;
+
+//! The restriction classes and the sandbox of the code that creates something, for a runtime that enforces them later
+/** The runtime of an uncontrolled API that enforces a restriction class itself (see
+    @ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS) takes a snapshot when %Qore code creates its program, interpreter
+    or object, and checks each foreign operation of a class against it; it also checks the code that enters it, with
+    qore_caller_uncontrolled_api_restricted_classes() and QoreSandboxManagerHelper(QoreSandboxManagerHelper::Policy).
+    The stricter answer wins.  Objects of a runtime that the creator gives to other code are capabilities of the
+    creator: the snapshot keeps the creator's authority.
+
+    The snapshot references the governing sandbox managers, not the Programs: it stays valid after the creating Program
+    is deleted, and a manager's later reconfiguration applies to it.  It is immutable: it can be copied and used from
+    any thread at the same time.
+
+    It never throws: if it cannot be taken for lack of memory, or on a thread that %Qore does not know, it restricts
+    every class and isSandboxed() is true (fail closed).
+
+    @since %Qore 3.0
+*/
+class DLLEXPORT QoreCallerRestrictionSnapshot {
+public:
+    //! Takes a snapshot of the code that calls the running builtin
+    DLLEXPORT QoreCallerRestrictionSnapshot();
+
+    //! Takes a snapshot of the code that issued a module command
+    /** A module command handler runs with the target Program current (QoreModuleCommandContext::getTargetProgram());
+        the restriction classes are those of the code that issued the command (QoreModuleCommandContext's
+        restrictions), and isSandboxed() is also true if the issuer is sandboxed
+    */
+    DLLEXPORT explicit QoreCallerRestrictionSnapshot(const QoreModuleCommandContext& ctx);
+
+    //! Makes a snapshot that shares the state of another
+    DLLEXPORT QoreCallerRestrictionSnapshot(const QoreCallerRestrictionSnapshot& old);
+
+    //! Releases the snapshot
+    DLLEXPORT ~QoreCallerRestrictionSnapshot();
+
+    //! Returns the classes (@ref QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS bits) that the parse options of the code
+    //! that took the snapshot restrict (the basis of the checks of the builtins of the domain; the code of a library
+    //! module trusted with uncontrolled APIs is relieved of the file-system and network classes of its own Program)
+    DLLEXPORT int64 getCodeRestrictedDomains() const;
+
+    //! Returns the classes that the calling code is restricted from (the qore_caller_restricts_domain() rule)
+    DLLEXPORT int64 getCallerRestrictedDomains() const;
+
+    //! Returns the classes that the calling code is restricted from as qore_caller_lent_to_restricts_domain() sees it
+    DLLEXPORT int64 getLentToRestrictedDomains() const;
+
+    //! Returns the union of getCodeRestrictedDomains(), getCallerRestrictedDomains() and
+    //! getLentToRestrictedDomains(): the fail-closed default
+    DLLEXPORT int64 getRestrictedClasses() const;
+
+    //! Returns true if getRestrictedClasses() has any of the bits of \a domains
+    DLLEXPORT bool restricts(int64 domains) const;
+
+    //! Returns true if a sandbox governed the code that took the snapshot (also a command issuer that is sandboxed)
+    DLLEXPORT bool isSandboxed() const;
+
+    //! Returns the captured policy manager, referenced, or nullptr; see QoreSandboxCapture::getPolicyManagerRef()
+    /** nullptr also if the snapshot could not be taken or the manager cannot be resolved for lack of memory: check
+        isSandboxed() first, and refuse a sandboxed snapshot without a manager (the check*() methods do)
+    */
+    DLLEXPORT QoreSandboxManager* getPolicyManagerRef() const;
+
+    //! Returns the captured sandbox, for the call budgets and interrupts of work run on another thread
+    /** @return the capture, valid as long as the snapshot, or nullptr if the snapshot could not be taken for lack of
+        memory (the work must then be refused)
+    */
+    DLLEXPORT const QoreSandboxCapture* getSandboxCapture() const;
+
+    //! Checks a file-system access against the snapshot: the restriction class, then the captured policy manager
+    /** A snapshot of a sandboxed command issuer whose sandbox was not captured refuses every access (fail closed).
+
+        @return true if the access is allowed; false if it is refused (\c FILESYSTEM-ACCESS-DENIED raised; a refusal
+        by the restriction class names \c PO_NO_FILESYSTEM)
+
+        @note must be called on a thread that %Qore knows
+    */
+    DLLEXPORT bool checkFilesystemAccess(const char* path, int mode, ExceptionSink* xsink) const;
+
+    //! Checks a network connection against the snapshot: the restriction class, then the captured policy manager
+    /** @return true if the connection is allowed; false if it is refused (\c NETWORK-ACCESS-DENIED raised)
+
+        @note must be called on a thread that %Qore knows
+    */
+    DLLEXPORT bool checkNetworkAccess(const char* hostname, const struct sockaddr* addr, socklen_t len, int proto,
+            ExceptionSink* xsink) const;
+
+    //! Checks a network bind against the snapshot: the restriction class, then the captured policy manager
+    /** @return true if the bind is allowed; false if it is refused (\c NETWORK-ACCESS-DENIED raised)
+
+        @note must be called on a thread that %Qore knows
+    */
+    DLLEXPORT bool checkNetworkBind(const struct sockaddr* addr, socklen_t len, int proto, ExceptionSink* xsink) const;
+
+    //! Checks an operation that starts an external process against the snapshot
+    /** @param domain \c QDOM_EXTERNAL_PROCESS; other bits are refused (fail closed)
+        @param what what the runtime tried to do, for the exception
+        @param xsink raises \c INVALID-FUNCTION-ACCESS if it is refused
+
+        @return 0 if it is allowed, -1 if it is refused
+    */
+    DLLEXPORT int checkProcess(int64 domain, const char* what, ExceptionSink* xsink) const;
+
+    //! As checkProcess(), without an exception sink, for threads that %Qore does not know
+    /** @param reason set to the reason of a refusal if not nullptr
+
+        @return true if it is allowed
+    */
+    DLLEXPORT bool allowsProcess(int64 domain, std::string* reason) const;
+
+private:
+    qore_caller_restriction_snapshot_private* priv;
+
+    QoreCallerRestrictionSnapshot& operator=(const QoreCallerRestrictionSnapshot&) = delete;
 };
 
 //! Polling interval for blocking I/O operations in milliseconds

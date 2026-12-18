@@ -1232,12 +1232,15 @@ hashdecl DataProviderDiscoveryStateInfo {
     @par Deferred Output Types
 
     An action whose output type is expensive to build registers a \c get_output_type callback in place of an
-    \c output_type.  The getters that return actions call the callbacks of the actions they return, and return
-    each output type in \c output_type:
-    - getAppAction() and getAppActionEx() resolve the one action, and getActions(), getActionsEx(), getActionHash(),
-      getActionHashEx(), getActionsForScheme() and the \c searchAppAction*() methods resolve the actions of the
-      application they return; if a callback fails, they throw an \c ACTION-OUTPUT-TYPE-ERROR exception once every
-      action they return has been attempted, and each call attempts a failed callback again
+    \c output_type.  The getter determines when the catalog calls the callback:
+    - getAppAction() and getAppActionEx() with \c resolve_output_type set to @ref False complete pending and
+      lazy registrations without building the output type.  An unresolved action keeps \c get_output_type and
+      has no \c output_type.  An already resolved action keeps its \c output_type.  getActionProcessing(),
+      getActionBilling(), checkAppActionOptions() and getTypeForActionOptions() use this mode (DataProvider 3.17)
+    - getAppAction() and getAppActionEx() resolve the one action by default, and getActions(), getActionsEx(),
+      getActionHash(), getActionHashEx(), getActionsForScheme() and the \c searchAppAction*() methods resolve the actions
+      of the application they return.  If a callback fails, they throw an \c ACTION-OUTPUT-TYPE-ERROR exception
+      once every action they return has been attempted, and each call attempts a failed callback again
     - getAllActions(), searchActionRegex() and searchActionSubstr() resolve the output types that have not been
       attempted yet and never throw for an output type: a callback that failed is not attempted again by them, and
       its action is returned with \c get_output_type and no \c output_type
@@ -1616,8 +1619,11 @@ public class DataProviderActionCatalog {
         #! Serializes taking an initialization and the cycle check; never held while an initialization runs
         static Mutex init_lck();
 
-        #! The process that the deferred initialization state belongs to; see checkFork()
-        static int init_pid = 0;
+        #! The process that the deferred initialization state belongs to, as its fork generation (see
+        #! Qore::get_fork_generation()), or -1 before the state is used; see checkFork()
+        /** Not the PID, which is external information that the code calling the module may not read (qore#9153)
+        */
+        static int init_fork_gen = -1;
 
         #! The queue of the catalog worker, which runs lazy registrations for sandboxed readers; see runOnWorker()
         /** Created when the module is loaded; each job is a hash with the job's \c id and the \c app whose lazy action
@@ -1673,8 +1679,10 @@ public class DataProviderActionCatalog {
         #! The jobs that catalog workers run: job ID -> the TID of the worker; set under @ref init_lck
         static hash<string, int> lazy_job_running = {};
 
-        #! The process that the catalog workers run in
-        static int lazy_worker_pid = getpid();
+        #! The process that the catalog workers run in, as its fork generation (see Qore::get_fork_generation())
+        /** Not the PID, which is external information that the code calling the module may not read (qore#9153)
+        */
+        static int lazy_worker_fork_gen = get_fork_generation();
 
         #! Set by the exit hook: no worker is started afterwards, and a running one ends
         static bool lazy_worker_shutdown = False;
@@ -2573,14 +2581,14 @@ on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
         if (++lazy_delivery_requests != 1) {
             return;
         }
-        if (lazy_worker_pid != getpid()) {
+        if (lazy_worker_fork_gen != get_fork_generation()) {
             # the child of a fork(): the worker state of the parent is reset under the lock (see startLazyWorker())
             try {
                 AutoLock al(lazy_worker_lck);
                 DataProviderActionCatalog::startLazyWorker();
             } catch (hash<ExceptionInfo> ex) {
             }
-            if (lazy_worker_pid != getpid()) {
+            if (lazy_worker_fork_gen != get_fork_generation()) {
                 # interrupted: the next request queues the delivery
                 lazy_delivery_requests = 0;
                 return;
@@ -4374,7 +4382,6 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         DataProviderActionCatalog::initPending(action.app, InitPendingApp);
 
         DataProviderCatalogLock al(lck, \DataProviderActionCatalog::deliverCatalogChanges());
-        remove initactionmap{action.app}{action.action};
 
         *hash<DataProviderAppInfo> app = appcache{action.app};
         if (!app) {
@@ -4384,10 +4391,11 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             throw "ACTION-ERROR", sprintf("Application %y has scheme %y and action has cls %y; it is not allowed to "
                 "provide an action class when the application has a scheme", action.app, app.scheme, action.cls);
         }
-        appcache{action.app}{ActionCodeFlagMap{action.action_code}} = True;
         if (*hash<DataProviderActionInfo> act = app_actionmap{action.app}{action.action}) {
             # a lazy registration that runs again replaces what its stopped run registered
             if (exists _lazy_reg_id && lazy_action_regs{action.app}{action.action} == _lazy_reg_id) {
+                DataProviderActionCatalog::removePendingAction(action.app, action.action);
+                appcache{action.app}{ActionCodeFlagMap{action.action_code}} = True;
                 DataProviderActionCatalog::replaceAction(app, key, action, has_get_output_type);
                 return;
             }
@@ -4401,6 +4409,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             }
             # ignore duplicates to cover injection scenarios
             if (!DataProviderActionCatalog::compareActions(registered, act)) {
+                DataProviderActionCatalog::removePendingAction(action.app, action.action);
                 if (module_path) {
                     bool new_owner = !actionmodmap{action.app}{action.action}{module_path};
                     actionmodmap{action.app}{action.action}{module_path} = True;
@@ -4421,7 +4430,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             throw "ACTION-ERROR", sprintf("Action with application %y, action %y already registered; diff: %y",
                 act.app, act.action, diff);
         }
-        # add to caches
+        # all checks passed; update pending map, capability flag, and caches atomically under the lock
+        DataProviderActionCatalog::removePendingAction(action.app, action.action);
+        appcache{action.app}{ActionCodeFlagMap{action.action_code}} = True;
         top_actionmap{key} = action;
         app_actionmap{action.app}{action.action} = action;
         ++catalog_revision;
@@ -4443,6 +4454,16 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         }
         DataProviderActionCatalog::clearSuccessfulInitializationState(
             action.app, action.action);
+    }
+
+    #! Removes a pending action entry from initactionmap and drops the app entry if empty; lck is held
+    private:internal static removePendingAction(string app, string action) {
+        if (exists initactionmap{app}{action}) {
+            remove initactionmap{app}{action};
+            if (!initactionmap{app}) {
+                remove initactionmap{app};
+            }
+        }
     }
 
     #! Replaces an action that a stopped run of the lazy registration running now registered; lck is held
@@ -4645,7 +4666,15 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
     */
     static *hash<DataProviderProcessingInfo> getActionProcessing(string app, string action) {
         hash<DataProviderAppInfo> app_info = DataProviderActionCatalog::getAppEx(app);
-        hash<DataProviderActionInfo> action_info = DataProviderActionCatalog::getAppActionEx(app, action);
+        if (!DataProviderActionCatalog::isAppKnownLocally(app) && exists ProviderIndexUtil::tryGetAppInfo(app)) {
+            if (*hash<auto> indexed = ProviderIndexUtil::tryGetActionSummary(app, action)
+                    ?? ProviderIndexUtil::tryGetActionMetadata(app, action)) {
+                return DataProviderActionCatalog::mergeProcessing(app_info.processing, indexed.processing);
+            }
+            throw "ACTION-ERROR", sprintf("application %y has no action %y (known actions: %y)", app, action,
+                (map $1.action, ProviderIndexUtil::tryGetActionSummariesForApp(app) ?? ()));
+        }
+        hash<DataProviderActionInfo> action_info = DataProviderActionCatalog::getAppActionEx(app, action, False);
         return DataProviderActionCatalog::mergeProcessing(app_info.processing, action_info.processing);
     }
 
@@ -4662,7 +4691,15 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
     */
     static *hash<DataProviderBillingInfo> getActionBilling(string app, string action) {
         hash<DataProviderAppInfo> app_info = DataProviderActionCatalog::getAppEx(app);
-        hash<DataProviderActionInfo> action_info = DataProviderActionCatalog::getAppActionEx(app, action);
+        if (!DataProviderActionCatalog::isAppKnownLocally(app) && exists ProviderIndexUtil::tryGetAppInfo(app)) {
+            if (*hash<auto> indexed = ProviderIndexUtil::tryGetActionSummary(app, action)
+                    ?? ProviderIndexUtil::tryGetActionMetadata(app, action)) {
+                return DataProviderActionCatalog::mergeBilling(app_info.billing, indexed.billing);
+            }
+            throw "ACTION-ERROR", sprintf("application %y has no action %y (known actions: %y)", app, action,
+                (map $1.action, ProviderIndexUtil::tryGetActionSummariesForApp(app) ?? ()));
+        }
+        hash<DataProviderActionInfo> action_info = DataProviderActionCatalog::getAppActionEx(app, action, False);
         return DataProviderActionCatalog::mergeBilling(app_info.billing, action_info.billing);
     }
 
@@ -4752,12 +4789,21 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
         @return the application definition for the given application name or @ref nothing if not present
 
         @see getAppEx()
-        @note application getters do not resolve the deferred output types of actions; see
+        @note When the application is not already registered or pending in the current process and the provider index
+        records its metadata, the indexed @ref DataProviderAppInfo is returned without loading any module (qore#9062).
+        Application getters do not resolve the deferred output types of actions; see
         @ref dataprovider_deferred_output_types
     */
     static *hash<DataProviderAppInfo> getApp(string app) {
-        # load app on demand
-        ProviderIndexUtil::checkAppModule(app);
+        if (!DataProviderActionCatalog::isAppKnownLocally(app)) {
+            if (*hash<auto> indexed = ProviderIndexUtil::tryGetAppInfo(app)) {
+                return cast<hash<DataProviderAppInfo>>(indexed);
+            }
+            # load app on demand for non-sandboxed callers when index metadata does not answer
+            if (!SandboxManager::isSandboxed()) {
+                ProviderIndexUtil::checkAppModule(app);
+            }
+        }
 
         # complete the app's deferred initialization: a pending app, its pending actions and its lazy actions
         DataProviderActionCatalog::initApp(app);
@@ -4774,19 +4820,109 @@ foreach string app in (DataProviderActionCatalog::getAppNamesNoInit()) {
         @throw APP-ERROR the given application is not registered
 
         @see getApp()
-        @note application getters do not resolve the deferred output types of actions; see
+        @note When the application is not already registered or pending in the current process and the provider index
+        records its metadata, the indexed @ref DataProviderAppInfo is returned without loading any module (qore#9062).
+        Application getters do not resolve the deferred output types of actions; see
         @ref dataprovider_deferred_output_types
     */
     static hash<DataProviderAppInfo> getAppEx(string app) {
-        # load app on demand
-        ProviderIndexUtil::checkAppModule(app);
-
-        # complete the app's deferred initialization: a pending app, its pending actions and its lazy actions
-        DataProviderActionCatalog::initApp(app);
-        if (*hash<DataProviderAppInfo> rv = appcache{app}) {
+        if (*hash<DataProviderAppInfo> rv = DataProviderActionCatalog::getApp(app)) {
             return rv;
         }
         throw "APP-ERROR", sprintf("application %y is not registered", app);
+    }
+
+    #! Returns @ref True if the application is already registered or has pending/running deferred initialization
+    private:internal static bool isAppKnownLocally(string app) {
+        bool needs_lock = !lck.lockOwner();
+        if (needs_lock) {
+            lck.lock();
+        }
+        on_exit if (needs_lock) {
+            DataProviderActionCatalog::unlockCatalog();
+        }
+        return exists appcache{app} || DataProviderActionCatalog::isInitPending(app, InitAll);
+    }
+
+    #! Returns @ref True if a lookup of the given app's actions is answered from the provider index (qore#9062)
+    /** Sandboxed code cannot load app modules (@ref ProviderIndexUtil::ProviderIndexUtil::checkAppModule()
+        "ProviderIndexUtil::checkAppModule()" loads nothing for it), so the action getters answer its lookups of an
+        app that is not registered or pending in the process, and that the provider index records, from the index
+    */
+    private:internal static bool answerFromIndex(string app) {
+        return SandboxManager::isSandboxed() && !DataProviderActionCatalog::isAppKnownLocally(app)
+            && exists ProviderIndexUtil::tryGetAppInfo(app);
+    }
+
+    #! Returns the indexed actions of the given app whose summaries match, restored; no module is loaded
+    /** @param app the app name
+        @param filter returns @ref True for the action summaries whose actions are returned; all if not given
+
+        @return the restored actions in index order; an action whose metadata cannot be restored is omitted, and the
+        error is reported to the module's diagnostic sink
+
+        @see restoreIndexedAction()
+    */
+    private:internal static list<hash<DataProviderActionInfo>> getIndexedActions(string app,
+            *code<bool(hash<auto>)> filter) {
+        list<hash<DataProviderActionInfo>> rv = ();
+        foreach hash<auto> summary in (ProviderIndexUtil::tryGetActionSummariesForApp(app)) {
+            if (filter && !filter(summary)) {
+                continue;
+            }
+            if (*hash<DataProviderActionInfo> action = DataProviderActionCatalog::getIndexedAction(app,
+                    summary.action)) {
+                rv += action;
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the given indexed action, restored, or @ref nothing if it is not indexed or cannot be restored
+    private:internal static *hash<DataProviderActionInfo> getIndexedAction(string app, string action) {
+        *hash<auto> indexed = ProviderIndexUtil::tryGetActionMetadata(app, action);
+        if (!indexed) {
+            return;
+        }
+        try {
+            return DataProviderActionCatalog::restoreIndexedAction(indexed);
+        } catch (hash<ExceptionInfo> ex) {
+            DataProviderActionCatalog::reportModuleDiagnostic(LoggerLevel::LevelError,
+                "[app %y] Cannot restore indexed action %y: %s: %s", app, action, ex.err, ex.desc);
+        }
+    }
+
+    #! Returns an action from its indexed metadata
+    /** The types of the options and of the data provider info are restored from their descriptions (see
+        @ref AbstractDataProviderType::get(hash<DataTypeInfo>) "AbstractDataProviderType::get()" and
+        @ref DataProvider::restoreIndexedInfo()), which loads no module; output types are not indexed
+    */
+    private:internal static hash<DataProviderActionInfo> restoreIndexedAction(hash<auto> indexed) {
+        # the indexed action is a typed hash whose options and data provider info hold type descriptions
+        hash<auto> rv = (map {$1.key: $1.value}, indexed.pairIterator(),
+            $1.key != "options" && $1.key != "data_provider_info") ?? {};
+        if (indexed.options) {
+            rv.options = map {$1.key: cast<hash<ActionOptionInfo>>(($1.value - "type_info") + {
+                "type": AbstractDataProviderType::get($1.value.type_info),
+            })}, indexed.options.pairIterator();
+        }
+        if (indexed.data_provider_info) {
+            rv.data_provider_info = DataProvider::restoreIndexedInfo(indexed.data_provider_info);
+        }
+        return cast<hash<DataProviderActionInfo>>(rv);
+    }
+
+    #! Returns a filter for indexed action summaries whose descriptions contain the substring, as searchAppActionSubstr()
+    private:internal static code<bool(hash<auto>)> getSubstrFilter(string substr, bool ignore_case) {
+        if (ignore_case) {
+            string usubstr = substr.upr();
+            return bool sub (hash<auto> a) {
+                return ((a.short_desc ?? "").upr().find(usubstr) >= 0) || ((a.desc ?? "").upr().find(usubstr) >= 0);
+            };
+        }
+        return bool sub (hash<auto> a) {
+            return ((a.short_desc ?? "").find(substr) >= 0) || ((a.desc ?? "").find(substr) >= 0);
+        };
     }
 
     #! Returns @ref True if sandboxed callers may use the given app
@@ -5111,8 +5247,18 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @see getActionHashEx()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static *hash<string, hash<DataProviderActionInfo>> getActionHash(string app) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            if (list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getIndexedActions(app)) {
+                return map {$1.action: $1}, actions;
+            }
+            return;
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 
@@ -5135,8 +5281,18 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @see getActionHash()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static *hash<string, hash<DataProviderActionInfo>> getActionHashEx(string app) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            if (list<hash<DataProviderActionInfo>> actions = DataProviderActionCatalog::getIndexedActions(app)) {
+                return map {$1.action: $1}, actions;
+            }
+            throw "APP-ERROR", sprintf("application %y is not registered", app);
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 
@@ -5211,8 +5367,15 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @see getActionsEx()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static *list<hash<DataProviderActionInfo>> getActions(string app, bool check_index = True) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            return DataProviderActionCatalog::getIndexedActions(app) ?: NOTHING;
+        }
+
         # load app on demand
         if (check_index) {
             ProviderIndexUtil::checkAppModule(app);
@@ -5257,8 +5420,18 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @see getActions()
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static list<hash<DataProviderActionInfo>> getActionsEx(string app) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            if (list<hash<DataProviderActionInfo>> rv = DataProviderActionCatalog::getIndexedActions(app)) {
+                return rv;
+            }
+            throw "APP-ERROR", sprintf("application %y is not registered", app);
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 
@@ -5292,21 +5465,31 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Returns the action definition for the given application and action
     /** @param app the app name
         @param action the action name
+        @param resolve_output_type pass @ref False to complete registration without calling \c get_output_type
+        (since %DataProvider 3.17)
 
         @return the action definition for the given application name and action or @ref nothing if not present
 
         @see getAppActionEx()
-        @throw ACTION-OUTPUT-TYPE-ERROR the output type of the action cannot be built; see
+        @throw ACTION-OUTPUT-TYPE-ERROR output resolution was requested and failed, see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
-    static *hash<DataProviderActionInfo> getAppAction(string app, string action) {
+    static *hash<DataProviderActionInfo> getAppAction(string app, string action,
+            bool resolve_output_type = True) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            return DataProviderActionCatalog::getIndexedAction(app, action);
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 
         # complete the deferred initialization of the action: a pending app, the pending action and the app's lazy
         # actions
         DataProviderActionCatalog::initAppAction(app, action);
-        if (exists resolve_output_types{app}{action}) {
+        if (resolve_output_type && exists resolve_output_types{app}{action}) {
             DataProviderActionCatalog::resolveOutputTypes(app, action, True);
         }
         return app_actionmap{app}{action};
@@ -5316,6 +5499,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
     #! Returns the application definition for the given application name
     /** @param app the app name
         @param action the action name
+        @param resolve_output_type pass @ref False to complete registration without calling \c get_output_type
+        (since %DataProvider 3.17)
 
         @return the action definition for the given application name and action; throws an exception if the app is not
         registered
@@ -5324,17 +5509,29 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @throw ACTION-ERROR the given action is not registered
 
         @see getAppAction()
-        @throw ACTION-OUTPUT-TYPE-ERROR the output type of the action cannot be built; see
+        @throw ACTION-OUTPUT-TYPE-ERROR output resolution was requested and failed, see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
-    static hash<DataProviderActionInfo> getAppActionEx(string app, string action) {
+    static hash<DataProviderActionInfo> getAppActionEx(string app, string action,
+            bool resolve_output_type = True) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            if (*hash<DataProviderActionInfo> rv = DataProviderActionCatalog::getIndexedAction(app, action)) {
+                return rv;
+            }
+            throw "ACTION-ERROR", sprintf("application %y has no action %y (known actions: %y)", app, action,
+                (map $1.action, ProviderIndexUtil::tryGetActionSummariesForApp(app)) ?? ());
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 
         # complete the deferred initialization of the action: a pending app, the pending action and the app's lazy
         # actions
         DataProviderActionCatalog::initAppAction(app, action);
-        if (exists resolve_output_types{app}{action}) {
+        if (resolve_output_type && exists resolve_output_types{app}{action}) {
             DataProviderActionCatalog::resolveOutputTypes(app, action, True);
         }
         *hash<string, hash<DataProviderActionInfo>> actionmap = app_actionmap{app};
@@ -5483,6 +5680,20 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         return keys app_fileapimap;
     }
 
+    #! Returns @ref True if the given module name or filename is already loaded in the current process
+    private:internal static bool isModuleLoaded(string mod) {
+        hash<string, hash<auto>> mhash = get_module_hash();
+        if (mhash.hasKey(mod)) {
+            return True;
+        }
+        foreach hash<auto> info in (mhash.iterator()) {
+            if (info.filename == mod) {
+                return True;
+            }
+        }
+        return False;
+    }
+
     #! Returns a data provider option for the given action and options
     /** @param action the action to use to return the data provider
         @param options a reference to options where constructor options will be taken from
@@ -5495,7 +5706,17 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         # load_module() in ProviderIndexUtil loads into ProviderIndexUtil's program context,
         # but Class::forName() resolves in the calling program's context
         if (action.cls_mod) {
+            if (SandboxManager::isSandboxed() && !DataProviderActionCatalog::isModuleLoaded(action.cls_mod)) {
+                throw "PROVIDER-ERROR", sprintf("data provider action module %y is not loaded and cannot be loaded "
+                    "from a sandbox", action.cls_mod);
+            }
             load_module(action.cls_mod);
+        }
+        # an action of an app that is not loaded comes from the provider index; its app's module, which sandboxed code
+        # cannot load, did not initialize the app (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(action.app)) {
+            throw "PROVIDER-ERROR", sprintf("application %y is not loaded and cannot be loaded from a sandbox",
+                action.app);
         }
         # the provider reaches the app's I/O: a sandboxed caller is refused an app whose external I/O its sandbox does
         # not control (see @ref dataprovider_external_io); checked after the module is loaded, which can register the
@@ -5520,9 +5741,17 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @note If the application does not exist, no results are returned
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static *list<hash<DataProviderActionInfo>> searchAppActionRegex(string app, string regex_pattern,
             int regex_options = RE_Caseless) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            return DataProviderActionCatalog::getIndexedActions(app, bool sub (hash<auto> a) { return regex(a.short_desc ?? "", regex_pattern, regex_options)
+                || regex(a.desc ?? "", regex_pattern, regex_options); }) ?: NOTHING;
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 
@@ -5546,9 +5775,16 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @note If the application does not exist, no results are returned
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static *list<hash<DataProviderActionInfo>> searchAppActionSubstr(string app, string substr,
             bool ignore_case = True) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            return DataProviderActionCatalog::getIndexedActions(app, DataProviderActionCatalog::getSubstrFilter(substr, ignore_case)) ?: NOTHING;
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 
@@ -5578,9 +5814,18 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @note If the application does not exist, an exception is thrown
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static *list<hash<DataProviderActionInfo>> searchAppActionRegexEx(string app, string regex_pattern,
             int regex_options = RE_Caseless) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            # the app is indexed, so it is registered
+            return DataProviderActionCatalog::getIndexedActions(app, bool sub (hash<auto> a) { return regex(a.short_desc ?? "", regex_pattern, regex_options)
+                || regex(a.desc ?? "", regex_pattern, regex_options); }) ?: NOTHING;
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 
@@ -5610,9 +5855,17 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @note If the application does not exist, an exception is thrown
         @throw ACTION-OUTPUT-TYPE-ERROR the output type of an action returned cannot be built; see
         @ref dataprovider_deferred_output_types
+        @note A sandboxed caller's lookup of an app that is not loaded is answered from the provider index without
+        loading any module: the actions are restored from their indexed metadata, without output types (qore#9062)
     */
     static *list<hash<DataProviderActionInfo>> searchAppActionSubstrEx(string app, string substr,
             bool ignore_case = True) {
+        # a sandboxed caller's lookup of an app that is not loaded is answered from the provider index (qore#9062)
+        if (DataProviderActionCatalog::answerFromIndex(app)) {
+            # the app is indexed, so it is registered
+            return DataProviderActionCatalog::getIndexedActions(app, DataProviderActionCatalog::getSubstrFilter(substr, ignore_case)) ?: NOTHING;
+        }
+
         # load app on demand
         ProviderIndexUtil::checkAppModule(app);
 
@@ -5809,7 +6062,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                     if (type instanceof AbstractDataProviderType) {
                         info.type = type;
                     } else {
-                        info.type = AbstractDataProviderType::get(type, NOTHING, i.value.option_type_name ? {
+                        info.type = Priv::get_data_type(type, NOTHING, i.value.option_type_name ? {
                             "qore.external_name": i.value.option_type_name,
                         } : NOTHING);
                     }
@@ -5921,15 +6174,13 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @param app the application name
         @param action the action name
 
-        @return the action with its dynamic options built
+        @return the action with its dynamic options built, without resolving its deferred output type
 
         @throw APP-ACTION-ERROR the application is not registered
         @throw ACTION-ERROR the application has no such action
-        @throw ACTION-OUTPUT-TYPE-ERROR the output type of the action cannot be built; see
-        @ref dataprovider_deferred_output_types
     */
     static hash<DataProviderActionInfo> checkAppActionOptions(string app, string action) {
-        hash<DataProviderActionInfo> registered = getAppActionEx(app, action);
+        hash<DataProviderActionInfo> registered = getAppActionEx(app, action, False);
         if (!registered.get_dynamic_options) {
             return registered;
         }
@@ -5947,7 +6198,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Returns a data type for the action options
     static *AbstractDataProviderType getTypeForActionOptions(hash<auto> action) {
-        return getTypeForActionOptions(getAppActionEx(action.app, action.action));
+        return getTypeForActionOptions(getAppActionEx(action.app, action.action, False));
     }
 
     #! Returns a data type for the action options
@@ -6023,7 +6274,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         HashDataType rv(mand ? AutoHashType : AutoHashOrNothingType, action.action);
         # the type stays open: keys that are not options are accepted as they are, as by the type without fields;
         # this is set before the fields are added, as adding a field otherwise refuses other keys
-        rv.setDefaultOtherFieldType(AbstractDataProviderType::get(AbstractDataProviderType::anyType));
+        rv.setDefaultOtherFieldType(Priv::get_data_type(AbstractDataProviderType::anyType));
         map rv.addField($1), fields.iterator();
         return rv;
     }
@@ -6728,7 +6979,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 
     #! Returns @ref True if the current thread is the catalog worker
     private:internal static bool isLazyWorker() {
-        return lazy_worker_pid == getpid() && (lazy_workers{gettid().toString()} ?? False);
+        return lazy_worker_fork_gen == get_fork_generation() && (lazy_workers{gettid().toString()} ?? False);
     }
 
     #! Runs a job on the catalog worker and waits for it, starting the worker if needed
@@ -6984,16 +7235,16 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @throw DATA-PROVIDER-LAZY-INIT-ERROR a worker needed for the incoming reader could not be started
     */
     private:internal static bool startLazyWorker(*hash<auto> job) {
-        int pid = getpid();
+        int fork_gen = get_fork_generation();
         # the child of a fork() has none of the parent's threads; the jobs queued for them are dropped
-        if (lazy_worker_pid != pid) {
+        if (lazy_worker_fork_gen != fork_gen) {
             lazy_workers = {};
             lazy_workers_starting = 0;
             lazy_confirmed_starts = {};
             lazy_pending = 0;
             lazy_jobs.clear();
             lazy_delivery_requests = 0;
-            lazy_worker_pid = pid;
+            lazy_worker_fork_gen = fork_gen;
         }
         int count = lazy_workers.size() + lazy_confirmed_starts.size();
         if (lazy_worker_shutdown || !lazy_worker_start) {
@@ -7034,7 +7285,8 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
             AutoLock al(lazy_worker_lck);
             # only a thread that startLazyWorker() started runs as a worker, and no more than the pool's maximum:
             # one that the capability starts otherwise, or that calls this method otherwise, ends at once
-            if (!lazy_workers_starting || lazy_worker_pid != getpid() || SandboxManager::isSandboxed()) {
+            if (!lazy_workers_starting || lazy_worker_fork_gen != get_fork_generation()
+                    || SandboxManager::isSandboxed()) {
                 return;
             }
             # A delivery thread can use an anonymous delivery reservation, never a reader's confirmed TID.
@@ -7147,7 +7399,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         AutoLock al(lazy_worker_lck);
         lazy_worker_shutdown = True;
         # one end marker for every worker, also for those started that have not registered yet
-        if (lazy_worker_pid == getpid()) {
+        if (lazy_worker_fork_gen == get_fork_generation()) {
             map lazy_jobs.push(NOTHING), xrange(lazy_workers.size() + lazy_workers_starting);
         }
     }
@@ -7158,27 +7410,27 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         runs them again
     */
     private:internal static checkFork() {
-        int pid = getpid();
-        if (init_pid == pid) {
+        int fork_gen = get_fork_generation();
+        if (init_fork_gen == fork_gen) {
             return;
         }
         AutoLock al(init_lck);
-        if (init_pid == pid) {
+        if (init_fork_gen == fork_gen) {
             return;
         }
-        if (init_pid) {
+        if (init_fork_gen >= 0) {
             foreach hash<auto> i in (init_owners.pairIterator()) {
-                if (i.value.pid != pid && i.value.running) {
+                if (i.value.fork_gen != fork_gen && i.value.running) {
                     DataProviderActionCatalog::restoreLazy(i.value.running);
                 }
             }
-            init_owners = map {$1.key: $1.value}, init_owners.pairIterator(), $1.value.pid == pid;
+            init_owners = map {$1.key: $1.value}, init_owners.pairIterator(), $1.value.fork_gen == fork_gen;
             init_waits = {};
             # only this thread runs here
             value_reads = map {$1.key: $1.value}, value_reads.pairIterator(), $1.key == gettid().toString();
             # the parent's worker does not run here; the first sandboxed reader starts one (see startLazyWorker())
         }
-        init_pid = pid;
+        init_fork_gen = fork_gen;
     }
 
     #! Completes the deferred initialization of an app: a pending app, its pending actions and its lazy actions
@@ -7227,7 +7479,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
                 *hash<auto> owner = init_owners{app};
                 if (!owner) {
                     Counter done(1);
-                    init_owners{app} = {"tid": tid, "pid": getpid(), "done": done, "what": what};
+                    init_owners{app} = {"tid": tid, "fork_gen": get_fork_generation(), "done": done, "what": what};
                     return done;
                 }
                 if (owner.tid == tid || get_module_context_path()
@@ -7251,7 +7503,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         that another thread builds (see waitReaches())
     */
     private:internal static bool lazyWorkerWaitsFor(int tid) {
-        if (lazy_worker_pid != getpid()) {
+        if (lazy_worker_fork_gen != get_fork_generation()) {
             return False;
         }
         return DataProviderActionCatalog::waitReaches((map $1.toInt(), keys lazy_workers), tid);

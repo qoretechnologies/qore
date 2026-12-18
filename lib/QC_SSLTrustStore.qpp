@@ -206,7 +206,8 @@ int trust_store_read_file(const char* path, X509ListHolder& certs, ExceptionSink
     bio = BIO_new_file(path, "r");
     if (!bio) {
         ERR_clear_error();
-        xsink->raiseErrnoException("SSLTRUSTSTORE-ERROR", errno, "cannot read CA certificate file '%s'", path);
+        xsink->raiseErrnoException("SSLTRUSTSTORE-ERROR", errno, "cannot read CA certificate file '%s'",
+            qore_msg_path(path).c_str());
         return -1;
     }
     size_t before = certs.certs.size();
@@ -224,7 +225,8 @@ int trust_store_read_file(const char* path, X509ListHolder& certs, ExceptionSink
     ERR_clear_error();
     BIO_free(bio);
     if (certs.certs.size() == before) {
-        xsink->raiseException("SSLTRUSTSTORE-ERROR", "the file '%s' has no PEM certificate", path);
+        xsink->raiseException("SSLTRUSTSTORE-ERROR", "the file '%s' has no PEM certificate",
+            qore_msg_path(path).c_str());
         return -1;
     }
     return 0;
@@ -299,7 +301,8 @@ int trust_store_read_dir(const char* dir, X509ListHolder& certs, bool ignore_emp
         d = qore_opendir_internal(dir);
     }
     if (!d) {
-        xsink->raiseErrnoException("SSLTRUSTSTORE-ERROR", errno, "cannot read CA certificate directory '%s'", dir);
+        xsink->raiseErrnoException("SSLTRUSTSTORE-ERROR", errno, "cannot read CA certificate directory '%s'",
+            qore_msg_path(dir).c_str());
         return -1;
     }
     std::vector<std::string> names;
@@ -377,7 +380,8 @@ int trust_store_read_dir(const char* dir, X509ListHolder& certs, bool ignore_emp
         BIO_free(bio);
     }
     if (certs.certs.empty() && !ignore_empty) {
-        xsink->raiseException("SSLTRUSTSTORE-ERROR", "the directory '%s' has no PEM certificate", dir);
+        xsink->raiseException("SSLTRUSTSTORE-ERROR", "the directory '%s' has no PEM certificate",
+            qore_msg_path(dir).c_str());
         return -1;
     }
     return 0;
@@ -399,7 +403,8 @@ QoreSSLTrustStore* QoreSSLTrustStore::fromCaLocations(const char* ca_file, const
     }
     if (holder.certs.empty()) {
         xsink->raiseException("SSLTRUSTSTORE-ERROR", "the CA locations (file: '%s', path: '%s') have no PEM "
-            "certificate", ca_file ? ca_file : "", ca_path ? ca_path : "");
+            "certificate", ca_file ? qore_msg_path(ca_file).c_str() : "",
+            ca_path ? qore_msg_path(ca_path).c_str() : "");
         return nullptr;
     }
     return get(holder.certs.data(), holder.certs.size(), xsink);
@@ -640,7 +645,7 @@ static SSLTrustStore SSLTrustStore::getDefault() [dom=FILESYSTEM,EXTERNAL_INFO] 
     }
     if (holder.certs.empty()) {
         xsink->raiseException("SSLTRUSTSTORE-ERROR", "no CA certificate was found in the default locations '%s' and "
-            "'%s'", file.c_str(), dir.c_str());
+            "'%s'", qore_msg_path(file.c_str()).c_str(), qore_msg_path(dir.c_str()).c_str());
         return QoreValue();
     }
     QoreSSLTrustStore* ts = QoreSSLTrustStore::get(holder.certs.data(), holder.certs.size(), xsink);

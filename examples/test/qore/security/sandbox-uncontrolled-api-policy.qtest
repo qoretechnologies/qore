@@ -33,6 +33,25 @@ auto sub through(code c) {
     return c();
 }
 
+# an API of the uncontrolled-API domain that is not judged by the calling code alone
+string sub uncontrolled() {
+    try {
+        SandboxManager::createSystemPolicyCall(sub () {});
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# an API that is judged by the calling code: the code calls it for its callers
+string sub caller_judged() {
+    try {
+        return SandboxManager::callWithSystemPolicy(string sub () { return \"ok\"; });
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
 # a thread that the code starts: it inherits the sandbox of the code that starts it
 hash<string, bool> sub query_background() {
     Queue q();
@@ -126,16 +145,34 @@ object sub make_probe() {
     }
 
     nestedTest() {
-        # as for the filesystem and network policy, the innermost Program with a sandbox governs a call that trusted
-        # code hands to another Program: trusted code decides which Program its callback enters
+        # code that a refusing sandbox governs is governed by it alone; code that a trusting sandbox governs and that
+        # runs for code that a refusing one governs (here through a callback of trusted code) is restricted as well
+        # (qore#8947)
         Program deny = getProgram(False);
         Program allow = getProgram(True);
         code q_deny = auto sub () { return deny.callFunction("query"); };
         code q_allow = auto sub () { return allow.callFunction("query"); };
         assertEq({"sandboxed": True, "restricted": True, "allowed": False}, allow.callFunction("through", q_deny),
             "a trusting sandbox calls code that a refusing one governs");
-        assertEq({"sandboxed": True, "restricted": False, "allowed": True}, deny.callFunction("through", q_allow),
+        assertEq({"sandboxed": True, "restricted": True, "allowed": False}, deny.callFunction("through", q_allow),
             "a refusing sandbox calls code that a trusting one governs");
+        # the trusting sandbox's code called by trusted code only stays trusted
+        assertEq({"sandboxed": True, "restricted": False, "allowed": True}, q_allow(), "trusted code calls it");
+        # the reverse nesting with an uncontrolled API: the code that a trusting sandbox governs is refused it while
+        # it runs for the code that a refusing one governs, but not an API that is judged by the code that calls it
+        code u_allow = auto sub () { return allow.callFunction("uncontrolled"); };
+        code cj_allow = auto sub () { return allow.callFunction("caller_judged"); };
+        assertEq("INVALID-FUNCTION-ACCESS", deny.callFunction("through", u_allow),
+            "a refusing sandbox calls code that a trusting one governs: uncontrolled API");
+        assertEq("ok", deny.callFunction("through", cj_allow),
+            "a refusing sandbox calls code that a trusting one governs: caller-judged API");
+        assertEq("ok", u_allow(), "trusted code calls it: uncontrolled API");
+        assertEq("ok", allow.callFunction("through", u_allow), "the trusting sandbox calls it: uncontrolled API");
+        # the code that a refusing sandbox governs is refused both, whoever calls it
+        assertEq("INVALID-FUNCTION-ACCESS", allow.callFunction("through",
+            auto sub () { return deny.callFunction("uncontrolled"); }), "uncontrolled API of the refusing sandbox");
+        assertEq("INVALID-FUNCTION-ACCESS", deny.callFunction("caller_judged"),
+            "caller-judged API of the refusing sandbox");
     }
 
     compositionTest() {

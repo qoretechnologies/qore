@@ -42,7 +42,7 @@ public class AsyncConnectionTypesTest inherits QUnit::Test {
         McpClient::McpConnection mcp("mcp", "", "mcp://127.0.0.1");
         assertTrue(mcp.getAsync(False) instanceof McpClient::McpClient);
 
-        OneRecordClient::OneRecordConnection one_record("one-record", "", "1r://127.0.0.1");
+        OneRecordClient::OneRecordConnection one_record("one-record", "", "onerecord://127.0.0.1");
         assertTrue(one_record.getAsync(False) instanceof OneRecordClient::OneRecordClient);
 
         ServerSentEventClient::ServerSentEventConnection sse("sse", "", "sse://127.0.0.1");

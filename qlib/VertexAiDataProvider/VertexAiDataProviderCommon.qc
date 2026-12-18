@@ -79,7 +79,25 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
                         DTT_ClientOnly: True,
                     }),
                 "desc": "Pre-built RestClientIo; when provided, the GCP "
-                    "options are ignored",
+                    "options are ignored; the token exchange takes its trust options and its setting that "
+                    "turns TLS verification on",
+            },
+            "tls_options": <DataProviderOptionInfo>{
+                "display_name": "TLS options",
+                "short_desc": "The TLS client options of the REST client that the data provider creates",
+                "type": AbstractDataProviderTypeMap."*hash",
+                "desc": "The TLS client options of the REST client that the data provider creates when no `restclient` "
+                    "is given: "
+                    "`ssl_verify_cert`, `ssl_verify_mode`, `accept_all_certs`, `ssl_ca_file`, `ssl_ca_path`, "
+                    "`ssl_trust_store`, `ssl_pinned_cert`, `ssl_cert_path`, `ssl_cert_data`, `ssl_cert_der`, "
+                    "`ssl_key_path`, `ssl_key_data`, `ssl_key_der` and `ssl_key_password` (see "
+                    "`HttpClientIo::HttpClientTlsOptions`); other keys are ignored, and an option with a value of "
+                    "the wrong type raises `HTTPCLIENT-OPTION-ERROR`, which names the option but not its value.  "
+                    "The settings apply to the origin of the client's URL: the token requests of the service account "
+                    "and a request to another origin (ex: a redirect) verify their server with the trust options only; "
+                    "without a verification setting, the server's TLS certificate and host name are verified "
+                    "as the process-wide TLS verification mode says, which verifies them by default",
+                "sensitive": True,
             },
         };
     }
@@ -90,11 +108,16 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
         string region = DefaultRegion;
         *string sa_json_path;
         list<string> scopes;
+        #! The TLS options of the token exchange: the credential TLS options of the REST client
+        *hash<auto> token_tls;
     }
 
     constructor(RestClientIo::RestClientIo rest, string project_id,
             *string region, *string sa_json_path, *list<string> scopes) {
         self.rest = rest;
+        # with the pin of the client's connection manager, also of a shared one, which turns verification on
+        # (qore#8723)
+        token_tls = rest.getCredentialTlsOptions();
         self.project_id = project_id;
         if (region.val()) {
             self.region = region;
@@ -120,10 +143,15 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
         if (copts.restclient) {
             rest = copts.restclient;
         } else {
-            string url = sprintf("https://%s-aiplatform.googleapis.com", region);
-            # the server's TLS certificate and host name are verified with the system's CA certificates
-            rest = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({"url": url, "data": "json"}));
+            string url = VertexAiRestClient::vertexApiUrl(region);
+            # the TLS client options of the tls_options option; the server's TLS certificate and host name are
+            # verified unless they opt out, with the system's CA certificates without trust options (qore#9130)
+            rest = new RestClientIo::RestClientIo(RestClient::rest_service_tls_options({"url": url, "data": "json"}
+                + HttpClientIo::http_client_tls_client_options(copts.tls_options)));
         }
+        # with the pin of the client's connection manager, also of a shared one, which turns verification on
+        # (qore#8723)
+        token_tls = rest.getCredentialTlsOptions();
     }
 
     *RestClientIo::RestClientIo getRestClient() {
@@ -139,7 +167,9 @@ public class VertexAiDataProviderCommon inherits DataProvider::AbstractDataProvi
 
     #! Returns the Authorization header with a fresh GCP access token
     private hash<auto> getAuthHeader() {
-        string token = GcpAuth::getAccessToken(sa_json_path, scopes);
+        # the token exchange carries credentials to another server: it takes the credential TLS options of the REST
+        # client, also of a client object given by the caller (qore#8724)
+        string token = GcpAuth::getAccessToken(sa_json_path, scopes, NOTHING, token_tls);
         return {"Authorization": "Bearer " + token};
     }
 

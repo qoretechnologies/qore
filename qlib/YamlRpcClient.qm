@@ -31,8 +31,10 @@
 # need mime definitions
 %requires Mime >= 1.0
 
-%requires(reexport) ConnectionProvider >= 1.4
+%requires(reexport) ConnectionProvider >= 3.5
 %requires YamlRpcClientIo
+# masks the request target in debug output
+%requires HttpServerUtil >= 1.6
 
 %modern
 
@@ -154,10 +156,13 @@ Content-Length: 118
     @section yamlrpcclient_relnotes YamlRpcClient Module Release History
 
     @subsection yrc_v_1_7 YamlRpcClient v1.7
+    - the connection's client takes the \c ssl_ca_cert_data option and a \c ssl_ca_file location of the connection as
+      its trust store (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
     - added \c getAsyncImpl() to \c YamlRpcConnection returning a
       @ref yamlrpcclientiointro "YamlRpcClientIo" object for async I/O;
       call \c getAsync() on the connection to get the async variant
-    - added debug logging support
+    - added debug logging support; the debug output never contains credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9180">issue 9180</a>)
     - updated copyright year to 2025
 
     @subsection yrc_v_1_5 YamlRpcClient v1.5
@@ -292,21 +297,25 @@ public class YamlRpcClient inherits Qore::HTTPClient {
         @assert(method);
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {
-                stdout.printf("YamlRpcClient::callArgs() method=%y path=%y\n", method, path);
+                # the query of the request target can carry a credential (qore#9180)
+                stdout.printf("YamlRpcClient::callArgs() method=%y path=%y\n", method, http_mask_url(path));
             }
         }
         # create outgoing message in YamlRpc Call format
         string msg = YamlRpcClient::makeRequest(method, args, flags);
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {
-                stdout.printf("YamlRpcClient::callArgs() request=%y\n", msg);
+                # only the size: the arguments of a call can be credentials, which masking by key names cannot find
+                # in a positional argument list (qore#9180)
+                stdout.printf("YamlRpcClient::callArgs() request: %d bytes\n", msg.size());
             }
         }
         # send the message to the server and get the response as an YAML string
         string ans = post(path, msg, headers);
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {
-                stdout.printf("YamlRpcClient::callArgs() response=%y\n", ans);
+                # only the size: the response can carry credentials (qore#9180)
+                stdout.printf("YamlRpcClient::callArgs() response: %d bytes\n", ans.size());
             }
         }
         # parse the response and return a qore data structure
@@ -438,7 +447,7 @@ public class YamlRpcConnection inherits ConnectionProvider::HttpBasedConnection 
         @return a @ref YamlRpcClient::YamlRpcClient object
     */
     private YamlRpcClient getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new YamlRpcClient(real_opts, !connect);
+        return new YamlRpcClient(getCaTrustClientOptions(real_opts), !connect);
     }
 
     #! returns a @ref YamlRpcClientIo::YamlRpcClientIo object for async I/O

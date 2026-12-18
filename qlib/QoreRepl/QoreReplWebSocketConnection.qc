@@ -50,6 +50,16 @@ public namespace QoreRepl {
     - \c subscribed: The optional messages selected, in response to \c subscribe
     - \c programReplaced: \c /reset replaced the session's Program
 
+    Each connection creates a Program with @ref Qore::Program::setOutput() "Program::setOutput()".
+    Its standard output and error are delivered in queue order, asynchronously with respect to results and
+    prompts. A slow consumer causes writes to raise PROGRAM-OUTPUT-ERROR at 256 pending events. Each write
+    must be UTF-8 and at most 65536 bytes. Direct native descriptor writes remain process-wide.
+
+    Separately, the handler's default transport limit disconnects a client at 256 queued HTTP/1.1 frames
+    or a full HTTP/2 or HTTP/3 stream buffer. Disconnect closes the session and discards pending output.
+    Background code can continue running, but its output cannot reach another connection or fall back to
+    the process streams. Without a reader its writes are subject to the same 256-entry queue limit.
+
     @see QoreReplWebSocketHandler
 */
 public class QoreReplWebSocketConnection inherits WebSocketHandler::WebSocketConnection {
@@ -69,7 +79,7 @@ public class QoreReplWebSocketConnection inherits WebSocketHandler::WebSocketCon
     */
     constructor(WebSocketHandler::WebSocketHandler handler, *hash<auto> repl_options)
             : WebSocketConnection(handler) {
-        session = new QoreReplActionSession(repl_options);
+        session = new QoreReplActionSession((repl_options ?? {}) + {"capture_output": True});
     }
 
     #! Called when the connection is registered and ready
@@ -294,6 +304,9 @@ public class QoreReplWebSocketConnection inherits WebSocketHandler::WebSocketCon
             string ev = evt.event ?? "";
             hash<auto> data = evt.data ?? {};
             switch (ev) {
+                case "repl-output":
+                    sendOutput(data.stream, data.text);
+                    break;
                 case "result":
                 case "repl-result":
                     sendMessage({

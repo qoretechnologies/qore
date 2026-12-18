@@ -48,3 +48,6 @@ cmake -S "${QORE_SRC_DIR}" -B "${BUILD_DIR}" -DCMAKE_BUILD_TYPE=${CMAKE_BUILD_TY
 . "${QORE_SRC_DIR}/test/docker_test/ci-build-log.sh"
 qore_ci_build_logged "${BUILD_DIR}/build.log" cmake --build "${BUILD_DIR}" -j${MAKE_JOBS} --target libqore qore qcc \
     reflection krb5 logger_bin astparser
+
+# verify that the non-SCU libqore does not leak hidden/debug-hook symbols (qore#9149)
+python3 -I "${QORE_SRC_DIR}/tools/check-libqore-exports.py" "${BUILD_DIR}"

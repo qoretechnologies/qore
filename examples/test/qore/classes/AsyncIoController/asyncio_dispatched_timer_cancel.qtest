@@ -1,0 +1,1856 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - AsyncIoController dispatched timer cancellation and worker thread synchronization
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}/aio-cancel-modules"
+%requires QUnit
+%requires Logger
+%requires FsUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpClientIo
+%requires WebSocketClient
+%requires WebSocketHandler
+%requires AioCancelBgLib
+%requires ../../../TestInterpreter.qm
+
+%exec-class AsyncIoDispatchedTimerCancelTest
+
+const HangGuard = 60s;
+
+class CapturingErrorLogger inherits LoggerInterfaceBase {
+    private {
+        Mutex m();
+        list<string> errors = ();
+    }
+
+    logArgs(int level, string message, *softlist<auto> format_args) {
+        if (level >= LoggerLevel::ERROR) {
+            string formatted = format_args ? vsprintf(message, format_args) : message;
+            AutoLock al(m);
+            push errors, formatted;
+        }
+    }
+
+    bool isEnabledFor(int level) {
+        return level >= LoggerLevel::ERROR;
+    }
+
+    list<string> takeErrors() {
+        AutoLock al(m);
+        list<string> rv = errors;
+        errors = ();
+        return rv;
+    }
+}
+
+class TimerTarget {
+    private {
+        Queue ran_q;
+        string tag;
+    }
+
+    constructor(Queue ran_q, string tag) {
+        self.ran_q = ran_q;
+        self.tag = tag;
+    }
+
+    onTimer() {
+        ran_q.push(tag);
+    }
+
+    int armTimer(string owner) {
+        return AsyncIoController::addTimer(now_us(), sub () { self.onTimer(); }, owner);
+    }
+}
+
+class StubHcioConn inherits HttpClientIo::HttpClientConnection {
+    constructor() : HttpClientConnection({"host": "127.0.0.1", "port": 1, "scheme": "https"}, 1s, NOTHING, 1,
+            NOTHING) {
+    }
+
+    string getProtocol() {
+        return "stub";
+    }
+
+    HttpClientIo::HttpClientPollOperation getPollOperation() {
+        throw "UNSUPPORTED", "stub connection has no poll operation";
+    }
+
+    Socket getSocket() {
+        throw "UNSUPPORTED", "stub connection has no socket";
+    }
+
+    int submitRequestImpl(string method, string path, *hash<auto> headers, *data body, Promise promise) {
+        throw "UNSUPPORTED", "stub connection cannot submit requests";
+    }
+
+    int submitRequestWithNotifierImpl(string method, string path, *hash<auto> headers, *data body, Promise promise,
+            EventNotifier notifier) {
+        throw "UNSUPPORTED", "stub connection cannot submit requests";
+    }
+
+    cancelRequestImpl(int stream_id) {
+    }
+
+    closeImpl(*timeout close_timeout) {
+    }
+}
+
+class StubHcioStream inherits HttpClientIo::HttpClientStreamHandle {
+    constructor(HttpClientIo::HttpClientConnection conn) : HttpClientStreamHandle(conn, 1s) {
+    }
+
+    *int getStreamId() {
+        return 1;
+    }
+
+    private hash<auto> submitAsyncImpl(string method, string path, *hash<auto> headers, *data body) {
+        throw "UNSUPPORTED", "stub stream cannot submit requests";
+    }
+
+    private hash<auto> submitAsyncWithNotifierImpl(string method, string path, *hash<auto> headers, *data body,
+            EventNotifier notifier) {
+        throw "UNSUPPORTED", "stub stream cannot submit requests";
+    }
+}
+
+class DummyDeletedTarget {
+    public {
+        int val = 1;
+    }
+
+    int getVal() {
+        return val;
+    }
+}
+
+class ThrowingHttp2SseStream inherits Http2SseStream {
+    private {
+        Counter done;
+        bool raise_other_oad;
+        bool armed = True;
+    }
+
+    constructor(Socket s, Counter done, bool raise_other_oad) : Http2SseStream(s, 1, NOTHING, True) {
+        self.done = done;
+        self.raise_other_oad = raise_other_oad;
+    }
+
+    private bool markStreamClosed() {
+        if (!armed) {
+            return Http2SseStream::markStreamClosed();
+        }
+        armed = False;
+        on_exit done.dec();
+        if (raise_other_oad) {
+            DummyDeletedTarget d();
+            DummyDeletedTarget d2 = d;
+            delete d;
+            d2.getVal();
+        }
+        throw "PROBE-H2-HEARTBEAT-ERROR", "post-entry Http2SseStream heartbeat failure";
+    }
+
+    static code<nothing()> wrapHeartbeatCallback(code cb, int gen) {
+        return Http2SseStream::heartbeatCallback(cb, gen);
+    }
+}
+
+class ThrowingHttp3SseStream inherits Http3SseStream {
+    private {
+        Counter done;
+        bool raise_other_oad;
+        bool armed = True;
+    }
+
+    constructor(Socket s, Counter done, bool raise_other_oad) : Http3SseStream(s, 1, 1, NOTHING, True) {
+        self.done = done;
+        self.raise_other_oad = raise_other_oad;
+    }
+
+    private bool markStreamClosed() {
+        if (!armed) {
+            return Http3SseStream::markStreamClosed();
+        }
+        armed = False;
+        on_exit done.dec();
+        if (raise_other_oad) {
+            DummyDeletedTarget d();
+            DummyDeletedTarget d2 = d;
+            delete d;
+            d2.getVal();
+        }
+        throw "PROBE-H3-HEARTBEAT-ERROR", "post-entry Http3SseStream heartbeat failure";
+    }
+
+    static code<nothing()> wrapHeartbeatCallback(code cb, int gen) {
+        return Http3SseStream::heartbeatCallback(cb, gen);
+    }
+}
+
+class ProbeWebSocketClientHcioPollOp inherits WebSocketClientHcioPollOp {
+    constructor(HttpClientIo::HttpClientStreamHandle stream, *Queue frame_queue, *code on_poll_complete)
+            : WebSocketClientHcioPollOp(stream, NOTHING, NOTHING, NOTHING, on_poll_complete, frame_queue) {
+    }
+
+    triggerErrorClose(int code, string reason) {
+        startErrorClose(code, reason);
+    }
+
+    static code<nothing()> wrapHeartbeatCallback(code cb, int gen) {
+        return WebSocketClientHcioPollOp::heartbeatCallback(cb, gen);
+    }
+
+    static code<nothing()> wrapCloseTimerCallback(code cb) {
+        return WebSocketClientHcioPollOp::closeTimerCallback(cb);
+    }
+}
+
+class StubWsStreamContext inherits AsyncSocketIo::AbstractStreamContext {
+    private {
+        Socket sock();
+    }
+
+    string getProtocol() {
+        return "http2";
+    }
+
+    int getStreamId() {
+        return 1;
+    }
+
+    Socket getSocket() {
+        return sock;
+    }
+
+    bool isOpen() {
+        return True;
+    }
+
+    sendData(binary data, bool end_stream = False) {
+    }
+
+    *binary readData(int max_bytes = 0) {
+        return NOTHING;
+    }
+}
+
+class ThrowingCloseTimerLogger inherits LoggerWrapper {
+    private {
+        Counter done;
+        bool raise_other_oad;
+        bool armed = True;
+    }
+
+    constructor(Counter done, bool raise_other_oad) {
+        self.done = done;
+        self.raise_other_oad = raise_other_oad;
+    }
+
+    logArgs(int level, string message, *softlist<auto> format_args) {
+        if (armed && message.find("did not answer the close frame") >= 0) {
+            armed = False;
+            on_exit done.dec();
+            if (raise_other_oad) {
+                DummyDeletedTarget d();
+                DummyDeletedTarget d2 = d;
+                delete d;
+                d2.getVal();
+            }
+            throw "PROBE-WSH-CLOSE-ERROR", "post-entry WebSocketStreamProcessor close timer failure";
+        }
+    }
+}
+
+class ProbeWsHandler inherits WebSocketHandler {
+    public {
+        *WebSocketConnection last_wsc;
+        StubWsStreamContext stub_ctx();
+    }
+
+    constructor() : WebSocketHandler() {
+        # Disable the default 20s heartbeat timer so startImpl() arms no stray timer alongside wildcard hold tests
+        heartbeat = 0;
+        setCloseTimeout(1ms);
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        last_wsc = new WebSocketConnection(self);
+        return last_wsc;
+    }
+
+    private streamListenerRegistered(WebSocketConnection wsc) {
+        wsc.setStreamContext(stub_ctx);
+    }
+}
+
+#! Verifies that AsyncIoController::cancelTimer() prevents a timer that has already fired and been dispatched to a
+#! callback worker from running its callback (qore#8925)
+class AsyncIoDispatchedTimerCancelTest inherits QUnit::Test {
+    private {
+        CapturingErrorLogger logger();
+        *LoggerInterfaceBase prev_logger;
+        *TmpDir child_tmp;
+        *string child_script;
+        *string qore_bin;
+        *string child_opts;
+
+        const ChildDrainScript = "%%modern
+%%prepend-module-path \"%s\"
+%%requires Logger
+
+class CapLog inherits LoggerInterfaceBase {
+    private {
+        Queue q;
+    }
+    constructor(Queue q) {
+        self.q = q;
+    }
+    logArgs(int level, string message, *softlist<auto> format_args) {
+        q.push(format_args ? vsprintf(message, format_args) : message);
+    }
+    bool isEnabledFor(int level) {
+        return level >= LoggerLevel::WARN;
+    }
+}
+
+sub fail_starts(int count, bool enqueue_only = False, int after = 0) {
+    if (Option::HAVE_LIBRARY_DEBUGGING) {
+        call_function(\"dbg_async_io_fail_callback_worker_starts\", count, enqueue_only, after);
+    }
+}
+
+sub stop_ctrl() {
+    if (Option::HAVE_LIBRARY_DEBUGGING) {
+        call_function(\"dbg_async_io_stop\");
+    }
+}
+
+sub wait_queued(Queue log_q) {
+    while (True) {
+        string m = log_q.get(60s);
+        if (m.find(\"(type=callback \") >= 0) {
+            return;
+        }
+    }
+}
+
+sub check(bool cond, string msg) {
+    if (!cond) {
+        printf(\"RESULT: FAIL %%s\\n\", msg);
+        exit(1);
+    }
+    printf(\"ok: %%s\\n\", msg);
+}
+
+sub main() {
+    string mode = ARGV[0];
+    Queue log_q();
+    AsyncIoController::setLogger(new CapLog(log_q));
+    Queue q();
+    switch (mode) {
+        case \"stop\": {
+            # no callback worker can start: items stay queued until QoreCallDispatcher::stop() releases them
+            fail_starts(100000, False, 0);
+            int id1 = AsyncIoController::addTimerDelay(0s, sub () { q.push(1); }, \"qore-8925-stop\", NOTHING);
+            wait_queued(log_q);
+            int id2 = AsyncIoController::addTimerDelay(0s, sub () { q.push(2); }, \"qore-8925-stop\", NOTHING);
+            wait_queued(log_q);
+            check(AsyncIoController::cancelTimer(id1), \"premise: queued fired timer is cancellable\");
+            stop_ctrl();
+            fail_starts(0, False, 0);
+            check(q.size() == 0, \"premise: no callback ran\");
+            check(!AsyncIoController::cancelTimer(id2), \"stop() claimed queued timer: cancelTimer() is False\");
+            break;
+        }
+        case \"owner-drain\": {
+            # flushCallbacksByOwner() drains still-queued items via markOwnerShuttingDown() -> releaseWorkItem()
+            fail_starts(100000, False, 0);
+            int id1 = AsyncIoController::addTimerDelay(0s, sub () { q.push(1); }, \"qore-8925-own\", NOTHING);
+            wait_queued(log_q);
+            int id2 = AsyncIoController::addTimerDelay(0s, sub () { q.push(2); }, \"qore-8925-own\", NOTHING);
+            wait_queued(log_q);
+            check(AsyncIoController::cancelTimer(id1), \"premise: queued fired timer is cancellable\");
+            AsyncIoController::flushCallbacksByOwner(\"qore-8925-own\");
+            check(!AsyncIoController::cancelTimer(id2),
+                \"markOwnerShuttingDown() drain claimed timer: cancelTimer() is False\");
+            fail_starts(0, False, 0);
+            Queue done_q();
+            AsyncIoController::addTimerDelay(0s, sub () { done_q.push(1); });
+            check(done_q.get(60s) == 1, \"control timer ran once callback workers resumed\");
+            AsyncIoController::flushCallbacks();
+            check(q.size() == 0, \"drained callbacks did not run\");
+            break;
+        }
+        case \"pgm-drain\": {
+            # destroying the child Program drains still-queued items via markProgramShuttingDown() -> releaseWorkItem()
+            fail_starts(100000, False, 0);
+            Program p(PO_NEW_STYLE);
+            p.parse(\"int sub add(Queue q) { return AsyncIoController::addTimerDelay(0s, sub () { q.push(1); }); }\",
+                \"qore-8925-pgm\");
+            int id1 = p.callFunction(\"add\", q);
+            wait_queued(log_q);
+            int id2 = p.callFunction(\"add\", q);
+            wait_queued(log_q);
+            check(AsyncIoController::cancelTimer(id1), \"premise: queued fired timer is cancellable\");
+            delete p;
+            check(!AsyncIoController::cancelTimer(id2),
+                \"markProgramShuttingDown() drain claimed timer: cancelTimer() is False\");
+            fail_starts(0, False, 0);
+            Queue done_q();
+            AsyncIoController::addTimerDelay(0s, sub () { done_q.push(1); });
+            check(done_q.get(60s) == 1, \"control timer ran once callback workers resumed\");
+            AsyncIoController::flushCallbacks();
+            check(q.size() == 0, \"drained callbacks did not run\");
+            break;
+        }
+        default: {
+            printf(\"RESULT: FAIL unknown mode %%s\\n\", mode);
+            exit(1);
+        }
+    }
+    AsyncIoController::setLogger();
+    print(\"RESULT: PASS\\n\");
+}
+main();
+";
+    }
+
+    constructor() : Test("AsyncIoDispatchedTimerCancelTest", "1.0", \ARGV) {
+        addTestCase("held fired timer cancelled before dispatch release never runs",
+            \testHeldFiredTimerCancelledBeforeRelease());
+        addTestCase("Http2SseStream and Http3SseStream close/delete while heartbeat timer dispatched",
+            \testSseStreamCloseDeleteWhileHeartbeatDispatched());
+        addTestCase("cancelTimer() after callback already started returns False",
+            \testCancelAfterCallbackStarted());
+        addTestCase("sandboxed caller cannot cancel host dispatched timer, can cancel own",
+            \testSandboxIsolationOnDispatchedTimer());
+        addTestCase("owner-shutdown discard at enqueue leaves no cancellable entry",
+            \testOwnerShutdownDiscardAtEnqueueLeavesNoEntry());
+        addTestCase("off-I/O-thread enqueue discard on owner shutdown leaves no cancellable entry",
+            \testOffIoThreadEnqueueDiscardLeavesNoEntry());
+        addTestCase("dispatchAsync() exception catch claims timer and leaves no cancellable entry",
+            \testDispatchAsyncThrowClaimsTimer());
+        addTestCase("dbg_async_io_fail_next_timer_dispatch() skips I/O-thread timers and fires only off I/O thread",
+            \testFailNextTimerDispatchSkipsIoThread());
+        addTestCase("non-code timer without timer callback leaves no cancellable entry",
+            \testNoCallbackNonCodeTimerLeavesNoEntry());
+        addTestCase("module for_app and work-generation checks enforced on dispatched timers",
+            \testModuleForAppAndWorkGenOnDispatchedTimer());
+        addTestCase("QoreCallDispatcher::stop() claims queued timers",
+            \testStopClaimsQueuedTimer());
+        addTestCase("markOwnerShuttingDown() drain claims queued timers",
+            \testOwnerShutdownDrainClaimsQueuedTimer());
+        addTestCase("markProgramShuttingDown() drain claims queued timers",
+            \testProgramShutdownDrainClaimsQueuedTimer());
+        addTestCase("Http2SseStream, Http3SseStream, and WebSocketClient preserve pre-entry non-OAD and post-entry "
+            "heartbeat exceptions", \testHeartbeatCallbackExceptionPreservation());
+        addTestCase("WebSocketClient and WebSocketHandler preserve pre-entry non-OAD and post-entry close-timer "
+            "exceptions", \testCloseTimerCallbackExceptionPreservation());
+%ifdef QoreDebug
+        addTestCase("worker-popped timer cancelled before claim never runs",
+            \testWorkerDispatchedTimerCancelledBeforeInvoke());
+        addTestCase("owner-shutdown discard in workerLoop leaves no cancellable entry",
+            \testOwnerShutdownDiscardInWorkerLeavesNoEntry());
+        addTestCase("non-code timer callback cancelled after dispatch never runs",
+            \testNonCodeTimerCallbackCancelledAfterDispatch());
+        addTestCase("timer-after-claim hold point sits strictly after claimDispatchedTimer()",
+            \testTimerAfterClaimPremise());
+        addTestCase("Http2SseStream, Http3SseStream, and WebSocketClient tolerate delete in claim-to-invoke window",
+            \testHeartbeatDeleteAfterClaimNoError());
+        addTestCase("WebSocketClient and WebSocketHandler close timers tolerate delete in claim-to-invoke window",
+            \testCloseTimerDeleteAfterClaimNoError());
+%endif
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        prev_logger = AsyncIoController::getLogger();
+        AsyncIoController::setLogger(logger);
+        child_tmp = new TmpDir("asyncio-dispatched-timer-");
+        child_script = child_tmp.path + "/drain_child.q";
+        File f();
+        f.open2(child_script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf(ChildDrainScript, realpath(get_script_dir() + "/../../../../../qlib")));
+        f.close();
+        qore_bin = TestInterpreter::qore_interpreter();
+        child_opts = TestInterpreter::quoted_child_interpreter_options(get_script_path());
+    }
+
+    globalTearDown() {
+        AsyncIoController::setLogger(prev_logger);
+        delete child_tmp;
+    }
+
+    setUp() {
+        logger.takeErrors();
+    }
+
+    private string makeOwner(string tag) {
+        return sprintf("qore-8925-%s-%d", tag, gettid());
+    }
+
+    private hash<auto> startStubH2WebSocketStream(ProbeWsHandler handler) {
+        *object proc;
+        Queue data_q();
+        Socket sock();
+        hash<auto> cx = {
+            "id": sprintf("ws-close-%d", gettid()),
+            "peer-info": {"hostname_desc": "127.0.0.1", "port": 12345},
+            "header-info": {
+                "http2": True,
+                "stream_id": 1,
+                "stream_data_queue": data_q,
+                "stream_uses_frame_state": True,
+                "register_stream_listener": sub (object p) { proc = p; },
+                "ws_end": sub () {},
+                "ws_submit": sub (code<nothing()> cb) {},
+                "ws_accept_end": sub () {},
+            },
+        };
+        hash<auto> hdr = {
+            "method": "CONNECT",
+            ":protocol": "websocket",
+        };
+        handler.startImpl("1", cx, hdr, sock);
+        return {
+            "wsc": handler.last_wsc,
+            "proc": proc,
+        };
+    }
+
+    #! Timer fires on I/O thread (held before worker enqueue), is cancelled and target deleted -> never runs, 0 errors
+    testHeldFiredTimerCancelledBeforeRelease() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build timer hold hooks");
+        }
+        Queue ran_q();
+        string owner = makeOwner("held-cancel");
+        call_function("dbg_async_io_hold_timer_callbacks", True);
+        bool released = False;
+        on_exit {
+            if (!released) {
+                call_function("dbg_async_io_hold_timer_callbacks", False);
+                call_function("dbg_async_io_release_held_timer_callbacks");
+            }
+        }
+
+        TimerTarget target_del(ran_q, "cancelled-target");
+        TimerTarget target_live(ran_q, "live-control");
+        int id_cancel = target_del.armTimer(owner);
+        int id_keep = target_live.armTimer(owner);
+
+        assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 2, HangGuard),
+            "both timers fired and are held after leaving timer_info_map");
+        # Control premise: neither callback has executed yet
+        assertEq(0, ran_q.size(), "no callback ran while held");
+
+        # Cancel the fired-and-dispatched timer and delete its target object
+        assertTrue(AsyncIoController::cancelTimer(id_cancel),
+            "cancelTimer() returns True for a fired-but-not-yet-started timer");
+        assertFalse(AsyncIoController::cancelTimer(id_cancel),
+            "second cancelTimer() on the same ID returns False");
+        delete target_del;
+
+        call_function("dbg_async_io_hold_timer_callbacks", False);
+        released = True;
+        assertEq(2, call_function("dbg_async_io_release_held_timer_callbacks"),
+            "both held callbacks were released to the dispatcher");
+        AsyncIoController::flushCallbacksByOwner(owner);
+
+        # Live control ran; cancelled timer never ran and logged no OBJECT-ALREADY-DELETED
+        assertEq("live-control", ran_q.get(HangGuard), "uncancelled control timer ran");
+        assertEq(0, ran_q.size(), "cancelled timer did not run");
+        assertEq((), logger.takeErrors(), "no callback errors logged for cancelled deleted target");
+    }
+
+    #! Direct #8925 reproduction with Http2SseStream and Http3SseStream heartbeat timers
+    testSseStreamCloseDeleteWhileHeartbeatDispatched() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build timer hold hooks");
+        }
+
+        # 1. Http2SseStream: arm heartbeat, hold fired timer, close() (which calls cancelTimer) + delete, release
+        {
+            Socket s();
+            call_function("dbg_async_io_hold_timer_callbacks", True);
+            bool released = False;
+            on_exit {
+                if (!released) {
+                    call_function("dbg_async_io_hold_timer_callbacks", False);
+                    call_function("dbg_async_io_release_held_timer_callbacks");
+                }
+            }
+
+            Http2SseStream stream(s, 1, NOTHING, True);
+            stream.setHeartbeat(1);
+            assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangGuard),
+                "Http2SseStream heartbeat timer fired and is held");
+            # close() cancels heartbeat_timer_id via AsyncIoController::cancelTimer() and handles transport errors
+            # internally without throwing
+            stream.close();
+            assertTrue(stream.isDisconnected(), "Http2SseStream is marked disconnected after close()");
+            assertFalse(stream.isOpen(), "Http2SseStream is not open after close()");
+            delete stream;
+
+            call_function("dbg_async_io_hold_timer_callbacks", False);
+            released = True;
+            assertEq(1, call_function("dbg_async_io_release_held_timer_callbacks"),
+                "held Http2SseStream heartbeat callback released");
+            AsyncIoController::flushCallbacks();
+            assertEq((), logger.takeErrors(),
+                "no OBJECT-ALREADY-DELETED logged for Http2SseStream dispatched heartbeat timer");
+        }
+
+        # 2. Http3SseStream: arm heartbeat, hold fired timer, close() (which calls cancelTimer) + delete, release
+        {
+            Socket s();
+            call_function("dbg_async_io_hold_timer_callbacks", True);
+            bool released = False;
+            on_exit {
+                if (!released) {
+                    call_function("dbg_async_io_hold_timer_callbacks", False);
+                    call_function("dbg_async_io_release_held_timer_callbacks");
+                }
+            }
+
+            Http3SseStream stream(s, 1, 1, NOTHING, True);
+            stream.setHeartbeat(1);
+            assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangGuard),
+                "Http3SseStream heartbeat timer fired and is held");
+            stream.close();
+            assertTrue(stream.isDisconnected(), "Http3SseStream is marked disconnected after close()");
+            assertFalse(stream.isOpen(), "Http3SseStream is not open after close()");
+            delete stream;
+
+            call_function("dbg_async_io_hold_timer_callbacks", False);
+            released = True;
+            assertEq(1, call_function("dbg_async_io_release_held_timer_callbacks"),
+                "held Http3SseStream heartbeat callback released");
+            AsyncIoController::flushCallbacks();
+            assertEq((), logger.takeErrors(),
+                "no OBJECT-ALREADY-DELETED logged for Http3SseStream dispatched heartbeat timer");
+        }
+    }
+
+    #! Once a timer callback has started running, cancelTimer() returns False
+    testCancelAfterCallbackStarted() {
+        string owner = makeOwner("after-start");
+        Counter started(1);
+        Counter proceed(1);
+        Queue done_q();
+        on_exit {
+            if (proceed.getCount()) {
+                proceed.dec();
+            }
+        }
+        int id = AsyncIoController::addTimer(now_us(), sub () {
+            started.dec();
+            proceed.waitForZero(HangGuard);
+            done_q.push("finished");
+        }, owner);
+
+        assertEq(0, started.waitForZero(HangGuard), "timer callback entered");
+        assertFalse(AsyncIoController::cancelTimer(id),
+            "cancelTimer() returns False once the timer callback has started running");
+        proceed.dec();
+        assertEq("finished", done_q.get(HangGuard), "running timer callback finished");
+        AsyncIoController::flushCallbacksByOwner(owner);
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
+    #! Sandboxed code cannot cancel a host dispatched timer, but can cancel its own dispatched timer
+    testSandboxIsolationOnDispatchedTimer() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build timer hold hooks");
+        }
+        Queue host_q();
+        string owner = makeOwner("sandbox-iso");
+        call_function("dbg_async_io_hold_timer_callbacks", True);
+        bool released = False;
+        on_exit {
+            if (!released) {
+                call_function("dbg_async_io_hold_timer_callbacks", False);
+                call_function("dbg_async_io_release_held_timer_callbacks");
+            }
+        }
+
+        int host_id = AsyncIoController::addTimer(now_us(), sub () { host_q.push("host-ran"); }, owner);
+        assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangGuard),
+            "host timer fired and is held");
+
+        # Two independent sandboxed programs:
+        # - sp cannot cancel host's dispatched timer
+        # - sp2 cannot cancel sp's dispatched timer (cross-tenant isolation)
+        # - sp CAN cancel its own dispatched timer
+        # - host CAN cancel sp2's dispatched timer
+        string sb_src = "
+            bool sub tryCancel(int id) {
+                return AsyncIoController::cancelTimer(id);
+            }
+            int sub armOwn(Queue q, string own, string tag) {
+                return AsyncIoController::addTimer(now_us(), sub () { q.push(tag); }, own);
+            }
+        ";
+        Program sp(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        SandboxManager sm();
+        sp.setSandboxManager(sm);
+        sp.parse(sb_src, "sandbox-timer-test-a");
+        sp.run();
+
+        Program sp2(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        SandboxManager sm2();
+        sp2.setSandboxManager(sm2);
+        sp2.parse(sb_src, "sandbox-timer-test-b");
+        sp2.run();
+
+        # Negative security control: sandbox cannot cancel host's dispatched timer
+        assertFalse(sp.callFunction("tryCancel", host_id),
+            "sandboxed caller is refused cancellation of host dispatched timer");
+
+        # Arm one timer in sp and one in sp2
+        Queue sb_q();
+        Queue sb2_q();
+        int sb_id = sp.callFunction("armOwn", sb_q, owner, "sandbox-a-ran");
+        int sb2_id = sp2.callFunction("armOwn", sb2_q, owner, "sandbox-b-ran");
+        assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 3, HangGuard),
+            "host and both sandbox timers fired and are held");
+
+        # Negative cross-tenant control: sp2 cannot cancel sp's dispatched timer
+        assertFalse(sp2.callFunction("tryCancel", sb_id),
+            "other sandboxed tenant is refused cancellation of sp dispatched timer");
+
+        # Positive controls: sp CAN cancel its own dispatched timer; host CAN cancel sp2's dispatched timer
+        assertTrue(sp.callFunction("tryCancel", sb_id),
+            "sandboxed caller can cancel its own dispatched timer");
+        assertTrue(AsyncIoController::cancelTimer(sb2_id),
+            "host can cancel sandboxed tenant's dispatched timer");
+
+        call_function("dbg_async_io_hold_timer_callbacks", False);
+        released = True;
+        assertEq(3, call_function("dbg_async_io_release_held_timer_callbacks"),
+            "all three held timers released");
+        AsyncIoController::flushCallbacksByOwner(owner);
+
+        assertEq("host-ran", host_q.get(HangGuard), "host timer still ran despite sandbox cancel attempt");
+        assertEq(0, sb_q.size(), "sandbox own cancelled dispatched timer did not run");
+        assertEq(0, sb2_q.size(), "host-cancelled sandbox dispatched timer did not run");
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
+    #! Owner-shutdown discard at enqueue() (releaseWorkItem) must claim dispatched_timers so cancelTimer() returns False
+    testOwnerShutdownDiscardAtEnqueueLeavesNoEntry() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build timer hold and owner-shutdown hooks");
+        }
+        string owner = makeOwner("discard-enqueue");
+        Queue ran_q();
+        bool released = False;
+        bool owner_marked = False;
+        call_function("dbg_async_io_hold_timer_callbacks", True);
+        on_exit {
+            if (!released) {
+                call_function("dbg_async_io_hold_timer_callbacks", False);
+                call_function("dbg_async_io_release_held_timer_callbacks");
+            }
+            if (owner_marked) {
+                call_function("dbg_async_io_mark_owner_shutting_down", owner, False);
+            }
+        }
+
+        int id = AsyncIoController::addTimer(now_us(), sub () { ran_q.push(1); }, owner);
+        assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangGuard),
+            "premise: timer fired and held before enqueue");
+        call_function("dbg_async_io_mark_owner_shutting_down", owner, True);
+        owner_marked = True;
+        call_function("dbg_async_io_hold_timer_callbacks", False);
+        released = True;
+        assertEq(1, call_function("dbg_async_io_release_held_timer_callbacks"),
+            "premise: released into enqueue() owner-shutdown discard");
+        call_function("dbg_async_io_mark_owner_shutting_down", owner, False);
+        owner_marked = False;
+        AsyncIoController::flushCallbacksByOwner(owner);
+        assertEq(0, ran_q.size(), "premise: discarded timer callback did not run");
+        assertFalse(AsyncIoController::cancelTimer(id),
+            "no stale dispatched_timers entry left after enqueue() owner-shutdown discard");
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
+    #! Owner already marked shutting down when I/O thread fires timer -> enqueue() off-I/O-thread discard claims timer
+    testOffIoThreadEnqueueDiscardLeavesNoEntry() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build owner shutdown mark hook");
+        }
+        Queue ran_q();
+        string owner = makeOwner("offio-discard");
+        bool owner_marked = False;
+        on_exit {
+            if (owner_marked) {
+                call_function("dbg_async_io_mark_owner_shutting_down", owner, False);
+            }
+        }
+
+        call_function("dbg_async_io_mark_owner_shutting_down", owner, True);
+        owner_marked = True;
+        int id = AsyncIoController::addTimerDelay(0s, sub () { ran_q.push("off"); }, owner, NOTHING);
+        AsyncIoController::waitForProcessing(HangGuard);
+        int nthreads = AsyncIoController::getInfo().io_threads ?? 1;
+        Queue fq();
+        # Schedule nthreads consecutive monotonic 0s follow-up timers so one lands on id's exact I/O thread
+        for (int i = 0; i < nthreads; ++i) {
+            AsyncIoController::addTimerDelay(0s, sub () { fq.push(1); });
+        }
+        for (int i = 0; i < nthreads; ++i) {
+            assertEq(1, fq.get(HangGuard), sprintf("premise: follow-up timer %d/%d ran", i + 1, nthreads));
+        }
+        call_function("dbg_async_io_mark_owner_shutting_down", owner, False);
+        owner_marked = False;
+        AsyncIoController::flushCallbacks();
+        assertEq(0, ran_q.size(), "premise: off-I/O-thread discarded callback did not run");
+        assertFalse(AsyncIoController::cancelTimer(id),
+            "enqueue() off-I/O-thread discard claimed the timer: cancelTimer() is False");
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
+    #! Exception thrown inside QoreCallDispatcher::dispatchAsync() claims dispatched_timers entry and rethrows cleanly
+    testDispatchAsyncThrowClaimsTimer() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build timer dispatch fault-injection hook");
+        }
+        Queue ran_q();
+        string owner = makeOwner("dispatch-throw");
+        bool held = False;
+        bool released = False;
+        on_exit {
+            try {
+                call_function("dbg_async_io_fail_next_timer_dispatch", False);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            if (held && !released) {
+                call_function("dbg_async_io_hold_timer_callbacks", False);
+                call_function("dbg_async_io_release_held_timer_callbacks");
+            }
+        }
+
+        call_function("dbg_async_io_hold_timer_callbacks", True);
+        held = True;
+        int id = AsyncIoController::addTimer(now_us(), sub () { ran_q.push("inj"); }, owner);
+        assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangGuard),
+            "premise: timer fired and held before dispatch");
+        call_function("dbg_async_io_hold_timer_callbacks", False);
+        call_function("dbg_async_io_fail_next_timer_dispatch", True);
+        *string err;
+        try {
+            released = True;
+            call_function("dbg_async_io_release_held_timer_callbacks");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("MEMORY-ALLOCATION-ERROR", err, "premise: dispatchAsync() threw std::bad_alloc");
+        AsyncIoController::flushCallbacksByOwner(owner);
+        assertEq(0, ran_q.size(), "premise: failed dispatch callback did not run");
+        assertFalse(AsyncIoController::cancelTimer(id),
+            "dispatchAsync() catch claimed the timer: cancelTimer() is False");
+
+        # Positive control: one-shot fault self-cleared and subsequent timers dispatch normally
+        int ctrl_id = AsyncIoController::addTimer(now_us(), sub () { ran_q.push("after-inj"); }, owner);
+        assertEq("after-inj", ran_q.get(HangGuard), "subsequent timer dispatched normally after one-shot fault");
+        assertFalse(AsyncIoController::cancelTimer(ctrl_id), "cancelTimer() is False after control timer ran");
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
+    #! Armed dbg_async_io_fail_next_timer_dispatch() must NOT fire (abort) on an I/O-thread timer dispatch and must
+    #! remain armed for the next off-I/O-thread timer dispatch
+    testFailNextTimerDispatchSkipsIoThread() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build timer dispatch fault-injection hook");
+        }
+        Queue ran_q();
+        string owner = makeOwner("dispatch-throw-io-safe");
+        bool held = False;
+        bool released = False;
+        on_exit {
+            try {
+                call_function("dbg_async_io_fail_next_timer_dispatch", False);
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            if (held && !released) {
+                call_function("dbg_async_io_hold_timer_callbacks", False);
+                call_function("dbg_async_io_release_held_timer_callbacks");
+            }
+        }
+
+        # Arm the fault hook while a live timer fires directly on the I/O thread (Pass 2 of ioThread()).
+        # Before the S1 fix, the I/O thread took the hook and threw uncaught std::bad_alloc (SIGABRT, rc 134).
+        call_function("dbg_async_io_fail_next_timer_dispatch", True);
+        int io_id = AsyncIoController::addTimer(now_us(), sub () { ran_q.push("io-ran"); }, owner);
+        assertEq("io-ran", ran_q.get(HangGuard),
+            "I/O-thread timer dispatched and ran without triggering the off-I/O fault hook");
+        assertFalse(AsyncIoController::cancelTimer(io_id), "I/O-thread timer completed cleanly");
+
+        # The armed one-shot flag must NOT have been consumed by the I/O thread: releasing a held timer off the
+        # I/O thread must still throw MEMORY-ALLOCATION-ERROR and claim its timer entry
+        call_function("dbg_async_io_hold_timer_callbacks", True);
+        held = True;
+        int held_id = AsyncIoController::addTimer(now_us(), sub () { ran_q.push("held-should-not-run"); }, owner);
+        assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangGuard),
+            "premise: held timer fired on I/O thread");
+        call_function("dbg_async_io_hold_timer_callbacks", False);
+        *string err;
+        try {
+            released = True;
+            call_function("dbg_async_io_release_held_timer_callbacks");
+        } catch (hash<ExceptionInfo> ex) {
+            err = ex.err;
+        }
+        assertEq("MEMORY-ALLOCATION-ERROR", err,
+            "off-I/O-thread timer dispatch consumed the still-armed fault hook");
+        AsyncIoController::flushCallbacksByOwner(owner);
+        assertEq(0, ran_q.size(), "faulted held timer callback did not run");
+        assertFalse(AsyncIoController::cancelTimer(held_id),
+            "dispatchAsync() catch claimed the faulted held timer");
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
+    private runDrainChild(string mode) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build callback worker start failure hook");
+        }
+        string err_file = sprintf("%s/%s.err", child_tmp.path, mode);
+        int rc;
+        string cmd = sprintf("'%s' %s '%s' %s 2>'%s'",
+            replace(qore_bin, "'", "'\\''"),
+            child_opts,
+            replace(child_script, "'", "'\\''"),
+            mode,
+            replace(err_file, "'", "'\\''"));
+        string out = backquote(cmd, \rc);
+        string err = ReadOnlyFile::readTextFile(err_file);
+        # Strip valgrind tool lines when run under valgrind --trace-children
+        err = (foldl $1 + $2, (select err.split("\n", True), $1 !~ /^==[0-9]+==/)) ?? "";
+        assertEq(0, rc, sprintf("%s child exited cleanly (out=%y err=%y)", mode, out, err));
+        assertRegex("(^|\n)RESULT: PASS\n$", out, sprintf("%s child passed all checks (out=%y)", mode, out));
+        assertEq(-1, err.find("unhandled"), sprintf("%s child had no unhandled exception (err=%y)", mode, err));
+    }
+
+    #! QoreCallDispatcher::stop() claims still-queued fired timers
+    testStopClaimsQueuedTimer() {
+        runDrainChild("stop");
+    }
+
+    #! markOwnerShuttingDown() drain claims still-queued fired timers through releaseWorkItem()
+    testOwnerShutdownDrainClaimsQueuedTimer() {
+        runDrainChild("owner-drain");
+    }
+
+    #! markProgramShuttingDown() drain claims still-queued fired timers through releaseWorkItem()
+    testProgramShutdownDrainClaimsQueuedTimer() {
+        runDrainChild("pgm-drain");
+    }
+
+    #! Non-code timer fired when no global timer callback is registered must not leak a dispatched_timers entry
+    testNoCallbackNonCodeTimerLeavesNoEntry() {
+        AsyncIoController::setTimerCallback();
+        int id = AsyncIoController::addTimerDelay(0s, "no-callback-data");
+        int nthreads = AsyncIoController::getInfo().io_threads ?? 1;
+        # Wait until the I/O thread has processed AddTimer (id is in mono_timer_set or already expired/discarded)
+        AsyncIoController::waitForProcessing(HangGuard);
+        Queue q();
+        # Schedule nthreads consecutive monotonic 0s follow-up timers: getThreadForTimer() routes by id % nthreads, so
+        # one follow-up lands on id's exact I/O thread with a strictly larger (deadline_us, id) key and cannot dispatch
+        # until id has been popped and its dispatched_timers entry claimed/cleaned up in Pass 2
+        for (int i = 0; i < nthreads; ++i) {
+            AsyncIoController::addTimerDelay(0s, sub () { q.push(1); });
+        }
+        for (int i = 0; i < nthreads; ++i) {
+            assertEq(1, q.get(HangGuard), sprintf("premise: follow-up timer %d/%d ran", i + 1, nthreads));
+        }
+        assertFalse(AsyncIoController::cancelTimer(id),
+            "no stale dispatched_timers entry left for non-code timer with no timer callback");
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
+    #! Module-code for_app and module-thread work-generation (adder_gen) checks apply on the dispatched timer path
+    testModuleForAppAndWorkGenOnDispatchedTimer() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build timer hold hooks");
+        }
+        string mod_app_src = "%modern
+%requires AioCancelBgLib
+int sub add_call(Queue q, string own, string tag) {
+    return AioCancelBgLib::Lib::addImmediateTimerCall(q, own, tag);
+}
+bool sub cancel_call(int id) {
+    return AioCancelBgLib::Lib::cancelTimerCall(id);
+}
+int sub add_direct(Queue q, string own, string tag) {
+    return AsyncIoController::addTimer(now_us(), sub () { q.push(tag); }, own);
+}
+bool sub cancel_direct(int id) {
+    return AsyncIoController::cancelTimer(id);
+}
+auto sub add_and_cancel_bg(Queue q, string own, string tag, Queue added_q, Counter go_cancel) {
+    return AioCancelBgLib::Lib::addAndCancelImmediateTimerBg(q, own, tag, added_q, go_cancel);
+}
+auto sub cancel_bg(int id) {
+    return AioCancelBgLib::Lib::cancelTimerBg(id);
+}
+";
+        Program app1(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_LOCALE_CONTROL);
+        SandboxManager sm1();
+        sm1.setNetworkDefaultPolicy(True);
+        app1.setSandboxManager(sm1);
+        app1.parse(mod_app_src, "dispatched-mod-app1");
+
+        Program app2(PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_LOCALE_CONTROL);
+        SandboxManager sm2();
+        sm2.setNetworkDefaultPolicy(True);
+        app2.setSandboxManager(sm2);
+        app2.parse(mod_app_src, "dispatched-mod-app2");
+
+        # 1. for_app check on dispatched timer:
+        #    - module code for restricted app1 cannot cancel host's, app2's, or app1's own direct (non-module)
+        #      dispatched timer (kills caller for_app = false)
+        #    - module code for restricted app1 CAN cancel a dispatched timer that module code added for app1 (kills
+        #      dit->second.for_app = false)
+        #    - app1 CAN directly cancel its own direct dispatched timer
+        {
+            string owner = makeOwner("mod-for-app");
+            Queue host_q();
+            Queue app1_q();
+            Queue app1_direct_q();
+            bool released = False;
+            call_function("dbg_async_io_hold_timer_callbacks", True);
+            on_exit {
+                if (!released) {
+                    call_function("dbg_async_io_hold_timer_callbacks", False);
+                    call_function("dbg_async_io_release_held_timer_callbacks");
+                }
+            }
+
+            int host_id = AsyncIoController::addTimer(now_us(), sub () { host_q.push("host-ran"); }, owner);
+            int app1_id = app1.callFunction("add_call", app1_q, owner, "app1-ran");
+            int app1_direct_id = app1.callFunction("add_direct", app1_direct_q, owner, "app1-direct-ran");
+            assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 3, HangGuard),
+                "premise: host, module-for-app, and app-direct timers fired and are held");
+
+            assertFalse(app1.callFunction("cancel_call", host_id),
+                "module code for restricted app1 cannot cancel host dispatched timer");
+            assertFalse(app2.callFunction("cancel_call", app1_id),
+                "module code for restricted app2 cannot cancel app1 dispatched timer");
+            assertFalse(app1.callFunction("cancel_call", app1_direct_id),
+                "module code for restricted app1 cannot cancel app1's direct (non-module) dispatched timer");
+            assertTrue(app1.callFunction("cancel_call", app1_id),
+                "module code for restricted app1 can cancel its own module-added dispatched timer (for_app == true)");
+            assertTrue(app1.callFunction("cancel_direct", app1_direct_id),
+                "app1 can directly cancel its own direct dispatched timer");
+
+            call_function("dbg_async_io_hold_timer_callbacks", False);
+            released = True;
+            assertEq(3, call_function("dbg_async_io_release_held_timer_callbacks"), "all three held timers released");
+            AsyncIoController::flushCallbacksByOwner(owner);
+            assertEq("host-ran", host_q.get(HangGuard), "host timer still ran");
+            assertEq(0, app1_q.size(), "app1 module-cancelled dispatched timer did not run");
+            assertEq(0, app1_direct_q.size(), "app1 direct-cancelled dispatched timer did not run");
+        }
+
+        # 2. adder_gen / restrict_app.none check on dispatched timer: a module-started background thread cancels only
+        #    its own work-generation dispatched timer; neither the originating app nor another bg thread can cancel it
+        {
+            string owner = makeOwner("mod-work-gen");
+            Queue bg_ran_q();
+            Queue added_q();
+            Queue bg_res_q();
+            Counter go_cancel(1);
+            Counter bg_done(1);
+            bool released = False;
+            bool bg_started = False;
+            call_function("dbg_async_io_hold_timer_callbacks", True);
+            on_exit {
+                if (go_cancel.getCount()) {
+                    go_cancel.dec();
+                }
+                if (!released) {
+                    call_function("dbg_async_io_hold_timer_callbacks", False);
+                    call_function("dbg_async_io_release_held_timer_callbacks");
+                }
+                if (bg_started) {
+                    bg_done.waitForZero(HangGuard);
+                }
+            }
+
+            bg_started = True;
+            background sub () {
+                on_exit bg_done.dec();
+                bg_res_q.push(app1.callFunction("add_and_cancel_bg", bg_ran_q, owner, "bg-own-ran", added_q,
+                    go_cancel));
+            }();
+
+            int bg_id = added_q.get(HangGuard);
+            assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangGuard),
+                "premise: module background-thread timer fired and is held");
+
+            assertFalse(app1.callFunction("cancel_call", bg_id),
+                "originating restricted app cannot cancel its module-started thread's dispatched timer");
+            assertFalse(app1.callFunction("cancel_bg", bg_id),
+                "different module-started thread (different work_gen) cannot cancel the dispatched timer");
+
+            go_cancel.dec();
+            auto bg_res = bg_res_q.get(HangGuard);
+            assertEq(NT_HASH, bg_res.typeCode(), sprintf("expected hash from add_and_cancel_bg, got: %y", bg_res));
+            assertEq(bg_id, bg_res.id, "returned timer ID matches");
+            assertTrue(bg_res.canceled,
+                "module-started thread can cancel its own dispatched timer (same adder_gen)");
+            assertEq(0, bg_done.waitForZero(HangGuard), "background helper thread finished");
+
+            call_function("dbg_async_io_hold_timer_callbacks", False);
+            released = True;
+            assertEq(1, call_function("dbg_async_io_release_held_timer_callbacks"), "held bg timer released");
+            AsyncIoController::flushCallbacksByOwner(owner);
+            assertEq(0, bg_ran_q.size(), "cancelled module bg-thread dispatched timer did not run");
+        }
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
+%ifdef QoreDebug
+    #! Timer is already popped by a worker in QoreCallDispatcher::workerLoop() when cancelTimer() runs
+    testWorkerDispatchedTimerCancelledBeforeInvoke() {
+        # 1. Cancel while worker is parked right before claiming the dispatched timer -> callback skipped, 0 errors
+        {
+            Queue ran_q();
+            string owner = makeOwner("worker-cancel");
+            call_function("dbg_async_io_hold_timer_callbacks", True);
+            bool io_released = False;
+            Counter reached(1);
+            Counter release(1);
+            Counter bg_done(1);
+            bool bg_started = False;
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                if (!io_released) {
+                    call_function("dbg_async_io_hold_timer_callbacks", False);
+                    call_function("dbg_async_io_release_held_timer_callbacks");
+                }
+                if (bg_started) {
+                    bg_done.waitForZero(HangGuard);
+                }
+            }
+
+            TimerTarget target(ran_q, "should-not-run");
+            int id = target.armTimer(owner);
+            assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangGuard),
+                "timer fired and held before worker enqueue");
+
+            # Arm wildcard worker-side hold point before releasing to the worker pool (no other timers are active)
+            dbg_http_hold_at("timer-before-call", reached, release);
+            call_function("dbg_async_io_hold_timer_callbacks", False);
+            io_released = True;
+            bg_started = True;
+            background sub () {
+                on_exit bg_done.dec();
+                call_function("dbg_async_io_release_held_timer_callbacks");
+            }();
+
+            assertEq(0, reached.waitForZero(HangGuard),
+                "worker popped timer item and is parked before claimDispatchedTimer()");
+            assertEq(0, ran_q.size(), "callback has not run while worker is parked");
+
+            # Cancel while the worker is already holding the item, and delete the target object
+            assertTrue(AsyncIoController::cancelTimer(id),
+                "cancelTimer() succeeds while worker is parked before claim");
+            assertFalse(AsyncIoController::cancelTimer(id), "second cancelTimer() returns False");
+            delete target;
+
+            release.dec();
+            assertEq(0, bg_done.waitForZero(HangGuard), "worker finished item cleanly");
+            AsyncIoController::flushCallbacksByOwner(owner);
+            assertEq(0, ran_q.size(), "worker-cancelled timer callback never ran");
+            assertEq((), logger.takeErrors(), "no OBJECT-ALREADY-DELETED logged for worker-cancelled timer");
+        }
+
+        # 2. Positive control: worker parked at timer-before-call, NOT cancelled -> callback runs
+        {
+            Queue ran_q();
+            string owner = makeOwner("worker-keep");
+            call_function("dbg_async_io_hold_timer_callbacks", True);
+            bool io_released = False;
+            Counter reached(1);
+            Counter release(1);
+            Counter bg_done(1);
+            bool bg_started = False;
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                if (!io_released) {
+                    call_function("dbg_async_io_hold_timer_callbacks", False);
+                    call_function("dbg_async_io_release_held_timer_callbacks");
+                }
+                if (bg_started) {
+                    bg_done.waitForZero(HangGuard);
+                }
+            }
+
+            TimerTarget target(ran_q, "worker-ran");
+            int id = target.armTimer(owner);
+            assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangGuard));
+            dbg_http_hold_at("timer-before-call", reached, release);
+            call_function("dbg_async_io_hold_timer_callbacks", False);
+            io_released = True;
+            bg_started = True;
+            background sub () {
+                on_exit bg_done.dec();
+                call_function("dbg_async_io_release_held_timer_callbacks");
+            }();
+
+            assertEq(0, reached.waitForZero(HangGuard), "worker parked for control timer");
+            release.dec();
+            assertEq("worker-ran", ran_q.get(HangGuard), "uncancelled worker-parked timer ran");
+            assertEq(0, bg_done.waitForZero(HangGuard));
+            assertFalse(AsyncIoController::cancelTimer(id), "cancelTimer() returns False after timer already ran");
+            assertEq((), logger.takeErrors(), "no callback errors");
+        }
+    }
+
+    #! Owner marked shutting down AFTER worker popped the timer item (workerLoop skip branch) must claim dispatched_timers
+    testOwnerShutdownDiscardInWorkerLeavesNoEntry() {
+        Queue ran_q();
+        string owner = makeOwner("worker-shutdown-discard");
+        call_function("dbg_async_io_hold_timer_callbacks", True);
+        bool io_released = False;
+        bool owner_marked = False;
+        Counter reached(1);
+        Counter release(1);
+        Counter bg_done(1);
+        bool bg_started = False;
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+            dbg_http_hold_clear();
+            if (!io_released) {
+                call_function("dbg_async_io_hold_timer_callbacks", False);
+                call_function("dbg_async_io_release_held_timer_callbacks");
+            }
+            if (owner_marked) {
+                call_function("dbg_async_io_mark_owner_shutting_down", owner, False);
+            }
+            if (bg_started) {
+                bg_done.waitForZero(HangGuard);
+            }
+        }
+
+        int id = AsyncIoController::addTimer(now_us(), sub () { ran_q.push(1); }, owner);
+        assertTrue(call_function("dbg_async_io_wait_held_timer_callbacks", 1, HangGuard),
+            "premise: timer fired and held before enqueue");
+
+        dbg_http_hold_at("timer-before-call", reached, release);
+        call_function("dbg_async_io_hold_timer_callbacks", False);
+        io_released = True;
+        bg_started = True;
+        background sub () {
+            on_exit bg_done.dec();
+            call_function("dbg_async_io_release_held_timer_callbacks");
+        }();
+
+        assertEq(0, reached.waitForZero(HangGuard),
+            "premise: worker popped timer item and is parked before shutdown check");
+        assertEq(0, ran_q.size(), "premise: callback has not run while worker is parked");
+
+        # Mark owner shutting down while the worker is holding the popped item -> workerLoop() hits owner_shutting_down
+        call_function("dbg_async_io_mark_owner_shutting_down", owner, True);
+        owner_marked = True;
+        release.dec();
+        assertEq(0, bg_done.waitForZero(HangGuard), "worker finished discarded item cleanly");
+
+        call_function("dbg_async_io_mark_owner_shutting_down", owner, False);
+        owner_marked = False;
+        AsyncIoController::flushCallbacksByOwner(owner);
+        assertEq(0, ran_q.size(), "premise: worker-discarded timer callback did not run");
+        assertFalse(AsyncIoController::cancelTimer(id),
+            "no stale dispatched_timers entry left after workerLoop() owner-shutdown discard");
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
+    #! Non-code timer (delivered via setTimerCallback) cancelled after dispatch never invokes timer callback
+    testNonCodeTimerCallbackCancelledAfterDispatch() {
+        Queue cb_q();
+        Counter reached(1);
+        Counter release(1);
+        AsyncIoController::setTimerCallback(sub (hash<TimerEventInfo> ev) {
+            cb_q.push(ev.udata);
+        });
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+            dbg_http_hold_clear();
+            AsyncIoController::flushCallbacks();
+            AsyncIoController::setTimerCallback();
+        }
+
+        # Arm wildcard hold before adding our non-code timer (no other timers are active in this test)
+        dbg_http_hold_at("timer-before-call", reached, release);
+        int id_cancel = AsyncIoController::addTimer(now_us(), "non-code-cancelled");
+        assertEq(0, reached.waitForZero(HangGuard), "worker parked for non-code timer");
+        assertEq(0, cb_q.size(), "non-code callback has not run while parked");
+        assertTrue(AsyncIoController::cancelTimer(id_cancel),
+            "cancelTimer() succeeds for dispatched non-code timer");
+        release.dec();
+        AsyncIoController::flushCallbacks();
+        assertEq(0, cb_q.size(), "cancelled non-code timer callback did not run");
+
+        # Positive control: a second non-code timer is NOT cancelled and DOES run
+        int id_keep = AsyncIoController::addTimer(now_us(), "non-code-ran");
+        assertEq("non-code-ran", cb_q.get(HangGuard), "uncancelled non-code timer callback ran");
+        assertFalse(AsyncIoController::cancelTimer(id_keep), "cancelTimer() returns False after non-code timer ran");
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
+    #! Premise check: timer-after-claim parks strictly after claimDispatchedTimer(), so cancelTimer() returns False
+    #! while parked and the claimed callback runs once released (kills moving the hold before the claim)
+    testTimerAfterClaimPremise() {
+        string owner = makeOwner("after-claim-premise");
+        Queue ran_q();
+        Counter reached(1);
+        Counter release(1);
+        on_exit {
+            if (release.getCount()) {
+                release.dec();
+            }
+            dbg_http_hold_clear();
+            AsyncIoController::flushCallbacksByOwner(owner);
+        }
+
+        dbg_http_hold_at("timer-after-claim", reached, release);
+        int id = AsyncIoController::addTimer(now_us(), sub () {
+            ran_q.push("ran-after-claim");
+        }, owner);
+        assertEq(0, reached.waitForZero(HangGuard),
+            "premise: worker parked at timer-after-claim");
+        assertEq(0, ran_q.size(), "premise: callback has not entered while parked at timer-after-claim");
+        assertFalse(AsyncIoController::cancelTimer(id),
+            "timer-after-claim is strictly after claimDispatchedTimer(): cancelTimer() returns False while parked");
+        release.dec();
+        assertEq("ran-after-claim", ran_q.get(HangGuard), "claimed timer callback ran after release");
+        AsyncIoController::flushCallbacksByOwner(owner);
+        assertEq((), logger.takeErrors(), "no callback errors");
+    }
+
+    #! Residual claim-to-invoke window: worker claimed the heartbeat timer (cancelTimer() returns False) and is parked
+    #! at timer-after-claim before callback->invoke() when the stream/client is deleted (qore#8925)
+    testHeartbeatDeleteAfterClaimNoError() {
+        # 1. Http2SseStream deleted after claim
+        {
+            Counter reached(1);
+            Counter release(1);
+            Socket s();
+            *Http2SseStream stream = new Http2SseStream(s, 1, NOTHING, True);
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                if (stream) {
+                    stream.close();
+                }
+                AsyncIoController::flushCallbacks();
+            }
+            dbg_http_hold_at("timer-after-claim", reached, release);
+            stream.setHeartbeat(1);
+            assertEq(0, reached.waitForZero(HangGuard),
+                "premise: worker claimed Http2SseStream heartbeat timer and parked before invoke");
+            stream.close();
+            delete stream;
+            release.dec();
+            AsyncIoController::flushCallbacks();
+            assertEq((), logger.takeErrors(),
+                "Http2SseStream heartbeat wrapper suppresses pre-entry OBJECT-ALREADY-DELETED after claim");
+        }
+
+        # 2. Http3SseStream deleted after claim
+        {
+            Counter reached(1);
+            Counter release(1);
+            Socket s();
+            *Http3SseStream stream = new Http3SseStream(s, 1, 1, NOTHING, True);
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                if (stream) {
+                    stream.close();
+                }
+                AsyncIoController::flushCallbacks();
+            }
+            dbg_http_hold_at("timer-after-claim", reached, release);
+            stream.setHeartbeat(1);
+            assertEq(0, reached.waitForZero(HangGuard),
+                "premise: worker claimed Http3SseStream heartbeat timer and parked before invoke");
+            stream.close();
+            delete stream;
+            release.dec();
+            AsyncIoController::flushCallbacks();
+            assertEq((), logger.takeErrors(),
+                "Http3SseStream heartbeat wrapper suppresses pre-entry OBJECT-ALREADY-DELETED after claim");
+        }
+
+        # 3. WebSocketClientHcioPollOp deleted after claim
+        {
+            Counter reached(1);
+            Counter release(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            *WebSocketClientHcioPollOp ws = new WebSocketClientHcioPollOp(hstream, NOTHING, NOTHING, NOTHING,
+                NOTHING, new Queue());
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                if (ws) {
+                    ws.clearCallbacks();
+                }
+                AsyncIoController::flushCallbacks();
+            }
+            dbg_http_hold_at("timer-after-claim", reached, release);
+            ws.start();
+            ws.setHeartbeat(1);
+            assertEq(0, reached.waitForZero(HangGuard),
+                "premise: worker claimed WebSocketClientHcioPollOp heartbeat timer and parked before invoke");
+            ws.clearCallbacks();
+            delete ws;
+            release.dec();
+            AsyncIoController::flushCallbacks();
+            assertEq((), logger.takeErrors(),
+                "WebSocketClientHcioPollOp heartbeat wrapper suppresses pre-entry OBJECT-ALREADY-DELETED after claim");
+        }
+    }
+
+    #! Residual claim-to-invoke window on WebSocket close timers: worker claimed the close timer and is parked at
+    #! timer-after-claim before callback->invoke() when the poll op / stream processor is deleted (qore#8925)
+    testCloseTimerDeleteAfterClaimNoError() {
+        # 1. WebSocketClientHcioPollOp::sendCloseIntern() deleted after claim
+        {
+            Counter reached(1);
+            Counter release(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            *WebSocketClientHcioPollOp ws = new WebSocketClientHcioPollOp(hstream, NOTHING, NOTHING, NOTHING,
+                NOTHING, new Queue());
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                if (ws) {
+                    ws.clearCallbacks();
+                }
+                AsyncIoController::flushCallbacks();
+            }
+            dbg_http_hold_at("timer-after-claim", reached, release);
+            ws.start();
+            ws.setCloseTimeout(1);
+            ws.sendClose(WSCC_NormalClosure);
+            assertEq(0, reached.waitForZero(HangGuard),
+                "premise: worker claimed WebSocketClientHcioPollOp::sendClose close timer and parked before invoke");
+            ws.clearCallbacks();
+            delete ws;
+            release.dec();
+            AsyncIoController::flushCallbacks();
+            assertEq((), logger.takeErrors(),
+                "WebSocketClientHcioPollOp sendClose close-timer wrapper suppresses pre-entry OBJECT-ALREADY-DELETED");
+        }
+
+        # 2. WebSocketClientHcioPollOp::startErrorClose() deleted after claim
+        {
+            Counter reached(1);
+            Counter release(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            *ProbeWebSocketClientHcioPollOp ws = new ProbeWebSocketClientHcioPollOp(hstream, new Queue());
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                if (ws) {
+                    ws.clearCallbacks();
+                }
+                AsyncIoController::flushCallbacks();
+            }
+            dbg_http_hold_at("timer-after-claim", reached, release);
+            ws.start();
+            ws.setCloseTimeout(1);
+            ws.triggerErrorClose(WSCC_ProtocolError, "err");
+            assertEq(0, reached.waitForZero(HangGuard),
+                "premise: worker claimed WebSocketClientHcioPollOp::startErrorClose close timer and parked before "
+                "invoke");
+            ws.clearCallbacks();
+            delete ws;
+            release.dec();
+            AsyncIoController::flushCallbacks();
+            assertEq((), logger.takeErrors(),
+                "WebSocketClientHcioPollOp startErrorClose close-timer wrapper suppresses pre-entry "
+                "OBJECT-ALREADY-DELETED");
+        }
+
+        # 3. WebSocketStreamProcessor::startClose() deleted after claim
+        {
+            Counter reached(1);
+            Counter release(1);
+            ProbeWsHandler handler();
+            hash<auto> st = startStubH2WebSocketStream(handler);
+            WebSocketConnection wsc = st.wsc;
+            *object proc = st.proc;
+            on_exit {
+                if (release.getCount()) {
+                    release.dec();
+                }
+                dbg_http_hold_clear();
+                wsc.setStreamProcessor();
+                if (proc) {
+                    proc.forceClose();
+                }
+                AsyncIoController::flushCallbacks();
+            }
+            dbg_http_hold_at("timer-after-claim", reached, release);
+            wsc.startStreamClose(WSCC_NormalClosure, "test");
+            assertEq(0, reached.waitForZero(HangGuard),
+                "premise: worker claimed WebSocketStreamProcessor close timer and parked before invoke");
+            wsc.setStreamProcessor();
+            proc.forceClose();
+            delete proc;
+            release.dec();
+            AsyncIoController::flushCallbacks();
+            assertEq((), logger.takeErrors(),
+                "WebSocketStreamProcessor close-timer wrapper suppresses pre-entry OBJECT-ALREADY-DELETED");
+        }
+    }
+%endif
+
+    #! Negative controls: heartbeatCallback() wrappers must NOT swallow:
+    #! - pre-entry non-OBJECT-ALREADY-DELETED exceptions (entered == False, kills removing ex.err != "OBJECT-ALREADY-DELETED")
+    #! - post-entry custom exceptions or post-entry OBJECT-ALREADY-DELETED (entered == True, kills removing entered ||)
+    testHeartbeatCallbackExceptionPreservation() {
+        # 0. Pre-entry non-OBJECT-ALREADY-DELETED exceptions (entered remains False) on all 3 wrappers
+        assertThrows("PROBE-H2-PRE-ENTRY", sub () {
+            code<nothing()> fn = ThrowingHttp2SseStream::wrapHeartbeatCallback(sub (int gen, reference<bool> entered) {
+                throw "PROBE-H2-PRE-ENTRY", "pre-entry non-OAD on Http2SseStream";
+            }, 1);
+            fn();
+        });
+        assertThrows("PROBE-H3-PRE-ENTRY", sub () {
+            code<nothing()> fn = ThrowingHttp3SseStream::wrapHeartbeatCallback(sub (int gen, reference<bool> entered) {
+                throw "PROBE-H3-PRE-ENTRY", "pre-entry non-OAD on Http3SseStream";
+            }, 1);
+            fn();
+        });
+        assertThrows("PROBE-WS-PRE-ENTRY", sub () {
+            code<nothing()> fn = ProbeWebSocketClientHcioPollOp::wrapHeartbeatCallback(
+                sub (int gen, reference<bool> entered) {
+                    throw "PROBE-WS-PRE-ENTRY", "pre-entry non-OAD on WebSocketClientHcioPollOp";
+                }, 1);
+            fn();
+        });
+
+        # 1a. Http2SseStream post-entry custom exception
+        {
+            Counter done(1);
+            Socket s();
+            ThrowingHttp2SseStream stream(s, done, False);
+            on_exit {
+                stream.close();
+                AsyncIoController::flushCallbacks();
+            }
+            stream.setHeartbeat(1);
+            assertEq(0, done.waitForZero(HangGuard), "premise: Http2SseStream handleHeartbeatTimer() entered and threw");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 Http2SseStream custom error, got: %y", errs));
+            assertRegex("PROBE-H2-HEARTBEAT-ERROR", errs[0]);
+        }
+
+        # 1b. Http2SseStream post-entry OBJECT-ALREADY-DELETED (on another object, after entered = True)
+        {
+            Counter done(1);
+            Socket s();
+            ThrowingHttp2SseStream stream(s, done, True);
+            on_exit {
+                stream.close();
+                AsyncIoController::flushCallbacks();
+            }
+            stream.setHeartbeat(1);
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: Http2SseStream handleHeartbeatTimer() entered and hit post-entry OAD");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 Http2SseStream post-entry OAD error, got: %y", errs));
+            assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+
+        # 2a. Http3SseStream post-entry custom exception
+        {
+            Counter done(1);
+            Socket s();
+            ThrowingHttp3SseStream stream(s, done, False);
+            on_exit {
+                stream.close();
+                AsyncIoController::flushCallbacks();
+            }
+            stream.setHeartbeat(1);
+            assertEq(0, done.waitForZero(HangGuard), "premise: Http3SseStream handleHeartbeatTimer() entered and threw");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 Http3SseStream custom error, got: %y", errs));
+            assertRegex("PROBE-H3-HEARTBEAT-ERROR", errs[0]);
+        }
+
+        # 2b. Http3SseStream post-entry OBJECT-ALREADY-DELETED (on another object, after entered = True)
+        {
+            Counter done(1);
+            Socket s();
+            ThrowingHttp3SseStream stream(s, done, True);
+            on_exit {
+                stream.close();
+                AsyncIoController::flushCallbacks();
+            }
+            stream.setHeartbeat(1);
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: Http3SseStream handleHeartbeatTimer() entered and hit post-entry OAD");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 Http3SseStream post-entry OAD error, got: %y", errs));
+            assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+
+        # 3a. WebSocketClientHcioPollOp post-entry custom exception (via on_poll_complete after ping send error)
+        {
+            Counter done(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            WebSocketClientHcioPollOp ws(hstream, NOTHING, NOTHING, NOTHING, sub () {
+                on_exit done.dec();
+                throw "PROBE-WS-HEARTBEAT-ERROR", "post-entry WebSocketClient heartbeat failure";
+            }, new Queue());
+            on_exit {
+                ws.clearCallbacks();
+                AsyncIoController::flushCallbacks();
+            }
+            ws.start();
+            ws.setHeartbeat(1);
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: WebSocketClientHcioPollOp handleHeartbeatTimer() entered and threw");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 WebSocketClient custom error, got: %y", errs));
+            assertRegex("PROBE-WS-HEARTBEAT-ERROR", errs[0]);
+        }
+
+        # 3b. WebSocketClientHcioPollOp post-entry OBJECT-ALREADY-DELETED (on another object, after entered = True)
+        {
+            Counter done(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            WebSocketClientHcioPollOp ws(hstream, NOTHING, NOTHING, NOTHING, sub () {
+                on_exit done.dec();
+                DummyDeletedTarget d();
+                DummyDeletedTarget d2 = d;
+                delete d;
+                d2.getVal();
+            }, new Queue());
+            on_exit {
+                ws.clearCallbacks();
+                AsyncIoController::flushCallbacks();
+            }
+            ws.start();
+            ws.setHeartbeat(1);
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: WebSocketClientHcioPollOp handleHeartbeatTimer() entered and hit post-entry OAD");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 WebSocketClient post-entry OAD error, got: %y", errs));
+            assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+    }
+
+    #! Negative controls: closeTimerCallback() wrappers must NOT swallow:
+    #! - pre-entry non-OBJECT-ALREADY-DELETED exceptions (entered == False, kills removing
+    #!   ex.err != "OBJECT-ALREADY-DELETED")
+    #! - post-entry custom exceptions or post-entry OBJECT-ALREADY-DELETED (entered == True, kills removing entered ||)
+    testCloseTimerCallbackExceptionPreservation() {
+        # 0. Pre-entry non-OBJECT-ALREADY-DELETED exception on WebSocketClientHcioPollOp::closeTimerCallback()
+        #    (WebSocketStreamProcessor is module-private and cannot be subclassed externally; its reachable runtime
+        #    paths — pre-entry OAD, post-entry custom exception, and post-entry OAD — are verified end-to-end below)
+        assertThrows("PROBE-WS-CLOSE-PRE-ENTRY", sub () {
+            code<nothing()> fn = ProbeWebSocketClientHcioPollOp::wrapCloseTimerCallback(
+                sub (reference<bool> entered) {
+                    throw "PROBE-WS-CLOSE-PRE-ENTRY", "pre-entry non-OAD on WebSocketClientHcioPollOp close timer";
+                });
+            fn();
+        });
+
+        # 1a. WebSocketClientHcioPollOp::sendCloseIntern() post-entry custom exception
+        {
+            Counter done(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            WebSocketClientHcioPollOp ws(hstream, NOTHING, NOTHING, NOTHING, sub () {
+                on_exit done.dec();
+                throw "PROBE-WS-CLOSE-ERROR", "post-entry WebSocketClient sendClose close-timer failure";
+            }, new Queue());
+            on_exit {
+                ws.clearCallbacks();
+                AsyncIoController::flushCallbacks();
+            }
+            ws.start();
+            ws.setCloseTimeout(1);
+            ws.sendClose(WSCC_NormalClosure);
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: WebSocketClientHcioPollOp handleCloseTimer() (sendClose) entered and threw");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 WebSocketClient sendClose custom error, got: %y", errs));
+            assertRegex("PROBE-WS-CLOSE-ERROR", errs[0]);
+        }
+
+        # 1b. WebSocketClientHcioPollOp::sendCloseIntern() post-entry OBJECT-ALREADY-DELETED
+        {
+            Counter done(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            WebSocketClientHcioPollOp ws(hstream, NOTHING, NOTHING, NOTHING, sub () {
+                on_exit done.dec();
+                DummyDeletedTarget d();
+                DummyDeletedTarget d2 = d;
+                delete d;
+                d2.getVal();
+            }, new Queue());
+            on_exit {
+                ws.clearCallbacks();
+                AsyncIoController::flushCallbacks();
+            }
+            ws.start();
+            ws.setCloseTimeout(1);
+            ws.sendClose(WSCC_NormalClosure);
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: WebSocketClientHcioPollOp handleCloseTimer() (sendClose) entered and hit post-entry OAD");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 WebSocketClient sendClose post-entry OAD error, got: %y",
+                errs));
+            assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+
+        # 2a. WebSocketClientHcioPollOp::startErrorClose() post-entry custom exception
+        {
+            Counter done(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            ProbeWebSocketClientHcioPollOp ws(hstream, new Queue(), sub () {
+                on_exit done.dec();
+                throw "PROBE-WS-ERRCLOSE-ERROR", "post-entry WebSocketClient startErrorClose close-timer failure";
+            });
+            on_exit {
+                ws.clearCallbacks();
+                AsyncIoController::flushCallbacks();
+            }
+            ws.start();
+            ws.setCloseTimeout(1);
+            ws.triggerErrorClose(WSCC_ProtocolError, "err");
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: WebSocketClientHcioPollOp handleCloseTimer() (startErrorClose) entered and threw");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 WebSocketClient startErrorClose custom error, got: %y",
+                errs));
+            assertRegex("PROBE-WS-ERRCLOSE-ERROR", errs[0]);
+        }
+
+        # 2b. WebSocketClientHcioPollOp::startErrorClose() post-entry OBJECT-ALREADY-DELETED
+        {
+            Counter done(1);
+            StubHcioConn conn();
+            StubHcioStream hstream(conn);
+            ProbeWebSocketClientHcioPollOp ws(hstream, new Queue(), sub () {
+                on_exit done.dec();
+                DummyDeletedTarget d();
+                DummyDeletedTarget d2 = d;
+                delete d;
+                d2.getVal();
+            });
+            on_exit {
+                ws.clearCallbacks();
+                AsyncIoController::flushCallbacks();
+            }
+            ws.start();
+            ws.setCloseTimeout(1);
+            ws.triggerErrorClose(WSCC_ProtocolError, "err");
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: WebSocketClientHcioPollOp handleCloseTimer() (startErrorClose) entered and hit post-entry "
+                "OAD");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 WebSocketClient startErrorClose post-entry OAD error, "
+                "got: %y", errs));
+            assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+
+        # 3a. WebSocketStreamProcessor::startClose() post-entry custom exception
+        {
+            Counter done(1);
+            ProbeWsHandler handler();
+            handler.setLogger(new ThrowingCloseTimerLogger(done, False));
+            hash<auto> st = startStubH2WebSocketStream(handler);
+            WebSocketConnection wsc = st.wsc;
+            object proc = st.proc;
+            on_exit {
+                wsc.setStreamProcessor();
+                proc.forceClose();
+                AsyncIoController::flushCallbacks();
+            }
+            wsc.startStreamClose(WSCC_NormalClosure, "test");
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: WebSocketStreamProcessor handleCloseTimer() entered and threw");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 WebSocketStreamProcessor custom error, got: %y", errs));
+            assertRegex("PROBE-WSH-CLOSE-ERROR", errs[0]);
+        }
+
+        # 3b. WebSocketStreamProcessor::startClose() post-entry OBJECT-ALREADY-DELETED
+        {
+            Counter done(1);
+            ProbeWsHandler handler();
+            handler.setLogger(new ThrowingCloseTimerLogger(done, True));
+            hash<auto> st = startStubH2WebSocketStream(handler);
+            WebSocketConnection wsc = st.wsc;
+            object proc = st.proc;
+            on_exit {
+                wsc.setStreamProcessor();
+                proc.forceClose();
+                AsyncIoController::flushCallbacks();
+            }
+            wsc.startStreamClose(WSCC_NormalClosure, "test");
+            assertEq(0, done.waitForZero(HangGuard),
+                "premise: WebSocketStreamProcessor handleCloseTimer() entered and hit post-entry OAD");
+            AsyncIoController::flushCallbacks();
+            list<string> errs = logger.takeErrors();
+            assertEq(1, errs.size(), sprintf("expected 1 WebSocketStreamProcessor post-entry OAD error, got: %y",
+                errs));
+            assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
+        }
+    }
+}

@@ -47,8 +47,13 @@
 
 class QoreLoggerLayoutPattern : public QoreLoggerPattern {
 public:
-    static SimpleRefHolder<QoreStringNode> HostName;
-    static SimpleRefHolder<QoreStringNode> LineDelimeter;
+    static SimpleRefHolder<QoreStringNode>& HostName;
+    static SimpleRefHolder<QoreStringNode>& LineDelimeter;
+
+    //! releases the static strings; called when the module is deleted
+    /** Their holders are never destroyed, so the strings are released here, while the types still exist (qore#8833)
+    */
+    DLLLOCAL static void del();
 
     DLLLOCAL QoreLoggerLayoutPattern(QoreObject* self) : QoreLoggerPattern(self),
             host_info(callerMayReadExternalInfo()) {

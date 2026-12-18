@@ -115,7 +115,11 @@ generated manifest of the current generation. At install time it, in order:
    only;
 5. prunes locale and domain directories the removals emptied;
 6. publishes the new manifest last, and atomically (staged copy + `rename`),
-   unless the installed manifest already holds the same content.
+   unless the installed manifest already holds the same content;
+7. lists the manifest in CMake's `install_manifest.txt` (without `DESTDIR`, as
+   `file(INSTALL)` lists what it installs), whether it was rewritten or not, so
+   that an uninstall or a file inventory driven by the install manifest sees it
+   like the fragments (qore#9464).
 
 Step 3 runs on every install, not only the bootstrap generation: the invariant it
 rests on does not weaken over time, and running it always makes reconciliation

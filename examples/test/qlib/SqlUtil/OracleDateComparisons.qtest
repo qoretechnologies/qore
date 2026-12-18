@@ -68,6 +68,7 @@ class OracleDateComparisonTest inherits QUnit::Test {
         *OracleTable table;
         *OracleTable table2;
         *OracleTable plan_table;
+        *string skip_reason;
 
         #! row id -> hash of the row's d and ts values; ts is null in the row of a null d
         hash<string, hash<auto>> rows;
@@ -83,6 +84,7 @@ class OracleDateComparisonTest inherits QUnit::Test {
             # without a datasource, the tests skip; one whose database cannot be connected to fails a test
             # case of its own (qore#6934)
             string reason = TestRun::getConnectFailureReason("no DB connection", ex);
+            skip_reason = reason;
             if (reason =~ /^precondition failure: /) {
                 addTestCase("the database can be connected to", sub () { fail(reason); });
             }
@@ -112,19 +114,22 @@ class OracleDateComparisonTest inherits QUnit::Test {
         }
     }
 
-    private Datasource getDatasource() {
+    private *Datasource getDatasource() {
 %ifdef NoOracle
-        testSkip("no oracle module");
+        skip_reason = "no oracle module";
+        return;
 %endif
         # the run's own schema: tests that run at the same time do not share the objects of this one
         string connstr = OracleRunSchema::getConnectionString(m_options.connstr ?? ENV.QORE_DB_CONNSTR_ORACLE,
             "OracleDateComparisons") ?? "";
         if (!connstr.val()) {
-            testSkip("no DB connection");
+            skip_reason = "no DB connection";
+            return;
         }
         Datasource ds(connstr);
         if (ds.getDriverName() != "oracle") {
-            testSkip("not an oracle connection");
+            skip_reason = "not an oracle connection";
+            return;
         }
         ds.open();
         return ds;
@@ -190,7 +195,7 @@ class OracleDateComparisonTest inherits QUnit::Test {
 
     testWhereSql() {
         if (!ds) {
-            testSkip("no DB connection");
+            testSkip("%s", skip_reason ?? "no DB connection");
         }
 
         date v = Base + 500ms;
@@ -229,7 +234,7 @@ class OracleDateComparisonTest inherits QUnit::Test {
 
     testWhereResults() {
         if (!ds) {
-            testSkip("no DB connection");
+            testSkip("%s", skip_reason ?? "no DB connection");
         }
 
         foreach string column in ("d", "ts") {
@@ -271,7 +276,7 @@ class OracleDateComparisonTest inherits QUnit::Test {
 
     testExpressionSql() {
         if (!ds) {
-            testSkip("no DB connection");
+            testSkip("%s", skip_reason ?? "no DB connection");
         }
 
         date v = Base + 500ms;
@@ -298,7 +303,7 @@ class OracleDateComparisonTest inherits QUnit::Test {
 
     testExpressionResults() {
         if (!ds) {
-            testSkip("no DB connection");
+            testSkip("%s", skip_reason ?? "no DB connection");
         }
 
         foreach string column in ("d", "ts") {
@@ -322,7 +327,7 @@ class OracleDateComparisonTest inherits QUnit::Test {
 
     testUnchanged() {
         if (!ds) {
-            testSkip("no DB connection");
+            testSkip("%s", skip_reason ?? "no DB connection");
         }
 
         date v = Base + 500ms;
@@ -358,7 +363,7 @@ class OracleDateComparisonTest inherits QUnit::Test {
 
     testJoin() {
         if (!ds) {
-            testSkip("no DB connection");
+            testSkip("%s", skip_reason ?? "no DB connection");
         }
 
         date v = Base + 500ms;
@@ -386,7 +391,7 @@ class OracleDateComparisonTest inherits QUnit::Test {
 
     testUpdateDelete() {
         if (!ds) {
-            testSkip("no DB connection");
+            testSkip("%s", skip_reason ?? "no DB connection");
         }
 
         date v = Base + 500ms;
@@ -407,7 +412,7 @@ class OracleDateComparisonTest inherits QUnit::Test {
     */
     testIndexRangeScan() {
         if (!ds) {
-            testSkip("no DB connection");
+            testSkip("%s", skip_reason ?? "no DB connection");
         }
 
         if (!plan_table) {

@@ -36,6 +36,7 @@
 #include "qore/intern/StatementBlock.h"
 #include "qore/intern/qore_thread_intern.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/typed_hash_decl_private.h"
 
 
 #include <qore/safe_dslist>
@@ -45,6 +46,7 @@
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
+#include <limits>
 #include <utility>
 
 namespace {
@@ -402,6 +404,8 @@ QoreException* QoreException::replaceTop(const QoreListNode& new_ex, ExceptionSi
         }
     }
     if (new_ex.size() > 0) {
+        // replacing the exception with user-supplied values clears the runtime deleted-object tag (qore#9112)
+        deleted_obj = nullptr;
         err.discard(&xsink);
         err = new_ex.getReferencedEntry(0);
         if (new_ex.size() > 1) {
@@ -426,6 +430,8 @@ int64 QoreException::getDebugId() {
 
 QoreException* QoreException::rethrow() {
     QoreExceptionHolder e(new QoreException(*this));
+    // Preserve runtime deleted-object identity only across rethrow (not arbitrary stored copies; qore#9112)
+    e->deleted_obj = deleted_obj;
 
     // insert current position as a rethrow entry in the new callstack
     QoreListNode* l = e->callStack;
@@ -453,6 +459,296 @@ QoreException* QoreException::rethrow() {
 }
 
 int QORE_MAX_EXCEPTIONS = 20;
+
+// the error of an invalid value of an ExceptionInfo hash given to Qore::set_exception_chain() (qore#8755)
+static void q_exception_info_error(ExceptionSink* xsink, const char* path, const char* key, const char* expected,
+        QoreValue v) {
+    xsink->raiseException("SET-EXCEPTION-CHAIN-ERROR", "set_exception_chain(): %s.%s is %s; expecting %s", path, key,
+        v.isNothing() ? "missing" : v.getTypeName(), expected);
+}
+
+// gets a string value of an ExceptionInfo hash, if it is given; returns -1 if an exception was raised
+static int q_exception_info_string(const QoreHashNode& info, const char* path, const char* key, std::string& str,
+        ExceptionSink* xsink) {
+    QoreValue v = info.getKeyValue(key);
+    if (v.isNothing()) {
+        return 0;
+    }
+    if (v.getType() != NT_STRING) {
+        q_exception_info_error(xsink, path, key, "a string", v);
+        return -1;
+    }
+    // the value can be an inline short string, which has no QoreStringNode
+    QoreStringValueHelper sv(v);
+    TempEncodingHelper tmp(*sv, QCS_DEFAULT, xsink);
+    if (!tmp) {
+        return -1;
+    }
+    str = tmp->c_str();
+    return 0;
+}
+
+// gets an integer value of an ExceptionInfo hash, if it is given; returns -1 if an exception was raised
+static int q_exception_info_int(const QoreHashNode& info, const char* path, const char* key, int& i,
+        ExceptionSink* xsink) {
+    QoreValue v = info.getKeyValue(key);
+    if (v.isNothing()) {
+        return 0;
+    }
+    if (v.getType() != NT_INT) {
+        q_exception_info_error(xsink, path, key, "an integer", v);
+        return -1;
+    }
+    int64 n = v.getAsBigInt();
+    if (n < std::numeric_limits<int>::min() || n > std::numeric_limits<int>::max()) {
+        xsink->raiseException("SET-EXCEPTION-CHAIN-ERROR", "set_exception_chain(): %s.%s is " QLLD "; expecting an "
+            "integer from %d to %d", path, key, n, std::numeric_limits<int>::min(), std::numeric_limits<int>::max());
+        return -1;
+    }
+    i = static_cast<int>(n);
+    return 0;
+}
+
+QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char* path, bool no_external_info,
+        ExceptionSink* xsink) {
+#ifdef DEBUG
+    QoreDbgExceptionConstructionScope dbg_scope;
+    if (qore_dbg_exception_construction_fails()) {
+        throw std::bad_alloc();
+    }
+#endif
+    // err, desc and arg can have any value, as with throw (an exception thrown without a value has no err), so that
+    // every exception hash that a catch block gets is accepted
+    QoreValue err = info.getKeyValue("err");
+
+    // a "System" exception is one of the runtime, any other a user exception; any string is accepted, so that a
+    // masking function that rewrites every string of the hash cannot make it invalid
+    qore_call_t type = CT_USER;
+    {
+        QoreValue v = info.getKeyValue("type");
+        if (!v.isNothing()) {
+            if (v.getType() != NT_STRING) {
+                q_exception_info_error(xsink, path, "type", "a string", v);
+                return nullptr;
+            }
+            // the value can be an inline short string, which has no QoreStringNode
+            QoreStringDataHelper type_str(v);
+            if (!strcmp(type_str.c_str(), "System")) {
+                type = CT_BUILTIN;
+            }
+        }
+    }
+    // an exception of the runtime always has an error code and a description, which are reported for it
+    if (type == CT_BUILTIN) {
+        for (const char* key : {"err", "desc"}) {
+            QoreValue v = info.getKeyValue(key);
+            if (v.getType() != NT_STRING || QoreStringDataHelper(v).empty()) {
+                xsink->raiseException("SET-EXCEPTION-CHAIN-ERROR", "set_exception_chain(): %s.%s is %s; expecting a "
+                    "string that is not empty, as %s.type is \"System\"", path, key,
+                    v.isNothing() ? "missing" : (v.getType() == NT_STRING ? "an empty string" : v.getTypeName()),
+                    path);
+                return nullptr;
+            }
+        }
+    }
+
+    QoreExceptionLocation loc;
+    if (q_exception_info_string(info, path, "file", loc.file, xsink)
+            || q_exception_info_string(info, path, "source", loc.source, xsink)
+            || q_exception_info_string(info, path, "lang", loc.lang, xsink)
+            || q_exception_info_int(info, path, "line", loc.start_line, xsink)
+            || q_exception_info_int(info, path, "endline", loc.end_line, xsink)
+            || q_exception_info_int(info, path, "offset", loc.offset, xsink)) {
+        return nullptr;
+    }
+    // the language of the code of an exception is always given
+    if (loc.lang.empty()) {
+        loc.lang = "Qore";
+    }
+    // code restricted from external information gives paths with the file names of the sources only, as it is given
+    // them (qore#7507)
+    if (no_external_info) {
+        if (!loc.file.empty()) {
+            loc.file = qore_path_file_name(loc.file.c_str());
+        }
+        if (!loc.source.empty()) {
+            loc.source = qore_path_file_name(loc.source.c_str());
+        }
+    }
+
+    // the call stack is a list of the exception's own, as it is not given to the code that gave the hash; its
+    // entries are CallStackInfo hashes, as in an exception of the runtime: a CallStackInfo hash is shared, as it is
+    // never changed, and any other hash, such as the untyped hash that a function that rewrites the values of any hash
+    // returns, is checked and made a CallStackInfo hash, so that typed code can read the chain
+    ReferenceHolder<QoreListNode> call_stack(new QoreListNode(hashdeclCallStackInfo->getTypeInfo()), xsink);
+    {
+        QoreValue v = info.getKeyValue("callstack");
+        if (!v.isNothing()) {
+            if (v.getType() != NT_LIST) {
+                q_exception_info_error(xsink, path, "callstack", "a list of CallStackInfo hashes", v);
+                return nullptr;
+            }
+            ConstListIterator i(v.get<const QoreListNode>());
+            while (i.next()) {
+                QoreValue e = i.getValue();
+                if (e.getType() != NT_HASH) {
+                    xsink->raiseException("SET-EXCEPTION-CHAIN-ERROR", "set_exception_chain(): %s.callstack[%zu] is "
+                        "%s; expecting a CallStackInfo hash", path, i.index(), e.getTypeName());
+                    return nullptr;
+                }
+                const QoreHashNode* eh = e.get<const QoreHashNode>();
+                ReferenceHolder<QoreHashNode> h(xsink);
+                if (eh->getHashDecl() == hashdeclCallStackInfo) {
+                    h = no_external_info ? eh->copy() : eh->hashRefSelf();
+                } else {
+                    ExceptionSink conv;
+                    h = typed_hash_decl_private::get(*hashdeclCallStackInfo)->newHash(eh, true, &conv);
+                    if (conv) {
+                        QoreStringValueHelper err(conv.getExceptionErr());
+                        QoreStringValueHelper desc(conv.getExceptionDesc());
+                        xsink->raiseException("SET-EXCEPTION-CHAIN-ERROR", "set_exception_chain(): %s.callstack[%zu] "
+                            "is not a CallStackInfo hash: %s: %s", path, i.index(), err->c_str(), desc->c_str());
+                        conv.clear();
+                        return nullptr;
+                    }
+                    assert(h);
+                }
+                if (no_external_info) {
+                    qore_restrict_location_paths(**h);
+                }
+                // the list owns the hash whatever the outcome of the push (also when memory cannot be allocated)
+                call_stack->push(h.release(), xsink);
+            }
+        }
+    }
+
+    // the allocation is made before the arguments are evaluated (C++17), and the constructor cannot fail: the values
+    // are referenced only once the exception exists to own them
+    return new QoreException(FromInfo, type, err.refSelf(), info.getKeyValue("desc").refSelf(),
+        info.getKeyValue("arg").refSelf(), call_stack.release(), loc);
+}
+
+namespace {
+//! Owns the exceptions of a chain being made until they replace a chain (qore#8755)
+class QoreExceptionChainHolder {
+public:
+    explicit QoreExceptionChainHolder(ExceptionSink* xsink) : xsink(xsink) {
+    }
+
+    ~QoreExceptionChainHolder() {
+        if (head) {
+            head->del(xsink);
+        }
+    }
+
+    void append(QoreException* e) noexcept {
+        if (tail) {
+            tail->next = e;
+        } else {
+            head = e;
+        }
+        tail = e;
+    }
+
+    QoreException* release() noexcept {
+        QoreException* rv = head;
+        head = tail = nullptr;
+        return rv;
+    }
+
+    QoreExceptionChainHolder(const QoreExceptionChainHolder&) = delete;
+    QoreExceptionChainHolder& operator=(const QoreExceptionChainHolder&) = delete;
+
+private:
+    QoreException* head = nullptr;
+    QoreException* tail = nullptr;
+    ExceptionSink* xsink;
+};
+}
+
+void qore_set_exception_chain(const QoreHashNode* next, ExceptionSink* xsink) {
+    ExceptionSink* owner;
+    QoreException* ex = catch_get_current_exception(owner);
+    if (!ex) {
+        xsink->raiseException("NO-EXCEPTION-BEING-HANDLED", "set_exception_chain() was called with no exception being "
+            "handled on the current thread; it can only be called while a catch block or an on_error handler runs");
+        return;
+    }
+    // only the code of the Program that handles the exception can change its chain: code of another Program that the
+    // handler calls, such as a child Program or a callback, cannot drop or rewrite the exceptions of the handler's
+    if (ex->handler_pgm && ex->handler_pgm != getProgram()) {
+        xsink->raiseException("SET-EXCEPTION-CHAIN-ERROR", "set_exception_chain() was called by the code of a Program "
+            "other than the one whose catch block or on_error handler handles the exception; only the code of that "
+            "Program can change the exception's chain");
+        return;
+    }
+
+    // the text of the chain made by code that is sandboxed or acts for sandboxed code is reported marked, as the text
+    // that it gives with rethrow is (see replaceTop(), qore#7139); a chain that replaces a chain with an exception of
+    // such code is marked too, as its text can be that of the exception rewritten (ex: masked)
+    qore_program_id_t sandboxed_pgm_id = 0;
+    bool sandboxed = qore_code_origin_sandboxed(&sandboxed_pgm_id);
+    if (!sandboxed) {
+        for (const QoreException* e = ex->next; e; e = e->next) {
+            if (e->sandboxed) {
+                sandboxed = true;
+                sandboxed_pgm_id = e->sandboxed_pgm_id;
+                break;
+            }
+        }
+    }
+    bool no_external_info = runtime_no_external_info();
+
+    // the new chain is made whole before it replaces the old one, which an error leaves unchanged
+    QoreExceptionChainHolder chain(xsink);
+    std::string path = "next";
+    int level = 0;
+    for (const QoreHashNode* info = next; info;) {
+        // the chain of an exception hash has at most QORE_MAX_EXCEPTIONS exceptions (makeExceptionObjectImpl())
+        if (++level > QORE_MAX_EXCEPTIONS) {
+            xsink->raiseException("SET-EXCEPTION-CHAIN-ERROR", "set_exception_chain(): the chain has more than %d "
+                "exceptions", QORE_MAX_EXCEPTIONS);
+            return;
+        }
+        QoreException* e = QoreException::makeFromInfo(*info, path.c_str(), no_external_info, xsink);
+        if (!e) {
+            assert(*xsink);
+            return;
+        }
+        chain.append(e);
+        if (sandboxed) {
+            e->sandboxed = true;
+            e->sandboxed_pgm_id = sandboxed_pgm_id;
+        }
+        QoreValue v = info->getKeyValue("next");
+        if (v.isNothing()) {
+            break;
+        }
+        if (v.getType() != NT_HASH) {
+            q_exception_info_error(xsink, path.c_str(), "next", "an ExceptionInfo hash", v);
+            return;
+        }
+        info = v.get<const QoreHashNode>();
+        path += ".next";
+    }
+
+    // nothing below can fail
+    QoreException* new_next = chain.release();
+    QoreException* old;
+    if (owner) {
+        // the exception of an on_error handler is the first exception of the sink, whose rest is its chain
+        old = qore_es_private::get(*owner)->replaceChain(new_next);
+    } else {
+        old = ex->next;
+        ex->next = new_next;
+    }
+    // the exception is no longer one raised by the runtime alone for a deleted object, as with a rethrow with new
+    // values (see replaceTop(), qore#9112)
+    ex->deleted_obj = nullptr;
+    if (old) {
+        old->del(xsink);
+    }
+}
 
 // Gives a location's path to code restricted from external information: the file name of the source, as the
 // directories of the host are external information (qore#7507); out of line, as only such code calls it

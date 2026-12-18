@@ -224,7 +224,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     hash<auto> doGet(string path, *hash<auto> params) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doGet: GET %s with params: %y", path, params));
+        @debug(log(LoggerLevel::DEBUG, "doGet: GET %s with params: %y", path, http_mask_value(params)));
         string url = path;
         if (params) {
             url += "?" + buildQueryString(params);
@@ -257,7 +257,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     hash<auto> doPost(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = rest.restPost(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPost: success, response keys: %y", keys response.body));
@@ -276,7 +276,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     hash<auto> doPostFormEncoded(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPostFormEncoded: POST %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doPostFormEncoded: POST %s with body: %y", path, http_mask_value(body)));
 
         # Build form-encoded body string
         string encoded_body = "";
@@ -298,7 +298,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
             encoded_body = parts.join("&");
         }
 
-        @debug(log(LoggerLevel::DEBUG, "doPostFormEncoded: encoded body: %s", encoded_body));
+        @debug(log(LoggerLevel::DEBUG, "doPostFormEncoded: encoded body: %s", http_mask_value(encoded_body)));
 
         # Set Content-Type header and send the encoded body as-is; the client is shared, so the body is sent
         # with a raw request instead of changing the serialization of the client
@@ -326,7 +326,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
         @debug(log(LoggerLevel::DEBUG, "doPostMultipart: POST %s with body: %y, attachments: %d",
-            path, body, attachments ? attachments.size() : 0));
+            path, http_mask_value(body), attachments ? attachments.size() : 0));
 
         # Build multipart form data message
         Mime::MultiPartFormDataMessage msg();
@@ -373,7 +373,7 @@ public class MailgunDataProviderBase inherits DataProvider::AbstractDataProvider
     hash<auto> doPut(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPut: PUT %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doPut: PUT %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = rest.restPut(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPut: success, response keys: %y", keys response.body));

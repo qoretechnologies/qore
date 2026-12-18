@@ -40,6 +40,8 @@
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/LocalVar.h"
+#include "qore/intern/qore_string_private.h"
+#include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/qore_aot_deps.h"
@@ -329,12 +331,12 @@ static_assert(source_domain_union() == QDOM_ALL, "source_domain_names does not m
 int64 qore_get_source_domain(const char* name) {
     assert(name);
     for (const SourceDomainName& i : source_domain_names) {
-        if (!strcasecmp(i.name, name)) {
+        if (!qore_ascii_strcasecmp(i.name, name)) {
             return i.dom;
         }
     }
     for (const SourceDomainName& i : source_domain_aliases) {
-        if (!strcasecmp(i.name, name)) {
+        if (!qore_ascii_strcasecmp(i.name, name)) {
             return i.dom;
         }
     }
@@ -891,7 +893,30 @@ size_t qore_program_private::dbgGetLiveProgramCount() {
 }
 #endif
 
+void qore_queue_private::fixupOutputAfterFork() {
+    // No queue code calls fork under the lock. A busy copy can contain a partially linked list or a
+    // partially updated error. Abandon only that child snapshot, without traversing it (or calling hooks).
+    if (l.trylock()) {
+        new (this) qore_queue_private();
+        setLenIntern(Queue_Deleted);
+        return;
+    }
+    l.unlock();
+    // A reader may have been sleeping on an otherwise consistent queue when the parent forked.
+    qore_condition_ops(read_cond).reinitAfterFork();
+    qore_condition_ops(write_cond).reinitAfterFork();
+    read_waiting.store(0, std::memory_order_relaxed);
+    write_waiting.store(0, std::memory_order_relaxed);
+}
+
 void qore_program_private::fixupAfterFork(int tid, ThreadProgramData* tpd) {
+    // Captured output belongs to the parent. Reset the copied mutex for destruction, and repair the queue
+    // before the thread hub (which can share it) or the owner's Queue destructor can use its child copy.
+    if (Queue* queue = output_queue.load(std::memory_order_acquire)) {
+        inherited_output = true;
+        new (&output_lock) std::mutex();
+        qore_queue_private::get(*queue)->fixupOutputAfterFork();
+    }
     plock.reinitAfterFork(&ma_recursive);
     qore_condition_ops(pcond).reinitAfterFork();
     // a thread of the parent that created or destroyed a variant of the Program's code can have held it; the list
@@ -995,6 +1020,12 @@ void qore_program_private::fixupAfterFork(int tid, ThreadProgramData* tpd) {
             i->reinitLockAfterFork();
         }
     }
+    // the runtime namespace lock of the root namespace can be held by a vanished parent thread (for example, a thread
+    // entering a class's namespace or clearing the Program); reinitialize it so writers in the child (including
+    // ~qore_root_ns_private()) do not deadlock on vanished readers (qore#8155)
+    if (RootNS) {
+        qore_root_ns_private::get(*RootNS)->fixupAfterFork(tid);
+    }
 }
 
 namespace {
@@ -1030,6 +1061,11 @@ void qore_program_private::fixupAllAfterFork(int tid, ThreadProgramData* tpd) {
     for (QoreProgram* p : qore_program_set) {
         qore_program_private* pp = qore_program_private::get(*p);
         pp->fixupAfterFork(tid, tpd);
+    }
+    // the static system namespace is not owned by a Program in qore_program_set, but newProgram() copies from it
+    // under its runtime namespace read lock
+    if (staticSystemNamespace) {
+        qore_root_ns_private::get(*staticSystemNamespace)->fixupAfterFork(tid);
     }
     // every debug program, once, also one that is attached to no Program (issue #6404)
     if (qore_debug_program_set) {
@@ -1192,6 +1228,14 @@ int qore_program_private::checkCallerParseRestrictions(ExceptionSink* xsink) {
     if (!restrictions) {
         return 0;
     }
+    // the Program of a library module that its header trusts with uncontrolled APIs is relieved of the restriction
+    // classes of uncontrolled APIs that it has; code that restricted code has parsed in it would get that relief, so
+    // the classes of the calling code count as PO_NO_UNCONTROLLED_APIS, which such a Program does not have
+    // (qore#7832)
+    if ((module_trusted_dom & QDOM_UNCONTROLLED_API)
+            && (restrictions.getLo() & QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS)) {
+        restrictions |= QoreParseOptions(PO_NO_UNCONTROLLED_APIS);
+    }
     // the check and the lock are one step with the changes of the options that are checked against the lock: the
     // write lock before po_mutex (see po_mutex)
     std::lock_guard<std::recursive_mutex> lg(pwo.parse_options.writeLock());
@@ -1351,7 +1395,8 @@ void qore_program_private::markSandboxedParse() {
 }
 
 #ifdef DEBUG
-std::atomic<qore_program_private_base::dbg_teardown_hook_t> qore_program_private_base::dbg_teardown_hook{nullptr};
+static_assert(std::is_trivially_destructible_v<qore_program_private_base::TeardownHookPtr>);
+qore_program_private_base::TeardownHookPtr qore_program_private_base::dbg_teardown_hook;
 std::atomic<int> qore_program_private_base::dbg_cancel_fast_closed{-1};
 std::atomic<qore_program_private_base::dbg_thread_container_hook_t>
     qore_program_private_base::dbg_thread_container_hook{nullptr};
@@ -1518,12 +1563,98 @@ void qore_program_private::registerProgram() {
     printd(5, "qore_program_private::registerProgram() this: %p pgm: %p, pgmid: " QLLD "\n", this, pgm, (int64)programId);
 }
 
+bool qore_program_private::setOutput(QoreProgram* caller, Queue* queue, ExceptionSink* xsink) {
+    if (!caller || caller == pgm || creator_ids.empty() || creator_ids.front() != caller->getProgramId()
+            || qore_get_calling_program() == pgm) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "only the Program that created this Program can set its output");
+        return false;
+    }
+    if (queue->getMax() >= 0) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "the output queue must be unbounded");
+        return false;
+    }
+    Queue* expected = nullptr;
+    if (!output_queue.compare_exchange_strong(expected, queue)) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "the Program already has an output destination");
+        return false;
+    }
+    return true;
+}
+
+bool qore_program_private::checkInheritedOutput(size_t len, ExceptionSink* xsink) const {
+    if (!inherited_output) {
+        return false;
+    }
+    if (len && !*xsink) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "a forked child cannot write to its parent's output queue");
+    }
+    return true;
+}
+
+bool qore_program_inherited_output(int fd, size_t len, ExceptionSink* xsink) {
+    if (!xsink || (fd != 1 && fd != 2)) {
+        return false;
+    }
+    QoreProgram* caller = qore_get_calling_program();
+    return caller && qore_program_private::get(*caller)->checkInheritedOutput(len, xsink);
+}
+
+bool qore_program_private::writeOutput(int fd, const void* data, size_t len, ExceptionSink* xsink) {
+    Queue* queue = output_queue.load(std::memory_order_acquire);
+    if (!queue) {
+        return false;
+    }
+    if (!len || !data || *xsink || checkInheritedOutput(len, xsink)) {
+        return true;
+    }
+    // A slow consumer cannot block a writer holding a File lock. Limit both the allocation and the backlog.
+    if (len > 65536) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "a single output write exceeds 65536 bytes");
+        return true;
+    }
+    SimpleRefHolder<QoreStringNode> text(new QoreStringNode(static_cast<const char*>(data), len, QCS_UTF8));
+    if (!qore_string_encoding_valid(**text)) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "expected UTF-8 output");
+        return true;
+    }
+    ReferenceHolder<QoreHashNode> msg(new QoreHashNode(autoTypeInfo), xsink);
+    msg->setKeyValue("program_id", static_cast<int64>(getProgramId()), xsink);
+    msg->setKeyValue("stream", new QoreStringNode(fd == 1 ? "stdout" : "stderr"), xsink);
+    msg->setKeyValue("text", text.release(), xsink);
+    if (!*xsink) {
+        std::lock_guard<std::mutex> lock(output_lock);
+        if (queue->size() >= 256) {
+            xsink->raiseException("PROGRAM-OUTPUT-ERROR", "the output queue has 256 or more pending messages");
+        } else {
+            // Do not expose the owner's queue error or fall back to a process descriptor.
+            ExceptionSink err;
+            if (qore_queue_ops(queue).tryPush(&err, msg.release(), true) != QoreQueue::QTP_PUSHED) {
+                err.clear();
+                xsink->raiseException("PROGRAM-OUTPUT-ERROR", "the output queue is unavailable");
+            }
+        }
+    }
+    return true;
+}
+
+bool qore_program_output(int fd, const void* data, size_t len, ExceptionSink* xsink) {
+    if (!xsink || (fd != 1 && fd != 2)) {
+        return false;
+    }
+    // A library's code serves the calling Program, including on its background threads.
+    QoreProgram* caller = qore_get_calling_program();
+    return caller && qore_program_private::get(*caller)->writeOutput(fd, data, len, xsink);
+}
+
 qore_program_private::~qore_program_private() {
     // each user variant of the Program's code holds a dependency reference to it until it unregisters
     assert(!user_variants);
     // the old values of process-information variables emptied after the Program's data were released
     {
         ExceptionSink xsink;
+        if (Queue* queue = output_queue.exchange(nullptr)) {
+            queue->deref(&xsink);
+        }
         releaseParkedProcessInfo(&xsink);
         xsink.handleExceptions();
     }
@@ -2116,10 +2247,23 @@ int64 qore_program_private_base::setModuleOwnDomainsIntern(int64 n_dom, bool app
 
 QoreValue qore_program_private_base::getRestrictedProcessInfoValue(const Var* v) const {
     assert(isProcessInfoVar(v));
-    if (v == env_var) {
+    return qore_get_restricted_process_info_value(v);
+}
+
+QoreValue qore_get_restricted_process_info_value(const Var* v) {
+    assert(v->isProcessInfo());
+    if (v->getNameStr() == "ENV") {
         return new QoreHashNode(autoTypeInfo);
     }
     return new QoreListNode(stringTypeInfo);
+}
+
+bool qore_process_info_program_holds_own_values(const QoreProgram* pgm) {
+    if (!pgm) {
+        return false;
+    }
+    const qore_program_private* pp = qore_program_private::get(*const_cast<QoreProgram*>(pgm));
+    return pp->processInfoCleared() && pp->restrictsExternalInfo();
 }
 
 QoreValue qore_program_private_base::getProcessInfoValue(const Var* v) const {
@@ -2142,7 +2286,8 @@ void qore_program_private_base::fillProcessInfoVars() {
         QoreValue old;
         {
             LValueHelper lvh(&sink);
-            if (!v->getLValue(lvh, false)) {
+            // an internal write of the Program, which the running code does not make
+            if (!v->getProcessInfoLValue(lvh)) {
                 // the old value is held here, so that the assignment releases none under the variable's lock
                 old = lvh.getReferencedValue();
                 lvh.assign(getProcessInfoValue(v), "<process information>");
@@ -2174,6 +2319,8 @@ Var* qore_program_private_base::createProcessInfoVar(const char* name, const Qor
     if (!v) {
         return nullptr;
     }
+    // its reads and writes are checked for the code that runs (qore#9153)
+    v->setProcessInfo(pgm);
     ExceptionSink xsink;
     QoreValue inherited;
     if (replaced) {
@@ -2233,7 +2380,8 @@ void qore_program_private_base::processInfoRestrictionChanged(ExceptionSink* xsi
         QoreValue old;
         {
             LValueHelper lvh(&sink);
-            if (v->getLValue(lvh, false)) {
+            // an internal write of the Program, which the running code does not make
+            if (v->getProcessInfoLValue(lvh)) {
                 cleared = false;
             } else {
                 // the old value is held here, so that the assignment releases none, under the variable's lock
@@ -2873,12 +3021,23 @@ void qore_program_private_base::setParent(QoreProgram* p_pgm, const QoreParseOpt
     inheritExecMode(p_pgm->priv);
 
     // copy parent feature list; this Program is not visible to other threads yet, but the parent's list gains
-    // entries while a module is loaded into the parent in another thread
-    {
+    // entries while a module is loaded into the parent in another thread; a feature of a binary module stands for the
+    // module's namespace in this Program (a load of the module returns when the feature is present), so the features
+    // are not inherited when the namespace copy above skipped the builtin namespaces (PO_NO_SYSTEM_API, see
+    // QoreNamespaceList::QoreNamespaceList()): a load of a module in this Program then merges its namespace, as for a
+    // module that the parent has not loaded (qore#8863).  With only some of the system options set, the copy has
+    // the namespace of the module with what the options keep out left out, and the module cannot be merged over it.
+    // The builtin features (sql, threads, the capabilities of the library, ...) are not module namespaces and are
+    // always the child's, as for a Program without a parent (see newProgram())
+    if ((n_parse_options & PO_NO_SYSTEM_API) != PO_NO_SYSTEM_API) {
         QoreSafeRWReadLocker rl(p_pgm->priv->featureLock);
         for (auto& i : p_pgm->priv->featureList) {
             assert(featureList.find(i) == featureList.end());
             featureList.insert(i);
+        }
+    } else {
+        for (const auto& i : qoreFeatureList) {
+            featureList.insert(i.c_str());
         }
     }
 
@@ -3067,6 +3226,18 @@ int qore_program_private::beginParse(ExceptionSink* xsink, ParseStartGuard& guar
 }
 
 void qore_program_private::internParseRollback(ExceptionSink* xsink) {
+    // code that runs while the Program is parsed must not run the code of the parse (the value of an enum member
+    // cannot use user code, qore#9207); should code of the parse be run and submitted to the background JIT compiler
+    // before the parse is committed, the lowering would read the functions that the rollback deletes: the Program's
+    // compiles are drained, and none is accepted until the code of the parse is deleted (qore#9159).  The helper that
+    // accepts compiles again is made first, so that they are accepted again also if the drain raises an exception
+    struct BgCompileRollbackHelper {
+        QoreProgram* pgm;
+        ~BgCompileRollbackHelper() {
+            QoreJIT::instance().endBgCompileRollback(pgm);
+        }
+    } bg_rollback{pgm};
+    QoreJIT::instance().drainBgCompileForRollback(pgm);
     // the code that sandboxed code parsed is gone, and so is the reason to attach its sandbox
     dropPendingCreatorSandbox();
     bool atomic_rollback = static_cast<bool>(pwo.parse_options & PO_ALLOW_REPARSE);
@@ -3137,6 +3308,8 @@ void qore_program_private::internParseRollback(ExceptionSink* xsink) {
     }
     statementByLabelIndex.clear();
 
+    // no code is pending any more (qore#9230)
+    code_pending = false;
     // with PO_ALLOW_REPARSE, the Program is back in its committed state, so it can be used at runtime again; without
     // it, it cannot be parsed again
     if (atomic_rollback) {
@@ -3252,6 +3425,11 @@ void qore_program_private::waitForTerminationAndClear(ExceptionSink* xsink) {
     // the callback must not hold plock.  ptid must not be set yet,
     // otherwise workers on other threads fail with PROGRAM-ERROR.
     if (need_cleanup) {
+#ifdef DEBUG
+        if (dbg_teardown_hook_t hook = dbg_teardown_hook.load()) {
+            hook(pgm, DbgTeardownPoint::BeforeCleanupCallback);
+        }
+#endif
         qore_call_program_cleanup_callback(pgm);
 #ifdef DEBUG
         if (dbg_teardown_hook_t hook = dbg_teardown_hook.load()) {
@@ -3561,10 +3739,28 @@ namespace {
     sees the values of the global and static class variables.
 
     The receiver of a closure is not visited: the closure holds it with a weak reference, so its reference count does
-    not count it.
+    not count it.  A pseudo-method call reference (\\l.size()) holds its value, which is visited
+    (qore_get_call_reference_scan_node(), as for the scan of recursive references; qore#8792).
+
+    The constants and the containers that they hold do not change while the objects are deleted: a constant is not an
+    lvalue, and an lvalue that takes a copy of a constant's list or hash shares it (its reference count is more than
+    one), so that a write to it copies it first; a destructor can therefore only add references to an object that
+    they hold, which its reference count shows.  The captured variables of the closures can change: a destructor can
+    move an object out of one into a variable, which leaves its reference count as it was.  The nodes that a captured
+    variable holds, directly or through other nodes, are therefore marked as changeable, and are deleted only while
+    no destructor has run since they were found (qore_program_private::deleteConstantOnlyObjects(), qore#8792).
 */
 class QoreConstantOnlyObjectFinder {
 public:
+    //! an object that only the constants hold
+    struct Found {
+        QoreObject* obj;
+        //! its reference count when it was found
+        int refs;
+        //! true if a captured variable holds it, directly or through other nodes (see the class)
+        bool changeable;
+    };
+
     //! visits the value of a constant, which holds one reference of it
     void visitConstant(QoreValue v) {
         visit(v, NoParent);
@@ -3572,25 +3768,32 @@ public:
 
     //! adds the objects that only the constants hold to \a objs, with their reference counts, in the order in which
     //! they were visited
-    void get(std::vector<std::pair<QoreObject*, int>>& objs) {
+    void get(std::vector<Found>& objs) {
         for (Node& n : nodes) {
             n.external = n.refs > n.held;
         }
-        // a node that an outside holder holds keeps the nodes that it holds; repeated until nothing changes, as an
-        // edge can lead to a node visited before its source
+        // a node that an outside holder holds keeps the nodes that it holds, and a changeable node makes the nodes
+        // that it holds changeable; repeated until nothing changes, as an edge can lead to a node visited before its
+        // source
         bool changed;
         do {
             changed = false;
             for (const std::pair<size_t, size_t>& e : edges) {
-                if (nodes[e.first].external && !nodes[e.second].external) {
-                    nodes[e.second].external = true;
+                Node& from = nodes[e.first];
+                Node& to = nodes[e.second];
+                if (from.external && !to.external) {
+                    to.external = true;
+                    changed = true;
+                }
+                if (from.changeable && !to.changeable) {
+                    to.changeable = true;
                     changed = true;
                 }
             }
         } while (changed);
         for (const Node& n : nodes) {
             if (n.obj && !n.external) {
-                objs.emplace_back(n.obj, n.refs);
+                objs.push_back({n.obj, n.refs, n.changeable});
             }
         }
     }
@@ -3607,6 +3810,8 @@ private:
         int held = 0;
         //! true if something other than the constants holds it, directly or through the nodes that hold it
         bool external = false;
+        //! true if a captured variable holds it, directly or through other nodes
+        bool changeable = false;
 
         Node(QoreObject* obj, int refs) : obj(obj), refs(refs) {
         }
@@ -3674,6 +3879,17 @@ private:
                 }
                 break;
             }
+            case NT_FUNCREF: {
+                // a call reference that holds a value: a pseudo-method call reference, or a callback bound to a
+                // sandbox (qore#8792)
+                const AbstractQoreNode* r = v.getInternalNode();
+                if (const AbstractQoreNode* held = qore_get_call_reference_scan_node(r)) {
+                    if (addRef(r, nullptr, r->reference_count(), parent, i)) {
+                        visit(const_cast<AbstractQoreNode*>(held), i);
+                    }
+                }
+                break;
+            }
             case NT_RUNTIME_CLOSURE: {
                 const QoreClosureBase* c = static_cast<const QoreClosureBase*>(n);
                 if (addRef(c, nullptr, c->reference_count(), parent, i)) {
@@ -3681,6 +3897,7 @@ private:
                         for (ClosureVarValue* cvv : *cvec) {
                             size_t ci;
                             if (addRef(cvv, nullptr, cvv->references.load(), i, ci)) {
+                                nodes[ci].changeable = true;
                                 visit(cvv->val.getValue(), ci);
                             }
                         }
@@ -3695,9 +3912,18 @@ private:
 };
 }
 
+#ifdef DEBUG
+//! the rounds of deleteConstantOnlyObjects() that found an object (qore_dbg_program_constant_only_rounds())
+static std::atomic<int64> dbg_constant_only_rounds{0};
+
+int64 qore_dbg_program_constant_only_rounds() {
+    return dbg_constant_only_rounds.load();
+}
+#endif
+
 bool qore_program_private::deleteConstantOnlyObjects(ExceptionSink* xsink) {
     // the objects with their reference counts when they were found
-    std::vector<std::pair<QoreObject*, int>> objs;
+    std::vector<QoreConstantOnlyObjectFinder::Found> objs;
     {
         // the values are visited without references, as in collectOwnedConstantObjects()
         std::vector<QoreValue> vals;
@@ -3712,23 +3938,33 @@ bool qore_program_private::deleteConstantOnlyObjects(ExceptionSink* xsink) {
         return false;
     }
     // the references are taken once nothing can fail; the constants hold the objects until then
-    for (const std::pair<QoreObject*, int>& i : objs) {
-        i.first->ref();
+    for (const QoreConstantOnlyObjectFinder::Found& i : objs) {
+        i.obj->ref();
     }
+#ifdef DEBUG
+    ++dbg_constant_only_rounds;
+#endif
+    // the destructors that the thread has started: while it is unchanged, no code has run since the objects were
+    // found, so the graph is as it was then
+    const uint64_t dtor_runs = qore_thread_destructor_runs();
     bool deleted = false;
-    for (const std::pair<QoreObject*, int>& i : objs) {
-        QoreObject* o = i.first;
+    for (const QoreConstantOnlyObjectFinder::Found& i : objs) {
+        QoreObject* o = i.obj;
         // the destructor of an object deleted before can have deleted it, or stored it somewhere else, such as in a
         // variable (one more reference than it had when it was found, besides the one taken above): it is left to the
-        // next call, which finds it again if only the constants still hold it
-        if (o->isCurrent() && o->reference_count() <= i.second + 1) {
+        // next call, which finds it again if only the constants still hold it; the count of an object that a
+        // captured variable holds does not tell it, as a destructor can move the object out of the variable: such an
+        // object is deleted only while no destructor of the call has run, which deletes all of them in one call when
+        // their deletions run no code (qore#8792)
+        if (o->isCurrent() && (i.changeable ? qore_thread_destructor_runs() == dtor_runs
+                : o->reference_count() <= i.refs + 1)) {
             o->doDelete(xsink);
             deleted = true;
         }
         o->deref(xsink);
     }
-    // the first object is always deleted, as no code runs before it: each call that finds an object deletes one,
-    // which is not found again
+    // the first object is always deleted, as no code runs before it: each call that finds an object deletes at least
+    // one, which is not found again
     return deleted;
 }
 
@@ -3971,6 +4207,9 @@ int qore_program_private::internParseCommit(bool standard_parse) {
                 commit_entry_restricted = true;
                 parsing_in_progress = false;
             }
+            // the pending code is committed now (a rollback clears the flag otherwise); code that the commit runs can
+            // add pending code again with PO_ALLOW_REPARSE (qore#9230)
+            code_pending = false;
             // lifts the restriction when the commit ends, also with an exception
             class CommitEntryRestrictionHelper {
             public:
@@ -4167,22 +4406,59 @@ int qore_program_private::liftImportSystemOptions(const QoreParseOptions& option
 // the options that keep the definitions from the Program were lifted before (liftImportSystemOptions()); they are not
 // checked here, as Program::setParseOptions() may set them again in another thread meanwhile, which does not keep the
 // definitions from being imported
+namespace {
+//! The Program that a run-time import of the system API runs for, in this thread (see
+//! qore_import_is_own_module_definition())
+thread_local const qore_program_private* import_target_pgm = nullptr;
+
+class QoreImportTargetHelper {
+public:
+    QoreImportTargetHelper(const qore_program_private* pgm) : prev(import_target_pgm) {
+        import_target_pgm = pgm;
+    }
+
+    ~QoreImportTargetHelper() {
+        import_target_pgm = prev;
+    }
+
+    QoreImportTargetHelper(const QoreImportTargetHelper&) = delete;
+    QoreImportTargetHelper& operator=(const QoreImportTargetHelper&) = delete;
+
+private:
+    const qore_program_private* prev;
+};
+}
+
+// the module name equality and the committed feature are defensive: a definition of a binary module is in the root
+// namespace of a Program only if the Program merged the module, which commits its feature (only the Program's own load
+// does, an inherited or imported feature is never committed), and a name that differs from the importing Program's own
+// module would be another module's definition, which is a real conflict; no state is reachable where a test could tell
+// either condition from the other (qore#8863)
+bool qore_import_is_own_module_definition(const char* source_module, const char* target_module) {
+    return source_module && target_module && !strcmp(source_module, target_module) && import_target_pgm
+        && import_target_pgm->hasCommittedFeature(source_module);
+}
+
 void qore_program_private::runtimeImportSystemClassesIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
+    QoreImportTargetHelper ith(this);
     assert(&spgm != pgm->priv);
     qore_root_ns_private::runtimeImportSystemClasses(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemHashDeclsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
+    QoreImportTargetHelper ith(this);
     assert(&spgm != pgm->priv);
     qore_root_ns_private::runtimeImportSystemHashDecls(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemConstantsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
+    QoreImportTargetHelper ith(this);
     assert(&spgm != pgm->priv);
     qore_root_ns_private::runtimeImportSystemConstants(*RootNS, *spgm.RootNS, xsink);
 }
 
 void qore_program_private::runtimeImportSystemFunctionsIntern(const qore_program_private& spgm, ExceptionSink* xsink) {
+    QoreImportTargetHelper ith(this);
     assert(&spgm != pgm->priv);
     qore_root_ns_private::runtimeImportSystemFunctions(*RootNS, *spgm.RootNS, xsink);
 }
@@ -4292,13 +4568,13 @@ void qore_program_private::importClass(ExceptionSink* xsink, qore_program_privat
         const char* new_name, bool inject, q_setpub_t set_pub, bool reexport) {
     if (&from_pgm == this) {
         xsink->raiseException("CLASS-IMPORT-ERROR", "cannot import class \"%s\" with the same source and target " \
-            "Program objects", path);
+            "Program objects", qore_msg_text(path).c_str());
         return;
     }
 
     if (inject && !(pwo.parse_options & PO_ALLOW_INJECTION)) {
         xsink->raiseException("CLASS-IMPORT-ERROR", "cannot import class \"%s\" with the injection flag set in a " \
-            "Program object without PO_ALLOW_INJECTION set", path);
+            "Program object without PO_ALLOW_INJECTION set", qore_msg_text(path).c_str());
         return;
     }
 
@@ -4342,7 +4618,8 @@ void qore_program_private::importClass(ExceptionSink* xsink, qore_program_privat
     }
 
     if (!c) {
-        xsink->raiseException("CLASS-IMPORT-ERROR", "can't find class \"%s\" in the source Program", path);
+        xsink->raiseException("CLASS-IMPORT-ERROR", "can't find class \"%s\" in the source Program",
+            qore_msg_text(path).c_str());
         return;
     }
 
@@ -4371,8 +4648,7 @@ void qore_program_private::importClass(ExceptionSink* xsink, qore_program_privat
         qore_root_ns_private::runtimeImportClass(*RootNS, xsink, *tns, c, src_pgm, set_pub, nscope.getIdentifier(),
             inject, injectedClass, reexport);
     } else {
-        tns = vns->root ? RootNS : qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, *vns,
-            !c->isSystem(), reexport);
+        tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, *vns, !c->isSystem(), reexport);
         printd(5, "qore_program_private::importClass() this: %p pgm: %p path: '%s' tns: %p '%s' RootNS: %p '%s' " \
             "(fp: %p p: %p)\n", this, pgm, path, tns, tns->getName(), RootNS, RootNS->getName(), from_pgm.pgm,
             src_pgm);
@@ -4385,7 +4661,7 @@ void qore_program_private::importHashDecl(ExceptionSink* xsink, qore_program_pri
         const char* new_name, q_setpub_t set_pub, bool reexport) {
     if (&from_pgm == this) {
         xsink->raiseException("HASHDECL-IMPORT-ERROR", "cannot import hashdecl \"%s\" with the same source and " \
-            "target Program objects", path);
+            "target Program objects", qore_msg_text(path).c_str());
         return;
     }
 
@@ -4401,7 +4677,8 @@ void qore_program_private::importHashDecl(ExceptionSink* xsink, qore_program_pri
     }
 
     if (!hd) {
-        xsink->raiseException("HASHDECL-IMPORT-ERROR", "can't find hashdecl \"%s\" in source Program", path);
+        xsink->raiseException("HASHDECL-IMPORT-ERROR", "can't find hashdecl \"%s\" in source Program",
+            qore_msg_text(path).c_str());
         return;
     }
 
@@ -4425,8 +4702,7 @@ void qore_program_private::importHashDecl(ExceptionSink* xsink, qore_program_pri
         qore_root_ns_private::runtimeImportHashDecl(*RootNS, xsink, *tns, hd, from_pgm.pgm, set_pub,
             nscope.getIdentifier(), reexport);
     } else {
-        tns = vns->root ? RootNS : qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, *vns,
-            !hd->isSystem(), reexport);
+        tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, *vns, !hd->isSystem(), reexport);
         //printd(5, "qore_program_private::importHashDecl() this: %p path: %s nspath: %s tns: %p %s RootNS: %p %s\n",
         //  this, path, nspath.c_str(), tns, tns->getName(), RootNS, RootNS->getName());
         qore_root_ns_private::runtimeImportHashDecl(*RootNS, xsink, *tns, hd, from_pgm.pgm, set_pub, new_name,
@@ -4490,6 +4766,53 @@ void qore_program_private::inheritParseImports(QoreProgram& child, QoreProgram& 
     }
 
     (void)xsink;
+}
+
+void qore_program_private::getReexportImportSignature(const QoreProgram* pgm,
+        std::vector<std::tuple<char, std::string, uint64_t>>& out) {
+    out.clear();
+    if (!pgm) {
+        return;
+    }
+    RootQoreNamespace* rns = pgm->priv->RootNS;
+    if (!rns) {
+        return;
+    }
+    qore_root_ns_private* root = qore_root_ns_private::get(*rns);
+    qore_root_ns_private::RuntimeNamespaceReadLocker rnrl(*root);
+    for (const auto& i : root->thdmap) {
+        const TypedHashDecl* hd = i.second.obj;
+        if (!hd) {
+            continue;
+        }
+        const typed_hash_decl_private* hdp = typed_hash_decl_private::get(*hd);
+        if (!hdp->isReexport() || hdp->isSystem()) {
+            continue;
+        }
+        std::string full;
+        if (i.second.ns) {
+            i.second.ns->getPath(full, true, true);
+        }
+        full += hd->getName();
+        const typed_hash_decl_private* orig = hdp->getOrig();
+        out.emplace_back('H', std::move(full), orig ? orig->getInstanceSerial() : hdp->getInstanceSerial());
+    }
+    for (const auto& i : root->clmap) {
+        const QoreClass* c = i.second.obj;
+        if (!c) {
+            continue;
+        }
+        if (!qore_class_private::isReexport(*c) || c->isSystem()) {
+            continue;
+        }
+        std::string full;
+        if (i.second.ns) {
+            i.second.ns->getPath(full, true, true);
+        }
+        full += c->getName();
+        out.emplace_back('C', std::move(full), static_cast<uint64_t>(c->getID()));
+    }
+    std::sort(out.begin(), out.end());
 }
 
 namespace {
@@ -4630,7 +4953,7 @@ void qore_program_private::importFunction(ExceptionSink* xsink, QoreFunction* u,
     }
 
     // find/create target namespace based on source namespace
-    QoreNamespace* tns = oldns.root ? RootNS : qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, oldns, u->hasUser());
+    QoreNamespace* tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*RootNS, oldns, u->hasUser());
     //printd(5, "qore_program_private::importFunction() this: %p tns: %p '%s' oldns: '%s' RootNS: %p %s\n", this, tns, tns->getName(), oldns.name.c_str(), RootNS, RootNS->getName());
     assert(oldns.name == tns->getName());
     qore_root_ns_private::runtimeImportFunction(*RootNS, xsink, *tns, u, new_name, inject);
@@ -4683,13 +5006,11 @@ void qore_program_private::exportGlobalVariable(ExceptionSink* xsink, const char
             tns = qore_root_ns_private::get(*tpgm.RootNS)->runtimeFindCreateNamespacePath(ns, false, !v->isBuiltin());
         } else {
             // import into the equivalent namespace as the source variable
-            tns = vns->root ? tpgm.RootNS : qore_root_ns_private::runtimeFindCreateNamespacePath(*tpgm.RootNS,
-                *vns, !v->isBuiltin());
+            tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*tpgm.RootNS, *vns, !v->isBuiltin());
         }
     } else {
         // import into the equivalent namespace as the source variable
-        tns = vns->root ? tpgm.RootNS : qore_root_ns_private::runtimeFindCreateNamespacePath(*tpgm.RootNS,
-            *vns, !v->isBuiltin());
+        tns = qore_root_ns_private::runtimeFindCreateNamespacePath(*tpgm.RootNS, *vns, !v->isBuiltin());
     }
     //printd(5, "qore_program_private::exportGlobalVariable() this: %p vname: '%s' ro: %d vns: %p '%s::' RootNS: %p "
     //    "'%s::'\n", this, vname, readonly, vns, vns->name.c_str(), RootNS, RootNS->getName());
@@ -4994,8 +5315,15 @@ void qore_program_private::del(ExceptionSink* xsink) {
         // family that are still alive become roots of families of their own
         freeFamilyThreadData(true, xsink);
 
-        delete RootNS;
-        RootNS = nullptr;
+        RootQoreNamespace* rns;
+        {
+            // serialize clearing RootNS against QoreProgramRegistryForkHandler::prepare() (lck_programMap.wrlock())
+            // so fixupAfterFork() in a child never dereferences a RootQoreNamespace being destroyed in the parent
+            QoreAutoRWReadLocker al(&lck_programMap);
+            rns = RootNS;
+            RootNS = nullptr;
+        }
+        delete rns;
     }
 
     // delete all root code
@@ -5549,13 +5877,21 @@ QoreListNode* qore_program_private::runtimeFindCallVariants(const char* name, Ex
 
 int qore_program_private::initDeferredCode() {
     int err = 0;
-    while (!dset.empty()) {
-        dset_t dset0 = std::move(dset);
-        dset.clear();
-        for (auto& i : dset0) {
-            if (i->parseInitDeferred() && !err) {
-                err = -1;
+    while (true) {
+        // the objects are taken from the set one at a time: the initialization of one can free another, which then
+        // removes itself from the set (removeDeferredCode()), or defer more code, which is initialized by the loop too
+        DeferredCodeObject* o;
+        {
+            std::lock_guard<std::mutex> lg(dset_lock);
+            if (dset.empty()) {
+                break;
             }
+            dset_t::iterator i = dset.begin();
+            o = *i;
+            dset.erase(i);
+        }
+        if (o->parseInitDeferred() && !err) {
+            err = -1;
         }
     }
     return err;
@@ -5588,43 +5924,96 @@ void ThreadLocalProgramData::dbgAttach(ExceptionSink* xsink) {
     }
 }
 
-void ThreadLocalProgramData::dbgRecordAttachFrames() {
-    dbgDropAttachFrames(0);
-    QoreProgram* pgm = getProgram();
-    // a frame runs in the Program that was current when the frame above it was pushed, and the top frame in the
-    // thread's current Program
-    QoreProgram* frame_pgm = ::getProgram();
-    for (const QoreStackLocation* loc = get_runtime_stack_location(); loc; loc = loc->getNext()) {
-        if (frame_pgm == pgm && loc->getCallType() == CT_USER) {
-            // a location of native code is tagged, so that a frame pushed later at its address is not taken for it
-            if (const StatementBlock* block = qore_rt_native_frame_block(loc, true)) {
-                dbg_attach_frames.push_back({loc, block, true});
-            } else if (dynamic_cast<const CodeEvaluationHelper*>(loc)) {
-                // the call of a function, which runs as native code, in the IR interpreter or in the AST
-                // interpreter; the latter two make their own exit events
-                dbg_attach_frames.push_back({loc, nullptr, false});
-            }
-        }
-        frame_pgm = loc->getProgram();
+namespace {
+//! A frame of the Program's code that was running when the debugger attached (issue #6602)
+/** In an anonymous namespace, with the table of the records below: the std::vector of it has internal linkage, so
+    libqore exports no instance of it (qore#8604).
+*/
+struct DbgAttachFrame {
+    //! the frame's call stack location
+    const QoreStackLocation* loc;
+    //! the frame's block, if known (a location of native code: a native entry or a direct native call)
+    const StatementBlock* block;
+    //! true for a location of native code, which is tagged (qore_rt_native_frame_tagged()), else the location of a
+    //! call (CodeEvaluationHelper)
+    bool native_loc;
+};
+
+typedef std::vector<DbgAttachFrame> DbgAttachFrames;
+
+//! The records of the frames that were running when the debugger attached, by the thread-local data of a Program
+/** The vector of an entry is read and written only by the thread that runs with its data, and has a stable address
+    until the entry is removed (the nodes of an unordered_map keep theirs when the table grows), so the mutex guards
+    only the table.
+*/
+class DbgAttachFrameTable {
+public:
+    //! registers the fork handler of the mutex: a child of fork() made while another thread held it can use the table
+    DbgAttachFrameTable() : fork_handler(m, QFLR_LEAF, "debug_attach_frames") {
     }
-    if (!dbg_attach_frames.empty()) {
-        std::reverse(dbg_attach_frames.begin(), dbg_attach_frames.end());
-        // the thread's count of the records of all Programs, which the native returns of any Program keep requested
-        dbg_frame_count = qore_jit_debug_frame_count();
-        dbg_frame_count->fetch_add(static_cast<int>(dbg_attach_frames.size()), std::memory_order_relaxed);
-        qore_jit_request_debug_frame_return();
+
+    //! returns the records of the data, with the entry made if it has none: for the thread that records the frames
+    DbgAttachFrames& create(const ThreadLocalProgramData* tlpd) {
+        std::lock_guard<std::mutex> g(m);
+        return frames[tlpd];
     }
+
+    //! returns the records of the data, whose entry must exist (create() made it, and remove() has not removed it)
+    DbgAttachFrames& get(const ThreadLocalProgramData* tlpd) {
+        std::lock_guard<std::mutex> g(m);
+        auto i = frames.find(tlpd);
+        assert(i != frames.end());
+        return i->second;
+    }
+
+    //! removes the entry of the data
+    void remove(const ThreadLocalProgramData* tlpd) noexcept {
+        std::lock_guard<std::mutex> g(m);
+        frames.erase(tlpd);
+    }
+
+private:
+    std::mutex m;
+    //! a leaf lock, taken only while the table changes, with no other registered lock held by its holders
+    QoreForkStdMutex fork_handler;
+    std::unordered_map<const ThreadLocalProgramData*, DbgAttachFrames> frames;
+};
+
+//! the table of the records; never destroyed, as the data of a Program can be deleted when the process exits (qore#8458)
+QoreNeverDestroyed<DbgAttachFrameTable> dbg_attach_frame_table;
+
+DbgAttachFrameTable& dbgAttachFrameTable() {
+    return dbg_attach_frame_table.value;
 }
 
-void ThreadLocalProgramData::dbgDropAttachFrames(size_t keep) {
-    if (dbg_attach_frames.size() > keep) {
-        assert(dbg_frame_count);
-        dbg_frame_count->fetch_sub(static_cast<int>(dbg_attach_frames.size() - keep), std::memory_order_relaxed);
-        dbg_attach_frames.resize(keep);
-    }
+//! a block of an AST frame of the thread that runs while a debugger is attached, and its statement that runs (qore#5566)
+/** Kept with internal linkage so libqore does not export std::vector instances of a debug-only type (qore#8563, qore#8604).
+*/
+struct DbgBlockEntry {
+    const StatementBlock* block;
+    const AbstractStatement* current;
+};
+
+//! Per-thread AST block chain held by ThreadLocalProgramData::dbg_block_chain (qore#5566, qore#8563)
+/** Written only by the thread that owns its ThreadLocalProgramData; another thread reads it only while the owner is
+    stopped at a step event in DebugProgram::onStep() (ThreadLocalProgramData::dbgSetJump(), under dbg_jump_lock).  The
+    owner is not idle then: the debugger's callback can run code of the debugged Program on it (for example with
+    Program::callFunction()), whose blocks push, pop and update entries; while the owner is stopped
+    (ThreadLocalProgramData::dbg_stop_block is set), it therefore pushes and pops entries under dbg_jump_lock too, and
+    without a lock otherwise (qore#9061).  The entries that the code pushes are above the entry of the stop, so its
+    updates of their statements do not touch the entries that dbgSetJump() reads.  Kept in the anonymous namespace so std::vector<DbgBlockEntry> instances have
+    internal linkage and are not exported from libqore.
+*/
+struct DbgBlockChain {
+    std::vector<DbgBlockEntry> v;
+};
+
+inline DbgBlockChain* dbgBlockChain(void* p) {
+    return static_cast<DbgBlockChain*>(p);
 }
 
-bool ThreadLocalProgramData::dbgIsAttachFrame(const DbgAttachFrame& frame, const QoreStackLocation* loc) {
+//! returns true if a recorded frame is the location \a loc
+bool dbgIsAttachFrame(const DbgAttachFrame& frame, const QoreStackLocation* loc) {
     if (frame.loc != loc) {
         return false;
     }
@@ -5633,13 +6022,73 @@ bool ThreadLocalProgramData::dbgIsAttachFrame(const DbgAttachFrame& frame, const
     return frame.native_loc ? qore_rt_native_frame_tagged(loc)
         : dynamic_cast<const CodeEvaluationHelper*>(loc) != nullptr;
 }
+} // anonymous namespace
 
-size_t ThreadLocalProgramData::dbgFlushReturnedFrames(ExceptionSink* xsink) {
+void ThreadLocalProgramData::dbgRecordAttachFrames() {
+    dbgDropAttachFrames(0);
+    QoreProgram* pgm = getProgram();
+    DbgAttachFrames recorded;
+    // a frame runs in the Program that was current when the frame above it was pushed, and the top frame in the
+    // thread's current Program
+    QoreProgram* frame_pgm = ::getProgram();
+    for (const QoreStackLocation* loc = get_runtime_stack_location(); loc; loc = loc->getNext()) {
+        if (frame_pgm == pgm && loc->getCallType() == CT_USER) {
+            // a location of native code is tagged, so that a frame pushed later at its address is not taken for it
+            if (const StatementBlock* block = qore_rt_native_frame_block(loc, true)) {
+                recorded.push_back({loc, block, true});
+            } else if (dynamic_cast<const CodeEvaluationHelper*>(loc)) {
+                // the call of a function, which runs as native code, in the IR interpreter or in the AST
+                // interpreter; the latter two make their own exit events
+                recorded.push_back({loc, nullptr, false});
+            }
+        }
+        frame_pgm = loc->getProgram();
+    }
+    if (!recorded.empty()) {
+        std::reverse(recorded.begin(), recorded.end());
+        // the entry is made before the thread's count changes, so that nothing is left to undo if it cannot be made
+        DbgAttachFrames& frames = dbgAttachFrameTable().create(this);
+        dbg_attach_frames_registered = true;
+        frames = std::move(recorded);
+        dbg_attach_frame_count = frames.size();
+        // the thread's count of the records of all Programs, which the native returns of any Program keep requested
+        dbg_frame_count = qore_jit_debug_frame_count();
+        dbg_frame_count->fetch_add(static_cast<int>(dbg_attach_frame_count), std::memory_order_relaxed);
+        qore_jit_request_debug_frame_return();
+    }
+}
+
+void ThreadLocalProgramData::dbgDropAttachFrames(size_t keep) {
+    if (dbg_attach_frame_count > keep) {
+        assert(dbg_frame_count);
+        assert(dbg_attach_frames_registered);
+        dbg_frame_count->fetch_sub(static_cast<int>(dbg_attach_frame_count - keep), std::memory_order_relaxed);
+        dbgAttachFrameTable().get(this).resize(keep);
+        dbg_attach_frame_count = keep;
+    }
+}
+
+void ThreadLocalProgramData::dbgReleaseAttachFrames() {
+    dbgDropAttachFrames(0);
+    if (dbg_attach_frames_registered) {
+        dbgAttachFrameTable().remove(this);
+        dbg_attach_frames_registered = false;
+    }
+}
+
+ThreadLocalProgramData::DbgAttachFlushResult ThreadLocalProgramData::dbgFlushReturnedFrames(ExceptionSink* xsink,
+        const QoreStackLocation* match) {
     // the innermost recorded frame still on the call stack; the recorded frames inside it have returned
     size_t live = 0;
+    DbgAttachFlushResult result;
+    if (!dbg_attach_frame_count) {
+        return result;
+    }
+    // the records stay at their address while this function runs: the entry is removed only with the data
+    DbgAttachFrames& frames = dbgAttachFrameTable().get(this);
     for (const QoreStackLocation* loc = get_runtime_stack_location(); loc && !live; loc = loc->getNext()) {
-        for (size_t i = dbg_attach_frames.size(); i; --i) {
-            if (dbgIsAttachFrame(dbg_attach_frames[i - 1], loc)) {
+        for (size_t i = frames.size(); i; --i) {
+            if (dbgIsAttachFrame(frames[i - 1], loc)) {
                 live = i;
                 break;
             }
@@ -5648,20 +6097,34 @@ size_t ThreadLocalProgramData::dbgFlushReturnedFrames(ExceptionSink* xsink) {
     // a frame that left the call stack without its exit event ended with an exception: it makes its exit event with
     // no value now, innermost first, as the AST and IR interpreters make it when the exception leaves the frame; a
     // call whose block is not known (a function called through the call path that ran as native code) makes none
-    while (dbg_attach_frames.size() > live) {
-        const StatementBlock* block = dbg_attach_frames.back().block;
-        dbgDropAttachFrames(dbg_attach_frames.size() - 1);
+    while (frames.size() > live) {
+        const StatementBlock* block = frames.back().block;
+        // drop the top frame directly from the vector already looked up above (one table visit per flush)
+        assert(dbg_frame_count);
+        assert(dbg_attach_frames_registered);
+        assert(dbg_attach_frame_count == frames.size());
+        dbg_frame_count->fetch_sub(1, std::memory_order_relaxed);
+        frames.pop_back();
+        --dbg_attach_frame_count;
         if (block) {
             QoreValue rv;
             dbgFunctionExitIntern(block, rv, xsink);
         }
     }
-    return live;
+    result.live = live;
+    // a frame that is left is compared with the location while the records are at hand: an exit event of the loop
+    // above can detach the debugger, which drops the records
+    if (match && live && frames.size() == live) {
+        const DbgAttachFrame& top = frames.back();
+        result.top_matches = dbgIsAttachFrame(top, match);
+        result.top_block = top.block;
+    }
+    return result;
 }
 
 void ThreadLocalProgramData::dbgNativeFrameReturn(const QoreStackLocation* top, const StatementBlock* block,
         const QoreValue& val, ExceptionSink* xsink) {
-    if (dbg_attach_frames.empty()) {
+    if (!dbg_attach_frame_count) {
         return;
     }
     // a debugger that detached, or is detaching, gets no more events: the records are dropped, so that the native
@@ -5670,12 +6133,13 @@ void ThreadLocalProgramData::dbgNativeFrameReturn(const QoreStackLocation* top, 
         dbgDropAttachFrames(0);
         return;
     }
-    size_t live = dbgFlushReturnedFrames(xsink);
-    if (live && dbgIsAttachFrame(dbg_attach_frames.back(), top)) {
+    // one visit of the table: the flush compares the innermost frame that is left with \a top
+    DbgAttachFlushResult flushed = dbgFlushReturnedFrames(xsink, top);
+    if (flushed.top_matches) {
         if (!block) {
-            block = dbg_attach_frames.back().block;
+            block = flushed.top_block;
         }
-        dbgDropAttachFrames(live - 1);
+        dbgDropAttachFrames(flushed.live - 1);
         if (block) {
             // the debugger gets a copy: the frame's result cannot be changed
             QoreValue rv = val.refSelf();
@@ -5753,13 +6217,14 @@ int ThreadLocalProgramData::dbgStep(const StatementBlock* blockStatement, const 
         runState = DBG_RS_STOPPED;
         runToStatement = nullptr;
         // the stop that a jump requested while the debugger handles it is checked against (qore#5566): a stop of the
-        // AST interpreter is in the innermost block of dbg_blocks
+        // AST interpreter is in the innermost block of dbg_block_chain
         {
+            const std::vector<DbgBlockEntry>* blocks = dbg_block_chain ? &dbgBlockChain(dbg_block_chain)->v : nullptr;
             std::lock_guard<std::mutex> lg(dbg_jump_lock);
             dbg_stop_block = blockStatement;
-            dbg_stop_ast = dbg_ast_step && !dbg_blocks.empty() && dbg_blocks.back().block == blockStatement
-                && dbg_blocks.back().current == statement;
-            dbg_stop_depth = dbg_stop_ast ? dbg_blocks.size() - 1 : 0;
+            dbg_stop_ast = dbg_ast_step && blocks && !blocks->empty() && blocks->back().block == blockStatement
+                && blocks->back().current == statement;
+            dbg_stop_depth = dbg_stop_ast ? blocks->size() - 1 : 0;
             dbg_jump_new = false;
         }
         getProgram()->priv->onStep(blockStatement, statement, bkptId, rc, rs, rts, xsink);
@@ -5851,8 +6316,10 @@ int ThreadLocalProgramData::dbgSetJump(const AbstractStatement* target, std::str
         reason = "a jump is in progress: the thread is leaving the blocks between its stop and its target";
         return -1;
     }
+    assert(dbg_block_chain);
+    const std::vector<DbgBlockEntry>& dbg_blocks = dbgBlockChain(dbg_block_chain)->v;
     assert(dbg_stop_depth < dbg_blocks.size());
-    // the start of the stop's frame in dbg_blocks, if any
+    // the start of the stop's frame in dbg_block_chain, if any
     size_t frame = SIZE_MAX;
     for (size_t idx = dbg_stop_depth + 1; idx-- > 0;) {
         if (!dbg_blocks[idx].block) {
@@ -5903,6 +6370,87 @@ int ThreadLocalProgramData::dbgSetJump(const AbstractStatement* target, std::str
     reason = "the statement is not in a block that the thread runs in its current function (a jump into a block "
         "that has not started, or to another function, is not supported)";
     return -1;
+}
+
+namespace {
+//! adds the entry of \a block to \a chain (created if necessary) and gives its index in \a idx; false if out of memory
+[[gnu::always_inline]] inline bool dbg_push_block(void*& chain, const StatementBlock* block, size_t& idx) {
+    try {
+        if (!chain) {
+            chain = new DbgBlockChain();
+        }
+        std::vector<DbgBlockEntry>& blocks = dbgBlockChain(chain)->v;
+        blocks.push_back({block, nullptr});
+        idx = blocks.size() - 1;
+        return true;
+    } catch (const std::bad_alloc&) {
+        return false;
+    }
+}
+}
+
+// while the thread is stopped at a step event (dbg_stop_block, which only this thread sets), the code that the
+// debugger's callback runs on it pushes and pops the entries of the chain under dbg_jump_lock, as dbgSetJump() reads
+// the chain in another thread (qore#9061); a step event of that code does not stop the thread again (dbgStep()
+// returns while it is stopped).  The locked variants are out of line, so that the changes made outside a stop stay as
+// they were
+bool ThreadLocalProgramData::dbgPushBlock(const StatementBlock* block, size_t& idx) {
+    if (dbg_stop_block) [[unlikely]] {
+        return dbgPushBlockStopped(block, idx);
+    }
+    return dbg_push_block(dbg_block_chain, block, idx);
+}
+
+bool ThreadLocalProgramData::dbgPushBlockStopped(const StatementBlock* block, size_t& idx) {
+    std::lock_guard<std::mutex> lg(dbg_jump_lock);
+    return dbg_push_block(dbg_block_chain, block, idx);
+}
+
+void ThreadLocalProgramData::dbgPopBlock(const StatementBlock* block, size_t idx) {
+    if (dbg_stop_block) [[unlikely]] {
+        dbgPopBlockStopped(idx);
+        return;
+    }
+    assert(dbg_block_chain);
+    std::vector<DbgBlockEntry>& blocks = dbgBlockChain(dbg_block_chain)->v;
+    if (blocks.size() > idx) {
+        blocks.resize(idx);
+    }
+    // a jump that its frame did not reach (an exception left the frame first) ends with the frame
+    if (dbg_jump_target && ((!block && dbg_jump_frame == idx) || blocks.empty())) {
+        std::lock_guard<std::mutex> lg(dbg_jump_lock);
+        dbg_jump_target = nullptr;
+        dbg_jump_frame = SIZE_MAX;
+    }
+}
+
+void ThreadLocalProgramData::dbgPopBlockStopped(size_t idx) {
+    std::lock_guard<std::mutex> lg(dbg_jump_lock);
+    assert(dbg_block_chain);
+    std::vector<DbgBlockEntry>& blocks = dbgBlockChain(dbg_block_chain)->v;
+    // the code that the callback runs pops only the entries that it pushed, above the entry of the stop: the jump
+    // that the debugger requests for the frame of the stop stays
+    assert(idx > dbg_stop_depth || !dbg_stop_ast);
+    if (blocks.size() > idx) {
+        blocks.resize(idx);
+    }
+}
+
+// needs no lock while the thread is stopped: the code that the callback runs then sets the statements of only the
+// entries that it pushed, above the entry of the stop, and dbgSetJump() reads only the entries up to the stop
+void ThreadLocalProgramData::dbgSetCurrentStatement(size_t idx, const AbstractStatement* st) {
+    assert(!dbg_stop_block || !dbg_stop_ast || idx > dbg_stop_depth);
+    assert(dbg_block_chain);
+    std::vector<DbgBlockEntry>& blocks = dbgBlockChain(dbg_block_chain)->v;
+    if (idx < blocks.size()) {
+        blocks[idx].current = st;
+    }
+}
+
+void ThreadLocalProgramData::dbgReleaseBlocks() {
+    assert(dbg_block_chain);
+    delete dbgBlockChain(dbg_block_chain);
+    dbg_block_chain = nullptr;
 }
 
 const AbstractStatement* ThreadLocalProgramData::dbgTakeJump(const StatementBlock* block) {
@@ -5996,13 +6544,13 @@ void ThreadLocalProgramData::dbgFunctionEnter(const StatementBlock* statement, E
 }
 
 void ThreadLocalProgramData::dbgFunctionExit(const StatementBlock* statement, QoreValue& returnValue, ExceptionSink* xsink) {
-    if (!dbg_attach_frames.empty() && runState != DBG_RS_STOPPED && runState != DBG_RS_DETACH) {
+    if (dbg_attach_frame_count && runState != DBG_RS_STOPPED && runState != DBG_RS_DETACH) {
         // the exit events of the frames that were running when the debugger attached and ended with an exception
         // since, which are inside this one; a frame of the AST or IR interpreter that was running then makes its own
         // exit event now, also with an exception pending: its record is removed (#6602)
-        size_t live = dbgFlushReturnedFrames(xsink);
-        if (live && dbgIsAttachFrame(dbg_attach_frames.back(), get_runtime_stack_location())) {
-            dbgDropAttachFrames(live - 1);
+        DbgAttachFlushResult flushed = dbgFlushReturnedFrames(xsink, get_runtime_stack_location());
+        if (flushed.top_matches) {
+            dbgDropAttachFrames(flushed.live - 1);
         }
     }
     qore_program_private* pp = pgm->priv;
@@ -6067,7 +6615,7 @@ void ThreadLocalProgramData::dbgException(const AbstractStatement* statement, Ex
         checkAttach(xsink);
         // the exit events of the frames that were running when the debugger attached and ended with an exception
         // before this one was raised (#6602)
-        if (!dbg_attach_frames.empty()) {
+        if (dbg_attach_frame_count) {
             ExceptionSink frame_xsink;
             dbgFlushReturnedFrames(&frame_xsink);
             xsink->assimilate(frame_xsink);
@@ -6692,7 +7240,8 @@ void qore_program_private_base::describeModernSetConflict(const QoreParseOptions
 
 void qore_program_private_base::describeModernSourceDefaultConflict(const char* filename,
         const QoreParseOptions& conflict, QoreString& desc) {
-    desc.sprintf("'%s' is parsed in %%modern mode by its extension, which cannot be used while ", filename);
+    desc.sprintf("'%s' is parsed in %%modern mode by its extension, which cannot be used while ",
+        qore_msg_path(filename).c_str());
     describeParseOptions(conflict, desc);
     desc.concat(" is in effect");
     desc.concat(qore_modern_conflict_reason);
@@ -7038,31 +7587,39 @@ void QoreProgram::parse(FILE* fp, const char* name, ExceptionSink* xsink, Except
 
 void QoreProgram::parse(const QoreString* str, const QoreString* lstr, ExceptionSink* xsink, ExceptionSink* wS,
         int wm) {
-    if (!str || str->empty())
+    if (!str || str->empty()) {
+        priv->parseEmpty(xsink, wS, wm);
         return;
+    }
 
     priv->parse(str, lstr, xsink, wS, wm);
 }
 
 void QoreProgram::parse(const QoreString* str, const QoreString* lstr, ExceptionSink* xsink, ExceptionSink* wS,
         int wm, const QoreString* source, int offset) {
-    if (!str || str->empty())
+    if (!str || str->empty()) {
+        priv->parseEmpty(xsink, wS, wm);
         return;
+    }
 
     priv->parse(str, lstr, xsink, wS, wm, source, offset);
 }
 
 void QoreProgram::parse(const char* code, const char* label, ExceptionSink* xsink, ExceptionSink* wS, int wm) {
-    if (!code || !code[0])
+    if (!code || !code[0]) {
+        priv->parseEmpty(xsink, wS, wm);
         return;
+    }
 
     priv->parse(code, label, xsink, wS, wm);
 }
 
 void QoreProgram::parse(const char* code, const char* label, ExceptionSink* xsink, ExceptionSink* wS, int wm,
         const char* source, int offset) {
-    if (!code || !code[0])
+    if (!code || !code[0]) {
+        priv->parseEmpty(xsink, wS, wm);
         return;
+    }
 
     priv->parse(code, label, xsink, wS, wm, source, offset);
 }
@@ -7189,6 +7746,13 @@ QORE_INTERN_ALWAYS_INLINE QoreValue qore_program_private::callFunctionImpl(const
         return QoreValue();
     }
 
+    // the value of an enum member cannot run user code (qore#9207); a function that is called by name is user code
+    // if it has a user variant
+    if (fe->getFunction()->parseHasUserVariant()
+            && qore_enum_member_eval_refuses_user_code(xsink, "a call of a user function by name")) {
+        return QoreValue();
+    }
+
     // Evaluate the call through the standard FunctionCallNode path with this (the target) Program
     // bound as the call's Program: this is what correctly resolves the cross-Program context and parse
     // options for every kind of target (user function defined in the target, Program-internal builtin
@@ -7228,6 +7792,11 @@ QoreValue qore_program_private::callFunctionGivenArgs(const char* name, QoreList
 }
 
 void QoreProgram::parseCommit(ExceptionSink* xsink, ExceptionSink* wS, int wm) {
+    // restricted code on the call stack commits no code in a Program with fewer restrictions than its own, as it
+    // parses none there (qore#9301); checked before the commit switches to the Program, as for a parse
+    if (priv->checkCallerParseRestrictions(xsink)) {
+        return;
+    }
     // before the commit switches to the Program: a sandboxed caller stays the caller of the initializers that the
     // commit runs (see QoreCallerSandboxHelper)
     QoreCallerSandboxHelper caller_sandbox(this, xsink);
@@ -9468,6 +10037,17 @@ bool qore_take_last_exit_hook(QoreProgram* pgm, QoreExitHook& hook) {
     return false;
 }
 
+//! Returns true if a hook of a Program, or of any Program, is registered
+static bool qore_has_exit_hook(QoreProgram* pgm) {
+    std::lock_guard<std::mutex> l(exit_hook_lock);
+    for (const QoreExitHook& hook : exit_hooks) {
+        if (!pgm || hook.pgm == pgm) {
+            return true;
+        }
+    }
+    return false;
+}
+
 //! Runs a hook taken from the registry and releases it
 void qore_run_exit_hook(QoreExitHook& hook) {
     ExceptionSink xsink;
@@ -9558,15 +10138,27 @@ bool qore_deregister_exit_hook(int64 id, ExceptionSink* xsink) {
 }
 
 void qore_run_exit_hooks(QoreProgram* pgm) {
+    // a thread that cannot register any more does not touch the hooks, which libc exit() can destroy (qore#8294)
+    if (q_thread_refused_at_exit()) {
+        return;
+    }
     // the hooks are taken one at a time, so that a hook that deletes a Program, or a Program deleted meanwhile by
     // another thread, runs that Program's hooks still registered when it is deleted, and none is run after it
     qore_close_exit_hooks(pgm);
+    if (!qore_has_exit_hook(pgm)) {
+        return;
+    }
+    // a hook runs in a Qore thread; a thread that is not one is registered before a hook is taken: its registration
+    // is refused once exit() has begun (qore#8294), and the hooks are then left as they are, not run, as the process
+    // is ending
+    QoreForeignThreadHelper qfth;
+    if (!qfth && !is_valid_qore_thread()) {
+        return;
+    }
     QoreExitHook hook;
     if (!qore_take_last_exit_hook(pgm, hook)) {
         return;
     }
-    // a hook runs in a Qore thread
-    QoreForeignThreadHelper qfth;
     do {
         qore_run_exit_hook(hook);
     } while (qore_take_last_exit_hook(pgm, hook));

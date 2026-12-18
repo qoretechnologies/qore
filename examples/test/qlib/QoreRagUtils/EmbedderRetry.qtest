@@ -7,6 +7,8 @@
 %requires ../../LiveProviderTest.qm
 %requires QUnit
 %requires QoreRagTypes
+%requires RestClient
+%requires RestClientIo
 %requires HttpServer
 %requires HttpServerAsyncIo
 %requires VoyageRestClient
@@ -59,6 +61,51 @@ class RetryEmbeddingHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+class ThrowingModelConfigRetryPolicy inherits RestClientIo::RestRetryPolicy {
+    private {
+        string err;
+        string desc;
+        auto err_arg;
+    }
+    constructor(string err, string desc, auto err_arg)
+            : RestRetryPolicy(<RestClientIo::RestRetryOptions>{"max_retries": 0}) {
+        self.err = err;
+        self.desc = desc;
+        self.err_arg = err_arg;
+    }
+    hash<auto> execute(code<hash<auto>(int)> request) {
+        throw err, desc, err_arg;
+    }
+}
+
+class CustomPolicyOpenAiEmbedder inherits OpenAiEmbedder {
+    private {
+        RestClientIo::RestRetryPolicy injected_policy;
+    }
+    constructor(hash<EmbedderConfig> cfg, RestClientIo::RestRetryPolicy policy)
+            : OpenAiEmbedder(cfg) {
+        injected_policy = policy;
+    }
+    private RestClientIo::RestRetryPolicy newEmbedderRetryPolicy(hash<RestClientIo::RestRetryOptions> options) {
+        return injected_policy;
+    }
+}
+
+class ModelConfigErrorProbeEmbedder inherits AbstractEmbedder {
+    list<float> encode(string text, *hash<auto> opts) {
+        return (1.0,);
+    }
+    list<list<float>> encodeBatch(list<string> texts, *hash<auto> opts) {
+        return ((1.0,),);
+    }
+    int getDimension() {
+        return 1;
+    }
+    triggerConfigError(hash<ExceptionInfo> orig, string backend, *string model) {
+        throwEmbedderModelConfigError(orig, backend, model);
+    }
+}
+
 class EmbedderRetryTest inherits QUnit::Test {
     private {
         HttpServer http;
@@ -79,6 +126,8 @@ class EmbedderRetryTest inherits QUnit::Test {
         addTestCase("SGLang fallback shares retries", \testFallback());
         addTestCase("generic REST subclass inherits opt-in retry", \testGeneric());
         addTestCase("empty batch does not send a request", \testEmpty());
+        addTestCase("throwEmbedderModelConfigError handles hashdecl and non-hash args",
+            \testModelConfigErrorHashdeclAndNonHash());
         set_return_value(main());
     }
     globalSetUp() {
@@ -305,5 +354,66 @@ class EmbedderRetryTest inherits QUnit::Test {
         handler.setScript(());
         assertEq((), embedder("voyage").encodeBatch(()));
         assertEq((), handler.getRequests());
+    }
+    testModelConfigErrorHashdeclAndNonHash() {
+        # 1. End-to-end via OpenAiEmbedder + custom newEmbedderRetryPolicy() throwing hash<RestResponseInfo>
+        # (lacks attempts member): must surface EMBEDDER-MODEL-CONFIG-ERROR, not INVALID-MEMBER (qore#8916)
+        hash<RestClient::RestResponseInfo> rest_arg = <RestClient::RestResponseInfo>{
+            "status_code": 404,
+            "body": {"error": {"code": "model_not_found", "message": "model does not exist"}},
+        };
+        CustomPolicyOpenAiEmbedder oa(config("openai"), new ThrowingModelConfigRetryPolicy(
+            "REST-RESPONSE-ERROR", "HTTP 404", rest_arg));
+        hash<ExceptionInfo> ex_oa = failure(oa);
+        assertEq("EMBEDDER-MODEL-CONFIG-ERROR", ex_oa.err,
+            "hash<RestResponseInfo> arg must not be masked by INVALID-MEMBER");
+        assertEq(404, ex_oa.arg.status_code);
+        assertEq("model_not_found", ex_oa.arg.body.error.code);
+        assertEq(1, ex_oa.arg.attempts);
+        assertEq("REST-RESPONSE-ERROR", ex_oa.arg.original_err);
+
+        # 2. Direct probe covering every input shape of throwEmbedderModelConfigError()
+        ModelConfigErrorProbeEmbedder probe();
+        auto call_probe = hash<ExceptionInfo> sub (auto arg) {
+            try {
+                probe.triggerConfigError(<ExceptionInfo>{"err": "REST-RESPONSE-ERROR", "desc": "fail", "arg": arg},
+                    "openai", "bad-model");
+            } catch (hash<ExceptionInfo> ex) {
+                return ex;
+            }
+            fail("expected EMBEDDER-MODEL-CONFIG-ERROR");
+            return <ExceptionInfo>{};
+        };
+
+        # 2a. Hashdecl lacking status_code, body, and attempts
+        hash<ExceptionInfo> ex_hd = call_probe(<ExceptionInfo>{"err": "INNER", "desc": "inner"});
+        assertEq("EMBEDDER-MODEL-CONFIG-ERROR", ex_hd.err);
+        assertNothing(ex_hd.arg.status_code);
+        assertNothing(ex_hd.arg.body);
+        assertEq(1, ex_hd.arg.attempts);
+
+        # 2b. Non-hash orig.arg shapes (string, list, NOTHING)
+        foreach auto bad_arg in (("plain string", ("a", "b"), NOTHING)) {
+            hash<ExceptionInfo> ex_nh = call_probe(bad_arg);
+            assertEq("EMBEDDER-MODEL-CONFIG-ERROR", ex_nh.err,
+                sprintf("non-hash arg %y must not raise PSEUDO-METHOD-DOES-NOT-EXIST", bad_arg));
+            assertNothing(ex_nh.arg.status_code);
+            assertNothing(ex_nh.arg.body);
+            assertEq(1, ex_nh.arg.attempts);
+        }
+
+        # 2c. Non-int attempts preserved (auto attempts)
+        hash<ExceptionInfo> ex_str_att = call_probe({"status_code": 404, "body": "missing", "attempts": "two"});
+        assertEq("EMBEDDER-MODEL-CONFIG-ERROR", ex_str_att.err);
+        assertEq(404, ex_str_att.arg.status_code);
+        assertEq("missing", ex_str_att.arg.body);
+        assertEq("two", ex_str_att.arg.attempts);
+
+        # 2d. Positive control: plain hash with status_code, body, and int attempts
+        hash<ExceptionInfo> ex_ok = call_probe({"status_code": 400, "body": {"error": "invalid"}, "attempts": 3});
+        assertEq("EMBEDDER-MODEL-CONFIG-ERROR", ex_ok.err);
+        assertEq(400, ex_ok.arg.status_code);
+        assertEq({"error": "invalid"}, ex_ok.arg.body);
+        assertEq(3, ex_ok.arg.attempts);
     }
 }

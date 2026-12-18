@@ -71,7 +71,7 @@ class QlibRestrictedCallersTest inherits QUnit::Test {
         bool have_sqlite3;
 
         #! the execution modes of the restricted Program
-        const Modes = ("ast", "ir", "jit");
+        const Modes = ("ast", "ir", "jit", "tiered");
 
         #! the output of the index case
         const ExpectedIndex = "db module before: False
@@ -83,11 +83,18 @@ scheme: \"Restricted caller index scheme\"
 index module after: True
 ";
 
-        #! the output of the DPQL case
+        #! the output of the DPQL case (non-sandboxed restricted caller)
         const ExpectedDpql = "db module before: False
 set context: CONTEXT-ERROR: Application \"QoreTestRcNoSuchApp\" is unknown
 db module after: True
 ";
+
+        #! the output of the DPQL case for a sandboxed caller: miss without a startup index loads no factory
+        #! modules (qore#9002)
+        const ExpectedDpqlSandbox = "db module before: False\n"
+            + "set context: CONTEXT-ERROR: Application \"QoreTestRcNoSuchApp\" is unknown: its module is not loaded "
+            + "and sandboxed code does not load data provider modules on demand without a configured provider index\n"
+            + "db module after: False\n";
 
         #! the output of the file API case
         const ExpectedFileApi = "factory: null
@@ -331,8 +338,12 @@ direct call: PARSE-EXCEPTION: functional domain: PROCESS_CONTROL
     }
 
     testDpql() {
-        # loading the known factory modules takes most of the time of this test, so it runs only once
-        checkCase(ExpectedDpql, "dpql");
+        # loading the known factory modules takes most of the time of this test, so the non-sandboxed case runs once
+        checkCase(ExpectedDpql, "dpql", "ast", False);
+        # sandboxed caller must not trigger bulk factory module discovery on a miss without a startup index (qore#9002)
+        foreach string mode in (Modes) {
+            checkCase(ExpectedDpqlSandbox, "dpql", mode, True);
+        }
     }
 
     testFileApi() {
@@ -343,8 +354,13 @@ direct call: PARSE-EXCEPTION: functional domain: PROCESS_CONTROL
                 string label = sprintf("file-api: %s, sandbox: %y", mode, sandbox);
                 assertEq(ExpectedFileApi, out, label + (out != ExpectedFileApi ? "; stderr: " + err.substr(0, 4000)
                     : ""));
-                # the error of the failed module load is reported, not one of its rollback
-                assertRegex("DataProvider load module \"RcFileApiFail\": .*RC-INIT-ERROR", err, label);
+                if (sandbox) {
+                    # sandboxed callers do not load factory modules on demand (qore#9062)
+                    assertEq(-1, err.find("RcFileApiFail"), label);
+                } else {
+                    # the error of the failed module load is reported, not one of its rollback
+                    assertRegex("DataProvider load module \"RcFileApiFail\": .*RC-INIT-ERROR", err, label);
+                }
                 assertEq(-1, err.find("INVALID-FUNCTION-ACCESS"), label);
             }
         }
@@ -426,8 +442,13 @@ direct call: PARSE-EXCEPTION: functional domain: PROCESS_CONTROL
                 string label = sprintf("transaction: %s, sandbox: %y", mode, sandbox);
                 assertEq(ExpectedTransaction, out, label + (out != ExpectedTransaction
                     ? "; stderr: " + err.substr(0, 4000) : ""));
-                # the error of the failed module load that the lookup made is reported
-                assertRegex("DataProvider load module \"RcFileApiFail\": .*RC-INIT-ERROR", err, label);
+                if (sandbox) {
+                    # sandboxed callers do not load factory modules on demand (qore#9062)
+                    assertEq(-1, err.find("RcFileApiFail"), label);
+                } else {
+                    # the error of the failed module load that the lookup made is reported
+                    assertRegex("DataProvider load module \"RcFileApiFail\": .*RC-INIT-ERROR", err, label);
+                }
             }
         }
     }

@@ -32,6 +32,7 @@ class ConnectGrpcTest inherits QUnit::Test {
 %ifndef NoGrpc
         addTestCase("protobuf codec", \testProtobufCodec());
         addTestCase("grpc-web status message", \testGrpcWebStatusMessage());
+        addTestCase("grpc-web platform credential header fields (qore#8946)", \testGrpcWebPlatformHeaders());
         addTestCase("grpc-web request that cannot be decoded", \testGrpcWebBadRequest());
 %endif
         set_return_value(main());
@@ -278,6 +279,28 @@ class ConnectGrpcTest inherits QUnit::Test {
         # one status trailer and one message trailer, then the end of the last line
         assertEq(("grpc-status: 13", "grpc-message: X-ERR: bad%0D%0Agrpc-status: 0%0D%0A100%25 %C3%A9%00"),
             trailers);
+    }
+
+    #! the metadata of a method of restricted code is filtered with the options of the handler (qore#8946)
+    testGrpcWebPlatformHeaders() {
+        hash<auto> seen;
+        hash<ConnectServerMethodInfo> mi = ConnectGrpcTest::getMethodInfo(auto sub (auto request, hash<auto> md) {
+            seen = md;
+            return {};
+        });
+        hash<auto> hdr = {"content-type": "application/grpc-web+json", "x-session-token": "t", "x-other": "o"};
+        # not restricted: every field
+        Connect::GrpcProtocolAdapter::handleGrpcWebRequest(new Socket(), {}, hdr, NOTHING, mi, new JsonConnectCodec(),
+            <HttpRequestFilterOptions>{"platform_headers": ("X-Session-Token",)});
+        assertEq(("x-other", "x-session-token"), sort(keys seen), "not restricted");
+        mi.registered_restricted = True;
+        seen = {};
+        Connect::GrpcProtocolAdapter::handleGrpcWebRequest(new Socket(), {}, hdr, NOTHING, mi, new JsonConnectCodec());
+        assertEq(("x-other", "x-session-token"), sort(keys seen), "restricted, no declaration");
+        seen = {};
+        Connect::GrpcProtocolAdapter::handleGrpcWebRequest(new Socket(), {}, hdr, NOTHING, mi, new JsonConnectCodec(),
+            <HttpRequestFilterOptions>{"platform_headers": ("X-Session-Token",)});
+        assertEq(("x-other",), keys seen, "restricted, declared");
     }
 
     #! a request that cannot be decoded is answered with a gRPC status, as an error in the handler is

@@ -135,6 +135,12 @@ hashdecl PipeInfo {
 */
 ///@{
 //! Mask for access modes (O_RDONLY|O_WRONLY|O_RDWR)
+/** @note The value is the one of the platform's \c O_ACCMODE and differs between systems: it is \c 3 with glibc, and
+    with musl it also has the bit of \c O_PATH (musl defines \c O_ACCMODE as <tt>03 | O_SEARCH</tt>, and its
+    \c O_SEARCH is \c O_PATH).  To get the access mode of flags, compare the flags and'ed with
+    <tt>O_RDONLY | O_WRONLY | O_RDWR</tt>, which is the same everywhere; the library itself derives the access mode
+    of the flags given to File::open() and File::open2() in this way
+*/
 const O_ACCMODE = O_ACCMODE;
 //! Open the file in append mode (append on each write)
 const O_APPEND = O_APPEND;

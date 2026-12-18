@@ -1,0 +1,59 @@
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+# the fixture of AOTTakeParamRawWeak.qtest: functions whose standard entries call their fast entries and move the values
+# of parameters of no type (whose caches can hold references) out of their runtime variables (qore#8304)
+
+list<string> events;
+
+class Obj {
+    public {
+        string name;
+    }
+
+    constructor(string n) {
+        name = n;
+    }
+
+    destructor() {
+        events += "dtor " + name;
+    }
+}
+
+int sub use(object o) {
+    return o ? 1 : 0;
+}
+
+#! a typed parameter and one of no type: the arguments are released in the reverse order of the parameters
+int sub mixed(object a, auto b) {
+    events += "mixed";
+    return use(a) + (b ? 1 : 0);
+}
+
+#! a parameter of no type given a reference reads the referenced variable whenever the variable changes
+int sub by_ref(auto v, code set) {
+    int before = v;
+    set();
+    return before * 100 + v;
+}
+
+sub main() {
+    code r = \mixed();
+    for (int i = 0; i < 2; ++i) {
+        events = ();
+        mixed(new Obj("m1"), new Obj("m2"));
+        r(new Obj("n1"), new Obj("n2"));
+        call_function("mixed", new Obj("o1"), new Obj("o2"));
+        printf("mixed: %s\n", events.join(", "));
+    }
+    int x = 1;
+    code set = sub () { x = 2; };
+    code br = \by_ref();
+    int a = br(\x, set);
+    x = 1;
+    int c = call_function("by_ref", \x, set);
+    x = 1;
+    printf("ref: %d %d %d\n", a, c, by_ref(\x, set));
+}
+
+main();

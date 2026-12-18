@@ -533,6 +533,7 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
         string disc_url = GoogleDataProviderBase::getUrlForApi(api);
         hash<UrlInfo> url_info = parse_url(disc_url);
         # the Discovery service's TLS certificate and host name are verified with the system's CA certificates
+        # tls-options: none - the Discovery service, verified with the system's CAs
         RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options({
             # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
             "url": sprintf("%s://%s", url_info.protocol, format_url_host(url_info.host)),
@@ -762,6 +763,7 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
 
         hash<UrlInfo> url_info = parse_url(DiscoveryUrlBase);
         # the Discovery service's TLS certificate and host name are verified with the system's CA certificates
+        # tls-options: none - the Discovery service, verified with the system's CAs
         RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options({
             # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
             "url": sprintf("%s://%s", url_info.protocol, format_url_host(url_info.host)),

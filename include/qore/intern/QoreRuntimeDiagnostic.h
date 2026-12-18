@@ -61,4 +61,8 @@ DLLLOCAL QoreHashNode* qore_make_runtime_diagnostic(const char* id, const char* 
 //! Raises OBJECT-ALREADY-DELETED with the given description and the DELETED-OBJECT runtime diagnostic
 DLLLOCAL void qore_raise_deleted_object(ExceptionSink* xsink, const char* fmt, ...);
 
+//! Raises OBJECT-ALREADY-DELETED for \a obj with the given description and the DELETED-OBJECT runtime diagnostic,
+//! tagging the exception with \a obj for identity checks (qore#9112)
+DLLLOCAL void qore_raise_deleted_object_for(ExceptionSink* xsink, const QoreObject* obj, const char* fmt, ...);
+
 #endif

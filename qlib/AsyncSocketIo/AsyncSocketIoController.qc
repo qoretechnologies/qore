@@ -53,8 +53,15 @@ public enum IoCommand : string {
     The process should use a single global controller instance, obtained via
     @ref getGlobalAsyncIoController(). This avoids cross-controller deadlocks that
     can occur when object destructors fire on one controller's I/O thread and cancel
-    operations on a different controller. The global controller is created on first use by
-    trusted code, with \c autostop=True, and shared with sandboxed code, which cannot reach its logger (see
+    operations on a different controller. The module creates two shared process-wide
+    wrappers at module initialization: trusted code receives the wrapper that holds
+    the process-wide controller logger (with \c autostop=True enabled on first trusted
+    access), while restricted or sandboxed code receives a second wrapper created
+    without a logger that refuses \c setLogger(), so it can neither read a host logger
+    nor set one (trusted code is not prevented from writing the inherited
+    @ref Logger::LoggerWrapper "LoggerWrapper" member directly through Reflection or a
+    subclass; if trusted code sets a logger without \c setLogger(), restricted callers
+    can then read it under @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY"; see
     @ref getGlobalAsyncIoController()).
 
     All higher-level components (\c HttpServerAsyncIo::HttpAsyncSocketIoController,
@@ -513,7 +520,11 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         that created it (such as an appender that a %Program with restricting parse options created), whoever sets
         it; neither logger was changed
         @throw ASYNC-CONTROLLER-LOGGER-ERROR the object is the process-wide wrapper that
-        @ref getGlobalAsyncIoController() gives restricted callers, which never has a logger
+        @ref getGlobalAsyncIoController() gives restricted callers, which is created without a logger and refuses
+        \c setLogger() (restricted callers can neither read a host logger from it nor set a logger on it; trusted
+        code is not prevented from writing the inherited @ref Logger::LoggerWrapper "LoggerWrapper" member directly
+        through Reflection or a subclass, and if trusted code sets a logger without \c setLogger(), restricted
+        callers can then read it under @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY")
 
         @note the logger's own configuration is frozen when it is first set (see
         @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"): the logger and the appenders,
@@ -526,7 +537,8 @@ public class AsyncSocketIoController inherits LoggerWrapper {
         # process-wide (qore#7745); the logger itself is checked by its publication below, which marks nothing as
         # shared if it is refused (a registration of the logger here would mark its graph first: qore#8245)
         SandboxManager::checkProcessWideRegistrationOf("set the logger of the async I/O controller", NOTHING);
-        # restricted code may read the members of the wrapper that it gets, so it must never hold a logger (qore#8816)
+        # restricted code may read the members of the wrapper that it gets, so setLogger() refuses to attach a
+        # logger to it (qore#8816)
         if (self == GlobalAsyncIoControllerHolder::restricted_controller) {
             throw "ASYNC-CONTROLLER-LOGGER-ERROR", "the process-wide async I/O controller wrapper of restricted "
                 "callers cannot have a logger";
@@ -641,10 +653,11 @@ public class AsyncSocketIoController inherits LoggerWrapper {
 
     #! Adds an owner-tagged timer that fires at the given deadline
     /** Identical to @ref addTimer "addTimer(date, code)" but tags the timer's callback dispatch with \a owner so a
-        teardown path can deterministically drain a fired-but-not-yet-run callback via
-        @ref flushCallbacksByOwner() (in addition to cancelling not-yet-fired timers with
-        @ref cancelTimer()).  Use this for watchdog/heartbeat timers whose callback closes over an object
-        that may be destroyed while the timer is in flight.
+        teardown path can deterministically discard still-queued callbacks of the owner and drain any callback that
+        has already been claimed by a worker or is in progress via @ref flushCallbacksByOwner() (in addition to
+        cancelling timers that have not yet started executing with @ref cancelTimer()).  Use this for
+        watchdog/heartbeat timers whose callback closes over an object that may be destroyed while the timer is in
+        flight.
 
         @param deadline the absolute time when the timer should fire
         @param callback the closure to call when the timer fires
@@ -719,11 +732,12 @@ int timer_id = controller.addTimerDelay(1s, sub () { checkConnection(); });
         return Qore::AsyncIoController::addTimerDelay(delay, callback, owner, cancel_callback);
     }
 
-    #! Cancels a pending timer
+    #! Cancels a pending or dispatched-but-not-yet-started timer
     /** @param timer_id the timer ID returned by addTimer()
-        @return @ref True "True" if the timer was found and canceled; @ref False "False" if
-        the timer had already fired or was not found, or if module code running for an application with restrictions
-        did not add it for the same application (see
+        @return @ref True "True" if the timer was found and canceled — either before it fired or after it fired while
+        its callback was still queued or not yet claimed by a callback worker (in which case its callback will not
+        run); @ref False "False" if the timer was not found, had already been claimed by a callback worker to run, or
+        cannot be canceled by the caller (see
         @ref Qore::AsyncIoController::cancelTimer() "AsyncIoController::cancelTimer()")
     */
     bool cancelTimer(int timer_id) {
@@ -734,8 +748,9 @@ int timer_id = controller.addTimerDelay(1s, sub () { checkConnection(); });
 
 # process-wide registry getter (qore#8245)
 #! Returns the global async I/O controller singleton
-/** The Qore wrapper is created lazily on first access; the underlying C++ singleton
-    is created and managed by libqore with \c autostop=True.
+/** The two shared Qore wrappers are created when the module is initialized; the underlying C++ singleton
+    is created and managed by libqore (with \c autostop=True enabled when trusted code first calls this
+    function).
 
     All async I/O components should use this singleton rather than creating their
     own controller instances. This single-controller architecture eliminates
@@ -746,11 +761,14 @@ int timer_id = controller.addTimerDelay(1s, sub () { checkConnection(); });
     issue #8816); neither is allocated or transferred per call:
     - trusted code gets the wrapper whose logger (see @ref AsyncSocketIoController::setLogger()) it sets, which is
       also the logger of the process-wide controller
-    - code that is sandboxed or acts for sandboxed code gets a second wrapper, which never has a logger:
+    - code that is sandboxed or acts for sandboxed code gets a second wrapper created without a logger:
       setLogger() raises \c SANDBOX-REGISTRATION-ERROR for such code and \c ASYNC-CONTROLLER-LOGGER-ERROR for
-      trusted code on this wrapper, so such code has no logger to read, also not in the private members of the
-      wrapper through a subclass, which the shared-object rules do not refuse under
-      @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY"
+      trusted code on this wrapper, so restricted callers can neither read a host logger from it (also not in
+      the private members of the wrapper through a subclass, which the shared-object rules do not refuse under
+      @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY") nor set a logger on it (trusted code is not prevented from
+      writing the inherited @ref Logger::LoggerWrapper "LoggerWrapper" member directly through Reflection or a
+      subclass; if trusted code sets a logger without \c setLogger(), restricted callers can then read it under
+      @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY")
 
     Such code calls the methods that pass operations to the controller (see @ref sandbox_process_wide_registries);
     as the wrapper is shared, it can neither write its members (also through a subclass or with Reflection), nor
@@ -771,7 +789,7 @@ int timer_id = controller.addTimerDelay(1s, sub () { checkConnection(); });
 public synchronized AsyncSocketIoController sub getGlobalAsyncIoController() {
     # the controller is created when the module is initialized, for no caller (issue #6996)
     if (!SandboxManager::isProcessWideRegistrationAllowed()) {
-        # restricted code gets the wrapper that never has a logger, as it can read the private members of the wrapper
+        # restricted code gets the loggerless wrapper, as it can read the private members of the wrapper
         # under code safety, and only while it is shared: the shared-object rules keep such code from changing it
         # (issues #6836, #7666, #8816)
         AsyncSocketIoController restricted = GlobalAsyncIoControllerHolder::restricted_controller;
@@ -794,8 +812,8 @@ public synchronized AsyncSocketIoController sub getGlobalAsyncIoController() {
 }
 
 #! Holds the process-wide controller wrappers, which are created for every caller, not for the caller that needs
-#! them first (issue #6996): one for trusted callers and one, which never has a logger, for restricted callers (issue
-#! #8816)
+#! them first (issue #6996): one for trusted callers and one created without a logger (refusing setLogger()) for
+#! restricted callers (issue #8816)
 /** An object that library code creates while it serves a restricted caller runs its code for that caller (its
     provenance): the process-wide controller is shared by every caller, so it is created when the module is
     initialized, which is not a call by any caller; the constructor used changes no process-wide setting.  It is
@@ -808,7 +826,8 @@ class GlobalAsyncIoControllerHolder {
         #! the process-wide controller wrapper of trusted callers
         static AsyncSocketIoController controller = GlobalAsyncIoControllerHolder::create();
 
-        #! the process-wide controller wrapper of restricted callers, which never has a logger (issue #8816)
+        #! the process-wide controller wrapper of restricted callers, created without a logger and refusing
+        #! setLogger() (issue #8816)
         static AsyncSocketIoController restricted_controller = GlobalAsyncIoControllerHolder::create();
     }
 

@@ -1,0 +1,297 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# <callref>::exec() returns the value of the call and releases it like any other value (issue #9294)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class CallrefExecTest
+
+# counts the destructor runs of its objects
+class Tracked {
+    public {
+        static int destroyed = 0;
+        int id;
+    }
+
+    constructor(int id) {
+        self.id = id;
+    }
+
+    destructor() {
+        ++Tracked::destroyed;
+    }
+}
+
+class Holder {
+    public {
+        Tracked t;
+        string prefix;
+    }
+
+    constructor(string prefix) {
+        self.prefix = prefix;
+        t = new Tracked(42);
+    }
+
+    string greet(string name) {
+        return prefix + name;
+    }
+
+    Tracked getTracked() {
+        return t;
+    }
+
+    static int add(int a, int b) {
+        return a + b;
+    }
+
+    static list<auto> args(...) {
+        return argv ?? ();
+    }
+
+    static Tracked make(int id) {
+        return new Tracked(id);
+    }
+}
+
+int sub cre_add(int a, int b) {
+    return a + b;
+}
+
+float sub cre_half(float f) {
+    return f / 2;
+}
+
+bool sub cre_not(bool b) {
+    return !b;
+}
+
+string sub cre_upper(string s) {
+    return s.upr();
+}
+
+hash<auto> sub cre_hash(string k, auto v) {
+    return {k: v};
+}
+
+list<auto> sub cre_list(...) {
+    return argv ?? ();
+}
+
+binary sub cre_bin(string s) {
+    return binary(s);
+}
+
+Tracked sub cre_tracked(int id) {
+    return new Tracked(id);
+}
+
+sub cre_nothing() {
+}
+
+auto sub cre_throw(string err) {
+    # a value created before the exception must be released when the exception propagates
+    Tracked t(-1);
+    throw err, sprintf("id %d", t.id);
+}
+
+public class CallrefExecTest inherits QUnit::Test {
+    constructor() : QUnit::Test("CallrefExecTest", "1.0", \ARGV) {
+        addTestCase("function call references", \functionTest());
+        addTestCase("builtin function call references", \builtinTest());
+        addTestCase("static method call references", \staticMethodTest());
+        addTestCase("object method call references", \objectMethodTest());
+        addTestCase("closures", \closureTest());
+        addTestCase("NOTHING results", \nothingTest());
+        addTestCase("arguments", \argumentTest());
+        addTestCase("exceptions", \exceptionTest());
+        addTestCase("object results are released once", \objectReleaseTest());
+        set_return_value(main());
+    }
+
+    functionTest() {
+        code c = \cre_add();
+        assertEq(7, c.exec(3, 4));
+        assertEq("integer", c.exec(3, 4).type());
+        c = \cre_half();
+        assertEq(1.25, c.exec(2.5));
+        c = \cre_not();
+        assertEq(True, c.exec(False));
+        assertEq(False, c.exec(True));
+        c = \cre_upper();
+        assertEq("ABC", c.exec("abc"));
+        c = \cre_hash();
+        assertEq({"a": (1, 2)}, c.exec("a", (1, 2)));
+        c = \cre_list();
+        assertEq((1, "two", 3.0), c.exec(1, "two", 3.0));
+        c = \cre_bin();
+        assertEq(<616263>, c.exec("abc"));
+        c = \cre_tracked();
+        Tracked t = c.exec(5);
+        assertEq(5, t.id);
+
+        # typed assignments of the result
+        int i = (\cre_add()).exec(10, 20);
+        assertEq(30, i);
+        string s = (\cre_upper()).exec("x");
+        assertEq("X", s);
+    }
+
+    builtinTest() {
+        code c = \Qore::strlen();
+        assertEq(5, c.exec("hello"));
+        c = \Qore::max();
+        assertEq(9, c.exec(3, 9, 1));
+        c = \Qore::get_qore_option_hash();
+        assertEq(get_qore_option_hash(), c.exec());
+        c = \Qore::join();
+        assertEq("1,2,3", c.exec(",", (1, 2, 3)));
+    }
+
+    staticMethodTest() {
+        code c = \Holder::add();
+        assertEq(11, c.exec(5, 6));
+        c = \Holder::args();
+        assertEq((1, {"x": 2}, <00>), c.exec(1, {"x": 2}, <00>));
+        assertEq((), c.exec());
+        c = \Holder::make();
+        Tracked t = c.exec(8);
+        assertEq(8, t.id);
+    }
+
+    objectMethodTest() {
+        Holder h("hello ");
+        code c = \h.greet();
+        assertEq("hello world", c.exec("world"));
+        # the result is the same object that the method returns, not a copy
+        c = \h.getTracked();
+        Tracked t = c.exec();
+        assertTrue(t == h.t);
+        t.id = 43;
+        assertEq(43, h.t.id);
+    }
+
+    closureTest() {
+        int base = 100;
+        code c = int sub (int a) { return base + a; };
+        assertEq(101, c.exec(1));
+        c = float sub () { return 1.5; };
+        assertEq(1.5, c.exec());
+        c = bool sub () { return True; };
+        assertEq(True, c.exec());
+        c = string sub (string a, string b) { return a + b; };
+        assertEq("ab", c.exec("a", "b"));
+        c = hash<auto> sub (int n) { return {"n": n, "sq": n * n}; };
+        assertEq({"n": 4, "sq": 16}, c.exec(4));
+        c = list<auto> sub (int n) { return range(1, n); };
+        assertEq((1, 2, 3), c.exec(4));
+        c = binary sub () { return <0102>; };
+        assertEq(<0102>, c.exec());
+        c = Tracked sub (int id) { return new Tracked(id); };
+        assertEq(9, c.exec(9).id);
+        # a closure's exec() can be chained
+        c = list<auto> sub () { return (1, 2, 3); };
+        assertEq(3, c.exec().size());
+        # a closure calling exec() on another closure
+        code inner = int sub (int x) { return x * 2; };
+        c = int sub (int x) { return inner.exec(x) + 1; };
+        assertEq(11, c.exec(5));
+    }
+
+    nothingTest() {
+        code c = \cre_nothing();
+        assertEq(NOTHING, c.exec());
+        assertFalse(exists c.exec());
+        c = sub () {};
+        assertEq(NOTHING, c.exec());
+        c = auto sub () { return NOTHING; };
+        assertFalse(exists c.exec());
+    }
+
+    argumentTest() {
+        code c = list<auto> sub (...) { return argv ?? (); };
+        assertEq((), c.exec());
+        assertEq((1,), c.exec(1));
+        assertEq((NOTHING, 2), c.exec(NOTHING, 2));
+        list<auto> l = (1, 2);
+        hash<auto> h = {"k": "v"};
+        assertEq(((1, 2), {"k": "v"}), c.exec(l, h));
+        # arguments are passed by value: the closure's change to its parameter is not visible to the caller
+        c = list<auto> sub (list<auto> v) { v += 3; return v; };
+        assertEq((1, 2, 3), c.exec(l));
+        assertEq((1, 2), l);
+        # type errors of the arguments are raised
+        c = int sub (int a) { return a; };
+        assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { c.exec("x"); });
+    }
+
+    exceptionTest() {
+        int before = Tracked::destroyed;
+        code c = \cre_throw();
+        assertThrows("CRE-ERROR", "id -1", sub () { c.exec("CRE-ERROR"); });
+        # the object of the throwing function was released once when the exception propagated
+        assertEq(before + 1, Tracked::destroyed);
+
+        c = auto sub () { throw "CLOSURE-ERROR", "closure"; };
+        assertThrows("CLOSURE-ERROR", "closure", sub () { c.exec(); });
+
+        # the exception propagates through nested exec() calls
+        code outer = auto sub () { return c.exec(); };
+        assertThrows("CLOSURE-ERROR", "closure", sub () { outer.exec(); });
+
+        # a try block sees the exception and the result variable keeps its prior value
+        auto rv = "unchanged";
+        try {
+            rv = c.exec();
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("CLOSURE-ERROR", ex.err);
+        }
+        assertEq("unchanged", rv);
+    }
+
+    objectReleaseTest() {
+        code c = Tracked sub (int id) { return new Tracked(id); };
+
+        # a result that is not used is released at once, exactly once
+        int before = Tracked::destroyed;
+        c.exec(1);
+        assertEq(before + 1, Tracked::destroyed);
+
+        # a result that is kept stays alive until it is released, then it is destroyed exactly once
+        before = Tracked::destroyed;
+        {
+            Tracked t = c.exec(2);
+            assertEq(2, t.id);
+            assertEq(before, Tracked::destroyed);
+        }
+        assertEq(before + 1, Tracked::destroyed);
+
+        # results of many calls are each released once
+        before = Tracked::destroyed;
+        for (int i = 0; i < 10; ++i) {
+            c.exec(i);
+        }
+        assertEq(before + 10, Tracked::destroyed);
+
+        # an object returned through exec() that is also held elsewhere is not destroyed when the result is released
+        Holder h("x");
+        before = Tracked::destroyed;
+        code g = \h.getTracked();
+        g.exec();
+        g.exec();
+        assertEq(before, Tracked::destroyed);
+        assertEq(42, h.t.id);
+        delete h;
+        assertEq(before + 1, Tracked::destroyed);
+
+        # static method results
+        before = Tracked::destroyed;
+        (\Holder::make()).exec(3);
+        assertEq(before + 1, Tracked::destroyed);
+    }
+}

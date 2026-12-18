@@ -30,6 +30,7 @@
 #include "QC_OnnxModel.h"
 
 #include "qore/intern/QC_FutureImpl.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 #include <qore/qore_thread.h>
 
 #include <onnxruntime_session_options_config_keys.h>
@@ -57,7 +58,8 @@
 
 namespace {
 
-std::mutex auto_provider_mutex;
+QoreNeverDestroyed<std::mutex> auto_provider_mutex_storage;
+std::mutex& auto_provider_mutex = auto_provider_mutex_storage.value;
 //! A failure of an automatically selected provider that trusted code recorded (qore#7672, qore#7688)
 struct AutoProviderFailure {
     //! the number of consecutive failures
@@ -66,7 +68,9 @@ struct AutoProviderFailure {
     std::chrono::steady_clock::time_point retry_at;
 };
 //! the recorded failures by provider name; a provider that works again is removed
-std::unordered_map<std::string, AutoProviderFailure> unusable_auto_providers;
+QoreNeverDestroyed<std::unordered_map<std::string, AutoProviderFailure>> unusable_auto_providers_storage;
+std::unordered_map<std::string, AutoProviderFailure>& unusable_auto_providers =
+    unusable_auto_providers_storage.value;
 //! the fork handler of auto_provider_mutex, a leaf lock (see QoreForkHandler.h)
 QoreForkHandlerRegistration* auto_provider_fork_reg = nullptr;
 
@@ -834,7 +838,8 @@ static bool onnxSandboxActive() {
 /** These are the keys of \c onnxruntime_session_options_config_keys.h that only tune the session; the keys that
     name files are in onnx_sandbox_session_config_paths or onnx_sandbox_session_config_flags, or are refused.
 */
-static const std::unordered_set<std::string> onnx_sandbox_session_config_allowed = {
+static const QoreNeverDestroyed<std::unordered_set<std::string>> onnx_sandbox_session_config_allowed_storage(
+    std::initializer_list<std::string>{
     "session.disable_prepacking",
     "session.use_env_allocators",
     "session.load_model_format",
@@ -875,10 +880,13 @@ static const std::unordered_set<std::string> onnx_sandbox_session_config_allowed
     "session.disable_model_compile",
     "session.fail_on_suboptimal_compiled_model",
     "ep.dynamic.qnn_htp_performance_mode",
-};
+});
+static const std::unordered_set<std::string>& onnx_sandbox_session_config_allowed =
+    onnx_sandbox_session_config_allowed_storage.value;
 
 //! The ONNX Runtime session config entries that name a file, with the access ONNX Runtime needs to it
-static const std::unordered_map<std::string, int> onnx_sandbox_session_config_paths = {
+static const QoreNeverDestroyed<std::unordered_map<std::string, int>> onnx_sandbox_session_config_paths_storage(
+    std::initializer_list<std::pair<const std::string, int>>{
     {"ep.context_file_path", QSEC_WRITE | QSEC_CREATE},
     {"session.collect_node_memory_stats_to_file", QSEC_WRITE | QSEC_CREATE},
     {"session.node_partition_config_file", QSEC_READ},
@@ -886,34 +894,44 @@ static const std::unordered_map<std::string, int> onnx_sandbox_session_config_pa
     // file names in the directory of the optimized model and of the EP context model
     {"session.optimized_model_external_initializers_file_name", QSEC_WRITE | QSEC_CREATE},
     {"ep.context_model_external_initializers_file_name", QSEC_WRITE | QSEC_CREATE},
-};
+});
+static const std::unordered_map<std::string, int>& onnx_sandbox_session_config_paths =
+    onnx_sandbox_session_config_paths_storage.value;
 
 //! ONNX Runtime session config flags that write a file when they are set, with the entry that must name the file
 /** A flag without such an entry writes a file that the sandbox cannot check, so it may only be off. */
-static const std::unordered_map<std::string, const char*> onnx_sandbox_session_config_flags = {
+static const QoreNeverDestroyed<std::unordered_map<std::string, const char*>> onnx_sandbox_session_config_flags_storage(
+    std::initializer_list<std::pair<const std::string, const char*>>{
     // writes <model>_ctx.onnx next to the model when no file is named
     {"ep.context_enable", "ep.context_file_path"},
     // dumps models to post_layout_transform_step_<n>.onnx in the current directory
     {"session.debug_layout_transformation", nullptr},
     // writes the pre-packed initializers to an external data file
     {"session.save_external_prepacked_constant_initializers", nullptr},
-};
+});
+static const std::unordered_map<std::string, const char*>& onnx_sandbox_session_config_flags =
+    onnx_sandbox_session_config_flags_storage.value;
 
 //! The ONNX Runtime run config entries a sandboxed program may set: none of them names a file
-static const std::unordered_set<std::string> onnx_sandbox_run_config_allowed = {
+static const QoreNeverDestroyed<std::unordered_set<std::string>> onnx_sandbox_run_config_allowed_storage(
+    std::initializer_list<std::string>{
     "memory.enable_memory_arena_shrinkage",
     "disable_synchronize_execution_providers",
     "qnn.htp_perf_mode",
     "qnn.htp_perf_mode_post_run",
     "qnn.rpc_control_latency",
     "gpu_graph_id",
-};
+});
+static const std::unordered_set<std::string>& onnx_sandbox_run_config_allowed =
+    onnx_sandbox_run_config_allowed_storage.value;
 
 //! The execution provider options a sandboxed program may set, by canonical provider name
 /** These are the options documented by ML::ml_get_onnx_provider_options(); the TensorRT engine cache directory is
     checked, and the engine cache may only be enabled when it names the directory.
 */
-static const std::unordered_map<std::string, std::unordered_set<std::string>> onnx_sandbox_provider_options = {
+static const QoreNeverDestroyed<std::unordered_map<std::string, std::unordered_set<std::string>>>
+    onnx_sandbox_provider_options_storage(
+        std::initializer_list<std::pair<const std::string, std::unordered_set<std::string>>>{
     {"CUDAExecutionProvider", {"device_id", "gpu_mem_limit", "arena_extend_strategy", "cudnn_conv_algo_search",
         "do_copy_in_default_stream", "enable_cuda_graph"}},
     {"TensorrtExecutionProvider", {"device_id", "trt_max_workspace_size", "trt_fp16_enable", "trt_int8_enable",
@@ -921,7 +939,9 @@ static const std::unordered_map<std::string, std::unordered_set<std::string>> on
     {"OpenVINOExecutionProvider", {"device_type", "precision"}},
     {"DmlExecutionProvider", {"device_id"}},
     {"ROCMExecutionProvider", {"device_id", "gpu_mem_limit"}},
-};
+});
+static const std::unordered_map<std::string, std::unordered_set<std::string>>& onnx_sandbox_provider_options =
+    onnx_sandbox_provider_options_storage.value;
 
 //! Returns true if an ONNX Runtime flag value turns the flag off
 static bool onnxFlagIsOff(const std::string& value) {
@@ -2240,10 +2260,11 @@ void QoreOnnxModel::autoDetectProvider(Ort::SessionOptions& opts) {
     }
 
     // Priority order: CUDA (Linux), CoreML (macOS), then CPU fallback
-    static const std::vector<std::string> preferred = {
+    static const QoreNeverDestroyed<std::vector<std::string>> preferred_storage(std::initializer_list<std::string>{
         "CUDAExecutionProvider",
         "CoreMLExecutionProvider",
-    };
+    });
+    const auto& preferred = preferred_storage.value;
 
     for (const auto& pref : preferred) {
         OnnxProviderDiagnostic& diag = providerDiagnostic(pref);

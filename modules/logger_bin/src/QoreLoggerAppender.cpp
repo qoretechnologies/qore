@@ -39,15 +39,21 @@ namespace {
 //! The arguments of a call of a method of an object of the logger in qore_logger_eval_for() (qore#8245)
 struct EvalMethodArgs {
     QoreObject* obj;
-    //! the method, or nullptr to call the method \a name
+    //! the method found for the class of \a obj, which can be missing (qore_logger_eval_method() raises
+    //! LOGGER-ERROR then), unless \a by_name is set
     const QoreMethod* meth;
+    //! the name of the method
     const char* name;
     const QoreListNode* args;
+    //! set to call the method \a name of the object (a filter's eval()) instead of \a meth
+    bool by_name = false;
 };
 
 QoreValue eval_method(void* arg, ExceptionSink* xsink) {
     EvalMethodArgs* a = static_cast<EvalMethodArgs*>(arg);
-    return a->meth ? a->obj->evalMethod(*a->meth, a->args, xsink) : a->obj->evalMethod(a->name, a->args, xsink);
+    return a->by_name
+        ? a->obj->evalMethod(a->name, a->args, xsink)
+        : qore_logger_eval_method(a->obj, a->meth, a->name, a->args, xsink);
 }
 }
 
@@ -64,15 +70,12 @@ QoreLoggerAppender::QoreLoggerAppender(ExceptionSink* xsink, QoreObject* self, c
 
 void QoreLoggerAppender::setDirect(ExceptionSink* xsink) {
     const QoreClass* cls = self->getClass();
-    const QoreMethod* m = cls->findMethod("pushEvent");
-    assert(m);
-    direct_push_event = m->isBuiltin();
-    m = cls->findMethod("ensureAtomicOperations");
-    assert(m);
-    direct_ensure_atomic_operations = m->isBuiltin();
-    m = cls->findMethod("serializeImpl");
-    assert(m);
-    if (m->isBuiltin()) {
+    const QoreMethod* m = qore_logger_find_method(*cls, "pushEvent");
+    direct_push_event = m && m->isBuiltin();
+    m = qore_logger_find_method(*cls, "ensureAtomicOperations");
+    direct_ensure_atomic_operations = m && m->isBuiltin();
+    m = qore_logger_find_method(*cls, "serializeImpl");
+    if (m && m->isBuiltin()) {
         ReferenceHolder<QoreLoggerAppenderWithLayout> a(
             self->tryGetReferencedPrivateData<QoreLoggerAppenderWithLayout>(CID_LOGGERAPPENDERWITHLAYOUT, xsink),
             xsink
@@ -479,7 +482,7 @@ bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreV
             while (i.next()) {
                 QoreObject* filter = const_cast<QoreObject*>(i.getValue().get<QoreObject>());
                 // a filter of the logger that keeps state in its members (ex: a counter) keeps it for every caller
-                EvalMethodArgs ea{filter, nullptr, "eval", *args};
+                EvalMethodArgs ea{filter, nullptr, "eval", *args, true};
                 ValueHolder v(qore_logger_eval_for(filter, eval_method, &ea, xsink), xsink);
                 if (*xsink) {
                     return false;
@@ -517,7 +520,7 @@ bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreV
     if (!al) {
         QoreObjectContextHelper och(self, QC_LOGGERAPPENDER);
         // the appender's own serialization, which can keep state in its members, as its event processing can
-        EvalMethodArgs ea{self, serializeImplMeth, nullptr, *args};
+        EvalMethodArgs ea{self, serializeImplMeth, "serializeImpl", *args};
         v = qore_logger_eval_for(self, eval_method, &ea, xsink);
     }
     if (*xsink || !v) {
@@ -531,8 +534,11 @@ bool QoreLoggerAppender::pushEventLocked(ExceptionSink* xsink, int64 type, QoreV
         args->push(v.release(), xsink);
         QoreObjectContextHelper och(self, QC_LOGGERAPPENDER);
         // the appender's own pushEvent(), which keeps state in its members as its event processing can
-        EvalMethodArgs ea{self, pushEventMeth, nullptr, *args};
+        EvalMethodArgs ea{self, pushEventMeth, "pushEvent", *args};
         v = qore_logger_eval_for(self, eval_method, &ea, xsink);
+        if (*xsink || !v) {
+            return false;
+        }
         return v->getAsBool();
     }
 }
@@ -636,13 +642,13 @@ void QoreLoggerAppender::processEvent(int type, const QoreValue params, Exceptio
     if (!direct_ensure_atomic_operations) {
         margs->push(type, xsink);
         QoreObjectContextHelper och(self, QC_LOGGERAPPENDER);
-        holder0 = self->evalMethod(*ensureAtomicOperationsMeth, *margs, xsink);
+        holder0 = qore_logger_eval_method(self, ensureAtomicOperationsMeth, "ensureAtomicOperations", *margs, xsink);
         margs = new QoreListNode(autoTypeInfo);
     }
     margs->push(type, xsink);
     margs->push(params.refSelf(), xsink);
     QoreObjectContextHelper och(self, QC_LOGGERAPPENDER);
-    self->evalMethod(*processEventImplMeth, *margs, xsink).discard(xsink);
+    qore_logger_eval_method(self, processEventImplMeth, "processEventImpl", *margs, xsink).discard(xsink);
 }
 
 void QoreLoggerAppender::derefIntern(ExceptionSink* xsink) {
@@ -665,14 +671,10 @@ void QoreLoggerAppender::derefIntern(ExceptionSink* xsink) {
 
 void QoreLoggerAppender::setupMethods() {
     const QoreClass* cls = self->getClass();
-    serializeImplMeth = cls->findMethod("serializeImpl");
-    assert(serializeImplMeth);
-    pushEventMeth = cls->findMethod("pushEvent");
-    assert(pushEventMeth);
-    ensureAtomicOperationsMeth = cls->findMethod("ensureAtomicOperations");
-    assert(ensureAtomicOperationsMeth);
-    processEventImplMeth = cls->findMethod("processEventImpl");
-    assert(processEventImplMeth);
+    serializeImplMeth = qore_logger_find_method(*cls, "serializeImpl");
+    pushEventMeth = qore_logger_find_method(*cls, "pushEvent");
+    ensureAtomicOperationsMeth = qore_logger_find_method(*cls, "ensureAtomicOperations");
+    processEventImplMeth = qore_logger_find_method(*cls, "processEventImpl");
 }
 
 QoreListNode* QoreLoggerAppender::getValuesForCheck() {

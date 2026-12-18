@@ -214,7 +214,7 @@ public class FireworksRestClientTest inherits QUnit::Test {
     private migrationTest() {
         foreach string path in ("models", "/models", "/v1/models") {
             FireworksRestClient::FireworksRestConnection conn({
-                "name": "saved", "desc": "test", "url": "fireworks://localhost",
+                "name": "saved", "desc": "test", "url": "fireworks://x",
                 "opts": {"apikey": "test-key", "ping_method": "GET", "ping_path": path},
             });
             assertEq("FireworksAi", conn.getInfo().app);

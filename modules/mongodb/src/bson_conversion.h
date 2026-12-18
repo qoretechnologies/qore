@@ -103,6 +103,137 @@ private:
     std::unique_ptr<QoreString> converted;
 };
 
+//! A BSON document that libbson allocated (bson_new(), qore_hash_to_bson()), destroyed with its holder
+/** A class of its own rather than a \c std::unique_ptr: \c bson_t has an alignment attribute, which is ignored in a
+    template argument
+*/
+class QoreBsonHolder {
+public:
+    DLLLOCAL explicit QoreBsonHolder(bson_t* doc = nullptr) : doc(doc) {
+    }
+
+    DLLLOCAL QoreBsonHolder(QoreBsonHolder&& old) noexcept : doc(old.doc) {
+        old.doc = nullptr;
+    }
+
+    DLLLOCAL ~QoreBsonHolder() {
+        if (doc) {
+            bson_destroy(doc);
+        }
+    }
+
+    QoreBsonHolder(const QoreBsonHolder&) = delete;
+    QoreBsonHolder& operator=(const QoreBsonHolder&) = delete;
+
+    //! returns the document
+    DLLLOCAL bson_t* get() const {
+        return doc;
+    }
+
+    //! replaces the document, destroying the one held
+    DLLLOCAL void reset(bson_t* new_doc) {
+        if (doc) {
+            bson_destroy(doc);
+        }
+        doc = new_doc;
+    }
+
+    //! true if a document is held
+    DLLLOCAL explicit operator bool() const {
+        return doc != nullptr;
+    }
+
+private:
+    bson_t* doc;
+};
+
+//! Frees a NULL-terminated array of names from libmongoc (bson_strfreev())
+struct QoreBsonStrvDeleter {
+    DLLLOCAL void operator()(char** names) const {
+        bson_strfreev(names);
+    }
+};
+
+//! A NULL-terminated array of names from libmongoc, freed with its holder (also when a conversion of the names raises
+//! std::bad_alloc)
+typedef std::unique_ptr<char*, QoreBsonStrvDeleter> QoreBsonStrvHolder;
+
+//! A reply document of the driver, initialized empty and destroyed with the object
+/** The driver initializes a reply that it is given in every case (also on an error), so the reply is destroyed when
+    the object is, whatever the call returned.
+*/
+class QoreBsonReply {
+public:
+    DLLLOCAL QoreBsonReply() {
+        bson_init(&doc);
+    }
+
+    DLLLOCAL ~QoreBsonReply() {
+        bson_destroy(&doc);
+    }
+
+    QoreBsonReply(const QoreBsonReply&) = delete;
+    QoreBsonReply& operator=(const QoreBsonReply&) = delete;
+
+    //! returns the reply for the driver to set, or to read
+    DLLLOCAL bson_t* get() {
+        return &doc;
+    }
+
+private:
+    bson_t doc;
+};
+
+#ifdef DEBUG
+//! (debug builds) the number of driver calls of any client (QoreMongoDriverCall) that this thread is in
+/** No Qore value is converted to BSON, and no object of the module is destroyed, in a driver call: either can release
+    a Qore value and so run Qore code (a destructor), which must never run while a client's lock is held
+    (qoretechnologies/qore#9298); the conversion and the destructors assert it.
+*/
+#ifndef QORE_MONGO_DBG_COUNTS_DEFINED
+#define QORE_MONGO_DBG_COUNTS_DEFINED
+// inline variables, defined in QoreMongoErrorMask.h and bson_conversion.h alike, as programs link either or both of
+// their sources (the module's C++ tests link one of them)
+DLLLOCAL inline thread_local int qore_mongo_dbg_driver_calls = 0;
+DLLLOCAL inline thread_local int qore_mongo_dbg_cursor_conversions = 0;
+#endif
+
+//! (debug builds) the number of conversions of a cursor's documents in a driver call that this thread is in
+/** Every other conversion of the driver's results to Qore values (a reply, a list of names, an error) is made after the
+    client's lock is released, and asserts it (the mirror of the assertion of the conversion of Qore arguments).  The
+    documents of a cursor are converted under the lock, as the driver's cursor holds them until the next call of it:
+    the conversion only creates values, each owned by the module until it is returned (it releases none but those
+    that it created, on an error, and an ObjectId object has no Qore destructor), so no Qore code runs; copying the
+    documents to convert them after the lock would cost a copy of each document, and in toList() the memory of the
+    whole result again.  MongoCursor::next() and toList() mark it with QoreMongoDbgCursorConversion.
+*/
+// (qore_mongo_dbg_cursor_conversions, defined above)
+
+//! (debug builds) marks the conversion of a cursor's documents (and its errors) in a driver call, while it exists
+class QoreMongoDbgCursorConversion {
+public:
+    DLLLOCAL QoreMongoDbgCursorConversion() {
+        ++qore_mongo_dbg_cursor_conversions;
+    }
+
+    DLLLOCAL ~QoreMongoDbgCursorConversion() {
+        --qore_mongo_dbg_cursor_conversions;
+    }
+};
+
+
+//! (debug builds) makes the next \a n conversions of the target of a weak reference to BSON pause after the target was
+//! read (while the converting thread holds the only reference that the conversion takes), for the module's tests
+DLLLOCAL void qore_mongo_dbg_pause_weakref_conversions(int n);
+
+//! (debug builds) waits until \a n conversions are paused (qore_mongo_dbg_pause_weakref_conversions()); -1 with an
+//! exception if the wait was cancelled or interrupted
+DLLLOCAL int qore_mongo_dbg_wait_weakref_conversions_paused(int n, ExceptionSink* xsink);
+
+//! (debug builds) resumes the paused conversions
+DLLLOCAL void qore_mongo_dbg_resume_weakref_conversions();
+#endif
+
 //! Convert a BSON document to a Qore hash
 /** @param doc the BSON document to convert
     @param xsink exception sink for error handling

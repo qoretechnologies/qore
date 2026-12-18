@@ -1,0 +1,99 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - socket creation and accept without SOCK_CLOEXEC and accept4() (socket() or accept() and then fcntl()), and the inheritance of the sockets by a program started meanwhile with fork() and exec() or posix_spawn()
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class SocketCloexecTest
+
+#! The sockets that the library creates and accepts are close-on-exec without SOCK_CLOEXEC and accept4() (qore#8844)
+/** Where the system has no SOCK_CLOEXEC and no accept4() (macOS), the library creates the socket with socket() or
+    accept() and makes it close-on-exec with fcntl() right after, within the close-on-exec window that fork() and the
+    library's own program starts wait for, as for a pipe without pipe2() (qore#8595).  A debug switch
+    (dbg_sock_cloexec_fallback()) makes the library take that path on any system (debug builds).
+*/
+class SocketCloexecTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SocketCloexecTest", "1.0") {
+        addTestCase("sockets created and accepted without SOCK_CLOEXEC and accept4()", \fallbackTest());
+        addTestCase("a program started while a socket is in its close-on-exec window", \windowTest());
+        addTestCase("dbg_cloexec_window_check() arguments", \argumentTest());
+        set_return_value(main());
+    }
+
+    #! a listening socket, a connection and the accepted socket made through the fallback work and are not
+    #! inherited by a program that the process starts
+    fallbackTest() {
+        checkDebug();
+        bool old = call_function("dbg_sock_cloexec_fallback", True);
+        on_exit call_function("dbg_sock_cloexec_fallback", old);
+        list<string> before = listFds();
+        Socket listener();
+        listener.bind("127.0.0.1:0", True);
+        listener.listen();
+        Socket client();
+        client.connect(sprintf("127.0.0.1:%d", listener.getSocketInfo().port), 30s);
+        Socket conn = listener.accept(30s);
+        client.send("ping");
+        assertEq("ping", conn.recv(4, 30s), "the accepted socket receives what the client sent");
+        assertEq(before, listFds(), "the program inherited no socket of the process");
+        conn.close();
+        client.close();
+        listener.close();
+    }
+
+    #! a program that another thread starts while a socket is between its creation (socket() or accept()) and
+    #! fcntl() inherits no socket: fork() (its fork handler) and the library's program starts wait until the socket is
+    #! close-on-exec
+    /** A debug hook holds the socket in its window; the other thread starts a shell that lists its descriptors, with
+        fork() and execl() (as code outside the library does) or as the library starts programs, and the socket is
+        released once that thread waits
+    */
+    windowTest() {
+        checkDebug();
+        foreach string kind in (("socket", "accept")) {
+            foreach string method in (("fork", "spawn")) {
+                string label = sprintf("%s, %s", kind, method);
+                TmpDir dir();
+                hash<auto> h = call_function("dbg_cloexec_window_check", dir.path, method, kind);
+                assertTrue(h.entered, label + ": the socket was held in its close-on-exec window");
+                list<string> before = sort(ReadOnlyFile::readTextFile(dir.path + "/before").split("\n"));
+                list<string> during = sort(ReadOnlyFile::readTextFile(dir.path + "/during").split("\n"));
+                assertEq(before, during, label + ": the program inherited no socket");
+                assertTrue(h.waited, label + ": the program start waited for the window");
+            }
+        }
+    }
+
+    #! the check refuses an unknown kind, code with another kind and the code kind without code
+    argumentTest() {
+        checkDebug();
+        TmpDir dir();
+        assertThrows("DBG-CLOEXEC-WINDOW-ERROR", "unknown kind", \call_function(), ("dbg_cloexec_window_check",
+            dir.path, "fork", "file"));
+        assertThrows("DBG-CLOEXEC-WINDOW-ERROR", "only then", \call_function(), ("dbg_cloexec_window_check",
+            dir.path, "fork", "socket", sub () {}));
+        assertThrows("DBG-CLOEXEC-WINDOW-ERROR", "only then", \call_function(), ("dbg_cloexec_window_check",
+            dir.path, "fork", "code"));
+    }
+
+    private checkDebug() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires the debug hooks of the close-on-exec window");
+        }
+        if (PlatformOS == "Windows") {
+            testSkip("POSIX only");
+        }
+    }
+
+    #! returns the descriptors that a command started with backquote() has
+    private list<string> listFds() {
+        return sort(select backquote("ls /dev/fd").split("\n"), $1);
+    }
+}

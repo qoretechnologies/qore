@@ -38,6 +38,7 @@
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/typed_hash_decl_private.h"
 #include "qore/intern/QoreObjectIntern.h"
+#include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/qore_list_private.h"
@@ -99,7 +100,7 @@ constexpr bool code_is_string(qore_stream_type t) {
 ObjectIndexMap::~ObjectIndexMap() {
     if (*xs) {
         // Keep every indexed owner until all incomplete objects are invalidated.
-        // A plain obliterate() can leave cycles alive when it drops only one ref.
+        // Releasing one owner at a time could run another incomplete object's destructor.
         // This is exception cleanup and must finish even if cancellation is pending.
         for (auto& i : *this) {
             if (i.second.getType() == NT_OBJECT) {
@@ -1261,6 +1262,136 @@ int QoreSerializable::checkDeserializationRefused(QoreInternalDeserializationCon
     return 0;
 }
 
+int qore_class_private::initTransientMembers(QoreObject& o, ExceptionSink* xsink) const {
+    assert(xsink);
+    const auto [first, last] = members.localRange();
+    bool has_transient_init = false;
+    bool has_code_init = false;
+    for (auto it = first; it != last; ++it) {
+        const QoreMemberInfo& info = *it->second;
+        if (info.local() && info.getTransient() && !info.exp.isNothing()) {
+            has_transient_init = true;
+            if (info.initIsCode()) {
+                has_code_init = true;
+                break;
+            }
+        }
+    }
+    if (!has_transient_init) {
+        return 0;
+    }
+
+#ifdef QORE_MANAGE_STACK
+    if (check_stack(xsink)) {
+        return -1;
+    }
+#endif
+
+    // set the object and declaring-class context so member references, self, and closures in
+    // transient member initializers bind to the deserialized object (qore#8794)
+    QoreClassSourceProgramInfo spgm_info;
+    CodeContextHelperBase cch("deserialize", &o, this, xsink, false, spgm_info);
+    SelfInstantiatorHelper sih(&selfid, &o, xsink);
+    // MEMORY-ALLOCATION-ERROR if self cannot be instantiated (qore#8470)
+    if (!sih) {
+        return -1;
+    }
+
+    QoreHideCallSiteHelper hide_call_site(has_code_init);
+    QoreDeclaringProgramHelper src_pgm_helper;
+    if (has_code_init) {
+        if (spgm_info.pgm) {
+            if (spgm_info.referenced) {
+                spgm_info.pgm->ref();
+                if (src_pgm_helper.enterReferenced(spgm_info.pgm, xsink)) {
+                    return -1;
+                }
+            }
+        } else if (enterSourceProgramForInit(src_pgm_helper, xsink)) {
+            return -1;
+        }
+    }
+    // the initializers are the code of the class: they run in its Program, as at construction (see
+    // initMembersInDeclaringPrograms()), also when the code of another Program deserializes the object
+    QoreMemberInitProgramHolder init_pgm;
+    if (has_code_init && enterProgramForMemberInit(init_pgm, xsink)) {
+        return -1;
+    }
+
+    // mirror MemberInitParseOptionsHelper from initMember() in lib/QoreClass.cpp so transient
+    // initializers run under the declaring code's parse options without changing the constructor path
+    struct TransientMemberInitParseOptionsHelper {
+        bool swapped = false;
+        const AbstractStatement* old_stmt = nullptr;
+        const QoreProgramLocation* old_loc = nullptr;
+        QoreParseOptions old_po;
+        RuntimeConfig* rc = nullptr;
+        QoreParseOptions old_rc_po;
+
+        TransientMemberInitParseOptionsHelper(const QoreMemberInfo& info) {
+            if (!info.has_decl_po) {
+                return;
+            }
+            RuntimeConfig& trc = rc_get_tls_ref();
+            if (runtime_get_parse_options() == info.decl_pwo.parse_options
+                    && trc.getParseOptions() == info.decl_pwo.parse_options) {
+                return;
+            }
+            swap_runtime_parse_options(info.decl_pwo.parse_options, old_stmt, old_loc, old_po);
+            rc = &trc;
+            old_rc_po = rc->getParseOptions();
+            rc->setParseOptions(info.decl_pwo.parse_options);
+            swapped = true;
+        }
+
+        ~TransientMemberInitParseOptionsHelper() {
+            if (!swapped) {
+                return;
+            }
+            rc->setParseOptions(old_rc_po);
+            update_runtime_statement_location(old_stmt, old_loc, old_po);
+        }
+    };
+
+    qore_object_private* opriv = qore_object_private::get(o);
+    const QoreTypeInfo* obj_type = opriv->instantiated_type
+        ? opriv->instantiated_type.get()
+        : opriv->theclass->getTypeInfo();
+
+    for (auto it = first; it != last; ++it) {
+        const QoreMemberInfo& info = *it->second;
+        if (!info.local() || !info.getTransient() || info.exp.isNothing()) {
+            continue;
+        }
+        if (qore_check_cancel(xsink, "object deserialization")) {
+            return -1;
+        }
+        QoreProgramLocationHelper l(info.loc);
+        TransientMemberInitParseOptionsHelper init_po(info);
+        QoreScopedEvalHolder val(info.exp, true, xsink);
+        if (*xsink) {
+            return -1;
+        }
+        const QoreTypeInfo* member_type = qore_substitute_type_params_if_needed_inline(info.getInitializerTypeInfo(),
+            obj_type);
+        if (QoreTypeInfo::hasType(member_type) || QoreTypeInfo::mayRequireFilter(member_type, *val)) {
+            val.ensureReferencedValue();
+            QoreTypeInfo::acceptInputMember(member_type, it->first, *val, xsink);
+            if (*xsink) {
+                return -1;
+            }
+        }
+        // Assign unconditionally when an initializer expression is present, even if it evaluates to
+        // NOTHING, so a NOTHING-returning initializer intentionally overwrites any crafted payload
+        // value (unlike the old `if (!val) continue;` check).
+        if (o.setMemberValue(it->first, cls, val.takeReferencedValue(), xsink)) {
+            return -1;
+        }
+    }
+
+    return 0;
+}
+
 QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHashNode& h,
         QoreInternalDeserializationContext& context) {
     assert(hashdeclSerializationInfo->equal(h.getHashDecl()));
@@ -1326,6 +1457,12 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                         xsink->raiseException("DESERIALIZATION-ERROR", "Cannot find class '%s' required for "
                             "deserialization", cname);
                     }
+                    return QoreValue();
+                }
+                // the value of an enum member cannot run user code (qore#9207): a user class has deserialization hooks
+                // and a destructor
+                if (!cls->isSystem() && qore_enum_member_eval_refuses_user_code(xsink, "the deserialization of an "
+                        "object of a user class")) {
                     return QoreValue();
                 }
                 // code that does not get the state of a class cannot create an object of a class whose hierarchy has
@@ -1583,31 +1720,9 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                             return QoreValue();
                         }
                     } else {
-                        // initialize transient members
-                        if (mcls.hasTransientMember()) {
-                            QoreClassMemberIterator mi(mcls);
-                            while (mi.next()) {
-                                const QoreExternalNormalMember& mem = mi.getMember();
-                                if (!mem.isTransient()) {
-                                    continue;
-                                }
-                                // the initializer is code of the Program that declared the class
-                                ValueHolder val(mem.getDefaultValue(mcls, xsink), xsink);
-                                if (*xsink) {
-                                    return QoreValue();
-                                }
-                                // skip transient member initialization if there is no expression
-                                if (!val) {
-                                    //printd(5, "DESERIALIZE transient member %s::%s has no value\n", mcls.getName(),
-                                    //    mi.getName());
-                                    continue;
-                                }
-                                // assign value to member
-                                obj->setMemberValue(mi.getName(), &mcls, val.release(), xsink);
-                                if (*xsink) {
-                                    return QoreValue();
-                                }
-                            }
+                        // initialize transient members in object and declaring-class context (qore#8794)
+                        if (mcls.hasTransientMember() && mcls_priv->initTransientMembers(*obj, xsink)) {
+                            return QoreValue();
                         }
                     }
                 }
@@ -2926,7 +3041,7 @@ QoreNumberNode* QoreSerializable::deserializeNumberFromStream(StreamReader& read
     bool sign = (*val == '-' || *val == '+');
 
     // check for @inf@ and @nan@
-    if (!strncasecmp(val + sign, "@nan@", 5) || !strncasecmp(val + sign, "@inf@", 5)) {
+    if (!qore_ascii_strncasecmp(val + sign, "@nan@", 5) || !qore_ascii_strncasecmp(val + sign, "@inf@", 5)) {
         if (val[5 + sign] == 'n') {
             if (tmp.size() == static_cast<size_t>(6 + sign)) {
                 return new QoreNumberNode(val);

@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """The tests whose checks apply only to a release build declare it, so that CI runs them on its release build.
 
-The CI test jobs test a debug build; the only release build is the performance job's (build-perf, test-perf).  A test
-whose checks apply only to a release build (the release stack budgets of qore/stack/recursion-frame-budget.qtest)
-declares, on a line of its own,
+The CI test jobs test a debug build, except for test-alpine-arm64, which tests the aarch64 musl Release build
+(qore#8725); the other release build is the performance job's (build-perf, test-perf).  A test whose checks apply only
+to a release build (the release stack budgets of qore/stack/recursion-frame-budget.qtest) declares, on a line of its
+own,
 
     # test-release-build: <why>
 

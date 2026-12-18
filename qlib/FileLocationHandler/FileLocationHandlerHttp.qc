@@ -63,11 +63,12 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
         @param url the target URL for requests made with a connection manager; any user information is sent with
         HTTP basic authentication, and any path is ignored, as locations are URI paths
         @param opts request options for a connection manager: \c headers (default request headers),
-        \c error_passthru, \c redirect_passthru, \c max_redirects, \c timeout (in milliseconds), and
-        \c encoding_passthru
+        \c error_passthru, \c redirect_passthru, \c max_redirects (at most the manager's own \c max_redirects
+        option, which bounds every request of the manager), \c timeout (in milliseconds), and \c encoding_passthru
 
         @throw LOCATION-ERROR \a client is neither an \c HTTPClient nor a connection manager, or no URL was given
-        for a connection manager
+        for a connection manager; \c error_passthru, \c redirect_passthru or \c encoding_passthru is
+        not a boolean value (see @ref filelocationhandler_bool_options)
 
         @note When bound, the location is a URI path on the client's target rather than a URL, and the handler
         neither changes nor closes the client
@@ -104,19 +105,26 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                 client.className());
         }
         if (*hash<auto> unknown = opts - (keys BoundManagerOpts)) {
-            throw "LOCATION-ERROR", sprintf("unsupported request option(s) %y; supported options: %y", keys unknown,
-                keys BoundManagerOpts);
+            # the keys are written with location_error_text(): a key that is not valid in its encoding cannot be
+            # written (qore#9006)
+            throw "LOCATION-ERROR", sprintf("unsupported request option(s) %s; supported options: %y",
+                location_error_text(keys unknown), keys BoundManagerOpts);
         }
         bound_mgr = client;
         hash<UrlInfo> url_info = parse_url(url);
+        # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+        # the bool request options are read only as boolean values, as the options of a location (qore#8909)
         bound_info = HttpIoSupport::getRequestInfo(url, <HttpIoRequestInfo>{
             "headers": opts.headers ?? {},
-            "error_passthru": opts.error_passthru.toBool(),
-            "redirect_passthru": opts.redirect_passthru.toBool(),
-            "encoding_passthru": opts.encoding_passthru.toBool(),
+            "error_passthru": exists opts.error_passthru
+                && location_bool_option(url, "error_passthru", opts.error_passthru),
+            "redirect_passthru": exists opts.redirect_passthru
+                && location_bool_option(url, "redirect_passthru", opts.redirect_passthru),
+            "encoding_passthru": exists opts.encoding_passthru
+                && location_bool_option(url, "encoding_passthru", opts.encoding_passthru),
             "max_redirects": opts.max_redirects ?? HttpIoSupport::DefaultMaxRedirects,
             "timeout": opts.timeout ?? client.getRequestTimeout(),
-        }, url_info.username, url_info.password);
+        }, decode_url_userinfo(url_info.username), decode_url_userinfo(url_info.password, True));
     }
 
     #! Returns @ref True if this handler is bound to an already-configured client
@@ -149,6 +157,11 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             "http_version": <FileHandlerOptionInfo>{
                 "type": "string",
                 "desc": "The HTTP version to use: `auto` (the default), `1.0` or `1.1` (HTTP/1.1), `2.0`, or `3.0`",
+            },
+            "max_response_body_size": <FileHandlerOptionInfo>{
+                "type": "int",
+                "desc": "the maximum size in bytes of a response body received into memory, as received and after "
+                    "its content encoding is decoded; 0 means no limit (since FileLocationHandler 3.0)",
             },
             "method": <FileHandlerOptionInfo>{
                 "type": "string",
@@ -725,9 +738,11 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
             string default_method, *data body) {
         hash<HttpIoRequestInfo> info;
         if (bound_info) {
-            # the client already targets the right host; the location is a URI path on it
+            # the client already targets the right host; the location is a URI path on it, and its headers cannot
+            # change the target, the credentials, the framing or the method of the client's requests (qore#8931)
             info = bound_info;
             info.path = HttpIoSupport::encodeRequestTarget(AbstractFileLocationHandler::getUriPath(location));
+            HttpIoSupport::checkBoundHeaders(scheme, opts.headers);
             if (opts.headers) {
                 # per-request headers are sent without changing the client's defaults
                 info.headers = HttpIoSupport::mergeHeaders(info.headers, opts.headers);
@@ -739,17 +754,22 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                 throw "LOCATION-ERROR", sprintf("HTTP location %y missing URI path",
                     AbstractFileLocationHandler::removeUserInfo(url));
             }
+            # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+            # the bool options are read only as boolean values (qore#8909)
             info = HttpIoSupport::getRequestInfo(url, <HttpIoRequestInfo>{
                 "headers": {},
-                "error_passthru": opts.error_passthru.toBool(),
-                "redirect_passthru": opts.redirect_passthru.toBool(),
-                "encoding_passthru": opts.encoding_passthru.toBool(),
+                "error_passthru": exists opts.error_passthru
+                    && location_bool_option(url, "error_passthru", opts.error_passthru),
+                "redirect_passthru": exists opts.redirect_passthru
+                    && location_bool_option(url, "redirect_passthru", opts.redirect_passthru),
+                "encoding_passthru": exists opts.encoding_passthru
+                    && location_bool_option(url, "encoding_passthru", opts.encoding_passthru),
                 "max_redirects": HttpIoSupport::DefaultMaxRedirects,
                 "timeout": opts.timeout ?? HttpIoSupport::DefaultTimeout,
                 "mgr_opts": opts{"connect_timeout", "timeout", "http_version", "proxy", "ssl_verify_cert",
                     "ssl_pinned_cert", "ssl_cert_data", "ssl_cert_path", "ssl_key_data", "ssl_key_path",
-                    "ssl_key_password"},
-            }, url_info.username, url_info.password);
+                    "ssl_key_password", "max_response_body_size"},
+            }, decode_url_userinfo(url_info.username), decode_url_userinfo(url_info.password, True));
             info.path = HttpIoSupport::encodeRequestTarget(info.path);
         }
         info.method = opts.method ? opts.method.upr() : default_method;
@@ -812,6 +832,84 @@ hashdecl HttpIoRequestInfo {
 */
 class HttpIoSupport {
     public {
+        #! The lower-case names of the headers that a location of a bound handler cannot give (qore#8931)
+        /** Headers that name the target or carry credentials, headers that name the client's address, headers that
+            frame the message, apply to the connection or route the request through proxies (the client frames the
+            request, manages the connection and chooses the proxy itself), headers that override the request
+            method (a read with one could change data on the server), and headers that assert the client's identity
+            to the server or ask it to act as another user; the names that start with one of
+            @ref BoundRefusedHeaderPrefixes (and \c proxy itself) are refused by checkBoundHeaders() as well
+        */
+        const BoundRefusedHeaders = {
+            # the target and the credentials
+            "authorization": True,
+            "cookie": True,
+            "forwarded": True,
+            "host": True,
+            "x-host": True,
+            "x-http-host-override": True,
+            "x-rewrite-url": True,
+            # the client's address
+            "client-ip": True,
+            "true-client-ip": True,
+            "x-client-ip": True,
+            "x-cluster-client-ip": True,
+            "x-originating-ip": True,
+            "x-proxyuser-ip": True,
+            "x-real-ip": True,
+            "cf-connecting-ip": True,
+            "fastly-client-ip": True,
+            "x-azure-clientip": True,
+            # the path and the scheme of the request
+            "front-end-https": True,
+            "x-url-scheme": True,
+            "x-scheme": True,
+            # message framing, hop-by-hop and proxy routing headers
+            "connection": True,
+            "content-length": True,
+            "expect": True,
+            "keep-alive": True,
+            "max-forwards": True,
+            "te": True,
+            "trailer": True,
+            "transfer-encoding": True,
+            "upgrade": True,
+            "via": True,
+            # method overrides
+            "x-http-method": True,
+            "x-http-method-override": True,
+            "x-method-override": True,
+            # the identity of the client, asserted by a trusted proxy or the TLS terminator, or another user that the
+            # request acts as
+            "sudo": True,
+            "x-middleware-subrequest": True,
+            "x-client-cert": True,
+            "x-ssl-cert": True,
+            "x-goog-iap-jwt-assertion": True,
+            "x-arr-clientcert": True,
+            # the consumer authenticated by Kong, and the user of oauth2-proxy (legacy)
+            "x-credential-identifier": True,
+            "x-anonymous-consumer": True,
+            "gap-auth": True,
+        };
+
+        #! The lower-case prefixes of the names of the headers that a location of a bound handler cannot give
+        /** Proxy routing and credentials (\c proxy-, \c x-forwarded, \c x-original-), the trusted control headers of
+            Envoy (\c x-envoy-, which can choose the upstream host or rewrite the path), the client's address or user
+            as set by a trusted proxy (\c x-remote-, \c x-auth-request-, \c x-webauth-, \c x-authenticated-), the
+            client certificate of a TLS terminator (\c x-ssl-client-, \c ssl-client-, and the mTLS headers of
+            load balancers: \c x-amzn-mtls- of AWS ALB and \c x-client-cert- of Google Cloud), the user asserted by an
+            identity proxy (\c remote- of Authelia, \c x-authentik-, \c x-pomerium-, \c x-amzn-oidc-,
+            \c x-goog-authenticated-user-, \c x-ms-client-principal, \c cf-access-, which also covers the
+            \c CF-Access-Client-Id and \c CF-Access-Client-Secret credentials of a service token), the tokens of the
+            Azure App Service token store (\c x-ms-token-), the consumer authenticated by Kong (\c x-consumer-) and
+            the user to impersonate (\c impersonate-); see checkBoundHeaders() (qore#8931)
+        */
+        const BoundRefusedHeaderPrefixes = ("proxy-", "x-forwarded", "x-original-", "x-envoy-", "x-remote-",
+            "x-auth-request-", "x-webauth-", "x-authenticated-", "x-ssl-client-", "ssl-client-", "x-amzn-mtls-",
+            "x-client-cert-", "remote-", "x-authentik-", "x-pomerium-", "x-amzn-oidc-", "x-goog-authenticated-user-",
+            "x-ms-client-principal", "cf-access-", "x-ms-token-", "x-consumer-", "impersonate-");
+
         #! The encoding assumed for text responses without a \c charset if no encoding is given
         /** ISO-8859-1, the default character set of text media types in HTTP/1.1 (RFC 2616), as assumed by
             @ref Qore::HTTPClient "HTTPClient"
@@ -933,10 +1031,13 @@ class HttpIoSupport {
     */
     static object createManager(*hash<auto> opts) {
         load_module(ModuleName);
-        *string protocol = ProtocolMap{opts.http_version ?? "auto"};
+        # a string that is not valid in its encoding is no version: it cannot be looked up (UTF-16) nor written
+        # (qore#9006)
+        *string protocol = (opts.http_version.typeCode() == NT_STRING && !opts.http_version.isEncodingValid())
+            ? NOTHING : ProtocolMap{opts.http_version ?? "auto"};
         if (!protocol) {
-            throw "LOCATION-ERROR", sprintf("invalid http_version %y; expecting one of: %y", opts.http_version,
-                keys ProtocolMap);
+            throw "LOCATION-ERROR", sprintf("invalid http_version %s; expecting one of: %y",
+                location_error_text(opts.http_version), keys ProtocolMap);
         }
         hash<auto> mgr_opts = {
             "protocol": protocol,
@@ -969,18 +1070,36 @@ class HttpIoSupport {
         }
         *data cert = exists opts.ssl_cert_data
             ? opts.ssl_cert_data
-            : (opts.ssl_cert_path.val() ? ReadOnlyFile::readTextFile(opts.ssl_cert_path) : NOTHING);
+            : (opts.ssl_cert_path.val() ? readCredentialFile(opts.ssl_cert_path, "certificate") : NOTHING);
         if (exists cert) {
             mgr_opts.client_cert = new SSLCertificate(cert);
         }
         *data key = exists opts.ssl_key_data
             ? opts.ssl_key_data
-            : (opts.ssl_key_path.val() ? ReadOnlyFile::readTextFile(opts.ssl_key_path) : NOTHING);
+            : (opts.ssl_key_path.val() ? readCredentialFile(opts.ssl_key_path, "private key") : NOTHING);
         if (exists key) {
             mgr_opts.client_pk = new SSLPrivateKey(key, opts.ssl_key_password);
         }
         TypedHash th(ManagerOptionsType);
         return create_object(ManagerClass, th.doCast(mgr_opts));
+    }
+
+    #! Reads the client certificate or private key file of a location without giving its path in an error
+    /** The paths of a connection are secret
+        (\c ConnectionProvider::HttpConnection::HttpFileLocationSecretOptions), so an error that reads the file is
+        raised again with its code and error number, but without the path (qore#8931)
+
+        @param path the path of the file
+        @param what the credential in the file, for the error message
+    */
+    private static string readCredentialFile(string path, string what) {
+        try {
+            return ReadOnlyFile::readTextFile(path);
+        } catch (hash<ExceptionInfo> ex) {
+            *int err = ex.arg.typeCode() == NT_INT ? ex.arg : NOTHING;
+            throw ex.err, sprintf("the client %s file of the location cannot be read%s", what,
+                exists err ? ": " + strerror(err) : ""), err;
+        }
     }
 
     #! Returns @ref True if the object provides the API of an \c HttpClientIo::HttpClientConnectionManager
@@ -1022,6 +1141,65 @@ class HttpIoSupport {
             info.headers.Authorization = "Basic " + make_base64_string(username + ":" + (password ?? ""));
         }
         return info;
+    }
+
+    #! Refuses the request headers of a location of a bound handler that could change the target, the credentials,
+    #! the identity, the client's address, the path, the scheme, the framing or the method of the client's requests
+    /** A handler bound to a client sends its requests with the client's target and credentials; a location's
+        \c headers option cannot give a header listed in @ref BoundRefusedHeaders or whose name starts with one of
+        @ref BoundRefusedHeaderPrefixes (or is \c Proxy), a <tt>:</tt>-prefixed header, nor a header name that is
+        not an HTTP token (checked before it is lower-cased).  Names are compared without case, and with every
+        character other than a letter or a digit (such as \c "_" or \c ".") taken as \c "-", as servers that map
+        header names to variables can fold them, so \c X.Forwarded.For and \c X_Forwarded_For are refused like
+        \c X-Forwarded-For (qore#8931)
+
+        @param scheme the scheme of the location, for the error message
+        @param hdr the \c headers option of the location
+
+        @throw LOCATION-ERROR the option is not a hash, or a header is not allowed; the error names a header whose
+        name is an HTTP token, but never a value, and gives no character of a name that is not a token (only its length
+        and the offset of its first character that is not allowed)
+    */
+    static checkBoundHeaders(string scheme, auto hdr) {
+        if (exists hdr && hdr.typeCode() != NT_HASH) {
+            throw "LOCATION-ERROR", sprintf("%s location of a handler bound to a client: the headers option must be "
+                "a hash; got type %y instead", scheme, hdr.type());
+        }
+        foreach string name in (keys hdr) {
+            # the name is checked before it is lower-cased, as lwr() maps some non-ASCII characters (such as the
+            # Kelvin sign) to ASCII letters (qore#8931)
+            string lname;
+            # "\z" and not "$", which also matches before a final newline
+            if (name =~ /^[!#$%&'*+.^_`|~0-9A-Za-z-]+\z/) {
+                lname = name.lwr();
+                lname =~ s/[^a-z0-9]/-/g;
+            }
+            bool refused = !lname.val() || BoundRefusedHeaders{lname} || lname == "proxy";
+            if (!refused) {
+                foreach string prefix in (BoundRefusedHeaderPrefixes) {
+                    if (lname.startsWith(prefix)) {
+                        refused = True;
+                        break;
+                    }
+                }
+            }
+            if (refused) {
+                # a name that is not a token is not given, as a value or a secret can be in it (a header given as
+                # "name: value"): only its length and the offset of its first character that is not allowed
+                string desc;
+                if (lname.val()) {
+                    desc = sprintf("the %y header", name);
+                } else {
+                    *string prefix = (name =~ x/^([!#$%&'*+.^_`|~0-9A-Za-z-]*)/)[0];
+                    desc = sprintf("the header whose name is not an HTTP token (length %d, first character that is "
+                        "not allowed at offset %d)", name.length(), (prefix ?? "").length());
+                }
+                throw "LOCATION-ERROR", sprintf("%s location of a handler bound to a client: %s cannot be given in the "
+                    "location's headers option, as it would change the target, the credentials, the identity, the "
+                    "client's address, the path, the scheme, the framing or the method of the client's requests",
+                    scheme, desc);
+            }
+        }
     }
 
     #! Returns @ref True if the headers have a header with the given lower-case name
@@ -1070,6 +1248,28 @@ class HttpIoSupport {
         return resp.status_message ?? ReasonPhrases{resp.status_code} ?? "<no message>";
     }
 
+    #! Returns the response headers for an exception argument with their credentials masked (qore#8885)
+    /** The headers are masked with @ref HttpServer::http_mask_value() "http_mask_value()", which masks a URL with
+        credentials in a header such as \c Location and the values of credential headers such as \c Set-Cookie; the
+        module is loaded at run time, as it requires this module
+
+        @param hdr the response headers
+
+        @return the headers masked; if the masking function cannot be loaded, every value is \c "<masked>"
+    */
+    static hash<auto> maskResponseHeaders(*hash<auto> hdr) {
+        if (!hdr) {
+            return {};
+        }
+        try {
+            load_module("HttpServerUtil");
+            return call_function("HttpServer::http_mask_value", hdr);
+        } catch () {
+            # fails closed
+            return map {$1: "<masked>"}, keys hdr;
+        }
+    }
+
     #! Raises \c HTTP-CLIENT-RECEIVE-ERROR if the response has an error status, like @ref Qore::HTTPClient "HTTPClient"
     /** @param resp the response
 
@@ -1083,7 +1283,7 @@ class HttpIoSupport {
         }
         string msg = getStatusMessage(resp);
         throw "HTTP-CLIENT-RECEIVE-ERROR", sprintf("HTTP status code %d received: message: %s", code, msg),
-            resp.headers + {
+            HttpIoSupport::maskResponseHeaders(resp.headers) + {
                 "status_code": code,
                 "status_message": msg,
                 "body": resp.body,
@@ -1201,8 +1401,11 @@ class HttpIoRequestPollOperation inherits Qore::AbstractPollOperation<auto> {
         # a handler bound to a connection manager did not load the module yet
         load_module(HttpIoSupport::ModuleName);
         TypedHash th(OptionsType);
-        op = create_object(OperationClass, mgr, info.origin + info.path, info.method, info.headers, info.body,
+        # the request target is given separately and never joined to the origin and parsed with it, where a ':' and
+        # an '@' in it could be read as user information and the text after the '@' as the host (qore#8827)
+        op = create_object(OperationClass, mgr, info.origin, info.method, info.headers, info.body,
             th.doCast({
+                "path": info.path,
                 "goal": sprintf("HTTP %s %s%s", info.method, info.origin, info.path),
                 "keep_stream": stream_mode,
                 "timeout": info.timeout,

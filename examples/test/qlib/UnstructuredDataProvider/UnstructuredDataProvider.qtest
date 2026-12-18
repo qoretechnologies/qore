@@ -73,6 +73,86 @@ class FakeUnstructuredPlatformRestClientIo inherits UnstructuredRestClient::Unst
     }
 }
 
+#! Local 127.0.0.1 HTTP/CONNECT recorder for no-network proxy/platform tests
+class UnstructuredDpProxyRecorder {
+    public {
+        int port;
+        list<hash<auto>> reqs = ();
+        *string error;
+    }
+
+    private {
+        Socket sock();
+        Counter done(1);
+        Mutex lock();
+        bool stopping = False;
+    }
+
+    constructor() {
+        sock.bind("127.0.0.1:0", True);
+        sock.listen();
+        port = sock.getSocketInfo().port;
+        background serve();
+    }
+
+    string getUrl() {
+        return "http://127.0.0.1:" + port;
+    }
+
+    list<hash<auto>> stop() {
+        {
+            AutoLock al(lock);
+            if (stopping) {
+                return reqs;
+            }
+            stopping = True;
+        }
+        try {
+            Socket wake();
+            wake.connect("127.0.0.1:" + port, 5s);
+            wake.close();
+        } catch () {
+        }
+        done.waitForZero();
+        return reqs;
+    }
+
+    private nothing serve() {
+        on_exit done.dec();
+        while (True) {
+            *Socket c = sock.accept(30s);
+            {
+                AutoLock al(lock);
+                if (stopping || !c) {
+                    return;
+                }
+            }
+            try {
+                hash<auto> h = c.readHTTPHeader(30s);
+                int len = h."content-length".toInt();
+                if (len) {
+                    c.recvBinary(len, 30s);
+                }
+                {
+                    AutoLock al(lock);
+                    reqs += h;
+                }
+                if (h.method == "CONNECT") {
+                    c.send("HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+                } else {
+                    string body = "[]";
+                    c.send(sprintf("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: %d\r\n"
+                        "Connection: close\r\n\r\n%s", body.size(), body));
+                }
+                c.close();
+            } catch (hash<ExceptionInfo> ex) {
+                AutoLock al(lock);
+                error = sprintf("%s: %s", ex.err, ex.desc);
+            }
+        }
+    }
+}
+
 public class UnstructuredDataProviderTest inherits QUnit::Test {
     public {
         const MyOpts = Opts + {
@@ -118,6 +198,8 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
         addTestCase("effective processing and billing of each action", \processingBillingTest());
         addTestCase("provider hierarchy", \providerHierarchyTest());
         addTestCase("constructor requires an API key", \constructorOptionsTest());
+        addTestCase("restclient without explicit url derives platform URL from restclient",
+            \restclientPlatformUrlDefaultTest());
         addTestCase("request and response types", \providerTypesTest());
         addTestCase("partition-text forwards to partitionText()", \partitionTextTest());
         addTestCase("partition actions optionally expand presentation ligatures in element text",
@@ -290,6 +372,67 @@ public class UnstructuredDataProviderTest inherits QUnit::Test {
             .constructor_options;
         assertTrue(copts.apikey.required);
         assertTrue(copts.apikey.sensitive);
+    }
+
+    #! Self-hosted restclient + apikey without url must never default Platform API to hosted URL (qore#9001)
+    private restclientPlatformUrlDefaultTest() {
+        UnstructuredDpProxyRecorder proxy();
+        on_exit proxy.stop();
+
+        UnstructuredRestClient::UnstructuredRestClientIo self_hosted({
+            "url": "http://unstructured.internal.test",
+            "apikey": "self-hosted-secret",
+            "http_version": "1.1",
+            "proxy": proxy.getUrl(),
+        });
+
+        # Without explicit url or platform_url, getPlatformClient() must derive from restclient's
+        # URL and refuse hosted Platform fallback (never routing self-hosted keys to hosted Platform)
+        UnstructuredDataProvider::UnstructuredDataProvider prov({
+            "restclient": self_hosted,
+            "apikey": "self-hosted-secret",
+        });
+        assertThrows("UNSTRUCTURED-PLATFORM-URL-ERROR", \prov.getPlatformClient());
+        assertThrows("UNSTRUCTURED-PLATFORM-URL-ERROR", sub () {
+            prov.getChildProviderEx("platform");
+        });
+
+        # With explicit platform_url pointing at the local recorder, Platform requests hit only it
+        UnstructuredDataProvider::UnstructuredDataProvider prov_explicit({
+            "restclient": self_hosted,
+            "apikey": "self-hosted-secret",
+            "platform_url": proxy.getUrl(),
+        });
+        UnstructuredRestClient::UnstructuredPlatformRestClientIo plat = prov_explicit.getPlatformClient();
+        assertEq(proxy.getUrl(), plat.getUrl());
+        plat.restGet("/api/v1/workflows");
+
+        list<hash<auto>> reqs = proxy.stop();
+        assertEq(NOTHING, proxy.error);
+        assertEq(1, reqs.size());
+        assertEq("GET", reqs[0].method);
+        assertEq("/api/v1/workflows", reqs[0].path);
+        assertEq("self-hosted-secret", reqs[0]."unstructured-api-key");
+        assertEq(0, (select reqs, $1.method == "CONNECT").size());
+
+        # Hosted restclient without explicit url derives its paired hosted Platform URL (not DefaultUrl's)
+        UnstructuredRestClient::UnstructuredRestClientIo hosted_legacy({
+            "url": "https://api.unstructuredapp.io",
+            "apikey": "hosted-key",
+        });
+        UnstructuredDataProvider::UnstructuredDataProvider prov_hosted({
+            "restclient": hosted_legacy,
+            "apikey": "hosted-key",
+        });
+        assertEq("https://platform.unstructuredapp.io", prov_hosted.getPlatformClient().getUrl());
+
+        # Explicit url option still overrides restclient's URL when caller passes both
+        UnstructuredDataProvider::UnstructuredDataProvider prov_override({
+            "restclient": self_hosted,
+            "apikey": "hosted-key",
+            "url": "https://api.unstructuredapp.io",
+        });
+        assertEq("https://platform.unstructuredapp.io", prov_override.getPlatformClient().getUrl());
     }
 
     private providerTypesTest() {

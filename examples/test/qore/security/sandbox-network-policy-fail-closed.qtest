@@ -146,6 +146,7 @@ auto sub connect(int port) {
         }
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.blockPrivateNetworks();
         Program p(PO_NEW_STYLE);
         p.setSandboxManager(sm);

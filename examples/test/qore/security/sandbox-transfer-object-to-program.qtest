@@ -1,0 +1,413 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# SandboxManager::transferObjectToProgram() (issue #9135): the host hands an object that it created, also in a helper
+# Program of its own or while it served the tenant, to the code of a Program, whose sandbox then owns it, as if it had
+# created it; the code of every Program that the same sandbox governs owns it too, and no other sandbox does.  It is
+# refused for code that is sandboxed or acts for sandboxed code, for a system object, a shared object, an object that a
+# sandbox owns already, an object created for the code of another sandbox, and a Program that no sandbox at the
+# enforcement level of tenant isolation governs, and a Program that the sandboxes of several tenants govern (each would
+# own the object).  SandboxManager::getCallerProgramIsolationDomain() gives the domain
+# of the Program of the calling code: host code that a tenant calls has none, a tenant's code its tenant's, also when
+# the host calls it or it runs in a Program of the host, and code that mixes the code of two tenants belongs to none.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+
+%exec-class SandboxTransferObjectToProgramTest
+
+#! the domains of the host code that a tenant calls: of its Program, and of the code that it serves
+hash<string, *string> sub host_domains() {
+    return {
+        "program": SandboxManager::getCallerProgramIsolationDomain(),
+        "caller": SandboxManager::getCallerIsolationDomain(),
+    };
+}
+
+#! creates an object while the host serves the calling tenant, without handing it over
+LoggerWrapper sub host_make() {
+    return new LoggerWrapper(new Logger("host-made"));
+}
+
+#! transfers the object to the Program while the host serves the calling tenant; returns "ok" or the exception code
+string sub host_transfer_to(object o, Program p) {
+    try {
+        SandboxManager::transferObjectToProgram(o, p);
+        return "ok";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! the code of a helper Program of the host, which no sandbox governs
+const HelperSource = "%modern
+%requires Logger
+
+#! creates an object and hands it to the given Program
+Logger::LoggerWrapper sub provision(Program p) {
+    Logger::LoggerWrapper w(new Logger::Logger(\"helper\"));
+    SandboxManager::transferObjectToProgram(w, p);
+    return w;
+}
+";
+
+#! the code of the tenants
+const TenantSource = "%modern
+%requires Logger
+
+#! what the tenant may do with the object: \"owned\" or \"not-owned\", and the result of a change of its logger
+string sub access(Logger::LoggerWrapper w) {
+    string set;
+    try {
+        w.setLogger(new Logger::Logger(\"tenant\"));
+        set = \"set\";
+    } catch (hash<ExceptionInfo> ex) {
+        set = ex.err;
+    }
+    return sprintf(\"%s %s\", SandboxManager::isObjectOwnedByCaller(w) ? \"owned\" : \"not-owned\", set);
+}
+
+#! the tenant's own object
+Logger::LoggerWrapper sub own() {
+    return new Logger::LoggerWrapper(new Logger::Logger(\"own\"));
+}
+
+#! an object that the host creates while it serves the tenant
+Logger::LoggerWrapper sub made() {
+    return host_make();
+}
+
+#! the tenant's own code transfers an object
+string sub transfer(object o, Program p) {
+    try {
+        SandboxManager::transferObjectToProgram(o, p);
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! the domains of the tenant's own code: of its Program, and of the code
+hash<string, *string> sub domains() {
+    return {
+        \"program\": SandboxManager::getCallerProgramIsolationDomain(),
+        \"caller\": SandboxManager::getCallerIsolationDomain(),
+    };
+}
+
+#! calls the code (of the host), which serves this code then
+auto sub invoke(code c) {
+    return c();
+}
+
+#! a closure of the tenant that gives the domains of its code
+code sub domains_closure() {
+    return hash<string, *string> sub () { return domains(); };
+}
+
+#! an object of the tenant that calls the code that it is given
+class Caller {
+    auto call(code c) {
+        return c();
+    }
+}
+
+#! the result of the code, called by an object of this tenant
+auto sub call(code c) {
+    return (new Caller()).call(c);
+}
+
+#! host code that serves the tenant transfers an object
+string sub host_transfer(object o, Program p) {
+    return host_transfer_to(o, p);
+}
+
+#! a Program that the tenant creates
+Program sub new_program() {
+    return new Program(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+}
+
+#! the tenant's code parses the given code into the given Program
+nothing sub parse_into(Program p, string code) {
+    p.parse(code, \"tenant-code\");
+}
+";
+
+#! code restricted from embedded logic that transfers an object with a typed call (refused when it is parsed)
+const RestrictedTypedSource = "%modern
+string sub transfer(object o, Program p) {
+    SandboxManager::transferObjectToProgram(o, p);
+    return \"ok\";
+}
+";
+
+#! code restricted from embedded logic that transfers an object through a call reference (refused when it is called)
+const RestrictedReferenceSource = "%modern
+string sub transfer(object o, auto p) {
+    code c = get_call_reference(\"SandboxManager::transferObjectToProgram\");
+    c(o, p);
+    return \"ok\";
+}
+";
+
+#! code that a tenant parses into a Program of the host: the domains of its code
+const ForeignSource = "%modern
+hash<string, *string> sub foreign_domains() {
+    return {
+        \"program\": SandboxManager::getCallerProgramIsolationDomain(),
+        \"caller\": SandboxManager::getCallerIsolationDomain(),
+    };
+}
+";
+
+class SandboxTransferObjectToProgramTest inherits QUnit::Test {
+    public {
+        #! the execution modes of the tenants' code
+        const ExecModes = {
+            "ast": EM_AST,
+            "ir": EM_IR,
+            "jit": EM_JIT,
+            "tiered": EM_TIERED,
+        };
+
+        #! the exception of a refused transfer
+        const Err = "SANDBOX-ACCESS-ERROR";
+
+        #! what a tenant may do with an object that it owns, and with one that it does not own
+        const Owned = "owned set";
+        const NotOwned = "not-owned SANDBOX-OBJECT-ACCESS-ERROR";
+    }
+
+    constructor() : QUnit::Test("SandboxManager::transferObjectToProgram()", "1.0", \ARGV) {
+        foreach string mode in (keys ExecModes) {
+            addTestCase("transfer in " + mode, getTest(\transferTest(), mode));
+            addTestCase("refused transfers in " + mode, getTest(\refusedTest(), mode));
+            addTestCase("objects of other sandboxes in " + mode, getTest(\otherSandboxTest(), mode));
+            addTestCase("the isolation domain of the caller's Program in " + mode, getTest(\domainTest(), mode));
+            addTestCase("Programs of several tenants in " + mode, getTest(\mixedTenantsTest(), mode));
+            addTestCase("code restricted from embedded logic in " + mode, getTest(\embeddedLogicTest(), mode));
+        }
+        set_return_value(main());
+    }
+
+    private code getTest(code test, string mode) {
+        return sub () { test(mode); };
+    }
+
+    #! creates a Program of a tenant, governed by the given sandbox or a new one at the given level
+    private static Program tenant(string mode, *SandboxManager sm, int level = QSEL_TENANT_ISOLATION) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setExecMode(ExecModes{mode});
+        if (!sm) {
+            sm = new SandboxManager();
+            sm.setEnforcementLevel(level);
+        }
+        p.setSandboxManager(sm);
+        map p.importFunction($1), ("host_make", "host_transfer_to", "host_domains");
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! creates a Program of a tenant with the given isolation domain
+    private static Program domainTenant(string mode, string domain) {
+        SandboxManager sm();
+        sm.setIsolationDomain(domain);
+        return tenant(mode, sm);
+    }
+
+    #! creates a Program that no sandbox governs, with the tenant's code
+    private static Program unsandboxed(string mode) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setExecMode(ExecModes{mode});
+        map p.importFunction($1), ("host_make", "host_transfer_to", "host_domains");
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! SandboxManager::getCallerProgramIsolationDomain(): the domain of the Program of the calling code, not of the
+    #! code that it serves
+    domainTest(string mode) {
+        Program a = domainTenant(mode, "dom-a");
+        Program b = domainTenant(mode, "dom-b");
+        # the tenant's own code
+        assertEq({"program": "dom-a", "caller": "dom-a"}, a.callFunction("domains"), mode + ": A's code");
+        # host code that the tenant calls is the host's: no domain of its Program, while it serves A
+        assertEq({"program": NOTHING, "caller": "dom-a"}, a.callFunction("invoke", \host_domains()),
+            mode + ": host code that A calls");
+        assertEq({"program": NOTHING, "caller": NOTHING}, host_domains(), mode + ": the host's own code");
+        # A's closure, called by the host, is A's code
+        code ac = a.callFunction("domains_closure");
+        assertEq({"program": "dom-a", "caller": "dom-a"}, ac(), mode + ": A's closure, called by the host");
+        # A's closure, called by an object of B, mixes the code of both tenants: it belongs to no tenant
+        assertThrows("SANDBOX-ISOLATION-ERROR", \b.callFunction(), ("call", ac), mode + ": A's closure, called by B");
+        # a tenant without a domain
+        assertEq({"program": NOTHING, "caller": NOTHING}, tenant(mode).callFunction("domains"),
+            mode + ": a tenant without a domain");
+        # code that A parses into a Program of the host is A's code, also when the host calls it there
+        Program h(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        h.setExecMode(ExecModes{mode});
+        a.callFunction("parse_into", h, ForeignSource);
+        assertEq({"program": "dom-a", "caller": "dom-a"}, h.callFunction("foreign_domains"),
+            mode + ": A's code in a Program of the host");
+    }
+
+    #! a Program that the sandboxes of several tenants govern takes no object: each of them would own it
+    mixedTenantsTest(string mode) {
+        SandboxManager smb();
+        smb.setIsolationDomain("dom-b");
+        Program a = domainTenant(mode, "dom-a");
+        Program b = tenant(mode, smb);
+        # a Program that A created and the host put under B's sandbox
+        Program c = a.callFunction("new_program");
+        c.setSandboxManager(smb);
+        LoggerWrapper w(new Logger("host"));
+        assertThrows(Err, "several tenants", \SandboxManager::transferObjectToProgram(), (w, c));
+        assertEq(NotOwned, a.callFunction("access", w), mode + ": A after the refused transfer");
+        assertEq(NotOwned, b.callFunction("access", w), mode + ": B after the refused transfer");
+        # the same with two sandboxes without a domain
+        {
+            Program t = tenant(mode);
+            Program tc = t.callFunction("new_program");
+            SandboxManager other();
+            other.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+            tc.setSandboxManager(other);
+            assertThrows(Err, "several tenants", \SandboxManager::transferObjectToProgram(),
+                (new LoggerWrapper(), tc));
+        }
+        # a Program that A created, under a sandbox of A's domain, is A's alone
+        {
+            Program ac = a.callFunction("new_program");
+            SandboxManager sma();
+            sma.setIsolationDomain("dom-a");
+            ac.setSandboxManager(sma);
+            LoggerWrapper aw(new Logger("host"));
+            SandboxManager::transferObjectToProgram(aw, ac);
+            assertEq(Owned, a.callFunction("access", aw), mode + ": A on the object of its child Program");
+            assertEq(NotOwned, b.callFunction("access", aw), mode + ": B on the object of A's child Program");
+        }
+    }
+
+    #! SandboxManager::transferObjectToProgram() is in the EMBEDDED_LOGIC domain: code restricted with
+    #! PO_NO_EMBEDDED_LOGIC, which no sandbox governs, cannot change what the code of a tenant's Program owns
+    #! (qore#9125)
+    embeddedLogicTest(string mode) {
+        Program a = tenant(mode);
+        # a typed call is refused when the code is parsed
+        {
+            Program r(PO_NEW_STYLE | PO_NO_EMBEDDED_LOGIC);
+            r.setExecMode(ExecModes{mode});
+            assertThrows("PARSE-EXCEPTION", "functional domain: .*EMBEDDED_LOGIC", \r.parse(),
+                (RestrictedTypedSource, "r"), mode + ": a typed call");
+        }
+        # a call resolved at run time is refused when it is made
+        {
+            Program r(PO_NEW_STYLE | PO_NO_EMBEDDED_LOGIC);
+            r.setExecMode(ExecModes{mode});
+            r.parse(RestrictedReferenceSource, "r");
+            LoggerWrapper w(new Logger("host"));
+            assertThrows("INVALID-FUNCTION-ACCESS", "functional domain: .*EMBEDDED_LOGIC", \r.callFunction(),
+                ("transfer", w, a), mode + ": a call reference");
+            assertEq(NotOwned, a.callFunction("access", w), mode + ": A after the refused transfer");
+            # the same code without the restriction transfers the object
+            Program u(PO_NEW_STYLE);
+            u.setExecMode(ExecModes{mode});
+            u.parse(RestrictedReferenceSource, "u");
+            assertEq("ok", u.callFunction("transfer", w, a), mode + ": the code without the restriction");
+            assertEq(Owned, a.callFunction("access", w), mode + ": A after the transfer");
+        }
+    }
+
+    transferTest(string mode) {
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        Program a = tenant(mode, sm);
+        # another Program that the same sandbox governs
+        Program a2 = tenant(mode, sm);
+        Program b = tenant(mode);
+
+        # an object that the host creates is owned by no tenant until it hands it over
+        LoggerWrapper w(new Logger("host"));
+        assertEq(NotOwned, a.callFunction("access", w), mode + ": A before the transfer");
+        SandboxManager::transferObjectToProgram(w, a);
+        assertEq(Owned, a.callFunction("access", w), mode + ": A after the transfer");
+        assertEq(Owned, a2.callFunction("access", w), mode + ": another Program of A's sandbox");
+        assertEq(NotOwned, b.callFunction("access", w), mode + ": B");
+        # the host still changes it, as trusted code changes any object
+        w.setLogger(new Logger("host-again"));
+        assertTrue(SandboxManager::isObjectOwnedByCaller(w), mode + ": the host");
+
+        # an object that a helper Program of the host creates and hands over
+        Program helper(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        helper.setExecMode(ExecModes{mode});
+        helper.parse(HelperSource, "helper");
+        LoggerWrapper hw = helper.callFunction("provision", a);
+        assertEq(Owned, a.callFunction("access", hw), mode + ": A on the helper's object");
+        assertEq(NotOwned, b.callFunction("access", hw), mode + ": B on the helper's object");
+
+        # an object that the host created while it served A, handed to A later
+        LoggerWrapper mw = a.callFunction("made");
+        assertEq(NotOwned, a.callFunction("access", mw), mode + ": A on the object made for it, before the transfer");
+        SandboxManager::transferObjectToProgram(mw, a);
+        assertEq(Owned, a.callFunction("access", mw), mode + ": A on the object made for it, after the transfer");
+        assertEq(NotOwned, b.callFunction("access", mw), mode + ": B on the object made for A");
+
+        # the transfer is one-way and happens once
+        assertThrows(Err, "owns already", \SandboxManager::transferObjectToProgram(), (w, a));
+        assertThrows(Err, "owns already", \SandboxManager::transferObjectToProgram(), (w, b));
+        assertEq(NotOwned, b.callFunction("access", w), mode + ": B after a refused second transfer");
+    }
+
+    refusedTest(string mode) {
+        Program a = tenant(mode);
+        Program b = tenant(mode);
+
+        # sandboxed code transfers nothing, nor does host code that serves it
+        assertEq(Err, a.callFunction("transfer", new LoggerWrapper(), a), mode + ": A's own code to A");
+        assertEq(Err, a.callFunction("transfer", new LoggerWrapper(), b), mode + ": A's own code to B");
+        LoggerWrapper w();
+        assertEq(Err, a.callFunction("host_transfer", w, a), mode + ": host code that serves A, to A");
+        assertEq(Err, a.callFunction("host_transfer", w, b), mode + ": host code that serves A, to B");
+        assertEq(NotOwned, a.callFunction("access", w), mode + ": A after the refused transfers");
+        assertEq(NotOwned, b.callFunction("access", w), mode + ": B after the refused transfers");
+
+        # a Program that no sandbox at the enforcement level of tenant isolation governs
+        assertThrows(Err, "enforcement level of tenant isolation", \SandboxManager::transferObjectToProgram(),
+            (new LoggerWrapper(), unsandboxed(mode)));
+        assertThrows(Err, "enforcement level of tenant isolation", \SandboxManager::transferObjectToProgram(),
+            (new LoggerWrapper(), tenant(mode, NOTHING, QSEL_CODE_SAFETY)));
+
+        # a system object and a shared object are never given to one tenant
+        assertThrows(Err, "system constant object", \SandboxManager::transferObjectToProgram(), (stdout, a));
+        LoggerWrapper shared();
+        SandboxManager::shareObject(shared);
+        assertThrows(Err, "shared object", \SandboxManager::transferObjectToProgram(), (shared, a));
+        # (a change of a shared object is refused as such first)
+        assertEq("not-owned SHARED-OBJECT-ERROR", a.callFunction("access", shared), mode + ": A on the shared object");
+    }
+
+    otherSandboxTest(string mode) {
+        Program a = tenant(mode);
+        Program b = tenant(mode);
+
+        # an object that A created is A's already
+        LoggerWrapper own = a.callFunction("own");
+        assertThrows(Err, "owns already", \SandboxManager::transferObjectToProgram(), (own, b));
+        assertThrows(Err, "owns already", \SandboxManager::transferObjectToProgram(), (own, a));
+        assertEq(NotOwned, b.callFunction("access", own), mode + ": B on A's object");
+
+        # an object that the host created while it served A is never handed to B
+        LoggerWrapper mw = a.callFunction("made");
+        assertThrows(Err, "created for the code of another sandbox", \SandboxManager::transferObjectToProgram(),
+            (mw, b));
+        assertEq(NotOwned, b.callFunction("access", mw), mode + ": B on the object made for A");
+        # and still to A
+        SandboxManager::transferObjectToProgram(mw, a);
+        assertEq(Owned, a.callFunction("access", mw), mode + ": A on the object made for it");
+    }
+}

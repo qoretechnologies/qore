@@ -17,6 +17,39 @@
 
 %exec-class QoreTokenizerUtilsTest
 
+hashdecl EmbeddingErrArgOther {
+    string other;
+}
+
+hashdecl EmbeddingErrArgStatus {
+    int status_code;
+}
+
+class EmbeddingErrArgObject {
+    public {
+        int x = 1;
+    }
+}
+
+#! An embedding model whose OpenAI-compatible endpoint fails with the exception given, and whose native endpoint
+#! answers
+class FailingEndpointEmbeddingModel inherits QoreTokenizerUtils::EmbeddingModel {
+    public {
+        auto fail_arg;
+    }
+
+    constructor(QoreTokenizerUtils::EmbeddingConfig config) : EmbeddingModel(config) {
+    }
+
+    private list<list<float>> callOpenAiEndpoint(list<string> texts) {
+        throw "REST-RESPONSE-ERROR", "the request failed", fail_arg;
+    }
+
+    private list<list<float>> callBgeM3Endpoint(list<string> texts) {
+        return ((1.0, 2.0),);
+    }
+}
+
 public class QoreTokenizerUtilsTest inherits QUnit::Test {
     private {
         # Path to test tokenizer config
@@ -56,6 +89,7 @@ public class QoreTokenizerUtilsTest inherits QUnit::Test {
         addTestCase("EmbeddingModel ONNX config validation", \embeddingOnnxConfigTest());
         addTestCase("EmbeddingModel ONNX tensor inference", \embeddingOnnxTensorInferenceTest());
         addTestCase("EmbeddingModel empty batch", \embeddingEmptyBatchTest());
+        addTestCase("EmbeddingModel HTTP fallback on exception arguments of any type", \embeddingHttpFallbackTest());
         addTestCase("CrossEncoderReranker config validation", \rerankerConfigTest());
         addTestCase("CrossEncoderReranker ONNX config validation", \rerankerOnnxConfigTest());
         addTestCase("CrossEncoderReranker ONNX tensor inference", \rerankerOnnxTensorInferenceTest());
@@ -144,6 +178,37 @@ public class QoreTokenizerUtilsTest inherits QUnit::Test {
             "model": "test-model",
         });
         assertNothing(http.getContentIdentity());
+    }
+
+    #! The fallback to the native endpoint is decided from a hash argument only (qore#9047)
+    embeddingHttpFallbackTest() {
+        FailingEndpointEmbeddingModel emb(<QoreTokenizerUtils::EmbeddingConfig>{
+            "mode": "http",
+            "url": "http://127.0.0.1:1",
+            "model": "test-model",
+        });
+        hash<string, auto> shapes = {
+            "hashdecl without a status_code member": <EmbeddingErrArgOther>{"other": "x"},
+            "hash without a status_code": {"other": "x"},
+            "plain object": new EmbeddingErrArgObject(),
+            "string": "404",
+            "nothing": NOTHING,
+            "hashdecl, another status": <EmbeddingErrArgStatus>{"status_code": 500},
+        };
+        foreach hash<auto> i in (shapes.pairIterator()) {
+            emb.fail_arg = i.value;
+            try {
+                emb.embedBatch(("a",));
+                assertTrue(False, "embedBatch() should have failed: " + i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("REST-RESPONSE-ERROR", ex.err, i.key);
+            }
+        }
+        # a 404 falls back to the native endpoint
+        foreach auto arg in (({"status_code": 404}, <EmbeddingErrArgStatus>{"status_code": 404})) {
+            emb.fail_arg = arg;
+            assertEq(((1.0, 2.0),), emb.embedBatch(("a",)), sprintf("%y", arg));
+        }
     }
 
     rerankerContentIdentityTest() {

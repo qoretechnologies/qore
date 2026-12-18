@@ -36,6 +36,10 @@
 #include "qore/intern/AbstractStatement.h"
 #include "qore/intern/StatementBlock.h"
 
+#include <cstdint>
+#include <string>
+#include <vector>
+
 class RuntimeConfig;
 
 DLLLOCAL bool qore_switch_case_equal(QoreValue lhs_value, QoreValue rhs_value, ExceptionSink* xsink);
@@ -67,6 +71,21 @@ public:
     //! a copy's data could be the original's inline short string
     QoreSwitchStringValue(const QoreSwitchStringValue&) = delete;
     QoreSwitchStringValue& operator=(const QoreSwitchStringValue&) = delete;
+
+    //! Returns true if every ASCII character is known to be the same byte in the value's encoding
+    DLLLOCAL bool isAsciiIdentical() const {
+        return ascii_identical;
+    }
+
+    //! Returns true if an ASCII-identical string value matches the ASCII case
+    /** @param case_str the case: ASCII characters without a null byte
+        @param case_len the length of the case in bytes
+    */
+    DLLLOCAL bool equalsAscii(const char* case_str, size_t case_len) const {
+        assert(ascii_identical);
+        assert(case_str);
+        return len == case_len && bytesEqual(buf, case_str, len);
+    }
 
     //! Returns true if the value is the case
     /** @param case_str the case: ASCII characters without a null byte
@@ -141,7 +160,10 @@ public:
     QoreValue val{};
     StatementBlock* code;
     CaseNode* next = nullptr;
+    uint32_t ascii_str_offset = 0;
+    uint32_t ascii_str_len = 0;
     bool def;
+    bool has_ascii_str = false;
 
     DLLLOCAL CaseNode(const QoreProgramLocation* loc, QoreValue v, StatementBlock* c, bool def = false)
             : loc(loc), val(v), code(c), def(def) {
@@ -187,11 +209,31 @@ public:
     DLLLOCAL virtual void parseCommit(QoreProgram* pgm);
 
 private:
+    //! Precomputed constant ASCII string case for fast AST matching via QoreSwitchStringValue (qore#8806)
+    struct StringCase {
+        uint32_t offset;
+        uint32_t len;
+        CaseNode* target;
+    };
+
     CaseNode* head = nullptr, *tail = nullptr;
     QoreValue sexp{};
     CaseNode* deflt = nullptr;
+    //! Contiguous byte arena for precomputed constant ASCII string cases (qore#8806)
+    std::string string_case_arena;
+    //! Flat table of constant ASCII string cases when all non-default cases qualify
+    std::vector<StringCase> string_cases;
+    //! true if every non-default case is a constant ASCII string in string_cases
+    bool all_ascii_string_cases = false;
+    //! true if at least one case has a precomputed constant ASCII string
+    bool has_ascii_string_cases = false;
     //! see noMatchIsPossible(); set when the statement is parse-initialized
     bool no_match_possible = false;
+
+    //! Precomputes constant ASCII string case metadata after parseInitImpl() resolves case values (qore#8806)
+    DLLLOCAL void buildStringCaseTable();
+    //! Matches \a switch_val against the switch's cases, returning the matched CaseNode (or deflt / nullptr)
+    DLLLOCAL CaseNode* matchCase(QoreValue switch_val, ExceptionSink* xsink) const;
 
     DLLLOCAL virtual int parseInitImpl(QoreParseContext& parse_context0);
     DLLLOCAL virtual int execImpl(QoreValue& return_value, ExceptionSink* xsink);

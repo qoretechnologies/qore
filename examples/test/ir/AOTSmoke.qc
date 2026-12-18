@@ -166,6 +166,12 @@ class AOTSmokeBase inherits QUnit::Test {
         addPartCase(1, "AOT exit code", \testExitCode());
         addPartCase(1, "AOT ARGV passthrough", \testArgvPassthrough());
         addPartCase(1, "AOT error handling", \testErrorHandling());
+        # AOT Binary Format v1 tests (qore#9285: never added before); in part 1, which takes the shortest time
+        addPartCase(1, "AOT v1 binary compiles", \testCompileV1Binary());
+        addPartCase(1, "AOT v1 binary executes", \testExecuteV1Binary());
+        addPartCase(1, "AOT v1 binary with method calls", \testV1HeaderWithMethodCalls());
+        addPartCase(1, "AOT v1 binary arithmetic", \testV1HeaderArithmetic());
+        addPartCase(1, "AOT v1 binary hash operations", \testV1BinaryRegressionPrevious());
         addPartCase(2, "AOT exception stops method execution", \testExceptionStopsMethodExecution());
         addPartCase(2, "AOT compile missing file", \testCompileMissingFile());
         addPartCase(2, "AOT compile default output", \testCompileDefaultOutput());
@@ -12212,19 +12218,6 @@ exit(0);
             "closure-exception-outer output matches interpreter");
     }
 
-    private int hexToInt(string s) {
-        int v = 0;
-        for (int i = 0; i < s.size(); ++i) {
-            int c = ord(s.substr(i, 1));
-            int d;
-            if (c >= 0x30 && c <= 0x39) d = c - 0x30;
-            else if (c >= 0x41 && c <= 0x46) d = 10 + c - 0x41;
-            else if (c >= 0x61 && c <= 0x66) d = 10 + c - 0x61;
-            else return v;
-            v = v * 16 + d;
-        }
-        return v;
-    }
 
     #! Regression: AOT .qmod load used to deadlock forever when the embedded
     #! metadata could not be deserialized.  Two waitForTerminationAndDeref()

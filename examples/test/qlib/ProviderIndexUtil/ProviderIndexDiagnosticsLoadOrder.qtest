@@ -1,0 +1,99 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires ProviderIndexUtil
+
+%exec-class ProviderIndexDiagnosticsLoadOrderTest
+
+#! Tests that an index build reports its diagnostics when sandboxed code loaded the ProviderIndex module first
+/** This test must not load ProviderIndex itself before its test case runs (qore#8838)
+*/
+class ProviderIndexDiagnosticsLoadOrderTest inherits QUnit::Test {
+    private {
+        #! the apps of the fixture that the build indexes
+        const Apps = ("QoreTestDiagPartialApp", "QoreTestDiagHealthyApp");
+
+        #! the host code that runs a build whose discovery fails, in an inspection
+        const BuildSrc = "%requires ProviderIndex\n"
+            "hash<auto> sub build(string dir, list<string> apps) {\n"
+            "    hash<ProviderIndexCreateOptions> opts = <ProviderIndexCreateOptions>{\n"
+            "        \"load_known_factories\": False,\n"
+            "        \"load_typescript_actions\": False,\n"
+            "        \"apps\": apps,\n"
+            "    };\n"
+            "    hash<ProviderIndexInspectionInfo> inspection = ProviderIndexUtil::inspect(auto sub () {\n"
+            "        return ProviderIndex::createDataProviderIndex(NOTHING, dir, opts);\n"
+            "    });\n"
+            "    return {\n"
+            "        \"err\": inspection.exception.err,\n"
+            "        \"reasons\": (map $1.reason.toString(), inspection.diagnostics.records),\n"
+            "        \"modules\": (map $1.module, inspection.diagnostics.records),\n"
+            "    };\n"
+            "}\n";
+    }
+
+    constructor() : Test("ProviderIndex diagnostics load order", "1.0", \ARGV) {
+        addTestCase("a build reports its diagnostics when sandboxed code loaded the module first",
+            \loadOrderTest());
+        set_return_value(main());
+    }
+
+    loadOrderTest() {
+        # the module is not loaded yet in this process
+        assertEq(False, (select get_module_hash().keys(), $1 == "ProviderIndex").size() > 0,
+            "ProviderIndex must not be loaded before the test case");
+
+        # sandboxed code loads the module first
+        Program sandboxed(PO_NEW_STYLE);
+        sandboxed.parse("sub load() { load_module(\"ProviderIndex\"); }", "first-load");
+        sandboxed.setSandboxManager(new SandboxManager());
+        sandboxed.callFunction("load");
+        assertEq(True, (select get_module_hash().keys(), $1 == "ProviderIndex").size() > 0);
+
+        # the fixture registers its apps, and a discovery source that cannot be loaded fails the build
+        string fixture_dir = normalize_dir(get_script_dir()) + "/index-diagnostics";
+        string missing = "ProviderIndexDiagMissingSource_" + get_random_string(8);
+        hash<string, *string> saved = {
+            # live-provider-optin: saves, sets and restores QORE_DATA_PROVIDERS and the fixture module variable of the test
+            "QORE_DATA_PROVIDERS": ENV.QORE_DATA_PROVIDERS,
+            "QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE": ENV.QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE,
+        };
+        *string saved_index_dir = getenv(ProviderIndexEnvVar);
+        on_exit {
+            foreach hash<auto> i in (saved.pairIterator()) {
+                if (exists i.value) {
+                    setenv(i.key, i.value);
+                    ENV{i.key} = i.value;
+                } else {
+                    unsetenv(i.key);
+                    remove ENV{i.key};
+                }
+            }
+            ProviderIndexUtil::setEnvironmentVariable(saved_index_dir ?? "");
+        }
+        string providers = fixture_dir + "/ProviderIndexDiagnosticsMapFixture.qm" + PathSep + missing;
+        setenv("QORE_DATA_PROVIDERS", providers);
+        ENV.QORE_DATA_PROVIDERS = providers;
+        string fixture_module = fixture_dir + "/ProviderIndexDiagnosticsFixture.qm";
+        setenv("QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE", fixture_module);
+        ENV.QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE = fixture_module;
+        TmpDir tmp("provider-index-load-order-");
+
+        # the host's build in an inspection gets the records of the build
+        Program host(PO_NEW_STYLE);
+        host.parse(BuildSrc, "host-build");
+        hash<auto> result = host.callFunction("build", tmp.path, Apps);
+        assertEq("DATA-PROVIDER-DISCOVERY-ERROR", result.err);
+        assertEq(True, (select result.reasons, $1 == "discovery-failed").size() > 0, "the build's own record");
+        assertEq(True, (select result.modules, $1 == missing).size() > 0);
+        assertEq(True, (select result.reasons, $1 == "action-unavailable").size() > 0);
+    }
+}

@@ -27,7 +27,7 @@
 %requires json
 %requires Mime
 %requires Util
-%requires HttpServerUtil
+%requires HttpServerUtil >= 1.7
 %requires ServerSentEventHandler
 # McpSubscriptionStream closes its stream through HttpServerAsyncIo::AbstractSseConnection;
 # ServerSentEventHandler does not reexport the module, so it must be required here for the

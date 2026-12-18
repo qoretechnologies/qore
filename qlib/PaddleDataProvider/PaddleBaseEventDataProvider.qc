@@ -143,14 +143,15 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
                     DataProvider::DataProviderWebhook::deleteWebhook(webhook_info);
                 } catch (hash<ExceptionInfo> ex) {
                     log(LoggerLevel::WARN, "%s: could not release the webhook URL %y after registration "
-                        "failed: %s", self.className(), webhook_info.url, get_exception_string(ex));
+                        "failed: %s", self.className(), DataProviderWebhook::getMaskedUrl(webhook_info.url),
+                        http_get_masked_exception_string(ex));
                 }
                 remove webhook_info;
             }
             registerNotificationSetting(webhook_info.url);
         }
         log(LoggerLevel::INFO, "%s: notification destination created at %y for Paddle event %y",
-            self.className(), webhook_info.url, getPaddleEventType());
+            self.className(), DataProviderWebhook::getMaskedUrl(webhook_info.url), getPaddleEventType());
     }
 
     #! Called to stop generating events
@@ -182,7 +183,7 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
                 }
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::DEBUG, "%s: could not retrieve a recent %y event: %s", self.className(),
-                    getPaddleEventType(), get_exception_string(ex));
+                    getPaddleEventType(), http_get_masked_exception_string(ex));
             }
         }
         return getStaticExampleEvent();
@@ -241,7 +242,7 @@ public class PaddleBaseEventDataProvider inherits AbstractDataProvider, DataProv
                 rest.restDel(NotificationSettingPath + "/" + notification_setting_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::WARN, "%s: could not delete Paddle notification destination %y: %s",
-                    self.className(), notification_setting_id, get_exception_string(ex));
+                    self.className(), notification_setting_id, http_get_masked_exception_string(ex));
             }
             remove notification_setting_id;
         }

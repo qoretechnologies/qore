@@ -39,7 +39,8 @@ public class BflOperation inherits RestSchemaActionDataProvider {
         hash<string, AbstractDataField> fields = getActionOperation().getRequestFields() ?? {};
         foreach hash<auto> entry in (req.pairIterator()) {
             if (!fields.hasKey(entry.key)) {
-                throw "BFL-INPUT-ERROR", sprintf("option %y is not supported by this model", entry.key);
+                throw "BFL-INPUT-ERROR", sprintf("option %s is not supported by this model",
+                    DataProvider::AbstractDataProvider::getErrorName(entry.key));
             }
             if (exists entry.value && entry.value.typeCode() != NT_NULL
                     && inlist(entry.key, ("seed", "width", "height", "steps", "safety_tolerance", "dilate_pixels",

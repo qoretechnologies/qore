@@ -1,0 +1,42 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class HaveSslPinnedCertTest
+
+#! The HAVE_SSL_PINNED_CERT option marks TLS certificate pinning (qore#9223)
+/** The probe (have-ssl-pinned-cert/probe.q) runs in each execution mode in a child process and prints the parse
+    defines seen by %ifdef, %ifndef and %if defined(), the Option constant, the entries of get_qore_option_list() and
+    get_qore_option_hash(), and the parse define as a Program created at run time sees it.
+*/
+class HaveSslPinnedCertTest inherits QUnit::Test {
+    public {
+        const Expected = "ifdef: True, ifndef: False, if defined: True, constant: True, "
+            "list: [{option: \"ssl pinned certificate\", constant: \"HAVE_SSL_PINNED_CERT\", type: \"OPTION\", "
+            "value: True}], "
+            "hash: {option: \"ssl pinned certificate\", constant: \"HAVE_SSL_PINNED_CERT\", type: \"OPTION\", "
+            "value: True}, child: True, defined in child: True\n";
+    }
+
+    constructor() : QUnit::Test("HaveSslPinnedCert", "1.0", \ARGV) {
+        addTestCase("HAVE_SSL_PINNED_CERT is an option, a constant and a parse define in every mode", \testModes());
+        set_return_value(main());
+    }
+
+    testModes() {
+        string qore = TestInterpreter::qore_interpreter();
+        string probe = get_script_dir() + DirSep + "have-ssl-pinned-cert" + DirSep + "probe.q";
+        foreach string mode in (ExecModeHarness::ExecModes) {
+            assertEq(Expected, ExecModeHarness::run_stdout(sprintf("%s --exec-mode=%s %s", qore, mode, probe)),
+                mode);
+        }
+    }
+}

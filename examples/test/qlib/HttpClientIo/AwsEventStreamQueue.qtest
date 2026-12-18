@@ -40,6 +40,7 @@ class AwsEventStreamQueueTest inherits QUnit::Test {
         addTestCase("a prelude CRC mismatch", \preludeCrcTest());
         addTestCase("a message CRC mismatch", \messageCrcTest());
         addTestCase("malformed frames", \formatTest());
+        addTestCase("a duplicate header name that is not valid UTF-8", \duplicateNonUtf8NameTest());
         addTestCase("a stream that ends inside a frame", \truncatedTest());
         addTestCase("the decoder installed after the response ended", \afterEndTest());
         addTestCase("a string initial body", \stringInitialBodyTest());
@@ -303,6 +304,30 @@ class AwsEventStreamQueueTest inherits QUnit::Test {
             list<auto> expected = decoderItems(stream);
             assertEq(expected, queueItems(cut(stream, (frames()[0].size() + 1,))), sprintf("malformed %d", $#));
             assertEq("AWS-EVENT-STREAM-FORMAT-ERROR", expected[1].err, sprintf("malformed %d", $#));
+        }
+    }
+
+    #! the name of a duplicate header, which the server sent, is given valid in the description, by the decoder of
+    #! the queue as by AwsEventStreamDecoder: a byte that is not valid UTF-8 is escaped (qore#9064)
+    duplicateNonUtf8NameTest() {
+        # two "caf\xe9" headers of type bool true, then two "x\\\xe9" headers (a backslash before the byte)
+        foreach hash<auto> c in (
+            {"headers": <04636166e900> + <04636166e900>, "name": "caf\\xe9"},
+            {"headers": <03785ce900> + <03785ce900>, "name": "x\\\\\\xe9"},
+        ) {
+            binary stream = frames()[0] + AwsEventStreamQueueTest::frame(16 + c.headers.size(), c.headers.size(),
+                c.headers);
+            list<auto> expected = decoderItems(stream);
+            list<auto> items = queueItems(cut(stream, (frames()[0].size() + 1,)));
+            foreach list<auto> r in ((expected, items)) {
+                string label = sprintf("%s (%s)", c.name, $# ? "queue" : "decoder");
+                assertEq("AWS-EVENT-STREAM-FORMAT-ERROR", r[1].err, label);
+                assertTrue(r[1].desc.isEncodingValid(), sprintf("%s: the description %y is valid", label,
+                    binary(r[1].desc)));
+                if (r[1].desc.isEncodingValid()) {
+                    assertEq("duplicate event header: " + c.name, r[1].desc, label);
+                }
+            }
         }
     }
 

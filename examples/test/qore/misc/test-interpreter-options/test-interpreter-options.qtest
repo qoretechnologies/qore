@@ -29,6 +29,7 @@
 class TestInterpreterOptionsTest inherits QUnit::Test {
     constructor() : QUnit::Test("TestInterpreterOptions", "1.0", \ARGV) {
         addTestCase("the interpreter options are the arguments before the script", \optionsTest());
+        addTestCase("child_interpreter_options and expected_exec_mode", \childOptionsTest());
         addTestCase("ARGV changed by the script does not change what the process is", \argvChangedTest());
         addTestCase("a compiled script has no interpreter options", \compiledTest());
         set_return_value(main());
@@ -53,6 +54,35 @@ class TestInterpreterOptionsTest inherits QUnit::Test {
         assertEq("options: \nmode: none\n", run("", script, "--exec-mode=jit -v"));
         # the script given by its name alone, in its directory
         assertEq("options: --exec-mode|jit\nmode: jit\n", run("--exec-mode jit", "probe.q", "-v", tmp.path));
+    }
+
+    childOptionsTest() {
+        TmpDir tmp("qore-test-interpreter-child-options-");
+        string script = tmp.path + "/child-opts-probe.q";
+        File f();
+        f.open2(script, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf("%%modern\n%%requires %s\n"
+            "printf(\"child: %%s\\n\", TestInterpreter::child_interpreter_options(get_script_path(), (\"-b\",)).join(\"|\"));\n"
+            "printf(\"quoted: %%s\\n\", TestInterpreter::quoted_child_interpreter_options(get_script_path(), (\"-b\",)));\n"
+            "printf(\"expected: %%d\\n\", TestInterpreter::expected_exec_mode(get_script_path()));\n",
+            realpath(get_script_dir() + "../../../TestInterpreter.qm")));
+        f.close();
+
+        # two-argument --exec-mode appends --enable-debug and extra -b
+        assertEq("child: --exec-mode|ir|--enable-debug|-b\n"
+            "quoted: '--exec-mode' 'ir' '--enable-debug' '-b'\n"
+            "expected: 1\n",
+            run("--exec-mode ir", script, "-v"));
+        # --enable-debug and -b already present are not duplicated
+        assertEq("child: --exec-mode=ast|--enable-debug|-b\n"
+            "quoted: '--exec-mode=ast' '--enable-debug' '-b'\n"
+            "expected: 0\n",
+            run("--exec-mode=ast --enable-debug -b", script, "-v"));
+        # default mode (no --exec-mode) expects EM_TIERED (3)
+        assertEq("child: --enable-debug|-b\n"
+            "quoted: '--enable-debug' '-b'\n"
+            "expected: 3\n",
+            run("", script, "-v"));
     }
 
     argvChangedTest() {

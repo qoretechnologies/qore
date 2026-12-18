@@ -1,0 +1,99 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A call is committed at parse time only to a variant that every value of the argument's type can be given to, or
+# that run time selects for it: a softlist<T>, *softlist<T> or union<..., softlist<T>> parameter declared before an
+# untyped (any) one, with an optional argument (*hash<Foo>, *string, *int, *list<int>) whose values it does not all
+# accept, leaves the call to run time; a debug build asserted when run time had to select another variant
+# (qore#8993).
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class OverloadCommitRefusedTest
+
+const Params = (
+    "softlist<int>",
+    "*softlist<int>",
+    "softlist<string>",
+    "softlist<hash<Foo>>",
+    "union<softlist<string>, int>",
+    "union<int, softlist<string>>",
+);
+
+const Args = (
+    {"type": "*hash<Foo>", "value": "<Foo>{}"},
+    {"type": "*string", "value": "\"x\""},
+    {"type": "*int", "value": "1"},
+    {"type": "*list<int>", "value": "(1,)"},
+);
+
+const Header = "%new-style\n%require-types\n%strict-args\nhashdecl Foo { int a = 1; }\nclass R1 {}\nclass R2 {}\n"
+    "auto sub id(auto x) { return x; }\n";
+
+class OverloadCommitRefusedTest inherits QUnit::Test {
+    constructor() : Test("OverloadCommitRefused", "1.0") {
+        addTestCase("parse time commits only to the variant run time selects", \commitTest());
+        set_return_value(main());
+    }
+
+    # the variant to which the call f(a) is committed at parse time ("R1" or "R2"), or "runtime" if it is not: a call
+    # committed at parse time has the return type of its variant, so it cannot be assigned to the other class
+    private string commitOf(string decls, string arg_type) {
+        list<string> ok = ();
+        foreach string r in (("R1", "R2")) {
+            Program p(PO_NEW_STYLE);
+            try {
+                p.parse(Header + decls + sprintf("sub t() { %s a = id(NOTHING); %s r = f(a); }\n", arg_type, r),
+                    "commit");
+                push ok, r;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "PARSE-TYPE-ERROR" || ex.desc !~ /lvalue for assignment/) {
+                    rethrow;
+                }
+            }
+        }
+        if (ok.size() == 2) {
+            return "runtime";
+        }
+        assertEq(1, ok.size());
+        return ok[0];
+    }
+
+    commitTest() {
+        foreach string param in (Params) {
+            foreach bool first in ((True, False)) {
+                string v1 = sprintf("R1 sub f(%s x) { return new R1(); }\n", param);
+                string v2 = "R2 sub f(any x) { return new R2(); }\n";
+                string decls = first ? v1 + v2 : v2 + v1;
+                foreach hash<auto> arg in (Args) {
+                    string label = sprintf("%s and any (%s first) with %s", param, first ? param : "any", arg.type);
+                    Program p(PO_NEW_STYLE);
+                    p.parse(Header + decls + sprintf(
+                        "string sub cn(object o) { return o.className(); }\n"
+                        "string sub st() { %s a = %s; return cn(f(a)); }\n"
+                        "string sub un() { %s a = %s; return cn(f(id(a))); }\n"
+                        "string sub cr() { %s a = %s; code c = \\f(); return cn(c(a)); }\n"
+                        "string sub cf() { %s a = %s; return cn(call_function(\\f(), a)); }\n",
+                        arg.type, arg.value, arg.type, arg.value, arg.type, arg.value, arg.type, arg.value), label);
+                    # the variant run time selects for the value
+                    string rt = p.callFunction("un");
+                    assertEq(rt, p.callFunction("st"), label + ": static call");
+                    assertEq(rt, p.callFunction("cr"), label + ": call reference");
+                    assertEq(rt, p.callFunction("cf"), label + ": call_function()");
+                    # a call committed at parse time is committed to the variant that run time selects
+                    string commit = commitOf(decls, arg.type);
+                    if (commit != "runtime") {
+                        assertEq(rt, commit, label + ": parse-time commit");
+                    } else {
+                        assertEq("runtime", commit, label + ": parse-time commit");
+                    }
+                }
+            }
+        }
+    }
+}

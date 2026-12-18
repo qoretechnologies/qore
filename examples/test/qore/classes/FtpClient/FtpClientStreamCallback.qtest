@@ -1,0 +1,81 @@
+#!/usr/bin/env qore
+# test-platform: macos - FTP control and passive data sockets on loopback with a Qore output stream
+# test-timeout: 30
+%modern
+
+%include ../FtpServer.qc
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+
+%exec-class FtpClientStreamCallbackTest
+
+class ClientFieldStream inherits OutputStream {
+    private {
+        FtpClient client;
+        *string expected_user;
+        *string expected_password;
+    }
+    public {
+        bool host_ok = True;
+        bool user_ok = True;
+        bool password_ok = True;
+        bool path_ok = True;
+        int bytes = 0;
+    }
+
+    constructor(FtpClient client) {
+        self.client = client;
+        expected_user = client.getUserName();
+        expected_password = client.getPassword();
+    }
+
+    write(binary data) {
+        # get() holds the transfer lock while it calls write() in the caller's thread.
+        # Taking that lock again in the getter would hang until the test timeout.
+        # Compare inside the callback so only booleans reach the test diagnostics.
+        *string name = client.getUserName();
+        *string pwd = client.getPassword();
+        user_ok = user_ok && name && name == expected_user;
+        password_ok = password_ok && pwd && pwd == expected_password;
+        host_ok = host_ok && client.getHostName() == "127.0.0.1";
+        # The path is a public member. It has no separate getter.
+        path_ok = path_ok && client.path == "/sample";
+        bytes += data.size();
+    }
+
+    close() {
+    }
+}
+
+class FtpClientStreamCallbackTest inherits QUnit::Test {
+    constructor() : Test("FtpClient stream callback", "1.0", \ARGV) {
+        addTestCase("read client fields during a download", \download());
+        set_return_value(main());
+    }
+
+    download() {
+        string address = "127.0.0.1";
+        FtpServer server(0, 0, address);
+        on_exit server.shutdown();
+
+        FtpClient client();
+        client.setURL(sprintf("ftp://%s:%d/sample", address, server.getPort()));
+        client.setUserName("anonymous");
+        client.setPassword(getpid().toString());
+        client.setTimeout(5s);
+        client.connect();
+        on_exit client.disconnect();
+        client.setModePASV();
+
+        ClientFieldStream stream(client);
+        client.get("sample", stream);
+        assertTrue(stream.user_ok);
+        assertTrue(stream.password_ok);
+        assertTrue(stream.path_ok);
+        assertTrue(stream.host_ok);
+        assertTrue(stream.bytes > 0);
+    }
+}

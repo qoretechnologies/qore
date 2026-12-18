@@ -1,0 +1,19 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+#! a module whose functions are called through references by CallRefNativeEntry.q (qore#5725)
+module CallRefNativeEntryModule {
+    version = "1.0";
+    desc = "test module for calls through references to the native fast entries of module functions";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace CallRefNativeEntryModule {
+    public int sub f(int x) {
+        return x + 1;
+    }
+}

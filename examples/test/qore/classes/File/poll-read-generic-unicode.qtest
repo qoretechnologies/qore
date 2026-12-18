@@ -1,0 +1,148 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - non-blocking File poll reads and platform iconv UTF-16/UTF-32 conversions
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires FsUtil
+
+%exec-class PollReadGenericUnicodeTest
+
+class PollReadGenericUnicodeTest inherits QUnit::Test {
+    public {
+        const BomCases = (
+            ("UTF-16", <feff>, "UTF-16BE"),
+            ("UTF-16", <fffe>, "UTF-16LE"),
+            ("UTF-16BE", <feff>, "UTF-16BE"),
+            ("UTF-16LE", <fffe>, "UTF-16LE"),
+            ("UTF-32", <0000feff>, "UTF-32BE"),
+            ("UTF-32", <fffe0000>, "UTF-32LE"),
+            ("UTF-32BE", <0000feff>, "UTF-32BE"),
+            ("UTF-32LE", <fffe0000>, "UTF-32LE"),
+        );
+    }
+
+    private {
+        TmpDir tmp("poll-read-unicode-");
+        int n = 0;
+    }
+
+    constructor() : Test("PollReadGenericUnicodeTest", "1.0", \ARGV) {
+        addTestCase("startPollRead resolves BOM and preserves U+FEFF / U+FFFE", \bomResolveTest());
+        addTestCase("startPollRead records BOM byte order for subsequent File::read()", \partialPollThenReadTest());
+        addTestCase("startPollRead without BOM keeps valid text and reports declared encoding on error", \noBomTest());
+        addTestCase("startPollRead with max_bytes on BOM-only or cut code unit", \maxBytesBoundaryTest());
+        addTestCase("startPollRead UTF-8 regression", \utf8Test());
+        set_return_value(main());
+    }
+
+    private string writeFile(binary data) {
+        string path = tmp.path + DirSep + sprintf("u%d.bin", ++n);
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        f.write(data);
+        f.close();
+        return path;
+    }
+
+    private string pollReadString(File f, string path, int max_bytes = -1) {
+        AbstractPollOperation op = f.startPollRead(path, True, max_bytes);
+        while (*hash<SocketPollInfo> info = op.continuePoll()) {
+            Socket::poll((info,), 1s);
+        }
+        assertTrue(op.goalReached(), "poll read goal reached");
+        return op.getOutput();
+    }
+
+    private bomResolveTest() {
+        foreach list<auto> tc in (BomCases) {
+            (string decl_enc, binary bom, string exp_enc) = tc;
+            foreach string ch in ("\ufeff", "\ufffe", "A") {
+                string expected = ch + "Z";
+                binary payload = bom + binary(convert_encoding(expected, exp_enc));
+                string path = writeFile(payload);
+                File f(decl_enc);
+                string got = pollReadString(f, path);
+                assertEq(exp_enc, got.encoding(), sprintf("%s + %y encoding", decl_enc, ch));
+                assertEq(expected, convert_encoding(got, "UTF-8"), sprintf("%s + %y content", decl_enc, ch));
+            }
+        }
+    }
+
+    private partialPollThenReadTest() {
+        # UTF-16LE BOM + "A" followed by U+FEFF + "B" and U+FFFE + "C"
+        foreach list<auto> tc in (
+            ("UTF-16", <fffe>, "UTF-16LE", 4),
+            ("UTF-16", <feff>, "UTF-16BE", 4),
+            ("UTF-32", <fffe0000>, "UTF-32LE", 8),
+            ("UTF-32", <0000feff>, "UTF-32BE", 8),
+        ) {
+            (string decl_enc, binary bom, string exp_enc, int first_bytes) = tc;
+            string part1 = "A";
+            string part2 = "\ufeffB\ufffeC";
+            binary payload = bom + binary(convert_encoding(part1 + part2, exp_enc));
+            string path = writeFile(payload);
+            File f(decl_enc);
+            string got1 = pollReadString(f, path, first_bytes);
+            assertEq(exp_enc, got1.encoding(), sprintf("%s first poll encoding", decl_enc));
+            assertEq(part1, convert_encoding(got1, "UTF-8"), sprintf("%s first poll content", decl_enc));
+            # Subsequent File::read() on the same File must use the BOM byte order recorded by startPollRead()
+            *string got2 = f.read(-1);
+            assertEq(exp_enc, got2.encoding(), sprintf("%s subsequent read encoding", decl_enc));
+            assertEq(part2, convert_encoding(got2, "UTF-8"), sprintf("%s subsequent read content", decl_enc));
+        }
+    }
+
+    private noBomTest() {
+        # Valid UTF-16BE text without BOM read with generic "UTF-16"
+        string text = "Hello";
+        string path = writeFile(binary(convert_encoding(text, "UTF-16BE")));
+        File f("UTF-16");
+        string got = pollReadString(f, path);
+        assertEq(text, convert_encoding(got, "UTF-8"));
+
+        # Invalid UTF-16 (lone high surrogate 0xD800) raises INVALID-ENCODING naming "UTF-16"
+        string bad_path = writeFile(<d800>);
+        File fb("UTF-16");
+        AbstractPollOperation op = fb.startPollRead(bad_path, True);
+        assertThrows("INVALID-ENCODING", "UTF-16", sub () {
+            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), 1s);
+            }
+        });
+    }
+
+    private maxBytesBoundaryTest() {
+        # Reading 0 bytes returns an empty string without advancing past start
+        binary payload = <fffe> + binary(convert_encoding("\ufeffX\ufffeY", "UTF-16LE"));
+        string path = writeFile(payload);
+        File f0("UTF-16");
+        string got0 = pollReadString(f0, path, 0);
+        assertEq("", got0);
+
+        # Reading only the 2-byte UTF-16LE BOM leaves empty string tagged UTF-16LE and records byte order
+        File f("UTF-16");
+        string got_bom = pollReadString(f, path, 2);
+        assertEq("", got_bom);
+        assertEq("UTF-16LE", got_bom.encoding());
+        *string rest = f.read(-1);
+        assertEq("UTF-16LE", rest.encoding());
+        assertEq("\ufeffX\ufffeY", convert_encoding(rest, "UTF-8"));
+
+        # Reading 1 byte (cut code unit) with max_bytes=1 is allowed (not an INVALID-ENCODING error)
+        File fcut("UTF-16");
+        string got_cut = pollReadString(fcut, path, 1);
+        assertEq(1, got_cut.size());
+    }
+
+    private utf8Test() {
+        string text = "plain utf-8 \u20ac text";
+        string path = writeFile(binary(text));
+        File f("UTF-8");
+        string got = pollReadString(f, path);
+        assertEq("UTF-8", got.encoding());
+        assertEq(text, got);
+    }
+}

@@ -1,0 +1,270 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# the Digest Authorization and Proxy-Authorization headers of HTTPClient are built from the credentials of the client
+# and from the challenge of the peer after the headers of the request were checked: a line break, NUL or NEL
+# character in a credential must be refused up front, and the quoted parameters must be escaped, so that nothing
+# adds a header line to the request (qore#9093); a recording server shows what reached the wire
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class HttpClientDigestHeaderInjectionTest
+
+#! records the headers of every request; a request without credentials is answered with a challenge
+class ChallengeServer {
+    private {
+        Socket listener();
+        Mutex m();
+        list<hash<auto>> requests();
+        #! the challenge header line of the 401/407 response (a name and value, without the line end)
+        string challenge;
+        int status = 401;
+        bool stopped = False;
+    }
+
+    constructor(int status, string challenge) {
+        self.status = status;
+        self.challenge = challenge;
+        listener.bindINET("127.0.0.1", 0, True, AF_INET);
+        listener.listen();
+        background run();
+    }
+
+    int getPort() {
+        return listener.getPort();
+    }
+
+    list<hash<auto>> getRequests() {
+        m.lock();
+        on_exit m.unlock();
+        return requests;
+    }
+
+    #! ends the server; the client must be disconnected first
+    stop() {
+        m.lock();
+        stopped = True;
+        m.unlock();
+        Socket s();
+        try {
+            s.connectINET("127.0.0.1", getPort());
+        } catch (hash<ExceptionInfo> ex) {
+        }
+    }
+
+    private bool isStopped() {
+        m.lock();
+        on_exit m.unlock();
+        return stopped;
+    }
+
+    private run() {
+        while (!isStopped()) {
+            Socket ns = listener.accept();
+            while (!isStopped()) {
+                hash<auto> req;
+                try {
+                    req = ns.readHTTPHeader();
+                } catch (hash<ExceptionInfo> ex) {
+                    break;
+                }
+                if (!req.method) {
+                    break;
+                }
+                m.lock();
+                requests += req;
+                m.unlock();
+                # the client sends Basic credentials first, which are refused with the challenge
+                if ((req.authorization ?? "") =~ /^Digest /
+                        || (req."proxy-authorization" ?? "") =~ /^Digest /) {
+                    ns.sendHTTPResponse(200, "OK", "1.1", {"Connection": "keep-alive"}, "");
+                } else {
+                    # sent as it is: the challenge can contain what no header API would send
+                    # as bytes: a string is converted to the encoding of the socket
+                    ns.send(binary(sprintf("HTTP/1.1 %d Unauthorized\r\n%s\r\nContent-Length: 0\r\n"
+                        "Connection: keep-alive\r\n\r\n", status, challenge)));
+                }
+            }
+        }
+    }
+}
+
+class HttpClientDigestHeaderInjectionTest inherits QUnit::Test {
+    private {
+        const BadUsers = (
+            "u\r\nX-Injected: 1",
+            "u\nX-Injected: 1",
+            "u\rX-Injected: 1",
+            "u\x00x",
+        );
+    }
+
+    constructor() : Test("HttpClientDigestHeaderInjectionTest", "1.0") {
+        addTestCase("credential setters", \setters());
+        addTestCase("401 Digest", \digest401());
+        addTestCase("407 Digest", \digest407());
+        addTestCase("quoted parameters", \quoting());
+        addTestCase("challenge with a control character", \challengeControl());
+        addTestCase("401 challenge with a NEL character", \challengeNel401());
+        addTestCase("401 challenge with a NEL character through the connection manager", \challengeNel401Manager());
+        addTestCase("407 challenge with a NEL character", \challengeNel407());
+        set_return_value(main());
+    }
+
+    private string nel() {
+        return binary_to_string(<c285>, "UTF-8");
+    }
+
+    setters() {
+        ChallengeServer server(401, "WWW-Authenticate: Digest realm=\"r\", nonce=\"n\"");
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.getPort()});
+        on_exit {
+            hc.disconnect();
+            server.stop();
+        }
+
+        list<string> users = BadUsers;
+        users += "u" + nel() + "x";
+        foreach string user in (users) {
+            assertThrows("HTTP-CLIENT-URL-ERROR", \hc.setUserPassword(), (user, "p"));
+            assertThrows("HTTP-CLIENT-URL-ERROR", \hc.setProxyUserPassword(), (user, "p"));
+        }
+
+        # a password is written to no header of a Digest authorization, but it is refused as well, and is not shown
+        try {
+            hc.setUserPassword("u", "pw-secret\r\nX-Injected: 1");
+            fail("a password with a line break was accepted");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err);
+            assertFalse(ex.desc =~ /pw-secret/);
+        }
+        assertThrows("HTTP-CLIENT-URL-ERROR", \hc.setProxyUserPassword(), ("u", "p\nx"));
+
+        # the options of the constructor
+        assertThrows("HTTP-CLIENT-OPTION-ERROR", sub () {
+            new HTTPClient({"url": "http://127.0.0.1:" + server.getPort(), "username": "u\r\nX-Injected: 1",
+                "password": "p"});
+        });
+
+    }
+
+    digest401() {
+        ChallengeServer server(401, "WWW-Authenticate: Digest realm=\"r\", nonce=\"n\", qop=\"auth\"");
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.getPort()});
+        on_exit {
+            hc.disconnect();
+            server.stop();
+        }
+
+        hc.setUserPassword("user", "pass");
+        hash<auto> info;
+        hc.get("/x", NOTHING, \info);
+        list<hash<auto>> reqs = server.getRequests();
+        assertEq(2, reqs.size());
+        assertRegex("^Basic ", reqs[0].authorization);
+        assertRegex("^Digest username=\"user\", realm=\"r\", nonce=\"n\", uri=\"/x\"", reqs[1].authorization);
+        assertEq(NOTHING, reqs[1]."x-injected");
+    }
+
+    digest407() {
+        ChallengeServer server(407, "Proxy-Authenticate: Digest realm=\"pr\", nonce=\"pn\"");
+        HTTPClient hc({"url": "http://127.0.0.1:1", "proxy": "http://127.0.0.1:" + server.getPort()});
+        on_exit {
+            hc.disconnect();
+            server.stop();
+        }
+
+        hc.setProxyUserPassword("puser", "ppass");
+        hc.get("/x");
+        list<hash<auto>> reqs = server.getRequests();
+        assertEq(2, reqs.size());
+        assertRegex("^Digest username=\"puser\", realm=\"pr\", nonce=\"pn\"", reqs[1]."proxy-authorization");
+        assertEq(NOTHING, reqs[1]."x-injected");
+    }
+
+    quoting() {
+        # a realm with a quote and a backslash, as the challenge quotes them
+        ChallengeServer server(401, "WWW-Authenticate: Digest realm=\"a\\\"b\\\\c\", nonce=\"n\", "
+            "opaque=\"o\\\"p\"");
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.getPort()});
+        on_exit {
+            hc.disconnect();
+            server.stop();
+        }
+
+        hc.setUserPassword("u\"ser", "pass");
+        hc.get("/x");
+        list<hash<auto>> reqs = server.getRequests();
+        assertEq(2, reqs.size());
+        string auth = reqs[1].authorization;
+        assertTrue(auth.find("username=\"u\\\"ser\", realm=\"a\\\"b\\\\c\"") >= 0, auth);
+        assertTrue(auth.find("opaque=\"o\\\"p\"") >= 0, auth);
+    }
+
+    challengeControl() {
+        # the response reader refuses a control character in the challenge, so none can reach the header that is built from it
+        ChallengeServer server(401, "WWW-Authenticate: Digest realm=\"r\x01X-Injected: 1\", nonce=\"n\"");
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.getPort()});
+        on_exit {
+            hc.disconnect();
+            server.stop();
+        }
+
+        hc.setUserPassword("user", "pass");
+        try {
+            hc.get("/x");
+            fail("a challenge with a control character was answered");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SOCKET-HTTP-ERROR", ex.err);
+        }
+        list<hash<auto>> reqs = server.getRequests();
+        assertEq(1, reqs.size());
+        assertRegex("^Basic ", reqs[0].authorization);
+    }
+
+    # a NEL character (U+0085, the bytes C2 85) in a parameter of the challenge passes the response reader, so the
+    # Digest header built from it must be refused: only the first request reaches the server
+    private challengeNel(ChallengeServer server, HTTPClient hc, bool proxy) {
+        on_exit {
+            hc.disconnect();
+            server.stop();
+        }
+        if (proxy) {
+            hc.setProxyUserPassword("puser", "ppass");
+        } else {
+            hc.setUserPassword("user", "pass");
+        }
+        try {
+            hc.get("/x");
+            fail("a challenge with a NEL character was answered");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTP-CLIENT-HEADER-ERROR", ex.err);
+        }
+        list<hash<auto>> reqs = server.getRequests();
+        assertEq(1, reqs.size());
+        assertEq(NOTHING, reqs[0]."x-injected");
+    }
+
+    challengeNel401() {
+        ChallengeServer server(401, "WWW-Authenticate: Digest realm=\"r" + nel() + "X-Injected: 1\", nonce=\"n\"");
+        challengeNel(server, new HTTPClient({"url": "http://127.0.0.1:" + server.getPort()}), False);
+    }
+
+    challengeNel401Manager() {
+        ChallengeServer server(401, "WWW-Authenticate: Digest realm=\"r" + nel() + "X-Injected: 1\", nonce=\"n\"");
+        HTTPClient hc({"url": "http://127.0.0.1:" + server.getPort()});
+        hc.setUseConnectionManager(True);
+        challengeNel(server, hc, False);
+    }
+
+    challengeNel407() {
+        ChallengeServer server(407, "Proxy-Authenticate: Digest realm=\"pr" + nel() + "X-Injected: 1\", nonce=\"pn\"");
+        challengeNel(server, new HTTPClient({"url": "http://127.0.0.1:1", "proxy": "http://127.0.0.1:"
+            + server.getPort()}), True);
+    }
+}

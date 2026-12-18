@@ -26,8 +26,10 @@
 */
 
 #include "QoreMongoStream.h"
+#include "QoreMongoErrorMask.h"
 
 #include <arpa/inet.h>
+#include <cassert>
 #include <cerrno>
 #include <cstring>
 #include <cstdlib>
@@ -38,7 +40,9 @@
 #include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#include <memory>
 #include <new>
+#include <string>
 #include <vector>
 
 static bool qore_mongoc_verbose_enabled() {
@@ -60,11 +64,213 @@ static void qore_mongoc_log_handler(mongoc_log_level_t level, const char* domain
     if ((level == MONGOC_LOG_LEVEL_DEBUG || level == MONGOC_LOG_LEVEL_TRACE) && !qore_mongoc_verbose_enabled()) {
         return;
     }
-    mongoc_log_default_handler(level, domain, message, user_data);
+    // the driver's messages can contain the error texts of servers and so the credentials of a client: they are
+    // masked with the credentials of every client (qoretechnologies/qore#8944)
+    try {
+        std::string masked = qore_mongo_mask_log_message(message);
+        mongoc_log_default_handler(level, domain, masked.c_str(), user_data);
+    } catch (std::exception&) {
+        mongoc_log_default_handler(level, domain, "(message not shown: it could not be masked)", user_data);
+    }
 }
 
 void qore_mongo_set_log_handler() {
     mongoc_log_set_handler(qore_mongoc_log_handler, nullptr);
+}
+
+// the driver's structured log (mongoc_structured_log_*, MONGODB_LOG_*) exists from libmongoc 1.30.0 on, in 1.x and in
+// 2.x; an older driver has none, and all of its log messages go through the handler set above, which masks them
+#if MONGOC_CHECK_VERSION(1, 30, 0)
+namespace {
+//! holds a BSON document of the driver and frees it (bson_t is aligned, so std::unique_ptr cannot hold it without
+//! a warning)
+class BsonHolder {
+public:
+    explicit BsonHolder(bson_t* doc) : doc(doc) {
+    }
+
+    ~BsonHolder() {
+        if (doc) {
+            bson_destroy(doc);
+        }
+    }
+
+    BsonHolder(const BsonHolder&) = delete;
+    BsonHolder& operator=(const BsonHolder&) = delete;
+
+    bson_t* get() const {
+        return doc;
+    }
+
+private:
+    bson_t* doc;
+};
+
+//! frees a text of libbson
+struct BsonFreeDeleter {
+    void operator()(char* str) const {
+        bson_free(str);
+    }
+};
+
+//! frees structured log options
+struct StructuredLogOptsDeleter {
+    void operator()(mongoc_structured_log_opts_t* opts) const {
+        mongoc_structured_log_opts_destroy(opts);
+    }
+};
+
+//! returns the stream that libmongoc's default structured log handler would write to: \c MONGODB_LOG_PATH names it
+//! ("stderr", the default, "stdout" or a file, which is appended to); never closed, as the driver can log at exit
+FILE* qore_mongo_open_structured_log_stream() {
+    QoreEnvironmentValue path_holder("MONGODB_LOG_PATH");
+    const char* path = path_holder.c_str();
+    if (!path || !*path || !strcmp(path, "stderr")) {
+        return stderr;
+    }
+    if (!strcmp(path, "stdout")) {
+        return stdout;
+    }
+    // not inherited by child processes
+    int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0666);
+    FILE* stream = fd >= 0 ? fdopen(fd, "a") : nullptr;
+    if (!stream) {
+        if (fd >= 0) {
+            close(fd);
+        }
+        fprintf(stderr, "Failed to open log file '%s' with error: '%s'. Logging to stderr instead.\n", path,
+            strerror(errno));
+        return stderr;
+    }
+    return stream;
+}
+
+FILE* qore_mongo_structured_log_stream() {
+    // opened once, by the first entry
+    static FILE* stream = qore_mongo_open_structured_log_stream();
+    return stream;
+}
+
+//! begins an array element whose elements are appended with their own keys ("0", "1", ...), as they are copied from
+//! another array (an array builder would give the keys itself); libbson 2.3.0 renamed bson_append_array_begin() to
+//! bson_append_array_unsafe_begin() and deprecated the old name
+bool qore_mongo_append_array_begin(bson_t* dst, const char* key, int key_len, bson_t* sub) {
+#if BSON_CHECK_VERSION(2, 3, 0)
+    return bson_append_array_unsafe_begin(dst, key, key_len, sub);
+#else
+    return bson_append_array_begin(dst, key, key_len, sub);
+#endif
+}
+
+//! appends the elements of a document to another, with each text masked with the credentials of a client
+void qore_mongo_mask_bson(bson_iter_t* iter, bson_t* dst, const QoreMongoErrorMask& mask) {
+    while (bson_iter_next(iter)) {
+        const char* key = bson_iter_key(iter);
+        int key_len = static_cast<int>(bson_iter_key_len(iter));
+        if (BSON_ITER_HOLDS_UTF8(iter)) {
+            uint32_t len = 0;
+            const char* value = bson_iter_utf8(iter, &len);
+            std::string masked = mask.maskLog(std::string(value, len));
+            bson_append_utf8(dst, key, key_len, masked.c_str(), static_cast<int>(masked.size()));
+        } else if (BSON_ITER_HOLDS_DOCUMENT(iter) || BSON_ITER_HOLDS_ARRAY(iter)) {
+            bool array = BSON_ITER_HOLDS_ARRAY(iter);
+            bson_iter_t child;
+            bson_t sub;
+            if (!bson_iter_recurse(iter, &child)) {
+                continue;
+            }
+            if (!(array ? qore_mongo_append_array_begin(dst, key, key_len, &sub)
+                    : bson_append_document_begin(dst, key, key_len, &sub))) {
+                // not appended (the document would be too large): the element is left out
+                continue;
+            }
+            // the sub-document is ended also if masking fails, so that the document can be destroyed
+            try {
+                qore_mongo_mask_bson(&child, &sub, mask);
+            } catch (...) {
+                if (array) {
+                    bson_append_array_end(dst, &sub);
+                } else {
+                    bson_append_document_end(dst, &sub);
+                }
+                throw;
+            }
+            if (array) {
+                bson_append_array_end(dst, &sub);
+            } else {
+                bson_append_document_end(dst, &sub);
+            }
+        } else {
+            // no text: a number, a flag, an identifier
+            bson_append_iter(dst, key, key_len, iter);
+        }
+    }
+}
+
+//! writes a structured log entry of the driver as libmongoc's default handler does, with each of its texts masked
+//! with the credentials of the entry's client, whose mask is the user data (qoretechnologies/qore#8944)
+void BSON_CALL qore_mongo_structured_log_handler(const mongoc_structured_log_entry_t* entry, void* user_data) {
+    const QoreMongoErrorMask* mask = static_cast<const QoreMongoErrorMask*>(user_data);
+    assert(mask);
+    const char* level = mongoc_structured_log_get_level_name(mongoc_structured_log_entry_get_level(entry));
+    const char* component = mongoc_structured_log_get_component_name(
+        mongoc_structured_log_entry_get_component(entry));
+    std::string line = "MONGODB_LOG ";
+    try {
+        line += level ? level : "?";
+        line += ' ';
+        line += component ? component : "?";
+        line += ' ';
+        BsonHolder message(mongoc_structured_log_entry_message_as_bson(entry));
+        if (!message.get()) {
+            return;
+        }
+        BsonHolder masked(bson_new());
+        bson_iter_t iter;
+        if (!bson_iter_init(&iter, message.get())) {
+            return;
+        }
+        qore_mongo_mask_bson(&iter, masked.get(), *mask);
+        std::unique_ptr<char, BsonFreeDeleter> json(bson_as_relaxed_extended_json(masked.get(), nullptr));
+        if (!json) {
+            return;
+        }
+        line += json.get();
+        line += '\n';
+        FILE* stream = qore_mongo_structured_log_stream();
+        fputs(line.c_str(), stream);
+        fflush(stream);
+    } catch (...) {
+        // no exception leaves the driver's callback; the entry is reported without allocating memory
+        fputs("MONGODB_LOG ", stderr);
+        fputs(level ? level : "?", stderr);
+        fputs(" (entry not shown: it could not be masked)\n", stderr);
+    }
+}
+}
+
+#endif
+
+bool qore_mongo_set_structured_log_handler(mongoc_client_t* client, const QoreMongoErrorMask* mask) {
+#if MONGOC_CHECK_VERSION(1, 30, 0)
+    // the levels and the length of documents that the environment gives, as libmongoc's default options have them
+    std::unique_ptr<mongoc_structured_log_opts_t, StructuredLogOptsDeleter> opts(mongoc_structured_log_opts_new());
+    if (!opts) {
+        return false;
+    }
+    mongoc_structured_log_opts_set_max_levels_from_env(opts.get());
+    mongoc_structured_log_opts_set_max_document_length_from_env(opts.get());
+    // the options are the client's own: its mask is the handler's user data, which the client's entries are masked
+    // with
+    mongoc_structured_log_opts_set_handler(opts.get(), qore_mongo_structured_log_handler,
+        const_cast<QoreMongoErrorMask*>(mask));
+    return mongoc_client_set_structured_log_opts(client, opts.get());
+#else
+    // no structured log to mask
+    (void)client;
+    (void)mask;
+    return true;
+#endif
 }
 
 //! the stream type of the module's socket stream; libmongoc's own types are small numbers
@@ -360,8 +566,9 @@ static mongoc_stream_t* qore_socket_stream_new(int fd) {
 /** @return the connected socket, or -1 with errno set (\c EINTR if the thread was cancelled or interrupted)
 */
 static int qore_mongo_connect(const struct sockaddr* sa, mongoc_socklen_t addrlen, int32_t timeout_msec) {
-    // the module's own socket: never on a standard descriptor number (qore#8540)
-    int fd = q_move_from_standard_descriptor(socket(sa->sa_family, SOCK_STREAM, IPPROTO_TCP));
+    // the module's own socket: close-on-exec from its creation on, so that no program that another thread starts
+    // inherits it (qore#8844), and never on a standard descriptor number (qore#8540)
+    int fd = q_socket_cloexec(sa->sa_family, SOCK_STREAM, IPPROTO_TCP);
     if (fd < 0) {
         return -1;
     }
@@ -377,10 +584,8 @@ static int qore_mongo_connect(const struct sockaddr* sa, mongoc_socklen_t addrle
         }
     } holder{fd};
 
-    int fdflags = fcntl(fd, F_GETFD);
-    int flflags = fdflags < 0 ? -1 : fcntl(fd, F_GETFL);
-    if (flflags < 0 || fcntl(fd, F_SETFD, fdflags | FD_CLOEXEC) < 0
-        || fcntl(fd, F_SETFL, flflags | O_NONBLOCK) < 0) {
+    int flflags = fcntl(fd, F_GETFL);
+    if (flflags < 0 || fcntl(fd, F_SETFL, flflags | O_NONBLOCK) < 0) {
         return -1;
     }
     int one = 1;
@@ -525,7 +730,7 @@ const char* qore_mongo_driver_connection_reason(const mongoc_uri_t* uri) {
     if (!mech) {
         return nullptr;
     }
-    if (!strcasecmp(mech, "MONGODB-AWS")) {
+    if (!qore_ascii_strcasecmp(mech, "MONGODB-AWS")) {
         // with no access key and secret in the URI, libmongoc fetches the credentials over HTTP from the endpoints
         // that the environment names, or from the container and instance metadata endpoints
         if (!mongoc_uri_get_username(uri) || !mongoc_uri_get_password(uri)) {
@@ -534,7 +739,7 @@ const char* qore_mongo_driver_connection_reason(const mongoc_uri_t* uri) {
         }
         return nullptr;
     }
-    if (!strcasecmp(mech, "MONGODB-OIDC")) {
+    if (!qore_ascii_strcasecmp(mech, "MONGODB-OIDC")) {
         // an ENVIRONMENT makes libmongoc fetch tokens from the token endpoints of the cloud environment itself
         bson_t props;
         if (mongoc_uri_get_mechanism_properties(uri, &props)) {
@@ -553,7 +758,7 @@ const char* qore_mongo_driver_connection_reason(const mongoc_uri_t* uri) {
 
 const char* qore_mongo_gssapi_reason(const mongoc_uri_t* uri, QoreSandboxManager* sm, ExceptionSink* xsink) {
     const char* mech = mongoc_uri_get_auth_mechanism(uri);
-    if (!sm || !mech || strcasecmp(mech, "GSSAPI")) {
+    if (!sm || !mech || qore_ascii_strcasecmp(mech, "GSSAPI")) {
         return nullptr;
     }
     // unrestricted: the default policy allows, and there are no host, port or range rules (as for the krb5 module)

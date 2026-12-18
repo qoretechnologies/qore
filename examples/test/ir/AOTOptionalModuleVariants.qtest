@@ -98,6 +98,7 @@ public namespace Top {
         addTestCase("the variant is loaded when the optional module is missing", \variantTest());
         addTestCase("the module is loaded when the optional module is available", \availableTest());
         addTestCase("a variant compiled without other modules is not used", \mismatchTest());
+        addTestCase("a variant compiled from a source that has changed is not used", \staleVariantTest());
         addTestCase("a module with two optional modules has a variant for each set", \twoTest());
         addTestCase("a module that requires a module loaded from its variant", \dependentTest());
         addTestCase("--without-module makes a required module unavailable", \requiredTest());
@@ -216,6 +217,27 @@ public namespace Top {
         assertEq(-1, out.find("opt only"), "the declaration of the branch with Opt is not there: " + out);
         out = runScript("%requires Uses\nprint(Uses::OptOnly);", True);
         assertEq("opt only", out, "the module with Opt has the declaration: " + out);
+    }
+
+    #! a variant is out of date like the module when one of its sources has changed since it was compiled: it is not
+    #! loaded then, and the module's source is loaded instead, if any (qore#9306)
+    staleVariantTest() {
+        TmpDir tmp = initDirs();
+        compileUses();
+        # the module's source changes, and only the module is compiled again: its variant is out of date
+        string changed = replace(UsesSource, "\"without Opt\"", "\"changed without Opt\"");
+        compile("Uses", changed, "Uses.qmod");
+        string out = runScript(UsesScript, False);
+        assertRegex("out of date", out, "the out-of-date variant is not loaded without a source to load: " + out);
+        assertEq(-1, out.find("without Opt|Uses.without-Opt.qmod"), "the out-of-date variant is not loaded: " + out);
+        # with the source beside it, the source is loaded instead
+        write(artifact_dir + "/Uses.qm", changed);
+        out = runScript(UsesScript + "\n", False);
+        assertRegex("changed without Opt\\|Uses\\.qm$", out, "the source is loaded instead of the variant: " + out);
+        # compiled again, the variant is loaded
+        compile("Uses", changed, "Uses.without-Opt.qmod", "--without-module=Opt");
+        out = runScript(UsesScript, False);
+        assertEq("changed without Opt|Uses.without-Opt.qmod", out, "the variant compiled again is loaded: " + out);
     }
 
     availableTest() {

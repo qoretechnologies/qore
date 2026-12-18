@@ -32,6 +32,11 @@
 
 %exec-class RestClientH3StatelessResetTest
 
+#! The first port of the range of Kubernetes node ports (30000-32767 by default): kube-proxy forwards a connection to
+#! such a port on any local address, loopback addresses included (route_localnet), to its service, whatever socket of
+#! the host is bound to the port
+const NodePortFirst = 30000;
+
 #! The bound on a blocking wait: a hang guard only, never a timing assertion
 const HangGuard = 60s;
 
@@ -115,6 +120,11 @@ class CountingHandler inherits AbstractHttpRequestHandler {
 }
 
 class RestClientH3StatelessResetTest inherits QUnit::Test {
+    private {
+        #! the loopback address on which the test's servers listen (see loopbackAddress())
+        string node;
+    }
+
     constructor() : QUnit::Test("RestClientH3StatelessResetTest", "1.0") {
         addTestCase("a GET is reset by the restarted server and repeated on a new connection", \resetTest(), "GET");
         addTestCase("a POST raises HTTP3-STATELESS-RESET, and the next request takes a new connection", \resetTest(),
@@ -122,6 +132,7 @@ class RestClientH3StatelessResetTest inherits QUnit::Test {
         addTestCase("a server with another key cannot reset the connection", \otherKeyTest());
         # no path MTU probe is sent once nothing is in flight (debug builds; see connectAndStop())
         setenv("QORE_QUIC_TEST_DISABLE_PMTUD", "1");
+        node = loopbackAddress();
         set_return_value(main());
     }
 
@@ -131,7 +142,7 @@ class RestClientH3StatelessResetTest inherits QUnit::Test {
         server.setDefaultHandler("count", handler);
         server.waitForAsyncIo();
         int p = server.addListener(<HttpListenerOptionInfo>{
-            "node": "127.0.0.1",
+            "node": node,
             "service": port,
             "cert": new SSLCertificate(other_key ? OtherCertPem : TestCertificates::CertPem),
             "key": new SSLPrivateKey(other_key ? OtherKeyPem : TestCertificates::KeyPem),
@@ -141,11 +152,28 @@ class RestClientH3StatelessResetTest inherits QUnit::Test {
         return (server, p);
     }
 
+    #! returns the loopback address on which the test's servers listen
+    /** On Linux, an address of 127.0.0.0/8 chosen for the process outside 127.0.x.x, which no other program binds by
+        convention: a server that stops to be restarted on its port leaves the port free until the new server binds
+        it, and a socket of another process bound to the port on another address, such as a server of another test
+        restarting on 127.0.0.1 or on an address of its own, does not keep the new server from binding it; only a
+        socket bound to the port on the wildcard address could.  Other systems answer only 127.0.0.1 on the loopback
+        interface unless more addresses are configured
+    */
+    private static string loopbackAddress() {
+        if (PlatformOS != "Linux") {
+            return "127.0.0.1";
+        }
+        return sprintf("127.%d.%d.%d", 1 + rand() % 254, rand() % 256, 1 + rand() % 254);
+    }
+
     #! starts a server that is to be restarted on its port; returns the server and its port
     /** The port is below the range of the ports that the OS assigns to a socket bound to port 0 (ephemeral ports:
         32768-60999 by default on Linux, read from /proc/sys/net/ipv4/ip_local_port_range when available; 49152-65535
-        on macOS), so that no socket of another process, such as a client socket of a test running beside this one,
-        can take it while the server restarts on it; a port that a socket bound explicitly is in use is skipped
+        on macOS), so that no socket of another process bound to port 0 on the wildcard address, such as a listener
+        of a test running beside this one, can take it while the server restarts on it, and below the range of
+        Kubernetes node ports (see @ref NodePortFirst), whose connections never reach the server; a port that a
+        socket bound explicitly is in use is skipped
     */
     private list<auto> startRestartableServer(AbstractHttpRequestHandler handler) {
         int first_ephemeral = 32768;
@@ -155,12 +183,13 @@ class RestClientH3StatelessResetTest inherits QUnit::Test {
                 first_ephemeral = first.toInt();
             }
         }
-        if (first_ephemeral <= 10000) {
+        int end = min(first_ephemeral, NodePortFirst);
+        if (end <= 10000) {
             # no range is left below the ephemeral ports
             return startServer(0, handler);
         }
         for (int attempt = 0; ; ++attempt) {
-            int port = 10000 + (rand() % (first_ephemeral - 10000));
+            int port = 10000 + (rand() % (end - 10000));
             try {
                 return startServer(port, handler);
             } catch (hash<ExceptionInfo> ex) {
@@ -181,7 +210,7 @@ class RestClientH3StatelessResetTest inherits QUnit::Test {
             first.stop();
         }
         RestClient rc({
-            "url": "https://127.0.0.1:" + port,
+            "url": "https://" + node + ":" + port,
             "ssl_verify_cert": False,
             "timeout": RequestTimeout,
             "connect_timeout": HangGuard,

@@ -82,14 +82,13 @@ public class ElasticSearchRecordIterator inherits DataProvider::AbstractDataProv
             # ensure that any error response body is included in the exception; RestClientIo
             # throws REST-RESPONSE-ERROR with a RestResponseInfo hashdecl in ex.arg, so extract
             # the legacy-shaped response-code / response-body keys from it
-            hash<auto> ex_arg = {
+            hash<auto!> ex_arg = {
                 "query": query_body,
             };
             if (ex.arg.typeCode() == NT_HASH) {
-                ex_arg += {
-                    "response-code": ex.arg.status_code,
-                    "response-body": ex.arg.body,
-                };
+                hash<auto> arg = get_exception_arg_hash(ex.arg);
+                ex_arg."response-code" = arg.status_code;
+                ex_arg."response-body" = arg.body;
             }
             rethrow ex.err, ex.desc, ex_arg;
         }

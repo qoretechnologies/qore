@@ -43,10 +43,7 @@ target_include_directories(cppapiuser PRIVATE
     ${CMAKE_BINARY_DIR}/include
     ${CMAKE_CURRENT_BINARY_DIR}
     ${CMAKE_CURRENT_SOURCE_DIR}
-    ${CMAKE_SOURCE_DIR}/include
-    # ql_cppapiuser.qpp includes <qore/QoreSocketObject.h>, which includes OpenSSL's headers (not in a default
-    # include path on macOS)
-    ${OPENSSL_INCLUDE_DIR})
+    ${CMAKE_SOURCE_DIR}/include)
 target_compile_definitions(cppapiuser PRIVATE
     BUILDING_DLL=1
     HAVE_UNIX_CONFIG_H
@@ -124,6 +121,50 @@ set_target_properties(uncontrolledprobe PROPERTIES
     LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/uncontrolledprobe")
 if (CMAKE_HOST_APPLE)
     target_link_options(uncontrolledprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
+# --- the module that adds a method to another module's class (qore#7832) ------------------------------------------
+# (uncontrolled-api/uncontrolledaddmethod-module.cpp)
+
+add_library(uncontrolledaddmethod MODULE uncontrolled-api/uncontrolledaddmethod-module.cpp)
+add_dependencies(uncontrolledaddmethod libqore)
+target_include_directories(uncontrolledaddmethod PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(uncontrolledaddmethod PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(uncontrolledaddmethod PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/uncontrolledaddmethod")
+if (CMAKE_HOST_APPLE)
+    target_link_options(uncontrolledaddmethod PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
+# --- the module that declares the restriction classes that its runtime enforces (qore#7832) ------------------------
+# (uncontrolled-api/uncontrolledenforce-module.cpp)
+
+add_library(uncontrolledenforce MODULE uncontrolled-api/uncontrolledenforce-module.cpp)
+add_dependencies(uncontrolledenforce libqore)
+target_include_directories(uncontrolledenforce PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(uncontrolledenforce PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(uncontrolledenforce PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/uncontrolledenforce")
+if (CMAKE_HOST_APPLE)
+    target_link_options(uncontrolledenforce PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
 # --- the module that runs code of a Program with and without entering it (qore#6185) ---------------------------------
@@ -695,6 +736,28 @@ if (CMAKE_HOST_APPLE)
     target_link_options(quiescentwaitprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
+# --- the module that charges sandbox memory between the registration of its wakeup descriptor and its wait --------
+# (see sandbox-limit-wake/sandboxlimitwakeprobe-module.cpp and sandbox-limit-wake/sandbox-limit-wake.qtest; qore#9440)
+
+add_library(sandboxlimitwakeprobe MODULE sandbox-limit-wake/sandboxlimitwakeprobe-module.cpp)
+add_dependencies(sandboxlimitwakeprobe libqore)
+target_include_directories(sandboxlimitwakeprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(sandboxlimitwakeprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(sandboxlimitwakeprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/sandboxlimitwakeprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(sandboxlimitwakeprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
 # --- the module whose builtin class keeps its private data until the destructors of the object have run -----------
 # (see private-data-dtor/privdtorprobe-module.cpp and private-data-dtor/private-data-dtor.qtest; qore#8753)
 
@@ -717,11 +780,54 @@ if (CMAKE_HOST_APPLE)
     target_link_options(privdtorprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
-# remove the files of these modules built for another module API (see qore_remove_stale_module_api_files())
-foreach(_cppapi_test_module cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe dsoptprobe dbitargetprobe
-        restrictedbuiltinprobe callsiteprobe
-        tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
-        ancestryprobe aotparentprobe pendingprobe quiescentwaitprobe privdtorprobe moddepbase moddepuser exportprobe
-        ${_isomod_modules})
+# --- the module whose builtin constructor runs the constructors of its base classes itself, with arguments ---------
+# (see base-ctor-args/basectorprobe-module.cpp and base-ctor-args/base-ctor-args.qtest; qore#8874)
+
+add_library(basectorprobe MODULE base-ctor-args/basectorprobe-module.cpp)
+add_dependencies(basectorprobe libqore)
+target_include_directories(basectorprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(basectorprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(basectorprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/basectorprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(basectorprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
+# every module of this directory (all are built for the module API in their file name)
+set(_cppapi_test_modules cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe uncontrolledenforce
+    uncontrolledaddmethod dsoptprobe dbitargetprobe restrictedbuiltinprobe callsiteprobe parsesinkprobe
+    tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
+    ancestryprobe aotparentprobe aotspnprobe aotspnconflict pendingprobe quiescentwaitprobe sandboxlimitwakeprobe privdtorprobe moddepbase
+    moddepuser exportprobe basectorprobe ${_isomod_modules})
+foreach(_cppapi_test_module ${_cppapi_test_modules})
+    if (NOT TARGET ${_cppapi_test_module})
+        message(FATAL_ERROR "${_cppapi_test_module} in _cppapi_test_modules of ${CMAKE_CURRENT_SOURCE_DIR} is not a "
+            "target")
+    endif()
+    # the modules are not linked with libqore (except isomodd), so they get the include directories of its public
+    # headers here (OpenSSL etc.; qore#8642)
+    qore_add_libqore_include_dirs(${_cppapi_test_module})
+    # remove the files of these modules built for another module API (see qore_remove_stale_module_api_files())
     qore_remove_stale_module_api_files(${_cppapi_test_module})
+endforeach()
+
+# a module added to this directory must be added to the list above, or it builds only where libqore's dependencies are
+# in a default include path and its files for another module API are left behind (qore#8642); this check sees only the
+# targets defined above it, so it must stay at the end of this file
+get_property(_cppapi_dir_targets DIRECTORY PROPERTY BUILDSYSTEM_TARGETS)
+foreach(_cppapi_dir_target ${_cppapi_dir_targets})
+    get_target_property(_cppapi_dir_target_type ${_cppapi_dir_target} TYPE)
+    if (_cppapi_dir_target_type STREQUAL "MODULE_LIBRARY" AND NOT _cppapi_dir_target IN_LIST _cppapi_test_modules)
+        message(FATAL_ERROR "module ${_cppapi_dir_target} of ${CMAKE_CURRENT_SOURCE_DIR} is missing from "
+            "_cppapi_test_modules")
+    endif()
 endforeach()

@@ -118,8 +118,10 @@ class OracleTestIsolationTest inherits QUnit::Test {
         sf.close();
         # the holder has no admin connection; when it has ended, however it ended, the shell that runs it says so, so
         # that a holder that fails before it holds the lock is reported instead of waited for
-        system(sprintf("sh -c 'env -u QORE_DB_CONNSTR_ORACLE_SYS %s %s > %s/out 2>&1; echo ended > %s' &",
-            TestInterpreter::qore_interpreter(), script, dir, ready));
+        # As in a parallel run, the holder has a different TMPDIR but uses the same host lock (#9122).
+        system(sprintf("sh -c 'env -u QORE_DB_CONNSTR_ORACLE_SYS TMPDIR=%s QORE_TEST_LOCK_DIR=%s "
+            "%s %s > %s/out 2>&1; echo ended > %s' &", dir, dirname(path), TestInterpreter::qore_interpreter(),
+            script, dir, ready));
         File r();
         r.open2(ready);
         # a write end of the test's own: the reader does not see the end of the FIFO between the write of the holder

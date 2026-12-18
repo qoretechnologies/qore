@@ -1,0 +1,184 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc and the executables it makes in child processes started without an
+# execution mode
+# test-platform: macos - the AOT code generation of the weak and the static reference to a runtime export
+
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class AOTTakeParamRawWeakTest
+
+#! The move of the value of a parameter of no type by a standard entry that calls its fast entry is a weak reference to
+#! the runtime (qore#8304)
+/** A standard entry of native code that calls its fast entry moves the value of a parameter whose cache can hold a
+    reference out of its runtime variable with qore_rt_take_param_raw_aot(), an export that older libraries lack.  The
+    code references it weakly (see design/module-api-version.md), so that an executable loaded eagerly (LD_BIND_NOW) by
+    such a library reaches the AOT runtime identity check, and where it is absent does the same with the exports that
+    it had before (qore_rt_load_local_raw_aot(), qore_rt_value_is_reference(), qore_rt_take_param_aot()).
+
+    The test checks
+    - the declaration: an extern_weak declaration of the function, called through a function of the module that has the
+      fallback, which the standard entries call;
+    - the declaration of an executable linked statically with libqore (qcc -S), where the function is always present: a
+      strong declaration, without a test of it;
+    - the output of the executable, and of a copy whose reference to the export has another name, which no library
+      defines (as it is for a libqore that lacks the export), run with eager binding: both are the AST interpreter's,
+      with the releases of the arguments in the reverse order of the parameters and the reads of a reference given to
+      a parameter of no type (aot-take-param-raw-weak/fixture.qr).
+*/
+class AOTTakeParamRawWeakTest inherits QUnit::Test {
+    private {
+        string qore_bin;
+        *string qcc_bin;
+        string libqore_dir;
+        string env;
+        string fixture;
+        #! the temporary directory with what the cases share
+        *TmpDir tmp;
+    }
+
+    constructor() : QUnit::Test("AOTTakeParamRawWeakTest", "1.0", \ARGV) {
+        # the checks are of the standard entries that call their fast entries: QORE_DISABLE_STANDARD_ENTRY_WRAPPER is
+        # not inherited from the environment of the test, which would give the standard entries bodies of their own
+        unsetenv("QORE_DISABLE_STANDARD_ENTRY_WRAPPER");
+        qore_bin = TestInterpreter::qore_interpreter();
+        qcc_bin = TestInterpreter::qcc_compiler();
+        libqore_dir = realpath(ENV.QORE_LIBDIR ?? dirname(qore_bin));
+        env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s", shellQuote(libqore_dir),
+            shellQuote(libqore_dir), shellQuote(libqore_dir));
+        fixture = realpath(get_script_dir()) + "/aot-take-param-raw-weak/fixture.qr";
+
+        addTestCase("the move is declared weakly with the fallback", \declarationTest());
+        addTestCase("the move of a static executable is declared strongly", \staticDeclarationTest());
+        addTestCase("the output is the AST interpreter's with and without the export", \absentExportTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        # removes the temporary directory
+        remove tmp;
+    }
+
+    private static string shellQuote(string value) {
+        return "'" + replace(value, "'", "'\\''") + "'";
+    }
+
+    private skipUnlessQcc() {
+        if (!qcc_bin) {
+            testSkip("qcc not found");
+        }
+    }
+
+    #! returns the LLVM IR that qcc dumps when it compiles the fixture with \a opts into \a dir
+    private string dumpIr(TmpDir dir, string opts) {
+        return backquote(sprintf("cd %s && %s QORE_DUMP_LLVM_IR=1 %s %s -O0 -o %s %s 2>&1", shellQuote(dir.path), env,
+            shellQuote(qcc_bin), opts, shellQuote(dir.path + "/program"), shellQuote(fixture)));
+    }
+
+    #! returns the body of the function of the module with the fallback in \a ir
+    private list<string> getThunks(string ir) {
+        return (ir =~ x/^define internal i64 @qore_aot_take_param_raw\([^\n]*\n([\s\S]*?)^\}/gm) ?? ();
+    }
+
+    private declarationTest() {
+        skipUnlessQcc();
+        TmpDir dir("qore-aot-take-param-raw-weak-ir-");
+        string ir = dumpIr(dir, "");
+        assertTrue(is_file(dir.path + "/program"), "compiled: " + ir);
+        assertRegex("(?m)^declare extern_weak i64 @qore_rt_take_param_raw_aot\\(ptr, i32, ptr\\)", ir,
+            "declared weakly");
+        list<string> bodies = getThunks(ir);
+        assertEq(1, bodies.size(), "one function with the fallback");
+        string body = bodies[0] ?? "";
+        assertRegex("icmp ne ptr @qore_rt_take_param_raw_aot, null", body, "the test of the weak reference");
+        assertRegex("call i64 @qore_rt_take_param_raw_aot\\(", body, "the move");
+        # the fallback: a reference is loaded as the reference, any other value is moved after the copy is released
+        assertRegex("call i64 @qore_rt_load_local_raw_aot\\(", body, "the load of the fallback");
+        assertRegex("call i8 @qore_rt_value_is_reference\\(", body, "the test of a reference");
+        assertRegex("call void @qore_rt_decref\\(", body, "the release of the copy");
+        assertRegex("call i64 @qore_rt_take_param_aot\\(", body, "the move of the fallback");
+        # the standard entries of mixed() (b) and by_ref() (v) call it
+        assertGe(2, (ir =~ x/(call i64 @qore_aot_take_param_raw\()/g).size(), "the standard entries call it");
+    }
+
+    #! an executable linked statically with libqore always has the function: the reference is strong, and the move is
+    #! made without a test of it
+    private staticDeclarationTest() {
+        skipUnlessQcc();
+        TmpDir dir("qore-aot-take-param-raw-static-ir-");
+        string ir = dumpIr(dir, "-S");
+        # the IR is dumped before the link, which needs a static libqore that the build may not have
+        if (!is_file(dir.path + "/program")) {
+            assertRegex("static libqore not found", ir, "compiled up to the static link: " + ir);
+        }
+        assertRegex("(?m)^declare i64 @qore_rt_take_param_raw_aot\\(ptr, i32, ptr\\)", ir, "declared strongly");
+        assertNRegex("extern_weak[^\n]*@qore_rt_take_param_raw_aot", ir, "not declared weakly");
+        assertNRegex("icmp [^\n]*@qore_rt_take_param_raw_aot", ir, "the reference is not tested");
+        list<string> bodies = getThunks(ir);
+        assertEq(1, bodies.size(), "one function of the module");
+        assertRegex("^entry:\\s*\n\\s*br label %have\n", bodies[0] ?? "", "the entry goes to the move unconditionally");
+    }
+
+    private absentExportTest() {
+        if (PlatformOS != "Linux") {
+            testSkip("the loader behavior of an absent export under eager binding is that of Linux");
+        }
+        skipUnlessQcc();
+        hash<ExecModeHarness::ModeRunResult> ar = ExecModeHarness::run_command(sprintf("%s %s -b --exec-mode=ast %s",
+            env, shellQuote(qore_bin), shellQuote(fixture)));
+        ExecModeHarness::check_loader_warnings(ar);
+        assertEq(0, ar.rc, "AST interpreter: " + ar.out);
+        string ast = ar.stdout;
+        # the arguments are released in the reverse order of the parameters, and a reference is read when it changes
+        assertRegex("^mixed: mixed, dtor m2, dtor m1, mixed, dtor n2, dtor n1, mixed, dtor o2, dtor o1\n", ast,
+            "output of the AST interpreter");
+        assertRegex("\nref: 102 102 102\n$", ast, "output of the AST interpreter");
+        if (!tmp) {
+            tmp = new TmpDir("qore-aot-take-param-raw-weak-");
+        }
+        string exe = tmp.path + "/fixture";
+        string out = backquote(sprintf("%s %s -O0 -o %s %s 2>&1", env, shellQuote(qcc_bin), shellQuote(exe),
+            shellQuote(fixture)));
+        assertTrue(is_file(exe), "compiled: " + out);
+        foreach string run_path in (exe, getAbsentExe(exe)) {
+            hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf(
+                "LD_BIND_NOW=1 LD_LIBRARY_PATH=%s QORE_LIBDIR=%s %s -b", shellQuote(libqore_dir),
+                shellQuote(libqore_dir), shellQuote(run_path)));
+            ExecModeHarness::check_loader_warnings(r);
+            assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", run_path, r.out));
+            assertEq(ast, r.stdout, run_path);
+        }
+    }
+
+    #! returns a copy of the executable \a path whose weak reference to qore_rt_take_param_raw_aot() has another name, as
+    #! the reference is for a libqore without the export: it binds to nothing under eager binding
+    private string getAbsentExe(string path) {
+        string copy = path + "-absent";
+        # the copy writes the executable to a file, so its standard output is empty: what it reports on standard error
+        # goes to a file of its own, which the assertion shows
+        string err_path = copy + ".sed.err";
+        backquote(sprintf("LC_ALL=C sed 's/qore_rt_take_param_raw_aot/qore_rt_take_param_raw_aoX/g' %s > %s 2> %s",
+            shellQuote(path), shellQuote(copy), shellQuote(err_path)));
+        assertTrue(is_file(copy), "copied the executable: " + (is_file(err_path)
+            ? ReadOnlyFile::readTextFile(err_path) : ""));
+        chmod(copy, 0755);
+        # the copy has no reference to the export left
+        hash<ExecModeHarness::ModeRunResult> grep_result = ExecModeHarness::run_command(sprintf(
+            "LC_ALL=C grep -c qore_rt_take_param_raw_aot %s", shellQuote(copy)));
+        assertEq(1, grep_result.rc, "grep found no reference: " + grep_result.stderr);
+        string syms = grep_result.stdout;
+        trim syms;
+        assertEq("0", syms, "the copy does not reference the export");
+        return copy;
+    }
+}

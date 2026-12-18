@@ -68,6 +68,10 @@ public:
     so creates it.  A variable whose storage is not a LocalVarValue (the slot of an IR-only local in the IR
     interpreter, the cache of a local in native code) holding a reference reads it with this function.
 
+    An object that the referenced variable gives through a weak reference (borrowed, the weak-borrow mark) is held by
+    the statement with a weak reference of its own (QoreStatementTempScope::holdWeakRead()), after the reference has
+    been resolved: other code can assign the referenced variable during the statement (qore#8997).
+
     @param ref the reference held by the variable
     @param needs_deref set to false if the value returned is borrowed, as for LocalVarValue::eval()
     @param xsink for exceptions
@@ -309,7 +313,9 @@ public:
 
         if (val.getType() == NT_WEAKREF) {
             needs_deref = false;
-            return val.get<WeakReferenceNode>()->get();
+            QoreObject* obj = val.get<WeakReferenceNode>()->get();
+            qore_mark_weak_object_borrow(obj);
+            return obj;
         }
 
         if (val.getType() == NT_WEAKREF_HASH) {
@@ -375,6 +381,15 @@ public:
     //! set while the frame that created the variable holds its reference; see frameExclusive()
     std::atomic_bool frame_owned{false};
     bool read_only = false;
+    //! set once a closure that holds the variable was registered process-wide (qore#7937); never cleared
+    /** A write to the variable by code of the thread that holds its write lock is then checked by the registered-object
+        rule (see ClosureVarValue::getLValue()), as the write of a member of a registered object is (qore#7882): a
+        closure that a registration keeps shares its captured variables with the code that created it and with the
+        closures that code kept, and that code could otherwise store a new value, such as a callback, that the
+        registered closure then runs with.  The flag is set before the variable's value is read by the walk of the
+        registration, and a writer reads it again with the lock held, so a write that the walk did not see is checked.
+    */
+    std::atomic_bool registered{false};
 
     DLLLOCAL ClosureVarValue(const char* n_id, const QoreTypeInfo* varTypeInfo, QoreValue& nval, bool assign,
             bool n_read_only = false) : ClosureVarValue(n_id, varTypeInfo,
@@ -442,23 +457,54 @@ public:
     DLLLOCAL bool frameExclusive() const {
         return references.load(std::memory_order_acquire) == 1
             && frame_owned.load(std::memory_order_relaxed)
-            && !rset.load(std::memory_order_acquire);
+            && !rset.load(std::memory_order_acquire)
+            && !registered.load(std::memory_order_relaxed);
+    }
+
+    //! Returns true if a closure that holds the variable was registered process-wide (qore#7937)
+    DLLLOCAL bool isRegistered() const {
+        return registered.load(std::memory_order_acquire);
+    }
+
+    //! The variable whose write the current thread is walking the new value of, with its lock held (qore#7937)
+    /** The walk of the new value of a write by code that no sandbox governs reads the variables that the closures in
+        it captured; the value of this one is the new value that the walk reads, so it is not read again (a closure
+        in the new value that captured the variable is no obstacle)
+    */
+    DLLLOCAL static const ClosureVarValue*& writeWalkCell() {
+        static thread_local const ClosureVarValue* cell = nullptr;
+        return cell;
+    }
+
+    //! Marks the variable as held by a registered closure; takes no lock (qore#7937)
+    /** Called by the walks of a registration before they read the variable's value; see \c registered
+    */
+    DLLLOCAL void setRegistered() const {
+        const_cast<ClosureVarValue*>(this)->registered.store(true, std::memory_order_release);
     }
 
     //! Evaluates the variable, returning the target of a weak reference to an object without a reference of its own
     /** @param weak set to true if the variable holds a weak reference to an object, in which case the value returned
         is the object, borrowed from the variable; otherwise the value returned is referenced for the caller, also the
         list or hash of a weak reference, which is never read without a reference of its own (qore#7198)
+        @param pin if true, an object borrowed from a weak reference is returned with a weak reference of its own
+        (QoreObject::tRef()), taken under the lock, so that another thread that assigns the variable cannot free it
+        before the caller pins it; the caller releases it with QoreObject::tDeref() (qore#9249)
 
         The type of the value is read under the lock, since other threads can change the variable.
     */
-    DLLLOCAL QoreValue evalWeakBorrowed(bool& weak, ExceptionSink* xsink) const {
+    DLLLOCAL QoreValue evalWeakBorrowed(bool& weak, ExceptionSink* xsink, bool pin = false) const {
         {
             QoreSafeVarRWReadLocker sl(rml, !frameExclusive());
             switch (val.getType()) {
-                case NT_WEAKREF:
+                case NT_WEAKREF: {
                     weak = true;
-                    return val.get<WeakReferenceNode>()->get();
+                    QoreObject* obj = val.get<WeakReferenceNode>()->get();
+                    if (pin && obj) {
+                        obj->tRef();
+                    }
+                    return obj;
+                }
                 default:
                     break;
             }
@@ -599,7 +645,9 @@ public:
 
         if (val.getType() == NT_WEAKREF) {
             needs_deref = false;
-            return val.get<WeakReferenceNode>()->get();
+            QoreObject* obj = val.get<WeakReferenceNode>()->get();
+            qore_mark_weak_object_borrow(obj);
+            return obj;
         }
 
         if (val.getType() == NT_WEAKREF_HASH) {

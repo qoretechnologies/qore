@@ -35,6 +35,9 @@
     deleted-program-types/module-cycles.qr and module-cycles-httpserver.qr (debug builds) load the DataProvider and the
     HttpServer modules, whose classes name each other, and check that the library cleanup leaves no declaration of a
     Program behind (valgrind reported the parse tree of their Programs as definitely lost);
+    deleted-program-types/module-cycles-retired-subclass.qr (debug builds) does the same with a declaration retired at
+    the end that a survivor of another module holds (qore#8996): the cleanup's scan must be repeated after it frees the
+    survivor, as the retired declaration kept the cycle of the classes that its base class names until then;
     deleted-program-types/survivors.qr (debug builds) checks that the finder that the cleanup uses (the debug function
     dbg_cyclic_type_declarations()) does not find declarations that objects and hashes still reference, and that the
     cleanup leaves no declaration behind.
@@ -111,7 +114,8 @@ class DeletedProgramTypesTest inherits QUnit::Test {
         foreach string mode in (ExecModes) {
             # a local of the loop's body: each closure keeps its own value (qore#6636)
             string mode_value = mode;
-            foreach string script in (("module-cycles.qr", "module-cycles-httpserver.qr")) {
+            foreach string script in (("module-cycles.qr", "module-cycles-httpserver.qr",
+                    "module-cycles-retired-subclass.qr")) {
                 # a local of the loop's body: each closure keeps its own value (qore#6636)
                 string script_value = script;
                 addTestCase("declarations that keep each other after their Program is deleted are freed at the end: "

@@ -1,0 +1,685 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes of the requests of NetSuite clients to the account URL of a login response, with the verification opt-outs, the pin and the CA file of the client
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The URL of the account (\c company) that the NetSuite login response gives is another origin than the URL of the
+    client: the verification opt-out and the pin of the client, given as options or set with the methods of HTTPClient,
+    apply only to the origin of its URL, and the requests to the account's host are verified with the trust options
+    of the client, also under the Tolerant process-wide mode (qore#9124).
+
+    The URL of an account is that of NetSuite's own domain (\c NetSuiteRestClientBase::DefaultUrl), which a local test
+    cannot serve: the test client gives the URL of the account server of the test from getAccountUrl(), the method
+    that gives the URL of an account to the client, and the client points itself at it as at the URL of NetSuite's
+    domain.  The login server and the account server have certificates of CAs of their own, which the process does
+    not trust.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires FsUtil
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires RestClient
+%requires RestClientIo
+%requires NetSuiteRestClient
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class NetSuiteAccountOriginTest
+
+#! The login server: answers the token requests (\c /token) with the account, and every other request
+class LoginHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter tokens();
+        #! the requests that are not token requests
+        Counter other();
+        #! the account of the token responses
+        auto company = "acct";
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        if (hdr.path =~ /(^|\/)token$/) {
+            tokens.inc();
+            return makeResponse(200, make_json({
+                "access_token": "tok",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "company": company,
+            }), {"Content-Type": MimeTypeJson});
+        }
+        other.inc();
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! The account server: counts the requests that reach it, and answers the token requests of the account
+class AccountHandler inherits AbstractHttpRequestHandler {
+    public {
+        Counter hits();
+        #! the token requests
+        Counter tokens();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        hits.inc();
+        if (hdr.path =~ /oauth2\/v1\/token$/) {
+            tokens.inc();
+            return makeResponse(200, make_json({
+                "access_token": "tok",
+                "token_type": "Bearer",
+                "expires_in": 3600,
+                "company": "acct",
+            }), {"Content-Type": MimeTypeJson});
+        }
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! The URL of the account server for the clients whose account is set in their constructor
+our string AccountBase;
+
+#! A NetSuite client whose accounts are on the account server of the test
+class TestNetSuiteRestClient inherits NetSuiteRestClient {
+    private {
+        *string account_base;
+    }
+
+    constructor(hash<auto> opts, string account_base) : NetSuiteRestClient(opts, True) {
+        self.account_base = account_base;
+    }
+
+    private string getAccountUrl(string account_id) {
+        # the constructor of the base class sets the account of the login_account_id option before this class's
+        return (account_base ?? AccountBase) + "/services/rest/record";
+    }
+
+    #! processes a token response as a login does
+    setLoginInfo(hash<auto> h) {
+        setOAuth2LoginInfo(h);
+    }
+
+    #! makes a blocking token request
+    hash<auto> relogin() {
+        return oauth2Auth(getOAuth2LoginInfo("client_credentials"));
+    }
+}
+
+#! A NetSuite connection whose accounts are on the account server of the test
+class TestNetSuiteConnection inherits NetSuiteRestConnection {
+    constructor(hash<auto> config) : NetSuiteRestConnection(config) {
+    }
+
+    #! the URL of the account on the account server of the test: the host of NetSuite's domain is replaced
+    private string getLoginAccountUrl(string url_template, string suffix = "") {
+        string url = NetSuiteRestConnection::getLoginAccountUrl(url_template, suffix);
+        return regex_subst(url, "^https://[^/]+", AccountBase);
+    }
+
+    private NetSuiteRestClient getImpl(bool connect = True, *hash<auto> rtopts) {
+        return new TestNetSuiteRestClient(getConnectionOptions(rtopts), AccountBase);
+    }
+
+    #! a client of the connection made with the TLS credentials that the connection binds
+    RestClient getBoundClient() {
+        return cast<RestClient>(RestConnection::getImpl(False));
+    }
+
+    #! a non-blocking client of the connection made with the TLS credentials that the connection binds
+    RestClientIo getBoundAsyncClient() {
+        return cast<RestClientIo>(RestConnection::getAsyncImpl(False));
+    }
+}
+
+class NetSuiteAccountOriginTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer login;
+        *TlsClientOptionsServer acct;
+        LoginHandler login_handler();
+        AccountHandler acct_handler();
+        #! a CA file with the CAs of both servers
+        *TmpDir tmp;
+        string both_ca_file;
+    }
+
+    constructor() : QUnit::Test("NetSuite account origin", "1.0") {
+        addTestCase("an account of another origin is verified", \refusedTest());
+        addTestCase("an account of another origin is verified when the options are updated", \refusedUpdateTest());
+        addTestCase("an account of another origin is verified under the Tolerant mode", \tolerantTest());
+        addTestCase("an account of another origin is reached with its CA file", \caFileTest());
+        addTestCase("an account of the origin of the client keeps its settings", \sameOriginTest());
+        addTestCase("the account is not given as an option to update", \updateOptionsTest());
+        addTestCase("a token endpoint of the login server given as a URL keeps its settings", \absTokenUrlTest());
+        addTestCase("a client certificate is not presented to an account of another origin", \clientCertTest());
+        addTestCase("an invalid account ID is refused before any request", \invalidAccountTest());
+        addTestCase("an opt-out set after the client was pointed at the account without settings applies to the "
+            "login server only", \laterOptOutTest());
+        addTestCase("options updated without settings and loaded again with an opt-out keep the account as another "
+            "origin", \reloadTest());
+        addTestCase("a connection with the account of a login response reaches it as another origin",
+            \loginAccountConnectionTest());
+        addTestCase("the TLS credentials of a connection are not bound to the account of a login response",
+            \loginAccountCredentialsTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        # the system's CA certificates are not given from the environment: only the client's trust counts
+        remove ENV.SSL_CERT_FILE;
+        remove ENV.SSL_CERT_DIR;
+        if (!TlsClientOptionsServer::unavailable()) {
+            login = new TlsClientOptionsServer(login_handler, MimeTypeJson);
+            acct = new TlsClientOptionsServer(acct_handler, MimeTypeJson);
+            tmp = new TmpDir("ns-account-origin-");
+            both_ca_file = tmp.path + "/cas.pem";
+            File f();
+            f.open2(both_ca_file, O_CREAT | O_EXCL | O_WRONLY, 0600);
+            f.write(login.pki.ca_pem + acct.pki.ca_pem);
+            f.close();
+        }
+    }
+
+    globalTearDown() {
+        delete login;
+        delete acct;
+        delete tmp;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! the TLS settings of the client for the login server, which apply only to its origin
+    private list<hash<auto>> variants() {
+        return (
+            {"what": "ssl_verify_cert False", "opts": {"ssl_verify_cert": False}},
+            {"what": "acceptAllCertificates(True)", "method": True},
+            {"what": "the pin of the login server", "opts": {"ssl_pinned_cert": login.pki.localhost_cert}},
+        );
+    }
+
+    private TestNetSuiteRestClient makeClient(hash<auto> v, string account_base, *hash<auto> extra) {
+        TestNetSuiteRestClient rc({
+            "url": login.url,
+            # the token endpoint is a path of the URL of the client
+            "oauth2_token_url": "/token",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_grant_type": "client_credentials",
+        } + v.opts + extra, account_base);
+        if (v.method) {
+            rc.acceptAllCertificates(True);
+        }
+        return rc;
+    }
+
+    #! Checks that the call fails in the TLS handshake with the account server, which it does not reach
+    private refused(code call, string what) {
+        int hits = acct_handler.hits.getCount();
+        bool reached = False;
+        try {
+            call();
+            reached = True;
+        } catch (hash<ExceptionInfo> ex) {
+            assertRegex("certificate verify failed",
+                ex.desc + " " + (ex.arg.typeCode() == NT_HASH ? (ex.arg.desc ?? "") : ""),
+                sprintf("%s: %s: %s", what, ex.err, ex.desc));
+        }
+        assertFalse(reached, what + ": a request was made to an unverified account server");
+        assertEq(hits, acct_handler.hits.getCount(), what + ": the account server was not reached");
+    }
+
+    refusedTest() {
+        checkPki();
+        foreach hash<auto> v in (variants()) {
+            TestNetSuiteRestClient rc = makeClient(v, acct.url);
+            int tokens = login_handler.tokens.getCount();
+            refused(sub () { rc.get("v1/vendor"); }, v.what);
+            # premise: the token request reached the login server with the settings of its origin
+            assertEq(tokens + 1, login_handler.tokens.getCount(), v.what + ": login server");
+            # the client is on the account server
+            assertEq(acct.url, rc.getURL().substr(0, acct.url.length()), v.what);
+        }
+    }
+
+    refusedUpdateTest() {
+        checkPki();
+        foreach hash<auto> v in (variants()) {
+            TestNetSuiteRestClient rc = makeClient(v, acct.url, {"update_options": sub (hash<auto> h) {}});
+            refused(sub () { rc.get("v1/vendor"); }, v.what);
+        }
+    }
+
+    tolerantTest() {
+        checkPki();
+        TlsVerifyMode mode = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(mode);
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        foreach hash<auto> v in (variants()) {
+            TestNetSuiteRestClient rc = makeClient(v, acct.url);
+            refused(sub () { rc.get("v1/vendor"); }, "Tolerant: " + v.what);
+        }
+    }
+
+    caFileTest() {
+        checkPki();
+        foreach hash<auto> v in (variants()) {
+            TestNetSuiteRestClient rc = makeClient(v, acct.url, {"ssl_ca_file": acct.pki.ca_file});
+            int hits = acct_handler.hits.getCount();
+            assertEq(True, rc.get("v1/vendor").body.ok, v.what);
+            assertEq(hits + 1, acct_handler.hits.getCount(), v.what + ": the account server was reached");
+        }
+    }
+
+    sameOriginTest() {
+        checkPki();
+        foreach hash<auto> v in (variants()) {
+            TestNetSuiteRestClient rc = makeClient(v, login.url);
+            int hits = acct_handler.hits.getCount();
+            assertEq(True, rc.get("v1/vendor").body.ok, v.what);
+            assertEq(login.url, rc.getURL().substr(0, login.url.length()), v.what);
+            assertEq(hits, acct_handler.hits.getCount(), v.what);
+        }
+    }
+
+    #! a token URL of the login server given as an absolute URL: the token requests from the account, blocking and
+    #! non-blocking, keep the settings of the login server, and the client stays on the account
+    absTokenUrlTest() {
+        checkPki();
+        foreach hash<auto> v in (variants()) {
+            TestNetSuiteRestClient rc = makeClient(v, acct.url, {
+                "oauth2_token_url": login.url + "/token",
+                "ssl_ca_file": acct.pki.ca_file,
+            });
+            int tokens = login_handler.tokens.getCount();
+            int hits = acct_handler.hits.getCount();
+            assertEq(True, rc.get("v1/vendor").body.ok, v.what);
+            assertEq(tokens + 1, login_handler.tokens.getCount(), v.what + ": login");
+            assertEq(hits + 1, acct_handler.hits.getCount(), v.what + ": account");
+            # the URL without the user information, which the client sets for its token requests
+            string url = noUserInfo(rc.getURL());
+            assertEq(acct.url, url.substr(0, acct.url.length()), v.what);
+            # blocking
+            rc.relogin();
+            assertEq(tokens + 2, login_handler.tokens.getCount(), v.what + ": blocking token request");
+            assertEq(url, noUserInfo(rc.getURL()), v.what + ": blocking token request");
+            assertFalse(rc.getAcceptAllCertificates(), v.what + ": blocking token request");
+            # non-blocking
+            AbstractPollOperation op = rc.startOAuth2PollSendRecv();
+            while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                Socket::poll((info,), 30s);
+            }
+            assertEq(tokens + 3, login_handler.tokens.getCount(), v.what + ": non-blocking token request");
+            assertEq(url, noUserInfo(rc.getURL()), v.what + ": non-blocking token request");
+            assertEq(True, rc.get("v1/vendor").body.ok, v.what + ": after the token requests");
+            assertEq(hits + 2, acct_handler.hits.getCount(), v.what + ": after the token requests");
+        }
+    }
+
+    #! Returns the URL without its user information
+    private static string noUserInfo(string url) {
+        return regex_subst(url, "^([^:/]+://)[^@/]*@", "$1");
+    }
+
+    #! a client certificate, which a client cannot remove, is not presented to an account of another origin, and the
+    #! refusal is repeated at the next request
+    clientCertTest() {
+        checkPki();
+        foreach hash<auto> opts in (
+                {"ssl_cert_path": login.client_cert_file, "ssl_key_path": login.client_key_file},
+                {"ssl_cert_data": login.client_cert, "ssl_key_data": login.client_key},
+                # the options are updated after the login
+                {"ssl_cert_data": login.client_cert, "ssl_key_data": login.client_key,
+                    "update_options": sub (hash<auto> h) {}},
+            ) {
+            string what = sprintf("%y", keys opts);
+            TestNetSuiteRestClient rc = makeClient({}, acct.url, opts + {"ssl_ca_file": login.pki.ca_file});
+            int hits = acct_handler.hits.getCount();
+            assertThrows("REST-ORIGIN-TLS-ERROR", sub () { rc.get("v1/vendor"); }, NOTHING, what);
+            assertThrows("REST-ORIGIN-TLS-ERROR", sub () { rc.get("v1/vendor"); }, NOTHING, what + ": again");
+            assertEq(hits, acct_handler.hits.getCount(), what + ": the account server was not reached");
+        }
+    }
+
+    updateOptionsTest() {
+        checkPki();
+        foreach hash<auto> v in (variants()) {
+            *hash<auto> updated;
+            TestNetSuiteRestClient rc = makeClient(v, acct.url, {
+                "ssl_ca_file": acct.pki.ca_file,
+                "update_options": sub (hash<auto> h) { updated += h; },
+            });
+            assertEq(True, rc.get("v1/vendor").body.ok, v.what);
+            assertEq("tok", updated.token, v.what);
+            foreach string opt in ("account_id", "url", "oauth2_auth_url", "oauth2_token_url", "oauth2_logout_url") {
+                assertFalse(updated.hasKey(opt), sprintf("%s: %s is not given", v.what, opt));
+            }
+        }
+        # the OAuth2 URLs of the account of the origin of the client are given: the logout URL as such, not as the
+        # token URL (qore#9244)
+        {
+            *hash<auto> updated;
+            TestNetSuiteRestClient rc = makeClient({}, login.url, {
+                "ssl_ca_file": login.pki.ca_file,
+                "update_options": sub (hash<auto> h) { updated += h; },
+            });
+            assertEq(True, rc.get("v1/vendor").body.ok, "OAuth2 URLs");
+            assertEq(NetSuiteRestClientBase::getAccountTemplateUrl(NetSuiteRestClientBase::DefaultTokenUrl, "acct"),
+                updated.oauth2_token_url, "OAuth2 URLs: token");
+            assertEq(NetSuiteRestClientBase::getAccountTemplateUrl(NetSuiteRestClientBase::DefaultLogoutUrl, "acct"),
+                updated.oauth2_logout_url, "OAuth2 URLs: logout");
+        }
+        # an account of the origin of the client is given
+        foreach hash<auto> v in (variants()) {
+            *hash<auto> updated;
+            TestNetSuiteRestClient rc = makeClient(v, login.url, {
+                "update_options": sub (hash<auto> h) { updated += h; },
+            });
+            assertEq(True, rc.get("v1/vendor").body.ok, v.what);
+            assertEq("acct", updated.account_id, v.what + ": same origin");
+        }
+    }
+
+    #! a client without TLS settings for its login server is pointed at the account; a verification opt-out set with
+    #! the TLS methods after it applies to the login server only
+    laterOptOutTest() {
+        checkPki();
+        # the client trusts the login server only: the account is reached only without verification
+        TestNetSuiteRestClient rc = makeClient({}, acct.url, {"ssl_ca_file": login.pki.ca_file});
+        rc.relogin();
+        assertEq(acct.url, rc.getURL().substr(0, acct.url.length()), "premise");
+        rc.acceptAllCertificates(True);
+        rc.setSslVerifyMode(SSL_VERIFY_NONE);
+        refused(sub () { rc.get("v1/vendor"); }, "opt-out set on the account");
+        rc.setURL(login.url);
+        assertTrue(rc.getAcceptAllCertificates(), "on the login server");
+        assertEq(SSL_VERIFY_NONE, rc.getSslVerifyMode(), "on the login server");
+        # a token response without an account keeps the account of the client
+        TestNetSuiteRestClient rc2 = makeClient({}, acct.url, {"ssl_ca_file": both_ca_file});
+        rc2.relogin();
+        assertEq(acct.url, rc2.getURL().substr(0, acct.url.length()), "premise: on the account");
+        rc2.setLoginInfo({"access_token": "tok2", "token_type": "Bearer"});
+        assertEq(acct.url, rc2.getURL().substr(0, acct.url.length()), "the account is kept");
+        assertEq(True, rc2.get("v1/vendor").body.ok, "the account is kept");
+    }
+
+    #! the options of a client without TLS settings, updated after its login, give the account as login_account_id:
+    #! a client made from them with a verification opt-out added does not use it for the account
+    reloadTest() {
+        checkPki();
+        *hash<auto> updated;
+        hash<auto> base = {
+            "url": login.url,
+            "oauth2_token_url": "/token",
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_grant_type": "client_credentials",
+        };
+        {
+            TestNetSuiteRestClient rc(base + {
+                "ssl_ca_file": both_ca_file,
+                "update_options": sub (hash<auto> h) { updated += h; },
+            }, acct.url);
+            assertEq(True, rc.get("v1/vendor").body.ok, "premise");
+        }
+        assertEq("acct", updated.login_account_id, "the account is given as login_account_id");
+        assertFalse(updated.hasKey("account_id"), "the account is not given as account_id");
+        assertFalse(updated.hasKey("url"), "the URL of the account is not given as the URL of the client");
+        if (updated.account_id || updated.url) {
+            # a client made from these options would reach NetSuite's own domain
+            return;
+        }
+        AccountBase = acct.url;
+        foreach hash<auto> opts in (({"ssl_verify_cert": False}, {"ssl_pinned_cert": login.pki.localhost_cert})) {
+            string what = sprintf("%y", keys opts);
+            TestNetSuiteRestClient rc(base + updated + opts + {"ssl_ca_file": login.pki.ca_file}, acct.url);
+            assertEq(acct.url, rc.getURL().substr(0, acct.url.length()), what + ": the client is on the account");
+            int tokens = login_handler.tokens.getCount();
+            refused(sub () { rc.get("v1/vendor"); }, what);
+            assertEq(tokens, login_handler.tokens.getCount(), what + ": the token of the options was used");
+            # with the CA of the account server, the account is reached, verified
+            TestNetSuiteRestClient vrc(base + updated + opts + {"ssl_ca_file": both_ca_file}, acct.url);
+            assertEq(True, vrc.get("v1/vendor").body.ok, what + ": with the CA file");
+        }
+    }
+
+    #! a connection with the account of a login response (login_account_id), without account_id, as saved after the
+    #! login of an auto-detected connection: its ping, its non-blocking client and its token URL reach the account,
+    #! as another origin: an opt-out of the connection does not apply to it; a connection with account_id is unchanged
+    loginAccountConnectionTest() {
+        checkPki();
+        AccountBase = acct.url;
+        hash<auto> base = {
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_grant_type": "client_credentials",
+            "token": "tok",
+            "login_account_id": "acct",
+        };
+        string token_url = acct.url + "/services/rest/auth/oauth2/v1/token";
+        list<hash<auto>> cases = (
+            {"what": "without TLS settings", "opts": {"ssl_ca_file": both_ca_file}, "reached": True},
+            {"what": "ssl_verify_cert False, with the CA of the account",
+             "opts": {"ssl_verify_cert": False, "ssl_ca_file": both_ca_file}, "reached": True},
+            {"what": "ssl_verify_cert False", "opts": {"ssl_verify_cert": False, "ssl_ca_file": login.pki.ca_file}},
+            {"what": "the pin of the login server",
+             "opts": {"ssl_pinned_cert": login.pki.localhost_cert, "ssl_ca_file": login.pki.ca_file}},
+        );
+        foreach hash<auto> c in (cases) {
+            TestNetSuiteConnection conn({"name": "ns", "desc": "ns", "url": NetSuiteRestConnection::DefaultUrl,
+                "opts": base + c.opts});
+            assertEq(token_url, conn.getTokenUrl(), c.what + ": token URL");
+            assertEq(acct.url, conn.real_url.substr(0, acct.url.length()), c.what + ": the URL of the connection");
+            # (a) the ping: a connection to the server, and a request with a ping method
+            int hits;
+            foreach hash<auto> ping in ({}, {"ping_method": "GET", "ping_path": "v1/vendor"}) {
+                string pw = sprintf("%s: ping %y", c.what, ping);
+                TestNetSuiteConnection pconn({"name": "ns", "desc": "ns", "url": NetSuiteRestConnection::DefaultUrl,
+                    "opts": base + c.opts + ping});
+                hits = acct_handler.hits.getCount();
+                hash<PingInfo> info = pconn.ping();
+                if (c.reached) {
+                    assertTrue(info.ok, sprintf("%s: %y", pw, info.info));
+                    if (ping) {
+                        assertEq(hits + 1, acct_handler.hits.getCount(), pw + ": the account server was reached");
+                    }
+                } else {
+                    assertFalse(info.ok, pw);
+                    assertRegex("certificate verify failed", info.info ?? info.ex.desc ?? "", pw);
+                    assertEq(hits, acct_handler.hits.getCount(), pw + ": the account server was not reached");
+                }
+            }
+            # (b) the non-blocking client
+            {
+                NetSuiteRestClientIo io = cast<NetSuiteRestClientIo>(conn.getAsync());
+                on_exit io.close();
+                assertEq(acct.url, io.getUrl().substr(0, acct.url.length()), c.what + ": Io: URL");
+                if (c.reached) {
+                    hits = acct_handler.hits.getCount();
+                    assertEq(True, io.restGet("v1/vendor").body.ok, c.what + ": Io");
+                    assertEq(hits + 1, acct_handler.hits.getCount(), c.what + ": Io: the account server was reached");
+                } else {
+                    refused(sub () { io.restGet("v1/vendor"); }, c.what + ": Io");
+                }
+            }
+            # (c) a token request of a client of the connection to its token URL
+            {
+                TestNetSuiteRestClient rc = cast<TestNetSuiteRestClient>(conn.get(False));
+                int tokens = acct_handler.tokens.getCount();
+                if (c.reached) {
+                    rc.relogin();
+                    assertEq(tokens + 1, acct_handler.tokens.getCount(), c.what + ": token request");
+                } else {
+                    refused(\rc.relogin(), c.what + ": token request");
+                }
+            }
+        }
+        # a connection with account_id, as before
+        {
+            NetSuiteRestConnection conn({"name": "ns", "desc": "ns", "url": NetSuiteRestConnection::DefaultUrl,
+                "opts": base - "login_account_id" + {"account_id": "acct"}});
+            string url = NetSuiteRestClientBase::getAccountTemplateUrl(NetSuiteRestClientBase::DefaultUrl, "acct");
+            assertEq(url, conn.real_url, "account_id");
+            assertEq(url, conn.getConnectionOptions().url, "account_id");
+            assertEq(NetSuiteRestClientBase::getAccountTemplateUrl(NetSuiteRestClientBase::DefaultTokenUrl, "acct"),
+                conn.getTokenUrl(), "account_id");
+            NetSuiteRestClientIo io = cast<NetSuiteRestClientIo>(conn.getAsync(False));
+            on_exit io.close();
+            assertEq(url, io.getUrl(), "account_id: Io");
+        }
+        # an invalid account ID of the option is refused
+        assertThrows("NETSUITE-ACCOUNT-ID-ERROR", sub () {
+            NetSuiteRestConnection conn({"name": "ns", "desc": "ns", "url": NetSuiteRestConnection::DefaultUrl,
+                "opts": base + {"login_account_id": "evil.example/x?"}});
+        });
+    }
+
+    #! the client certificate files of a connection with the account of a login response are bound to the configured
+    #! URL of the connection, and the account, which a server gave, is not an origin of them: the clients made with the
+    #! bound credentials refuse it, and the account on an mTLS listener gets no certificate and no successful request
+    #! from the clients and the pings of the connection; a token URL that the user configures is an origin of them
+    loginAccountCredentialsTest() {
+        checkPki();
+        AccountBase = acct.mtls_url;
+        hash<auto> base = {
+            "oauth2_client_id": "client",
+            "oauth2_client_secret": "secret",
+            "oauth2_grant_type": "client_credentials",
+            "token": "tok",
+            "login_account_id": "acct",
+            "ssl_cert_path": acct.client_cert_file,
+            "ssl_key_path": acct.client_key_file,
+            "ssl_ca_file": acct.pki.ca_file,
+        };
+        string account_url = acct.mtls_url + "/services/rest/record";
+        {
+            TestNetSuiteConnection conn({"name": "ns", "desc": "ns", "url": NetSuiteRestConnection::DefaultUrl,
+                "opts": base});
+            # the credentials are bound: a client of the connection has them for its configured URL
+            RestClient rc = conn.getBoundClient();
+            assertThrows("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", \rc.setURL(), account_url,
+                "the account is not an origin of the credentials of the sync client");
+            RestClientIo io = conn.getBoundAsyncClient();
+            on_exit io.close();
+            assertThrows("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR",
+                \io.getConnectionManager().checkTlsCredentialOrigin(), account_url,
+                "the account is not an origin of the credentials of the Io client");
+        }
+        # a token URL that the user configures on the account's host is an origin of the credentials
+        {
+            TestNetSuiteConnection conn({"name": "ns", "desc": "ns", "url": NetSuiteRestConnection::DefaultUrl,
+                "opts": base + {"oauth2_token_url": acct.mtls_url + "/services/rest/auth/oauth2/v1/token"}});
+            RestClient rc = conn.getBoundClient();
+            rc.setURL(account_url);
+            assertEq(account_url, rc.getURL(), "a configured token URL is an origin of the credentials");
+        }
+        # the clients and the pings of the connection do not present the certificate to the account
+        TestNetSuiteConnection conn({"name": "ns", "desc": "ns", "url": NetSuiteRestConnection::DefaultUrl,
+            "opts": base});
+        int hits = acct_handler.hits.getCount();
+        assertThrows("REST-ORIGIN-TLS-ERROR", sub () { conn.get(False); }, NOTHING, "the sync client");
+        foreach hash<auto> ping in ({}, {"ping_method": "GET", "ping_path": "v1/vendor"}) {
+            TestNetSuiteConnection pconn({"name": "ns", "desc": "ns", "url": NetSuiteRestConnection::DefaultUrl,
+                "opts": base + ping});
+            hash<PingInfo> info = pconn.ping();
+            assertFalse(info.ok, sprintf("ping %y", ping));
+        }
+        {
+            NetSuiteRestClientIo io = cast<NetSuiteRestClientIo>(conn.getAsync());
+            on_exit io.close();
+            bool reached = False;
+            try {
+                io.restGet("v1/vendor");
+                reached = True;
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            assertFalse(reached, "the Io client made a request to the account with the certificate");
+        }
+        assertEq(hits, acct_handler.hits.getCount(), "the account server got no request");
+    }
+
+    #! an account ID that is not a NetSuite account ID, from the login response or from the options, is refused before
+    #! it is put into a host and before any request is made with it
+    invalidAccountTest() {
+        checkPki();
+        on_exit login_handler.company = "acct";
+        list<auto> bad = ("evil.example/x?", "evil.example", "acct\n", "a@b", "", {"a": 1});
+        foreach auto company in (bad) {
+            string what = sprintf("company %y", company);
+            login_handler.company = company;
+            # a client whose accounts are on the account server of the test, which it trusts: a request with the
+            # account would reach it
+            foreach hash<auto> extra in ({}, {"update_options": sub (hash<auto> h) {}}) {
+                TestNetSuiteRestClient rc = makeClient({}, acct.url, extra + {"ssl_ca_file": both_ca_file});
+                int tokens = login_handler.tokens.getCount();
+                int other = login_handler.other.getCount();
+                int hits = acct_handler.hits.getCount();
+                string w = what + (extra ? " (options updated)" : "");
+                if (company === "") {
+                    # an empty account is no account: the client stays on the login server
+                    assertEq(True, rc.get("v1/vendor").body.ok, w);
+                    assertEq(hits, acct_handler.hits.getCount(), w + ": the account server was not reached");
+                    continue;
+                }
+                assertThrows("NETSUITE-ACCOUNT-ID-ERROR", sub () { rc.get("v1/vendor"); }, NOTHING, w);
+                assertEq(tokens + 1, login_handler.tokens.getCount(), w + ": the token request");
+                assertEq(other, login_handler.other.getCount(), w + ": no other request to the login server");
+                assertEq(hits, acct_handler.hits.getCount(), w + ": the account server was not reached");
+                assertNRegex("evil", rc.getURL(), w + ": the URL of the client");
+            }
+            # a client with the default account URLs
+            if (company !== "") {
+                NetSuiteRestClient rc({
+                    "url": login.url,
+                    "oauth2_token_url": "/token",
+                    "oauth2_client_id": "client",
+                    "oauth2_client_secret": "secret",
+                    "oauth2_grant_type": "client_credentials",
+                    "ssl_ca_file": login.pki.ca_file,
+                    "update_options": sub (hash<auto> h) {},
+                }, True);
+                int other = login_handler.other.getCount();
+                assertThrows("NETSUITE-ACCOUNT-ID-ERROR", sub () { rc.get("v1/vendor"); }, NOTHING,
+                    what + ": default URLs");
+                assertEq(other, login_handler.other.getCount(), what + ": default URLs: no other request");
+                assertNRegex("evil", rc.getURL(), what + ": default URLs: the URL of the client");
+            }
+        }
+        # the account_id option
+        foreach auto account_id in ("evil.example/x?", "acct\n", "a b") {
+            string what = sprintf("account_id %y", account_id);
+            assertThrows("NETSUITE-ACCOUNT-ID-ERROR", sub () {
+                NetSuiteRestClient rc({
+                    "account_id": account_id,
+                    "token": "tok",
+                }, True);
+            }, NOTHING, what + ": client");
+            assertThrows("NETSUITE-ACCOUNT-ID-ERROR", sub () {
+                NetSuiteRestConnection conn({
+                    "name": "ns",
+                    "desc": "ns",
+                    "url": NetSuiteRestConnection::DefaultUrl,
+                    "opts": {
+                        "account_id": account_id,
+                        "oauth2_client_id": "client",
+                        "oauth2_client_secret": "secret",
+                    },
+                });
+            }, NOTHING, what + ": connection");
+        }
+        # valid account IDs
+        foreach string account_id in ("1234567", "1234567_SB1", "tstdrv-1") {
+            assertEq(account_id, NetSuiteRestClientBase::checkAccountId(account_id), account_id);
+            NetSuiteRestClient rc({"account_id": account_id, "token": "tok"}, True);
+            assertEq(replace(NetSuiteRestClientBase::DefaultUrl, "{{account_id}}", account_id), rc.getURL(),
+                account_id);
+        }
+        assertEq("1234567", NetSuiteRestClientBase::checkAccountId(1234567), "an integer");
+    }
+}

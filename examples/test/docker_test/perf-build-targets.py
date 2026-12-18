@@ -52,11 +52,25 @@ def modules_of(paths):
     return names
 
 
+def _cpp_api_test_modules():
+    """C++ test module targets defined in examples/test/module-cpp-api/CMakeLists.txt"""
+    cmake_file = ROOT / "examples" / "test" / "module-cpp-api" / "CMakeLists.txt"
+    if not cmake_file.is_file():
+        return set()
+    return set(re.findall(r"(?m)^\s*add_library\(\s*([A-Za-z0-9_.-]+)\s+MODULE\b",
+                          cmake_file.read_text(errors="replace")))
+
+
+CPP_API_TEST_MODULES = _cpp_api_test_modules()
+
+
 def target_of(name):
     """The build target of a module, or None if this tree does not build it"""
     if (ROOT / "qlib" / (name + ".qm")).is_file() or (ROOT / "qlib" / name / (name + ".qm")).is_file():
         return name + "-qmod"
     if (ROOT / "modules" / name / "CMakeLists.txt").is_file():
+        return name
+    if name in CPP_API_TEST_MODULES:
         return name
     return None
 

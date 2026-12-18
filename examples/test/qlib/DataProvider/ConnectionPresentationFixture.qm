@@ -31,6 +31,7 @@ module ConnectionPresentationFixture {
     author = "Qore Technologies";
     license = "MIT";
     init = sub() {
+        FixtureConnection::recordExecMode();
         ConnectionSchemeCache::registerScheme("presentation-fixture", FixtureConnection::ConnectionScheme);
         ConnectionSchemeCache::registerScheme("presentation-fixtures", FixtureConnection::ConnectionScheme);
     };
@@ -51,6 +52,15 @@ public class FixtureConnection inherits HttpConnection {
                 "messages": (<UiMessageInfo>{"presentation_id": "setup", "intent": "info",
                     "title": "Setup", "content": "Configure your account"},),
             });
+    }
+
+    static recordExecMode() {
+        if (ENV.QORE_TEST_EXEC_MODE_FILE.val()) {
+            File f();
+            f.open2(ENV.QORE_TEST_EXEC_MODE_FILE, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+            f.write(string(int((new Program(PO_MODERN)).getExecMode())));
+            f.close();
+        }
     }
 }
 }

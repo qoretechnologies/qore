@@ -1133,10 +1133,16 @@ static std::vector<std::string> i18n_discover_catalog_files(const std::string& d
                     continue;
                 }
                 seen.insert(path);
-                if (i18n_regular_file_exists(candidate.first, candidate.second, path, index, xsink)) {
-                    if (*xsink) {
-                        return files;
-                    }
+                // each probe has a sink of its own: the search ends at the first denial or error, and no later
+                // candidate is checked or reached with it pending (qore#8669)
+                ExceptionSink probe_xsink;
+                bool exists = i18n_regular_file_exists(candidate.first, candidate.second, path, index,
+                    &probe_xsink);
+                if (probe_xsink) {
+                    xsink->assimilate(probe_xsink);
+                    return files;
+                }
+                if (exists) {
                     files.push_back(std::move(path));
                 }
             }
@@ -1145,7 +1151,13 @@ static std::vector<std::string> i18n_discover_catalog_files(const std::string& d
             // contribute disjoint messages to the same domain without overwriting each other.  A fragment lives at
             // domain/locale/owner.json; deterministic filename order defines precedence within one search root.
             std::string fragment_dir = i18n_join_catalog_path(domain_dir, locales[l]);
-            if (!i18n_append_catalog_fragment_files(files, fragment_dir, index, xsink)) {
+            ExceptionSink probe_xsink;
+            bool appended = i18n_append_catalog_fragment_files(files, fragment_dir, index, &probe_xsink);
+            if (probe_xsink) {
+                xsink->assimilate(probe_xsink);
+                return files;
+            }
+            if (!appended) {
                 return files;
             }
         }

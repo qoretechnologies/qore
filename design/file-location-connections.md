@@ -131,6 +131,88 @@ frequently derived from user or partner data. That is a real widening of what a 
 variable restrict which connections are reachable. A deployment that accepts externally-influenced
 location strings should set one of them.
 
+The path of a `conn://` location must not change the target of the connection. The target handlers
+parse `<scheme>://<location>` with `parse_url()`, which takes a `:` followed later by an `@` for user
+information even after the first `/` (the lenient parsing for passwords with `/`, qore#3457), so a
+path could otherwise name another host, port or user information. Two layers prevent it:
+
+- at the source, `HttpConnection` percent-encodes `@` in the path (`%40`, which the HTTP handler sends
+  as given), and `FtpConnection` refuses a path with `@` (the FTP handler does not decode
+  percent-encoding); without an `@` in the path, nothing in it can be taken for user information;
+- in `FileLocationHandlerConnection::resolve()`, for every redirect, `checkRedirectTarget()` parses the
+  final location as the handler does and compares host, port, user name and password with those of the
+  connection's redirect for a plain path (`TargetReferencePath`); a mismatch raises `LOCATION-ERROR`
+  without the location. Redirects whose locations name no host (`file`) are not checked. This also
+  covers connection types outside this repository, and runs before the caller exemption
+  (`FileLocationCallerExemption`) is granted.
+
+The options in braces of a `conn://` location take precedence over the options that a tier 1a redirect
+gives, except for the options that the redirect names in `FileLocationRedirect.fixed_opts`: a location
+may repeat the connection's value but not change it, and giving a value where the connection has none is
+a change too (`FileLocationHandlerConnection::passOptions()` compares the converted location value with
+the connection's and raises `LOCATION-ERROR` without the value). The options of `secret_opts` (a subset
+of `fixed_opts` whose value is secret) cannot be given with a value at all, with the same error, so that
+an exact-match check cannot confirm a guessed secret. Every redirect fixes the options that decide where
+the connection's requests and credentials go, the identity its client presents, how the server is
+authenticated and how much of a response is received into memory:
+
+|Connection|`fixed_opts`|`secret_opts`|Not fixed (handler options)|
+|---|---|---|---|
+|`FilesystemConnection`|none (the redirect gives no options; `readonly` is enforced before the redirect)|none|`encoding`, `max_file_len`, stream options, `append`, `file_permissions`|
+|`FtpConnection`|`ssl_verify_cert`; credentials and host are in the redirect's location, which the path check protects|none|`encoding`, `encoding_errors`|
+|`HttpConnection`|`HttpFileLocationFixedOptions`: `max_response_body_size`, `proxy`, `ssl_cert_data`, `ssl_cert_path`, `ssl_key_data`, `ssl_key_password`, `ssl_key_path`, `ssl_pinned_cert`, `ssl_verify_cert`|`HttpFileLocationSecretOptions`: `proxy`, `ssl_cert_path`, `ssl_key_data`, `ssl_key_password`, `ssl_key_path` (the paths name local files that an equality check would let a location confirm)|`connect_timeout`, `timeout`, `encoding`, `method`, `http_version` and the pass-through flags|
+
+`HttpConnection` gives the credentials of its URL, or else those of its `username` and `password`
+options, in the location's user information, as its own clients use them. `HttpConnection` and
+`FtpConnection` refuse credentials that user information cannot carry unambiguously
+(`AbstractConnection::checkFileLocationUserInfo()`: `:`, `@`, `/`, `?` or `#` in the user name, `@`, `/`, `?`
+or `#` in the password), as the reference redirect would be parsed the same wrong way and the target check
+could not catch it.
+
+A read with a `method` option other than `GET` or `HEAD` can change data on the server, so `resolve()`
+allows it only if the connection filter allows the connection for writing (it is treated as a write for
+`FileLocationHandler::connectionAllowed()`; the request is still made as a read).
+
+A handler bound to a client (`getHttpHandlerForClient()`, `getRestHandlerForClient()`, used by REST
+connections as their native tier 1b handler) refuses location `headers` that name the target or carry
+credentials (`HttpIoSupport::checkBoundHeaders()`: `Host`, `Authorization`, `Cookie`, `Forwarded`,
+`X-Host`, `X-HTTP-Host-Override`, `X-Rewrite-URL`, `Proxy` (httpoxy), `Proxy-*`, `X-Forwarded*`,
+`X-Original-*`, pseudo-headers, the client-address family `X-Real-IP`, `True-Client-IP`, `X-Client-IP`,
+`X-Cluster-Client-IP`, `Client-IP`, `X-Originating-IP`, `X-ProxyUser-Ip`, `CF-Connecting-IP`,
+`Fastly-Client-IP`, `X-Azure-ClientIP`, `X-Remote-*`, the path, scheme and proxy-control headers
+`Front-End-Https`, `X-Url-Scheme`, `X-Scheme`, `X-Envoy-*` (Envoy trusts them from internal callers, and
+some choose the upstream host), the identity family `Remote-*` (Authelia's `Remote-User`, `-Groups`,
+`-Email`, `-Name`), `Sudo`, `X-Middleware-Subrequest`, `Impersonate-*`, `X-Auth-Request-*`, `X-WEBAUTH-*`,
+`X-Authenticated-*`, `GAP-Auth` (oauth2-proxy), the identity proxy headers `X-authentik-*`, `X-Pomerium-*`,
+`X-Amzn-OIDC-*`, `X-Goog-Authenticated-User-*`, `X-Goog-IAP-JWT-Assertion`, `X-MS-Client-Principal*`,
+`Cf-Access-*` (also the `CF-Access-Client-Id`/`-Secret` service-token credentials), the Azure App Service
+token store `X-MS-TOKEN-*`, the Kong consumer headers `X-Consumer-*`, `X-Credential-Identifier`,
+`X-Anonymous-Consumer`, and the mTLS client-certificate headers `SSL-Client-*`, `X-SSL-Client-*`,
+`X-SSL-Cert`, `X-Client-Cert`, `X-Client-Cert-*` (Google Cloud load balancers), `X-Amzn-Mtls-*` (AWS ALB),
+`X-ARR-ClientCert` (they ride on the connection's credentials, so they could change the identity a request
+acts as, not just swap in credentials the caller has), and names that are not HTTP tokens, checked before
+lower-casing as `lwr()` folds some
+non-ASCII letters and anchored with `\z` (a `$` also matches before a final newline); names are compared
+case-insensitively with every non-alphanumeric character taken as `-`, as servers that map names to
+variables can fold `_`, `.` and others, so `X.Forwarded.For` is refused like `X-Forwarded-For`; a `headers`
+option that is not a hash raises `LOCATION-ERROR`), that frame the message, apply to the connection or route
+it (`Transfer-Encoding`, `Content-Length`, `TE`, `Connection`, `Upgrade`, `Expect`, `Keep-Alive`,
+`Trailer`, `Via`, `Max-Forwards`: the client frames requests on a shared connection and chooses the
+proxy), or that
+override the request method (`X-HTTP-Method-Override`, `X-HTTP-Method`, `X-Method-Override`: refused
+rather than treated as a write method, as a server may honor them on any request). A deny-list
+is used rather than an allow-list, as locations legitimately send application headers (`Accept`,
+`Content-Type`, `If-Match`, API-specific headers) that no fixed list can enumerate. The list is
+best-effort: it covers the common framing, routing, override, client-address and identity headers; a server
+that trusts other custom headers for routing or authentication must not rely on it.
+
+The client certificate and key files of an HTTP connection (`ssl_cert_path`, `ssl_key_path`) are read by
+the target handler; an error that reads one is raised with its code and error number but without the path,
+as the paths are secret options.
+
+A new connection type with a redirect, or a new option of a target handler, must be checked against these
+rules.
+
 ## Resource metadata
 
 `getResourceFromLocation()` and `getResourcePollerForLocation()` resolve `conn://` locations through the

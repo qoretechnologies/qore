@@ -3,7 +3,7 @@
 /*
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -37,16 +37,16 @@
 
 class QoreReflectionTypedHash : public AbstractReflectionObject {
 public:
+    //! the hashdecl; its namespace is read when it is used, as the Program that owns it can destroy it while the
+    //! handle lives (qore#8591)
     const TypedHashDecl* th = nullptr;
-    const QoreNamespace* ns = nullptr;
 
-    DLLLOCAL QoreReflectionTypedHash(ExceptionSink* xsink, const char* path, QoreProgram* pgm = getProgram());
+    //! looks up the hashdecl \a path in \a pgm; \a ns is set to the namespace that it was found in, which the caller
+    //! uses while \a pgm is alive
+    DLLLOCAL QoreReflectionTypedHash(ExceptionSink* xsink, const char* path, QoreProgram* pgm,
+            const QoreNamespace*& ns);
 
-    DLLLOCAL QoreReflectionTypedHash(QoreProgram* pgm, const TypedHashDecl* th, const QoreNamespace* ns) : AbstractReflectionObject(pgm), th(th), ns(ns) {
-        th->ref();
-    }
-
-    DLLLOCAL QoreReflectionTypedHash(QoreProgram* pgm, const TypedHashDecl* th) : AbstractReflectionObject(pgm), th(th), ns(th->getNamespace()) {
+    DLLLOCAL QoreReflectionTypedHash(QoreProgram* pgm, const TypedHashDecl* th) : AbstractReflectionObject(pgm), th(th) {
         th->ref();
     }
 

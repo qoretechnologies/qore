@@ -28,12 +28,26 @@
 #include "qore/Qore.h"
 #include "QC_MongoCursor.h"
 
-QoreObject* qore_new_mongo_cursor_object(QoreProgram* pgm, mongoc_cursor_t* cursor, const QoreTypeInfo* docTypeInfo) {
+QoreObject* qore_new_mongo_cursor_object(QoreProgram* pgm, mongoc_cursor_t* cursor,
+        QoreMongoCollection* collection, const QoreTypeInfo* docTypeInfo) {
+    // the cursor is destroyed if the objects that take it cannot be made: every allocation below can raise
+    // std::bad_alloc (qoretechnologies/qore#9278)
+    QoreMongoHandleHolder<mongoc_cursor_t, mongoc_cursor_destroy> handle(cursor, collection->driverLock(),
+        collection->getErrorMask().get(), QMDH_CURSOR);
     type_vec_t type_args;
     type_args.push_back(docTypeInfo ? docTypeInfo : autoHashTypeInfo);
+    const QoreTypeInfo* type_info = QC_MONGOCURSOR->getTypeInfo(type_args);
 
-    QoreObject* rv = new QoreObject(QC_MONGOCURSOR, pgm, new QoreMongoCursor(cursor));
-    rv->setInstantiatedTypeInfo(QC_MONGOCURSOR->getTypeInfo(type_args));
+    // the cursor holds a reference to its collection, which holds the driver's client (qoretechnologies/qore#9278);
+    // the allocation of the private data is made before its arguments are evaluated (C++17), so no reference to the
+    // collection is taken if it fails, and the private data destroys the cursor before it releases the collection
+    qore_mongo_dbg_object_allocation();
+    ReferenceHolder<QoreMongoCursor> priv(new QoreMongoCursor(handle.get(), collection->refSelf()), nullptr);
+    handle.release();
+    qore_mongo_dbg_object_allocation();
+    QoreObject* rv = new QoreObject(QC_MONGOCURSOR, pgm, *priv);
+    priv.release();
+    rv->setInstantiatedTypeInfo(type_info);
     return rv;
 }
 
@@ -45,7 +59,7 @@ QoreObject* qore_new_mongo_cursor_object(QoreProgram* pgm, mongoc_cursor_t* curs
     @code{.py}
 # Iterate using next()
 MongoCursor<hash<auto>> cursor = coll.find({"status": "active"});
-while (*hash<auto> doc = cursor.next()) {
+while (exists (*hash<auto> doc = cursor.next())) {
     printf("Document: %y\n", doc);
 }
 
@@ -64,12 +78,14 @@ qclass MongoCursor<DocT: hash<auto> = hash<auto>> [arg=QoreMongoCursor* cursor; 
 
     @par Example:
     @code{.py}
-while (*hash<auto> doc = cursor.next()) {
+while (exists (*hash<auto> doc = cursor.next())) {
     printf("Document: %y\n", doc);
 }
     @endcode
 
-    @throw MONGODB-CURSOR-ERROR cursor error
+    @throw MONGODB-CURSOR-ERROR cursor error, or the cursor is closed
+
+    @note see @ref mongodbthreads
 */
 *DocT MongoCursor::next() {
     return cursor->next(xsink);
@@ -87,7 +103,7 @@ while (cursor.more()) {
     @endcode
 
     @note This method may not be 100% accurate for all cursor types.
-    It's generally better to use next() and check for @ref nothing.
+    It's generally better to use next() and check for @ref nothing.  A closed cursor has no more documents.
 */
 bool MongoCursor::more() {
     return cursor->more(xsink);
@@ -106,8 +122,11 @@ foreach hash<auto> doc in (docs) {
 
     @throw MONGODB-CURSOR-ERROR cursor error
 
-    @note This method exhausts the cursor. After calling toList(),
-    subsequent calls to next() will return @ref nothing.
+    @throw MONGODB-CURSOR-ERROR the cursor is closed
+
+    @note This method exhausts the cursor: the driver then takes it as complete, and a later call of next() raises a
+    \c MONGODB-CURSOR-ERROR exception with the driver's error <tt>Cannot advance a completed or failed cursor</tt>
+    (see @ref mongodbthreads)
 */
 list<DocT> MongoCursor::toList() {
     return cursor->toList(xsink);
@@ -121,8 +140,9 @@ cursor.close();
 
     @note Cursors are automatically closed when garbage collected,
     but calling close() explicitly is recommended for long-lived
-    cursor objects.
+    cursor objects.  A call of the cursor in another thread (such as next()) ends before the cursor is closed (see
+    @ref mongodbthreads); next() and toList() on a closed cursor raise a \c MONGODB-CURSOR-ERROR exception.
 */
 nothing MongoCursor::close() {
-    cursor->close();
+    cursor->close(xsink);
 }

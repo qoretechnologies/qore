@@ -243,6 +243,9 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
           \c ssl_cert_data, \c ssl_key_path, \c ssl_key_data, \c ssl_key_password, \c max_response_body_size:
           HTTP options of the REST client; \c ssl_verify_cert must be a \c bool, an \c int or a string that is a
           boolean value (see @ref HttpClientIo::http_client_bool_option() "http_client_bool_option()")
+        - the other TLS client options of @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions" (such as
+          \c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store and \c ssl_pinned_cert), checked with
+          @ref HttpClientIo::http_client_tls_client_options() "http_client_tls_client_options()" (qore#9124)
         - \c logger: a logger
         - \c yield: callable to yield thread execution (for sandboxed environments); the event thread holds it while it
           reads events, so a closure that refers to the client (one created in a method of a subclass, for example)
@@ -256,6 +259,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
           either validation option is configured
 
         @throw SSE-ERROR missing or invalid option
+        @throw PARSE-URL-ERROR the \c url option cannot be parsed or has an ambiguous authority
     */
     constructor(hash<auto> opts) {
         url = getString(opts, "url");
@@ -297,13 +301,14 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             last_event_id = opts.last_event_id.toString();
         }
 
+        hash<UrlInfo> url_info = parse_url(url);
         connect_headers = {} + (opts.headers ?? {});
         if (opts.token.val() && !connect_headers.Authorization) {
             connect_headers.Authorization = sprintf("%s %s", opts.token_type ?? "Bearer", opts.token);
         } else if (!connect_headers.Authorization) {
-            hash<UrlInfo> url_info = parse_url(url);
-            *string username = url_info.username;
-            *string password = url_info.password;
+            # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+            *string username = decode_url_userinfo(url_info.username);
+            *string password = decode_url_userinfo(url_info.password, True);
             if ((!username.val() || !password.val()) && opts.username.val() && opts.password.val()) {
                 username = opts.username;
                 password = opts.password;
@@ -328,9 +333,8 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             request_body = opts.body;
         }
 
-        # the credentials are sent in the Authorization header built above
-        string rest_url = url;
-        rest_url =~ s/^([a-z][a-z0-9+.-]*:\/\/)[^@\/]*@/$1/i;
+        # the credentials are sent in the Authorization header built above; strip userinfo via parse_url()
+        string rest_url = RestClientIo::RestClientIo::stripUrlUserInfo(url);
         hash<auto> rest_opts = {
             "url": rest_url,
             "timeout": timeout_ms,
@@ -348,6 +352,9 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
                 rest_opts{key} = opts{key};
             }
         }
+        # all the TLS client options of the caller, checked: also the CA locations, the trust store and the pinned
+        # certificate (qore#9124); ssl_verify_cert is given above as ssl_verify_mode
+        rest_opts += HttpClientIo::http_client_tls_client_options(opts - "ssl_verify_cert", True, "SSE-ERROR");
         rest = new RestClientIo::RestClientIo(rest_opts);
     }
 
@@ -445,7 +452,10 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         }
 
         # the run has a state of its own; publish close_state before close_ctl.open() so any disconnect() landing
-        # during or right after registration signals this run's state and is never lost (qore#8815 s6)
+        # during or right after registration signals this run's state and is never lost (qore#8815 s6).
+        # If a non-in-run disconnect() is already waiting for op_lock, it has already signaled close_state under m
+        # before waiting: refuse the connect here so it does not publish a new unsignaled close_state, register a run,
+        # and block disconnect() on op_lock for up to timeout_ms while openStream() waits on the server (qore#8815 s7)
         SseIoRunState state();
         {
             AutoLock al1(m);
@@ -842,12 +852,14 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             return rest.restSseReaderWithTimeout(method, "", headers, send_body, timeout_ms);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.typeCode() == NT_HASH && ex.arg.status_code) {
+                # the exception can be logged: the URL, the text and the response in the argument are masked
+                # (qore#9192)
                 if (ex.arg.status_code >= 300) {
                     throw "SSE-ERROR", sprintf("HTTP server at URL %y returned status code %d to our request; "
-                        "expecting 200 OK", getSafeUrl(), ex.arg.status_code), ex.arg;
+                        "expecting 200 OK", http_mask_url(getSafeUrl()), ex.arg.status_code), http_mask_value(ex.arg);
                 }
                 throw "SSE-ERROR", sprintf("HTTP server at URL %y did not return an event stream: %s",
-                    getSafeUrl(), ex.desc), ex.arg;
+                    http_mask_url(getSafeUrl()), http_mask_data(ex.desc)), http_mask_value(ex.arg);
             }
             rethrow;
         }
@@ -910,7 +922,8 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
                     reader.cancel();
                     return;
                 }
-                if (!ServerSentEventClientIo::threadLogError(ref, "SSE stream error: %s: %s", ex.err, ex.desc)) {
+                if (!ServerSentEventClientIo::threadLogError(ref, "SSE stream error: %s: %s", ex.err,
+                        http_mask_data(ex.desc))) {
                     reader.cancel();
                     return;
                 }
@@ -1120,7 +1133,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
             }
             validateIncomingEvent(evt);
         } catch (hash<ExceptionInfo> ex) {
-            logError("Error processing SSE event: %s", get_exception_string(ex));
+            logError("Error processing SSE event: %s", http_get_masked_exception_string(ex));
             return;
         }
 
@@ -1181,7 +1194,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         try {
             reader = openStreamInRun(state, True);
         } catch (hash<ExceptionInfo> ex) {
-            logInfo("SSE reconnect failed: %s: %s", ex.err, ex.desc);
+            logInfo("SSE reconnect failed: %s: %s", ex.err, http_mask_data(ex.desc));
             # the run is closing: the thread terminates
             AutoLock al(m);
             return state.stop ? NOTHING : {};

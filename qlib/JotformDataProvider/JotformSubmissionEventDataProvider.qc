@@ -128,7 +128,7 @@ public class JotformSubmissionEventDataProvider inherits JotformDataProviderBase
             }
 
             log(LoggerLevel::INFO, "JotformSubmissionEventDataProvider: registered webhook %y for form %s",
-                webhook_info.url, formID);
+                DataProviderWebhook::getMaskedUrl(webhook_info.url), formID);
         } catch (hash<ExceptionInfo> ex) {
             # Clean up local webhook on failure
             if (webhook_info) {
@@ -186,7 +186,7 @@ public class JotformSubmissionEventDataProvider inherits JotformDataProviderBase
                     jotform_webhook_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "JotformSubmissionEventDataProvider: error deleting JotForm webhook: %s",
-                    get_exception_string(ex));
+                    http_get_masked_exception_string(ex));
             }
             remove jotform_webhook_id;
         }

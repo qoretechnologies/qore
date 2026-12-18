@@ -99,15 +99,46 @@ class NormalHandler inherits AbstractHttpRequestHandler {
     }
 }
 
-#! Handler that delays response to trigger client timeout
+#! Handler that delays response to trigger client timeout, then releases promptly on test teardown
 class SilentHandler inherits AbstractHttpRequestHandler {
+    private {
+        Counter release_gate;
+        timeout watchdog;
+        Mutex m();
+        bool entered = False;
+        bool watchdog_expired = False;
+    }
+
+    constructor(Counter release_gate, timeout watchdog = 10s) {
+        self.release_gate = release_gate;
+        self.watchdog = watchdog;
+    }
+
+    bool wasEntered() {
+        AutoLock al(m);
+        return entered;
+    }
+
+    bool didWatchdogExpire() {
+        AutoLock al(m);
+        return watchdog_expired;
+    }
+
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
-        # Sleep longer than any reasonable client timeout but still bounded
-        # so the test can shut down cleanly
-        sleep(10);
+        {
+            AutoLock al(m);
+            entered = True;
+        }
+        # Stay silent until the client returns and the test releases the gate, bounded by the
+        # emergency watchdog so server shutdown can never hang
+        if (release_gate.waitForZero(watchdog)) {
+            AutoLock al(m);
+            watchdog_expired = True;
+        }
         return <HttpResponseInfo>{
             "code": 200,
             "body": "{}",
+            "hdr": {"Content-Type": MimeTypeJson},
         };
     }
 }
@@ -248,8 +279,17 @@ class HttpServerQuicLifecycleTest inherits QUnit::Test {
             "logger": logger,
         });
         silent_http.waitForAsyncIo();
-        silent_http.setHandler("silent", "/silent", MimeTypeJson, new SilentHandler());
-        silent_http.setDefaultHandler("silent", new SilentHandler());
+        Counter release_gate(1);
+        bool gate_released = False;
+        code release_handler = sub () {
+            if (!gate_released) {
+                gate_released = True;
+                release_gate.dec();
+            }
+        };
+        SilentHandler silent_handler(release_gate, 10s);
+        silent_http.setHandler("silent", "/silent", MimeTypeJson, silent_handler);
+        silent_http.setDefaultHandler("silent", silent_handler);
 
         int silent_port;
         try {
@@ -263,7 +303,9 @@ class HttpServerQuicLifecycleTest inherits QUnit::Test {
             return;
         }
 
-        on_exit delete silent_http;
+        # LIFO on_exit order: release_handler() wakes SilentHandler before delete silent_http joins worker threads
+        on_exit if (silent_http) { delete silent_http; }
+        on_exit release_handler();
 
         RestClientIo rc({
             "url": sprintf("https://127.0.0.1:%d", silent_port),
@@ -275,9 +317,11 @@ class HttpServerQuicLifecycleTest inherits QUnit::Test {
 
         int start = clock_get_monotonic_us();
         bool got_timeout = False;
+        *string err_code;
         try {
             rc.restGet("/silent");
         } catch (hash<ExceptionInfo> ex) {
+            err_code = ex.err;
             if (ex.err =~ /TIMEOUT/i || ex.err =~ /CLOSED/i || ex.err =~ /ERROR/i) {
                 got_timeout = True;
             }
@@ -287,10 +331,21 @@ class HttpServerQuicLifecycleTest inherits QUnit::Test {
         }
         date elapsed = microseconds(clock_get_monotonic_us() - start);
 
-        assertTrue(got_timeout, "silent server request timed out");
+        assertTrue(silent_handler.wasEntered(), "silent server handler received the request");
+        assertTrue(got_timeout, sprintf("silent server request timed out (err=%y)", err_code));
         # Must complete within 10s — if it takes longer, something is busy-looping
         assertTrue(elapsed < 10s,
             sprintf("timeout completed in %y (expected < 10s)", elapsed));
+        # Release the silent handler immediately after client return and assertions so teardown does not wait 7s
+        int teardown_start = clock_get_monotonic_us();
+        release_handler();
+        delete silent_http;
+        date teardown_elapsed = microseconds(clock_get_monotonic_us() - teardown_start);
+        if (m_options.verbose > 1) {
+            printf("  silent server teardown: %y\n", teardown_elapsed);
+        }
+        assertFalse(silent_handler.didWatchdogExpire(),
+            "silent handler remained blocked until released without 10s watchdog expiry");
     }
 
     #! Connection reuse after stream error doesn't livelock

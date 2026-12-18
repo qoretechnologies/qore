@@ -1,0 +1,440 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes and in qcc executables
+# test-platform: macos - the JIT and AOT code generation of the argument releases of standard entries that call their fast entries, with exceptions, in qcc executables
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class StandardEntryWrapperParamReleaseTest
+
+#! the release of the arguments of a function whose standard entry calls its fast entry (qore#8304)
+/** The standard entry of a function with a fast entry binds the arguments that the runtime bound for the call and
+    calls the fast entry, which has the function's body; a boxed argument is moved out of the runtime variable, so that
+    the call holds it once, as a direct call of the fast entry does.  A function that writes a parameter that can hold
+    an object takes its argument over (design/param-take-over.md) and keeps a standard entry with a body of its own:
+    the write must run the destructor of a temporary argument at the write, which a standard entry that called the fast
+    entry would delay to the return of the call.
+
+    A function that reads the arguments after its parameters (\c argv) keeps its standard entry's body as well.
+
+    The script records where the destructors of temporary arguments run, through a direct call, a call reference, a
+    call by name, a call from a catch block and with an argument that the caller holds, for functions that clear a
+    parameter (which take their arguments over) and for functions whose standard entries call their fast entries,
+    one of which throws an exception with the argument, and the order of the releases of the arguments of a function
+    with two parameters (the last first, as the standard entry's body released them), also when one of them has no
+    type and can hold a reference; it checks that every object that it created was destroyed.  A parameter of no type
+    given a reference reads the referenced variable after the variable changes, native parameters and results
+    (float, bool) give the results of the AST interpreter, and an object given to a parameter of the type \c auto or
+    \c object in a call through the runtime has the real references that it has in the AST interpreter (with a
+    library with debugging), which defer the scans of its recursive set as they do there (design/dgc.md).  A
+    self-recursive call that the code of a fast entry makes through the runtime calls the standard entry.
+    The results in the IR, JIT and tiered execution modes and in qcc executables must be those of the AST interpreter,
+    with the standard entries that call the fast entries and with QORE_DISABLE_STANDARD_ENTRY_WRAPPER.
+*/
+class StandardEntryWrapperParamReleaseTest inherits QUnit::Test {
+    public {
+        const Script = '%modern
+list<string> events;
+int created;
+int destroyed;
+class Obj {
+    public { string name; }
+    constructor(string n) { name = n; ++created; }
+    destructor() { events += "dtor " + name; ++destroyed; }
+}
+int sub use(object o) { return 1; }
+
+# take their arguments over: the write releases a temporary argument
+sub clear_list(list<auto> l) {
+    events += "list: before";
+    l = ();
+    events += "list: after";
+}
+sub clear_hash(hash<auto> h) {
+    events += "hash: before";
+    h = {};
+    events += "hash: after";
+}
+# standard entries that call the fast entries
+int sub read_obj(object o) {
+    events += "read";
+    return use(o);
+}
+int sub throw_obj(object o) {
+    events += "throw";
+    use(o);
+    throw "ERR";
+}
+# releases its arguments as the body of the standard entry did: the last parameter first
+int sub read_two(object a, object b) {
+    events += "two";
+    return use(a) + use(b);
+}
+# a typed parameter and one of no type, which can hold a reference
+int sub mixed(object a, auto b) {
+    events += "mixed";
+    return use(a) + (b ? 1 : 0);
+}
+# a parameter of no type given a reference reads the referenced variable whenever the variable changes
+int sub by_ref(auto v, code set) {
+    int before = v;
+    set();
+    return before * 100 + v;
+}
+# native parameters and results
+float sub half(float v) {
+    return v / 2;
+}
+bool sub negate(bool b) {
+    return !b;
+}
+# a self-recursive call whose arguments the fast entry cannot take directly: the code of the fast entry calls the
+# function again through its standard entry
+int sub rec_opt(*object o, *int n) {
+    if (!n) {
+        return o ? 1 : 0;
+    }
+    return rec_opt(o, n - 1) + 10;
+}
+# the real references of an object, which a library with debugging gives
+int sub rrefs(object o) {
+    if (!Option::HAVE_LIBRARY_DEBUGGING) {
+        return 0;
+    }
+    *list<auto> m = (call_function("dbg_node_info", o) =~ x/rrefs: ([0-9]+)/);
+    return m[0].toInt();
+}
+# an object given to a parameter that can hold one has a real reference from it while the call runs
+int sub real_auto(auto x) {
+    return rrefs(x);
+}
+int sub real_obj(object x) {
+    return rrefs(x);
+}
+# the same object given to two parameters of the type auto: each binding gives it a real reference while the call
+# runs, also when the call throws, and both are released when it ends (qore#5725)
+int sub real_pair(auto x, auto y) {
+    return rrefs(x);
+}
+int sub real_pair_throw(auto x, auto y) {
+    throw "X", rrefs(x);
+}
+# a native parameter and a boxed result: the standard entry has nothing to do after the call of the fast entry
+auto sub tail_native(int i) {
+    return i ? "t" + i : NOTHING;
+}
+# no parameters and a boxed result: the standard entry takes the arguments of the fast entry
+auto sub tail_none() {
+    return "n";
+}
+# reads the arguments after its parameters, which only its standard entry receives
+int sub with_argv(int value, ...) {
+    int before = elements argv;
+    delete argv;
+    return value + before * 10 + elements argv;
+}
+
+sub call(string name, auto arg) {
+    switch (name) {
+        case "list": clear_list(arg); break;
+        case "hash": clear_hash(arg); break;
+        case "read": read_obj(arg); break;
+        case "throw": throw_obj(arg); break;
+    }
+}
+code sub ref(string name) {
+    switch (name) {
+        case "list": return \clear_list();
+        case "hash": return \clear_hash();
+        case "read": return \read_obj();
+    }
+    return \throw_obj();
+}
+string sub fname(string name) {
+    switch (name) {
+        case "list": return "clear_list";
+        case "hash": return "clear_hash";
+        case "read": return "read_obj";
+    }
+    return "throw_obj";
+}
+sub direct(string name) {
+    switch (name) {
+        case "list": clear_list((new Obj("tmp"),)); break;
+        case "hash": clear_hash({"a": new Obj("tmp")}); break;
+        case "read": read_obj(new Obj("tmp")); break;
+        case "throw": throw_obj(new Obj("tmp")); break;
+    }
+}
+sub from_catch(string name) {
+    try {
+        throw "X";
+    } catch (hash<ExceptionInfo> ex) {
+        direct(name);
+    }
+}
+sub held(string name) {
+    Obj h("held");
+    switch (name) {
+        case "list": clear_list((h,)); break;
+        case "hash": clear_hash({"a": h}); break;
+        case "read": read_obj(h); break;
+        case "throw": throw_obj(h); break;
+    }
+    events += "held: returned";
+}
+auto sub temp(string name) {
+    switch (name) {
+        case "list": return (new Obj("tmp"),);
+        case "hash": return {"a": new Obj("tmp")};
+    }
+    return new Obj("tmp");
+}
+sub run(string kind, string name) {
+    events = ();
+    try {
+        switch (kind) {
+            case "direct": direct(name); break;
+            case "callref": ref(name)(temp(name)); break;
+            case "call_function": call_function(fname(name), temp(name)); break;
+            case "catch": from_catch(name); break;
+            case "held": held(name); break;
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        events += "caught " + ex.err;
+    }
+    printf("%s %s: %s\n", name, kind, events.join(", "));
+}
+sub two_args() {
+    events = ();
+    read_two(new Obj("t1"), new Obj("t2"));
+    code r = \read_two();
+    r(new Obj("r1"), new Obj("r2"));
+    call_function("read_two", new Obj("c1"), new Obj("c2"));
+    printf("two: %s\n", events.join(", "));
+}
+sub mixed_args() {
+    events = ();
+    mixed(new Obj("m1"), new Obj("m2"));
+    code r = \mixed();
+    r(new Obj("n1"), new Obj("n2"));
+    call_function("mixed", new Obj("o1"), new Obj("o2"));
+    printf("mixed: %s\n", events.join(", "));
+}
+sub other_args() {
+    int x = 1;
+    code set = sub () { x = 2; };
+    int d = by_ref(\x, set);
+    x = 1;
+    code r = \by_ref();
+    int c = r(\x, set);
+    x = 1;
+    int f = call_function("by_ref", \x, set);
+    printf("ref: %d %d %d\n", d, c, f);
+    code h = \half();
+    code n = \negate();
+    printf("native: %y %y %y %y %y %y\n", half(5), h(7), call_function("half", 9), negate(True), n(False),
+        call_function("negate", True));
+}
+sub real_refs() {
+    # direct calls, which make the functions callees of the JIT batch of this function, with standard entries that call
+    # their fast entries; their results are not compared, as a direct call of the fast entry does not mark the object
+    # of a parameter of the type auto (design/qore-jit-aot-current-state.md)
+    real_auto(new Obj("p1"));
+    real_obj(new Obj("p2"));
+    code ra = \real_auto();
+    code ro = \real_obj();
+    printf("real: %d %d %d %d\n", ra(new Obj("q1")), call_function("real_auto", new Obj("q2")), ro(new Obj("q3")),
+        call_function("real_obj", new Obj("q4")));
+}
+sub real_dup() {
+    Obj o("d1");
+    # calls through call references, which take the call-reference adapter of the fast entry in the JIT
+    code rp = \real_pair();
+    code rt = \real_pair_throw();
+    auto in_throw;
+    try {
+        rt(o, o);
+    } catch (hash<ExceptionInfo> ex) {
+        in_throw = ex.desc;
+    }
+    int before = rrefs(o);
+    int in_call = rp(o, o);
+    printf("dup: %d %d %y %d\n", before, in_call, in_throw, rrefs(o));
+}
+sub main() {
+    for (int r = 0; r < 3; ++r) {
+        foreach string kind in (("direct", "callref", "call_function", "catch", "held")) {
+            foreach string name in (("list", "hash", "read", "throw")) {
+                run(kind, name);
+            }
+        }
+        two_args();
+        mixed_args();
+        other_args();
+        real_refs();
+        real_dup();
+        printf("rec: %d %d %d\n", rec_opt(new Obj("s1"), 3), rec_opt(NOTHING, 2), call_function("rec_opt",
+            new Obj("s2"), 1));
+    }
+    code tail_call = \tail_native();
+    code none_call = \tail_none();
+    printf("tail: %y %y %y %y %y\n", tail_native(2), tail_call(3), call_function("tail_native", 0), tail_none(),
+        none_call());
+    code argv_call = \with_argv();
+    printf("argv: %d %d %d\n", with_argv(1), argv_call(2, 3, 4), call_function("with_argv", 5, 6));
+    printf("created %d destroyed %d\n", created, destroyed);
+}
+main();
+';
+    }
+
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        TmpDir dir("qore-standard-entry-wrapper-param-release-");
+        # every child process is ended after this time, so a hang fails the test instead of outliving it
+        string timeout_prefix;
+    }
+
+    public {
+        #! the functions of the script whose standard entries call their fast entries
+        const Wrapped = ("read_obj", "throw_obj", "read_two", "mixed", "by_ref", "half", "negate", "real_auto",
+            "real_obj", "rec_opt", "tail_native", "tail_none");
+        #! the functions whose standard entries have nothing to do after the call of the fast entry, which is a tail
+        #! call, and its kind: a guaranteed tail call where the entries take the same arguments
+        const TailWrapped = {
+            "tail_native": "tail",
+            "tail_none": "musttail",
+        };
+    }
+
+    constructor() : Test("StandardEntryWrapperParamRelease", "1.0", \ARGV) {
+        # the checks run the code with the standard entries that call their fast entries and, with
+        # QORE_DISABLE_STANDARD_ENTRY_WRAPPER given to those children only, with the separate bodies: the variable is
+        # not inherited from the environment of the test, which would give the separate bodies to both
+        unsetenv("QORE_DISABLE_STANDARD_ENTRY_WRAPPER");
+        string timeout_cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? backquote(
+            "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true");
+        trim timeout_cmd;
+        timeout_prefix = timeout_cmd.val() ? quote(timeout_cmd) + " -k 10s 240s " : "";
+        addTestCase("the execution modes", \modes());
+        addTestCase("qcc executables", \executables());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! writes the script and returns its path
+    private string writeScript() {
+        string path = dir.path + "/release.q";
+        if (!is_file(path)) {
+            File file();
+            file.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+            file.write(Script);
+            file.close();
+        }
+        return path;
+    }
+
+    #! runs a command that must succeed and returns its standard output (qore#7805)
+    private string run(list<string> args, string prefix = "") {
+        return runCommand(args, prefix).stdout;
+    }
+
+    #! runs a command that must succeed and returns its result
+    private hash<ExecModeHarness::ModeRunResult> runCommand(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir) + " QORE_LIBDIR=" + quote(libdir) + " "
+            + timeout_prefix + (map StandardEntryWrapperParamReleaseTest::quote($1), args).join(" "));
+        ExecModeHarness::check_loader_warnings(r);
+        assertEq(0, r.rc, r.out);
+        return r;
+    }
+
+    #! checks that the standard entry of each function of Wrapped calls the function's fast entry (\a wrapped), or has a
+    #! body of its own, in the IR that qcc dumps (\a dump), so that the checks of the script test the standard entries
+    #! that call their fast entries
+    private checkWrappers(string dump, bool wrapped, string lbl) {
+        foreach string name in (Wrapped) {
+            *list<*string> m = regex_extract(dump, "(?s)\ndefine i64 @(" + name
+                + "_[^\n(]*__h[0-9a-f]+)\\(ptr %ctx, [^\n]*\n(.*?)\n\\}");
+            assertTrue(!!m, lbl + ": the standard entry of " + name);
+            assertEq(wrapped, (m[1] ?? "").find("@" + m[0] + "_fast") >= 0,
+                lbl + ": the standard entry of " + name + " calls its fast entry");
+        }
+        # a standard entry with nothing to release and a boxed result ends with a tail call of its fast entry, which
+        # does not keep the standard entry's frame on the stack while the fast entry runs (#8304)
+        if (wrapped) {
+            foreach hash<auto> i in (TailWrapped.pairIterator()) {
+                *list<*string> m = regex_extract(dump, "(?s)\ndefine i64 @(" + i.key
+                    + "_[^\n(]*__h[0-9a-f]+)\\(ptr %ctx, [^\n]*\n(.*?)\n\\}");
+                *list<*string> call = regex_extract(m[1] ?? "", "\n\\s*(%[^ ]+) = ((?:must)?tail )?call[^\n]* @"
+                    + (m[0] ?? "-") + "_fast_h[0-9a-f]+\\([^\n]*\n\\s*ret i64 (%[^ ,\n]+)");
+                assertTrue(!!call, sprintf("%s: the standard entry of %s returns the result of its fast entry at once",
+                    lbl, i.key));
+                assertEq(i.value + " ", call[1] ?? "", sprintf("%s: the call of the fast entry of %s", lbl, i.key));
+                assertEq(call[0] ?? "", call[2] ?? "-", sprintf("%s: %s returns the fast entry's result", lbl, i.key));
+            }
+        }
+        # the fast entry of rec_opt() calls the function again through the runtime, which is given the standard entry
+        # (whose ABI the runtime calls), not the fast entry
+        *list<*string> m = regex_extract(dump, "(?s)\ndefine internal i64 @(rec_opt_[^\n(]*__h[0-9a-f]+)_fast_h"
+            "[0-9a-f]+\\([^\n]*\n(.*?)\n\\}");
+        assertTrue(!!m, lbl + ": the fast entry of rec_opt");
+        *list<*string> callee = regex_extract(m[1] ?? "",
+            "call i64 @qore_rt_call_self_recursive_aot(?:_consume_args)?\\(ptr @([^,]+),");
+        assertEq(m[0], callee[0], lbl + ": the self-recursive call of the fast entry of rec_opt");
+    }
+
+    #! the AST interpreter's output
+    private string expected() {
+        string rv = run((qore, "--exec-mode=ast", writeScript()));
+        # the destructor of a temporary argument runs at the write in the callee, before the callee continues
+        assertRegex("^list direct: list: before, dtor tmp, list: after$", rv.split("\n")[0]);
+        # the arguments of a call are released in the reverse order of the parameters
+        assertRegex("\ntwo: two, dtor t2, dtor t1, two, dtor r2, dtor r1, two, dtor c2, dtor c1\n", rv);
+        assertRegex("\nmixed: mixed, dtor m2, dtor m1, mixed, dtor n2, dtor n1, mixed, dtor o2, dtor o1\n", rv);
+        assertRegex("\nref: 102 102 102\nnative: 2.5 3.5 4.5 False True False\n", rv);
+        assertRegex("\nrec: 31 20 11\n", rv);
+        # the same object given to two parameters of the type auto through a call reference has a real reference from
+        # each while the call runs, also when the call throws, and only its own after the call (qore#5725); a library
+        # without debugging reads no real references
+        assertRegex(Option::HAVE_LIBRARY_DEBUGGING ? "\ndup: 2 4 4 2\n" : "\ndup: 0 0 0 0\n", rv);
+        assertRegex("\nargv: 1 22 15\ncreated ([0-9]+) destroyed \\1\n$", rv);
+        return rv;
+    }
+
+    modes() {
+        string ast = expected();
+        foreach string mode in (("ir", "jit", "tiered")) {
+            foreach string prefix in (("", "QORE_DISABLE_STANDARD_ENTRY_WRAPPER=1 ")) {
+                assertEq(ast, run((qore, "--exec-mode=" + mode, writeScript()),
+                    prefix + "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "), prefix + mode);
+            }
+        }
+    }
+
+    executables() {
+        string ast = expected();
+        string qcc = TestInterpreter::require_qcc_compiler();
+        foreach string prefix in (("", "QORE_DISABLE_STANDARD_ENTRY_WRAPPER=1 ")) {
+            foreach string level in (("0", "3")) {
+                string exe = dir.path + "/release-O" + level + (prefix ? "-separate" : "");
+                hash<ExecModeHarness::ModeRunResult> r = runCommand((qcc, "-O" + level, "-o", exe, writeScript()),
+                    prefix + "QORE_DUMP_LLVM_IR=1 ");
+                checkWrappers(r.stderr, !prefix, prefix + "qcc -O" + level);
+                assertEq(ast, run((exe,)), prefix + "qcc -O" + level);
+            }
+        }
+    }
+}

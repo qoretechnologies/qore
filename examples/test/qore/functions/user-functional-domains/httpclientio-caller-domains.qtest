@@ -10,6 +10,7 @@
 %requires Util
 %requires FsUtil
 %requires HttpClientIo
+%requires ../../../RefusedQuicPort.qm
 
 %exec-class HttpClientIoCallerDomainsTest
 
@@ -165,7 +166,9 @@ class HttpClientIoCallerDomainsTest inherits QUnit::Test {
         Program u(PO_NEW_STYLE);
         u.setExecMode(Modes{mode});
         u.parse(code, "unrestricted");
-        int free_port = get_free_port();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int free_port = refused.port;
         foreach string cls in (keys Connections) {
             assertEq("created", u.callFunction(cls, free_port), sprintf("%s, unrestricted, %s", cls, mode));
         }
@@ -209,7 +212,9 @@ class HttpClientIoCallerDomainsTest inherits QUnit::Test {
         Program f(PO_NEW_STYLE | PO_NO_FILESYSTEM);
         f.setExecMode(Modes{mode});
         f.parse(code, "manager");
-        int free_port = get_free_port();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int free_port = refused.port;
         foreach string how in (hows) {
             assertEq("PERMISSION-DENIED", f.callFunction("make", how, free_port, ca_file),
                 sprintf("CA file, %s, %s", how, mode));
@@ -242,7 +247,9 @@ class HttpClientIoCallerDomainsTest inherits QUnit::Test {
         p.parse(code, "filesystem");
 
         # the connections that are created connect to a port where nothing listens
-        int free_port = get_free_port();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int free_port = refused.port;
         foreach string cls in (keys Connections) {
             assertEq("PERMISSION-DENIED", p.callFunction(cls, free_port, ca_file), sprintf("%s CA file, %s", cls,
                 mode));
@@ -284,9 +291,11 @@ class HttpClientIoCallerDomainsTest inherits QUnit::Test {
 
         # a thread on which a lent manager creates a connection for the restricted code (to a port where nothing
         # listens)
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int target = refused.port;
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
         on_exit mgr.closeAll();
-        int target = get_free_port();
         string rv;
         int exempt_tid = background sub () { rv = p.callFunction("request", mgr, target); }();
         thread_join(exempt_tid);
@@ -335,7 +344,9 @@ class HttpClientIoCallerDomainsTest inherits QUnit::Test {
             regex_subst(Connections.Http1ClientConnection, ", ca\\)$", ")")), "callbacks");
 
         # the manager's target: a port where nothing listens
-        int target = get_free_port();
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        int target = refused.port;
         foreach bool fail in ((False, True)) {
             HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
                 "protocol": "h1",

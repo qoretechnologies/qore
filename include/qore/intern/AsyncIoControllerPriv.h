@@ -456,6 +456,9 @@ public:
         std::string owner;                   //!< Owner identifier for per-owner flush (empty if untracked)
         //! the application that the item's operation (or timer) is for: its code runs for it (qore#7010)
         qore_program_id_t app_pgm_id = 0;
+        //! For DT_CALLBACK timer items: the timer ID to claim from AsyncIoControllerPriv::dispatched_timers before
+        //! invoking the callback; 0 for non-timer callbacks (qore#8925)
+        int64_t timer_id = 0;
         AsyncIoDeferredRelease* release = nullptr; //!< For DT_RELEASE: owned references to release (or nullptr)
         AsyncIoNativeTask* native_task = nullptr; //!< For DT_NATIVE_TASK: owned task (or nullptr)
         bool sent = false;                   //!< For DT_STREAM_SEND_RESULT_NOTIFY: the transmission result
@@ -554,7 +557,7 @@ public:
     DLLLOCAL void dispatchAsync(ResolvedCallReferenceNode* callback, QoreListNode* args,
         const std::string& owner = std::string(), AsyncIoSandboxContext sandbox_ctx = AsyncIoSandboxContext(),
         AsyncIoRuntimeOptions runtime_po = AsyncIoRuntimeOptions(), qore_program_id_t app_pgm_id = 0,
-        AsyncIoSandboxContext release_ctx = AsyncIoSandboxContext());
+        AsyncIoSandboxContext release_ctx = AsyncIoSandboxContext(), int64_t timer_id = 0);
 
     //! Dispatch continuePoll() asynchronously with result delivery back to I/O thread
     /** @param spop_obj the AbstractPollOperation object (referenced — ownership transferred)
@@ -1016,7 +1019,8 @@ private:
         the I/O thread drops its cache entry, mirroring what workerLoop() does when it
         pops an item whose owner or program is shutting down
     */
-    DLLLOCAL static void releaseWorkItem(AsyncWorkItem& item, ExceptionSink* xsink);
+    DLLLOCAL static void releaseWorkItem(AsyncWorkItem& item, ExceptionSink* xsink,
+        AsyncIoControllerPriv* ctrl = nullptr);
 
     //! Tells the I/O thread that a discarded step has ended; out of memory ends the process, as on a callback worker
     /** A caller of cancelByProgram() can be waiting for this result
@@ -1348,8 +1352,13 @@ public:
     */
     DLLLOCAL void dbgHoldIoCommands(bool hold);
 
-    //! Debug-only: waits until the first I/O thread is held before its command queue; false if the wait timed out
-    DLLLOCAL bool dbgWaitIoCommandsHeld(int timeout_ms);
+    //! Debug-only: waits until the first I/O thread (or, with \a all, every running I/O thread) is held before its
+    //! command queue; false if the wait timed out
+    /** @param timeout_ms the time to wait for all of them together
+        @param all if true, every I/O thread that runs must be held (qore#8962); a thread that does not run is not
+        waited for
+    */
+    DLLLOCAL bool dbgWaitIoCommandsHeld(int timeout_ms, bool all = false);
 
     //! Debug-only: runs \a action on the first I/O thread while it is held before its command queue, before it
     //! processes the commands queued, and waits for it to complete
@@ -1634,9 +1643,18 @@ public:
     //! Cancels a timer
     /** @param id the timer ID returned by addTimer()
         @param xsink for exception handling
-        @return true if the timer was found and canceled
+        @return true if the timer was found and canceled (including a timer that already fired on the I/O thread
+        but whose callback has not yet started executing on a worker)
     */
     DLLLOCAL bool cancelTimer(int64_t id, ExceptionSink* xsink);
+
+    //! Claims a fired-and-dispatched timer before its callback runs (or when its work item is discarded) (qore#8925)
+    /** Atomically removes @p id from @ref dispatched_timers under @ref m.
+        @param id the timer ID
+        @return true if the entry was present and claimed (callback may run); false if cancelTimer() already
+        canceled it
+    */
+    DLLLOCAL bool claimDispatchedTimer(int64_t id);
 
     //! Sets the timer callback
     /** @param cb the callback to call when a timer fires (or nullptr to clear)
@@ -2496,6 +2514,18 @@ private:
         qore_program_id_t app_pgm_id = 0;
     };
 
+    //! Authorization metadata for a timer that has fired on the I/O thread and been dispatched to a callback worker
+    //! (qore#8925)
+    /** Moved out of @ref timer_info_map under @ref m when the timer fires, and removed when either cancelTimer()
+        cancels it before execution starts or the callback worker claims (or discards) the work item.
+    */
+    struct DispatchedTimerInfo {
+        qore_program_id_t cb_app_id = 0;
+        bool for_app = false;
+        uint64_t adder_gen = 0;
+        qore_program_id_t app_pgm_id = 0;
+    };
+
     //! Per-I/O-thread context — each thread owns its own event loop, cache, and socket state
     /** Multiple IoThreadContext instances enable nginx-style per-thread isolation with
         zero lock contention during normal I/O processing.
@@ -2793,6 +2823,13 @@ private:
         //! every thread's processed_seq to reach the snapshot of its submit_seq
         //! captured at call time.
         std::atomic<int> processed_seq{0};
+        //! True if the last start of the thread failed and no start is due: the work kept for it is then not
+        //! processed unless it is started again (see processingDone(), qore#8962); cleared when it starts, by a
+        //! submission for it (which starts it) and when stop() releases the submissions kept for it; guarded by m
+        bool start_failed = false;
+        //! True if the Quit command of the current run of the thread canceled work given to it: operations that it had
+        //! admitted, or submissions that followed the command (see ioThread(), qore#8962); I/O thread only
+        bool quit_abandoned = false;
         //! The submit_seq value of the last submission of each application to this thread, for waitForProcessing()
         //! called by sandboxed code (qore#6750); guarded by m, cleared with the counters
         std::unordered_map<qore_program_id_t, int> app_submit_seq;
@@ -3196,6 +3233,11 @@ private:
         added (TimerInfo::adder_gen).  Trusted code cancels any timer
     */
     DLLLOCAL static bool timerCancelAllowed(const AioTimerRestriction& restrict_app, const TimerInfo& tinfo);
+    DLLLOCAL static bool timerCancelAllowed(const AioTimerRestriction& restrict_app, qore_program_id_t cb_app_id,
+        uint64_t adder_gen);
+    DLLLOCAL static bool timerCancelPermitted(bool for_app, qore_program_id_t app_pgm_id,
+        const AioTimerRestriction& restrict_app, bool timer_for_app, qore_program_id_t timer_app_pgm_id,
+        qore_program_id_t cb_app_id, uint64_t adder_gen);
 
     //! Returns true if a submission takes the key of an operation that the submitting code may not replace
     /** Sandboxed code replaces only an operation of its own application, or its own operation object; if it runs for
@@ -3253,6 +3295,119 @@ private:
     bool ready_flag;
     std::atomic<int> submit_seq;          //!< Incremented on each submit() call (global; per-thread tracking lives on IoThreadContext)
     QoreCondition processed_cond;         //!< Signaled when any thread's processed_seq advances
+    //! The state of the work of one I/O thread that a waitForProcessing() call waits for (qore#8962)
+    enum class ProcessingState : unsigned char {
+        //! the thread has not processed it yet
+        Pending,
+        //! processed
+        Processed,
+        //! the run of the thread that had it ended without processing all of it
+        Abandoned,
+    };
+
+    //! The work of one I/O thread that a waitForProcessing() call waits for (qore#8962)
+    struct ProcessingTarget {
+        //! the thread; dereferenced only while the target is pending (see resolveProcessingTargets())
+        IoThreadContext* t;
+        //! the value of the thread's submit_seq (or of its application's entry) that its processed_seq must reach
+        int target;
+        //! the state of the work; guarded by m
+        ProcessingState state = ProcessingState::Pending;
+    };
+
+    //! The work that a waitForProcessing() call waits for, taken when it is called (qore#8962)
+    /** A snapshot is registered with the controller while its call waits (see ProcessingWaitRegistration), so that the
+        end of a run of an I/O thread, which resets the thread's counters, decides the targets that the run had first
+        (see resolveProcessingTargets())
+    */
+    struct ProcessingSnapshot {
+        std::vector<ProcessingTarget> targets;
+        //! the snapshots registered before and after this one; guarded by m
+        ProcessingSnapshot* prev = nullptr;
+        ProcessingSnapshot* next = nullptr;
+    };
+
+    //! The snapshots of the waitForProcessing() calls that wait (qore#8962); guarded by m
+    ProcessingSnapshot* processing_waiters = nullptr;
+
+    //! Registers a snapshot for the time that its waitForProcessing() call waits; the lock m is held throughout
+    class ProcessingWaitRegistration {
+    public:
+        DLLLOCAL ProcessingWaitRegistration(AsyncIoControllerPriv& ctrl, ProcessingSnapshot& snap)
+                : ctrl(ctrl), snap(snap) {
+            snap.prev = nullptr;
+            snap.next = ctrl.processing_waiters;
+            if (snap.next) {
+                snap.next->prev = &snap;
+            }
+            ctrl.processing_waiters = &snap;
+#ifdef DEBUG
+            // a test waits until a call waits (dbg_async_io_quit_held_after_processing_wait())
+            ctrl.processed_cond.broadcast();
+#endif
+        }
+
+        DLLLOCAL ~ProcessingWaitRegistration() {
+            if (snap.prev) {
+                snap.prev->next = snap.next;
+            } else {
+                assert(ctrl.processing_waiters == &snap);
+                ctrl.processing_waiters = snap.next;
+            }
+            if (snap.next) {
+                snap.next->prev = snap.prev;
+            }
+            snap.prev = snap.next = nullptr;
+        }
+
+        ProcessingWaitRegistration(const ProcessingWaitRegistration&) = delete;
+        ProcessingWaitRegistration& operator=(const ProcessingWaitRegistration&) = delete;
+
+    private:
+        AsyncIoControllerPriv& ctrl;
+        ProcessingSnapshot& snap;
+    };
+
+    //! Decides the pending targets of the waiting waitForProcessing() calls on \a t as a run of the thread ends; the
+    //! caller holds m (qore#8962)
+    /** Called before the counters of the thread are reset, when its run ends with work abandoned, and before its
+        context is replaced: the work of a target that the thread's processed_seq has reached was processed; the rest
+        was abandoned if \a abandoned, and was processed otherwise, as a run of a thread that abandons nothing ends with
+        its work processed (an idle thread stops only when it has none; the submissions that a stopping thread did not
+        process are kept for its next run, which processes them with the same counters and does not call this).
+        Wakes the waiting calls.
+
+        @param t the thread whose run ends
+        @param abandoned true if the run ends with work that it did not process: operations or timers that it canceled,
+        or submissions that are released without being processed
+    */
+    DLLLOCAL void resolveProcessingTargets(IoThreadContext& t, bool abandoned);
+
+    //! Notes that a start of the I/O threads failed: every thread that is not running is marked (see
+    //! IoThreadContext::start_failed); the caller holds m (qore#8962)
+    DLLLOCAL void noteIoThreadStartFailed();
+
+    //! Returns true if the work of the snapshot has been processed; the caller holds m (qore#8962)
+    /** A pending target of a running thread is processed once the thread's processed_seq reaches it; a thread that is
+        not running processes its pending work when it is started (a submission and the end of a run start it with m
+        released in between), so the work is not processed only if its start failed.  Targets that are found processed
+        are marked so.
+
+        @param snap the state that the call waits for
+        @param stopped set to true if the result cannot change: work of the snapshot was abandoned, or belongs to a
+        thread whose start failed
+
+        @return true if all the work of the snapshot has been processed
+    */
+    DLLLOCAL bool processingDone(ProcessingSnapshot& snap, bool& stopped) const;
+
+    //! Waits until the work of the snapshot has been processed, with m held by the caller (qore#8962)
+    /** @param snap the state to wait for, taken with m held since
+        @param timeout_ms the maximum time to wait in ms; 0 or less waits until the result cannot change
+
+        @return true if the work of the snapshot has been processed
+    */
+    DLLLOCAL bool waitForProcessingLocked(ProcessingSnapshot& snap, int timeout_ms);
 #ifdef DEBUG
     //! Debug-only: the lock of the parking of the I/O threads (see dbgParkIoThreads()); a leaf lock
     QoreThreadLock dbg_park_m;
@@ -3269,6 +3424,8 @@ private:
 #endif
     QoreLoggerBridge* logger;              //!< Referenced or nullptr
     std::unordered_map<int64_t, TimerInfo> timer_info_map; //!< Timer ID -> user data
+    //! Fired timer ID -> cancel metadata until claimed by a callback worker or canceled by cancelTimer() (qore#8925)
+    std::unordered_map<int64_t, DispatchedTimerInfo> dispatched_timers;
     ResolvedCallReferenceNode* timer_callback; //!< Timer callback (referenced, or nullptr)
     //! the run-time parse options of the code that set timer_callback, which it runs with (qore#6208); guarded by m
     AsyncIoRuntimeOptions timer_callback_po;
@@ -3536,6 +3693,15 @@ public:
     */
     DLLLOCAL static void dbgFailNextTimerHold();
 
+    //! Debug-only: makes the next off-I/O-thread timer dispatch in QoreCallDispatcher::dispatchAsync() throw
+    //! std::bad_alloc
+    /** Called by the dbg_async_io_fail_next_timer_dispatch() test hook (qore#8925): with @a fail = true, arms a
+        one-shot throw inside dispatchAsync()'s try block when called off the I/O thread (!on_async_io_thread, i.e.,
+        via dbgReleaseHeldTimerCallbacks()) so tests can verify the catch claims the dispatched timer without aborting
+        an I/O thread that dispatches another timer; with @a fail = false, disarms any pending injection.
+    */
+    DLLLOCAL static void dbgFailNextTimerDispatch(bool fail = true);
+
     //! Debug-only: waits until at least @p count timer callbacks are held; returns false if the wait timed out
     DLLLOCAL static bool dbgWaitHeldTimerCallbacks(size_t count, int64_t timeout_ms);
 
@@ -3591,7 +3757,8 @@ private:
     /** The reference of @p code is taken over when it is held
     */
     DLLLOCAL bool dbgHoldTimerCallback(ResolvedCallReferenceNode* code, const std::string& owner,
-            AsyncIoSandboxContext& sandbox_ctx, AsyncIoRuntimeOptions& runtime_po);
+            AsyncIoSandboxContext& sandbox_ctx, AsyncIoRuntimeOptions& runtime_po,
+            qore_program_id_t cb_app_id, int64_t timer_id);
 
     //! Debug-only: holds a step result if step results are held; returns true if it was held
     /** The references of @p new_poll_info and @p ex_hash are taken over when it is held

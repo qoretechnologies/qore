@@ -1,0 +1,86 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClient
+%requires RestClientIo
+%requires CdsRestClient
+
+%exec-class CdsErrorArgShapesTest
+
+#! the argument of an exception that is a hashdecl instance without a "body" member
+hashdecl CdsErrArgOther {
+    string other;
+}
+
+class CdsErrArgObject {
+    public {
+        int x = 1;
+    }
+}
+
+#! calls the private classification of the CDS error of a failed response
+class CdsProbeIo inherits CdsRestClient::CdsRestClientIo {
+    static probe(hash<ExceptionInfo> ex) {
+        CdsRestClientIo::checkCdsResponseError(ex);
+    }
+}
+
+#! The CDS error of a failed response is read from an argument of any type without an exception of its own (qore#9047)
+class CdsErrorArgShapesTest inherits QUnit::Test {
+    constructor() : Test("CdsErrorArgShapesTest", "1.0", \ARGV) {
+        addTestCase("CDS error of a failed response", \cdsResponseError());
+        set_return_value(main());
+    }
+
+    #! returns the exception that the classification of a REST error with the argument gives, if any
+    private static *hash<ExceptionInfo> classify(string err, auto arg) {
+        try {
+            try {
+                throw err, "HTTP error", arg;
+            } catch (hash<ExceptionInfo> ex) {
+                CdsProbeIo::probe(ex);
+                # as the caller does
+                rethrow;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    cdsResponseError() {
+        hash<string, auto> shapes = {
+            "hashdecl without a body member": <CdsErrArgOther>{"other": "x"},
+            "hash without a body": {"status_code": 400},
+            "plain object": new CdsErrArgObject(),
+            "string": "text",
+            "nothing": NOTHING,
+        };
+        foreach hash<auto> i in (shapes.pairIterator()) {
+            hash<ExceptionInfo> ex = classify("REST-RESPONSE-ERROR", i.value);
+            assertEq("REST-RESPONSE-ERROR", ex.err, i.key);
+        }
+
+        # bodies that are not a CDS error
+        foreach auto body in (({}, {"error": "text"}, "text", NOTHING)) {
+            hash<ExceptionInfo> ex = classify("REST-RESPONSE-ERROR", {"status_code": 400, "body": body});
+            assertEq("REST-RESPONSE-ERROR", ex.err, sprintf("body %y", body));
+        }
+
+        # another error is never read
+        hash<ExceptionInfo> ex = classify("OTHER-ERROR", {"body": {"error": {"code": "X", "message": "m"}}});
+        assertEq("OTHER-ERROR", ex.err);
+
+        # the CDS error of a hash argument with a body
+        ex = classify("REST-RESPONSE-ERROR", {"status_code": 400,
+            "body": {"error": {"code": "0x80040217", "message": "Entity does not exist"}}});
+        assertEq("0x80040217", ex.err);
+        assertEq("Entity does not exist", ex.desc);
+        assertEq(400, ex.arg.status_code);
+    }
+}

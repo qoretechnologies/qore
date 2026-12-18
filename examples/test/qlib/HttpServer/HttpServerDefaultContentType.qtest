@@ -192,6 +192,10 @@ class HttpServerDefaultContentTypeTest inherits QUnit::Test {
                 # the body is returned as it was sent: binary data is not text
                 if (e.value == MimeTypeOctetStream) {
                     assertEq(<00e4>, resp.body, label);
+                } else if (code >= 400 && e.key == "string") {
+                    # the text of an error response is sent in the HTML page with its markup escaped, as the client
+                    # prefers HTML (its default Accept field)
+                    assertRegex("^<html>.*<pre>&lt;p&gt;&auml;&lt;/p&gt;</pre>", resp.body, label);
                 } else if (e.value) {
                     assertEq("ä", (resp.body =~ x/(ä)/)[0], label);
                 }

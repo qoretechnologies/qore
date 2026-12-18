@@ -16,6 +16,7 @@
 %requires JsonRpcHandler
 %requires A2aClient
 %requires A2aServerHandler
+%requires ../../RefusedQuicPort.qm
 
 %exec-class A2aServerHandlerTest
 
@@ -115,6 +116,7 @@ class A2aServerHandlerTest inherits QUnit::Test {
         addTestCase("push notification delivery test", \pushNotificationDeliveryTest());
         addTestCase("push notification webhook body v0.3", \pushNotificationWebhookV03Test());
         addTestCase("push notification webhook body v1.0", \pushNotificationWebhookV10Test());
+        addTestCase("push notification refused URL test", \pushNotificationRefusedUrlTest());
         addTestCase("json-rpc error codes test", \jsonRpcErrorCodesTest());
         addTestCase("session management test", \sessionManagementTest());
         addTestCase("concurrent tasks test", \concurrentTasksTest());
@@ -885,6 +887,38 @@ class A2aServerHandlerTest inherits QUnit::Test {
         assertFalse(got.pushNotificationConfig.hasKey("_a2a_version"));
     }
 
+    #! a webhook URL that parse_url() refuses does not stop the delivery to the other webhooks, and its error is
+    #! logged without its user information (qore#8959)
+    pushNotificationRefusedUrlTest() {
+        webhook.reset();
+        log_capture.takeMessages();
+        A2aClient::A2aClient client(base_url);
+        hash<A2aTaskInfo> task = handler.createTask();
+
+        string user = "us" + get_random_string(12);
+        string pw = "pw" + get_random_string(12);
+        string host = (webhook_url =~ x/^http:\/\/([^\/]+)/)[0];
+        # a URL whose text before the "://" is not a valid scheme, registered before a valid one
+        client.setPushNotificationConfig(task.id, {
+            "url": "my" + "_x" + ":" + "//" + user + ":" + pw + "@" + host + "/webhook/refused",
+        });
+        client.setPushNotificationConfig(task.id, {"url": webhook_url});
+
+        # the delivery is made synchronously from updateTaskState(), which does not raise the error
+        handler.updateTaskState(task.id, A2aTaskState::Working);
+        assertEq(1, webhook.requests.size(), "the valid webhook is notified");
+        assertEq("/webhook", webhook.requests[0].path);
+        list<string> errors = select log_capture.takeMessages(), $1 =~ /Push notification delivery failed/;
+        assertEq(1, errors.size(), "the refused webhook URL is logged");
+        assertRegex("PARSE-URL-ERROR", errors[0]);
+        foreach string s in ((user, pw, user.lwr(), pw.lwr())) {
+            assertEq(-1, errors[0].find(s), "the log gives no user information");
+        }
+        # nor any other part of the URL
+        assertEq(-1, errors[0].find(host), "the log gives no host");
+        assertEq(-1, errors[0].find("/webhook/refused"), "the log gives no path");
+    }
+
     pushNotificationWebhookV10Test() {
         webhook.reset();
         # registering the config over v1.0 must make deliveries use the v1.0 body shape and media type
@@ -954,13 +988,14 @@ class A2aServerHandlerTest inherits QUnit::Test {
         # authentication
         hash<A2aTaskInfo> task = handler.createTask();
         client.setPushNotificationConfig(task.id, {
-            "url": replace(webhook_base, "http://", "http://user:pass@") + "/webhook/path?x=1",
+            # the user information is percent-decoded (qore#9200)
+            "url": replace(webhook_base, "http://", "http://user:p%40ss@") + "/webhook/path?x=1",
         });
         handler.updateTaskState(task.id, A2aTaskState::Working);
         assertEq(1, webhook.requests.size());
         assertEq("POST", webhook.requests[0].method);
         assertEq("/webhook/path?x=1", webhook.requests[0].path);
-        assertEq("Basic " + make_base64_string("user:pass"), webhook.requests[0].authorization);
+        assertEq("Basic " + make_base64_string("user:p@ss"), webhook.requests[0].authorization);
         assertEq(task.id, webhook.requests[0].body.id);
         assertEq(0, (select log_capture.takeMessages(), $1 =~ /Push notification delivery failed/).size());
 
@@ -986,8 +1021,10 @@ class A2aServerHandlerTest inherits QUnit::Test {
         assertRegex("HTTP status code 500", errors[0]);
 
         # a connection failure is logged, and the state change succeeds
+        RefusedTcpPort refused();
+        on_exit refused.close();
         task = handler.createTask();
-        client.setPushNotificationConfig(task.id, {"url": sprintf("http://localhost:%d/webhook", get_free_port())});
+        client.setPushNotificationConfig(task.id, {"url": sprintf("http://127.0.0.1:%d/webhook", refused.port)});
         hash<auto> updated = handler.updateTaskState(task.id, A2aTaskState::Working);
         assertEq("working", updated.status.state);
         errors = select log_capture.takeMessages(), $1 =~ /Push notification delivery failed/;

@@ -54,6 +54,83 @@ class ModuleDocNavigationTest(unittest.TestCase):
                                         (ROOT / template).read_text(), re.MULTILINE)
                     self.assertEqual(['NO'], values)
 
+    def test_templates_render_one_graph_per_dot_process(self):
+        # qore#9010: batched dot runs make graph_legend.svg non-reproducible with Doxygen 1.17; templates that CMake
+        # or qdx configures carry the setting through a placeholder that is only set for Doxygen 1.17 or later
+        forms = {'.in': '@QORE_DOXYGEN_DOT_BATCH@', '.cmake.tmpl': '{dot_batch_size}',
+                 '.tmpl': 'DOT_BATCH_SIZE         = 1'}
+        for template in TEMPLATES:
+            with self.subTest(template=template):
+                expected = next(line for suffix, line in forms.items() if template.endswith(suffix))
+                text = (ROOT / template).read_text()
+                lines = [line for line in text.splitlines() if 'DOT_BATCH_SIZE' in line and not line.startswith('#')
+                         or line in forms.values()]
+                self.assertEqual([expected], lines)
+
+    def dot_batch_configuration(self, directory, settings):
+        root = Path(directory)
+        (root / 'Doxyfile.in').write_text('@QORE_DOXYGEN_DOT_BATCH@\n')
+        (root / 'configure.cmake').write_text(f'''include("{ROOT}/cmake/QoreMacros.cmake")
+{settings}
+_qore_doxygen_dot_batch_size(size)
+file(WRITE "{root}/size" "${{size}}")
+qore_configure_module_doxygen("{root}/Doxyfile.in" "{root}/Doxyfile")
+''')
+        self.run_command([CMAKE, '-P', 'configure.cmake'], root)
+        return (root / 'size').read_text(), (root / 'Doxyfile').read_text()
+
+    def test_dot_batch_size_requires_doxygen_1_17(self):
+        with tempfile.TemporaryDirectory(prefix='qore dot batch ') as directory:
+            root = Path(directory)
+            fake = root / 'fake doxygen'
+            fake.write_text('#!/bin/sh\necho "$FAKE_DOXYGEN_VERSION"\n')
+            fake.chmod(0o755)
+            for settings, expected in (
+                    ('set(DOXYGEN_VERSION 1.15.0)', ''),
+                    ('set(DOXYGEN_VERSION 1.16.1)', ''),
+                    ('set(DOXYGEN_VERSION 1.17.0)', '1'),
+                    ('set(DOXYGEN_VERSION 1.17)', '1'),
+                    ('set(DOXYGEN_VERSION 2.0.0)', '1'),
+                    # DOXYGEN_VERSION takes precedence over the executable
+                    (f'set(DOXYGEN_VERSION 1.16.0)\nset(DOXYGEN_EXECUTABLE "{fake}")\n'
+                     'set(ENV{FAKE_DOXYGEN_VERSION} "1.17.0")', ''),
+                    # without DOXYGEN_VERSION, the executable reports its version
+                    (f'set(DOXYGEN_EXECUTABLE "{fake}")\nset(ENV{{FAKE_DOXYGEN_VERSION}} "1.17.0 (abc123)")', '1'),
+                    (f'set(DOXYGEN_EXECUTABLE "{fake}")\nset(ENV{{FAKE_DOXYGEN_VERSION}} "1.9.8")', ''),
+                    # unknown or unusable Doxygen: omit the setting, which older versions warn about
+                    (f'set(DOXYGEN_EXECUTABLE "{fake}")\nset(ENV{{FAKE_DOXYGEN_VERSION}} "unknown")', ''),
+                    (f'set(DOXYGEN_EXECUTABLE "{root}/missing")', ''),
+                    ('set(DOXYGEN_EXECUTABLE DOXYGEN_EXECUTABLE-NOTFOUND)', ''),
+                    ('', '')):
+                with self.subTest(settings=settings):
+                    size, config = self.dot_batch_configuration(directory, settings)
+                    self.assertEqual(expected, size)
+                    self.assertEqual('DOT_BATCH_SIZE         = 1\n' if expected else '\n', config)
+
+    def test_dot_batch_size_caches_doxygen_version(self):
+        with tempfile.TemporaryDirectory(prefix='qore dot batch cache ') as directory:
+            root = Path(directory)
+            count_file = root / 'count.txt'
+            fake1 = root / 'fake-doxygen-1'
+            fake1.write_text(f'#!/bin/sh\necho x >> "{count_file}"\necho "1.17.0"\n')
+            fake1.chmod(0o755)
+            fake2 = root / 'fake-doxygen-2'
+            fake2.write_text(f'#!/bin/sh\necho y >> "{count_file}"\necho "1.16.1"\n')
+            fake2.chmod(0o755)
+            (root / 'check.cmake').write_text(f'''include("{ROOT}/cmake/QoreMacros.cmake")
+set(DOXYGEN_EXECUTABLE "{fake1}")
+_qore_doxygen_dot_batch_size(s1)
+_qore_doxygen_dot_batch_size(s2)
+_qore_doxygen_dot_batch_size(s3)
+set(DOXYGEN_EXECUTABLE "{fake2}")
+_qore_doxygen_dot_batch_size(s4)
+_qore_doxygen_dot_batch_size(s5)
+file(WRITE "{root}/out.txt" "${{s1}},${{s2}},${{s3}},${{s4}},${{s5}}")
+''')
+            self.run_command([CMAKE, '-P', 'check.cmake'], root)
+            self.assertEqual('1,1,1,,', (root / 'out.txt').read_text())
+            self.assertEqual(['x', 'y'], count_file.read_text().splitlines())
+
     @unittest.skipUnless(DOXYGEN, 'Doxygen is required')
     def test_templates_have_no_obsolete_settings(self):
         # Doxygen warns about each setting that it no longer has, which fails a documentation build that treats

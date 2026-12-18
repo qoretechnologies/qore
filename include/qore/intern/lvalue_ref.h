@@ -35,6 +35,34 @@
 #define _QORE_INTERN_LVALUE_REF_H
 
 class RSetHelper;
+class ClosureVarValue;
+
+//! sets for its scope that the reference being checked is bound to a parameter of a call (qore#8736)
+/** The check of a reference argument reads the referenced lvalue in the caller's code, before the callee runs: a
+    reference whose class context applies only in the code of its class (lvalue_ref::cls_own_use_only) is then checked
+    without a class context, as for a use in a function of another class context
+*/
+class QoreReferenceParamBindHelper {
+public:
+    DLLLOCAL QoreReferenceParamBindHelper(bool set) : old(active) {
+        if (set) {
+            active = true;
+        }
+    }
+
+    DLLLOCAL ~QoreReferenceParamBindHelper() {
+        active = old;
+    }
+
+    //! true while a reference argument with a class context of its own code only is checked
+    DLLLOCAL static thread_local constinit bool active;
+
+private:
+    bool old;
+
+    QoreReferenceParamBindHelper(const QoreReferenceParamBindHelper&) = delete;
+    QoreReferenceParamBindHelper& operator=(const QoreReferenceParamBindHelper&) = delete;
+};
 
 class lvalue_ref {
 public:
@@ -52,10 +80,25 @@ public:
     const qore_class_private* cls;
     //! weak references to the reference node, which keep it allocated after its last reference is released
     QoreReferenceCounter weak_refs;
+    //! true if the reference path can reach an object member (self, class context, or hash/object dereference)
+    bool has_member_path;
+    //! true if \a cls is applied only where the reference is used in the code of \a cls itself
+    /** Set for a reference that the code of \a cls made to a member of another object (not through \c self) whose
+        first member step does not name a member that \a cls declares: the access that \a cls has to it only by
+        inheritance from the class that declares it is not carried to code of another class context, where the
+        reference is checked without a class context (qore#8736)
+    */
+    bool cls_own_use_only;
 
     DLLLOCAL lvalue_ref(QoreValue lvexp, const QoreTypeInfo* typeInfo, QoreObject* self, const void* lvid, const qore_class_private* cls);
 
     DLLLOCAL lvalue_ref(const lvalue_ref& old);
+
+    //! returns the class context of a use of the reference in the class context \a use_cls
+    /** A use while the reference is bound to a parameter of a call is not a use in the code of \a cls: the check of
+        the binding runs before the callee's code (see QoreReferenceParamBindHelper)
+    */
+    DLLLOCAL const qore_class_private* getUseClass(const qore_class_private* use_cls) const;
 
     DLLLOCAL ~lvalue_ref() {
         //printd(5, "lvalue_ref::~lvalue_ref() this: %p vexp: %p self: %p pgm: %p\n", this, vexp, self, pgm);
@@ -122,5 +165,26 @@ public:
 */
 DLLLOCAL int qore_reference_binding_keeps_value(const ReferenceNode* r, const QoreTypeInfo* target_ti,
         ExceptionSink* xsink);
+
+//! The storage that holds the lvalue of a reference (qore_reference_root(); qore#9043)
+enum class QoreReferenceRoot : unsigned char {
+    //! a closure-bound variable (a local variable that a reference or a closure made thread-safe), or an element, a
+    //! key or a member of its value
+    Variable,
+    //! a member of the object of the reference (\c self), or an element or a key of one
+    Object,
+    //! any other storage: a global, thread-local or static class variable, or the temporary variable of a builtin
+    Other,
+};
+
+//! Returns the storage that holds the lvalue of a reference, through the references that its lvalue expression
+//! holds, for the walk that marks a registered graph (qore#9043)
+/** @param cvv set to the variable for QoreReferenceRoot::Variable; if that variable holds a reference itself, the
+    caller follows it
+    @param obj set to the object for QoreReferenceRoot::Object
+    @param desc set to the description of the storage for QoreReferenceRoot::Other
+*/
+DLLLOCAL QoreReferenceRoot qore_reference_root(const ReferenceNode* ref, const ClosureVarValue*& cvv,
+        QoreObject*& obj, const char*& desc);
 
 #endif

@@ -1,0 +1,29 @@
+# The qlib sites that create an HTTP client from a selection of their caller's options without the TLS client options
+# (qore#9124), by file and function; see test_qlib_tls_client_options.py.  This list shrinks: remove an entry when
+# its site is fixed (an entry that no longer fails is an error).  Add one only for a site of existing code that an
+# improvement of the check newly detects and that is deliberate or still to convert, with a comment above it that
+# gives the reason (raise KNOWN_SIZE with it); a new site is fixed instead.
+
+# #9124 fu1: the sites that take TLS options of their caller today and drop them, in the order of their fixes
+
+# the Connect connection and data providers, which verify the server by default (qore#9131) but take no TLS options
+# to pass on as the ssl option of their client (new options of each)
+qlib/ConnectDataProvider/ConnectConnection.qc:getImpl
+qlib/ConnectDataProvider/ConnectConnection.qc:pingImpl
+qlib/ConnectDataProvider/ConnectDataProviderBase.qc:createClient
+qlib/ConnectDataProvider/ConnectDatagramEventDataProvider.qc:datagramLoop
+qlib/ConnectDataProvider/ConnectMethodDataProvider.qc:getClient
+qlib/ConnectDataProvider/ConnectStreamEventDataProvider.qc:streamLoop
+
+# the second clients of a provider, for another base URL of the same service
+qlib/SendCloudDataProvider/SendCloudDataProviderBase.qc:getBaseUrlClient
+
+# AssemblyAI streaming: the WebSocket client takes a deliberate slice of the TLS options of the target service
+# (trust, verification and pin, without accept_all_certs or the client certificate); found by the check of helper
+# results and of wrapped function headers (qore#9124 fu1)
+qlib/AssemblyAiRestClient.qm:openWebSocket
+
+# SMTP: SmtpClient takes ssl_verify_cert only, not the pin or the client certificate of the HTTP options that the
+# smtp connection offers (pre-existing; new options of SmtpClient).  The ftp connection drops them too, for the same
+# reason (FtpClient takes ssl_verify_cert only), but the check does not see FtpClient, a builtin class.
+qlib/SmtpClient.qm:getImpl

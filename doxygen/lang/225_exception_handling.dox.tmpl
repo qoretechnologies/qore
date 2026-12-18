@@ -43,6 +43,43 @@
     @note A maximum limit of 20 exceptions can be raised at any time; excess exceptions over this limit will be
     ignored.
 
+    @section exception_chain Chained Exceptions
+
+    An exception raised while another exception is unwinding (for example by an @ref on_exit "on_exit" handler or by
+    a destructor) is chained to it: the @ref Qore::ExceptionInfo "ExceptionInfo" hash of the first exception gives
+    the second one in its \c next key, whose own \c next key gives the next one, and so on, up to 20 chained
+    exceptions.  A @ref try "catch block" catches the first exception with its chain, and a @ref rethrow "rethrow"
+    statement rethrows it with its chain, also when it gives new values for the exception: these replace only the
+    values of the exception itself.
+
+    @ref Qore::set_exception_chain() "set_exception_chain()" replaces the chained exceptions of the exception being
+    handled by the innermost catch block or @ref on_error "on_error" handler running on the current thread, or removes
+    them; a later \c rethrow raises the exception with the new chain.  Code that must not let some text leave it
+    (a secret, for example) masks the chained exceptions with it before it rethrows a masked exception:
+    @code{.py}
+sub call_service(string path) {
+    on_error {
+        # $1 is the exception; mask() masks the secret in it and in each of its "next" hashes
+        hash<ExceptionInfo> masked = mask($1);
+        set_exception_chain(masked.next);
+        rethrow masked.err, masked.desc, masked.arg;
+    }
+    send(path);
+}
+    @endcode
+
+    Each exception of the new chain keeps the call stack and the location given in its hash; the entries of its call
+    stack are @ref Qore::CallStackInfo "CallStackInfo" hashes, as in a chain of the runtime, also when the chain is
+    given as untyped hashes (as a function that rewrites every string of a value returns it), so code that reads a
+    chain with types reads one that was replaced as one that was not.  Only the code of the
+    @ref Qore::Program "Program" whose block handles the exception can replace its chain.  A @ref throw "throw"
+    statement in a catch block raises a new exception, which does not take the chain of the exception being handled.
+
+    The REST client modules (\c RestClient, \c RestClientIo and the modules
+    based on them) mask or redact the chained exceptions of an exception that leaves them with the exception itself;
+    when a value that the masking rewrote makes the chain invalid (a redacted header named like a member of an
+    exception hash, such as \c line), the chain is dropped and the masked exception leaves without it.
+
     @section exception_memory Memory Allocation Failures
 
     When memory cannot be allocated, for example when the process has reached its address-space limit

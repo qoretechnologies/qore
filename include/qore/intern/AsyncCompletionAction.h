@@ -46,6 +46,7 @@
 
 #include <memory>
 #include "qore/intern/QoreConsumeHook.h"
+#include "qore/intern/HttpClientEventSink.h"
 #include "qore/intern/HttpStreamConsumeHook.h"
 #include "qore/intern/QoreIoClassesOps.h"
 #include <mutex>
@@ -155,11 +156,21 @@ public:
 
     DLLLOCAL bool isStreaming() const override { return true; }
 
+    //! Returns the per-stream send/recv phase state owned by the underlying channel
+    DLLLOCAL HttpClientRequestPhaseState* getPhaseState() const {
+        return channel ? channel->getPhaseState() : nullptr;
+    }
+
+    //! Returns the per-stream exact-once recv-warning flag owned by the underlying channel
+    DLLLOCAL std::atomic<bool>* getRecvWarningFlag() const {
+        return channel ? channel->getRecvWarningFlag() : nullptr;
+    }
+
 #ifdef DEBUG
     //! Makes execute() assert that nothing is delivered after the end of the stream
     /** Called by a client poll operation whose streams have a single dispatch owner, which delivers a cancellation
-        that races a delivery after it (the HTTP/3 client, qore#8220); the HTTP/1.1 and HTTP/2 clients can still
-        deliver data after a cancellation (qore#8552).  (qore#8527)
+        that races a delivery after it: the HTTP/3 client (qore#8220), and the HTTP/1.1 and HTTP/2 clients (a
+        cancellation that races a delivery is handed to the delivering thread, qore#8552).  (qore#8527)
     */
     DLLLOCAL void dbgAssertNothingAfterEnd() {
         AsyncActionLocker lg(mtx);
@@ -880,6 +891,20 @@ private:
     DLLLOCAL bool addData(const char* data, size_t len, ExceptionSink* xsink);
 };
 
+#ifdef DEBUG
+//! Makes a streaming response action assert that nothing is delivered to it after the end of its stream (qore#8527)
+/** Called by a client poll operation whose streams have a single dispatch owner, before the action can receive
+    anything; the other kinds of action have no such assertion.
+*/
+DLLLOCAL inline void dbgAssertNothingAfterEnd(AbstractAsyncAction* action) {
+    if (ChannelAction* ca = dynamic_cast<ChannelAction*>(action)) {
+        ca->dbgAssertNothingAfterEnd();
+    } else if (SseAction* sa = dynamic_cast<SseAction*>(action)) {
+        sa->dbgAssertNothingAfterEnd();
+    }
+}
+#endif
+
 
 //! Decodes the AWS binary event stream (\c application/vnd.amazon.eventstream) of a response on the I/O thread
 /** Each frame is a 12-byte prelude (the total length, the length of the headers and the CRC-32 of the first 8 bytes,
@@ -1202,5 +1227,77 @@ public:
         xsink->assimilate(end_xsink);
     }
 };
+
+//! Internal PromiseAction subclass carrying per-request send/recv phase state and exact-once warning gates
+/** Shared between the I/O thread completing the request and the caller thread awaiting the Future
+    so that concurrent completion and timeout classify send vs recv phases accurately and never
+    emit duplicate SOCKET-OPERATION-WARNING events.
+*/
+class DLLLOCAL HttpClientPromiseAction : public PromiseAction {
+public:
+    DLLLOCAL HttpClientPromiseAction(QorePromise* promise, QoreObject* promise_obj = nullptr,
+            const void* future_key = nullptr)
+        : PromiseAction(promise, promise_obj),
+          phase_state(std::make_shared<HttpClientRequestPhaseState>()),
+          future_key(future_key) {
+        phase_state->markSendStart(q_get_monotonic_us());
+    }
+
+    DLLLOCAL const std::shared_ptr<HttpClientRequestPhaseState>& getPhaseStateShared() const {
+        return phase_state;
+    }
+
+    DLLLOCAL HttpClientRequestPhaseState* getPhaseState() const {
+        return phase_state.get();
+    }
+
+    DLLLOCAL std::atomic<bool>* getSendWarningFlag() const {
+        return phase_state ? &phase_state->send_warn_emitted : nullptr;
+    }
+
+    DLLLOCAL std::atomic<bool>* getRecvWarningFlag() const {
+        return phase_state ? &phase_state->recv_warn_emitted : nullptr;
+    }
+
+    DLLLOCAL void cleanup(ExceptionSink* xsink) override {
+        if (future_key) {
+            if (HttpClientEventSink* sink = getEventSink()) {
+                sink->eraseRequestPhaseState(future_key, phase_state);
+            }
+            future_key = nullptr;
+        }
+        PromiseAction::cleanup(xsink);
+    }
+
+private:
+    std::shared_ptr<HttpClientRequestPhaseState> phase_state;
+    const void* future_key = nullptr;
+};
+
+//! Returns the per-request phase state for an HTTP client completion action, if any
+DLLLOCAL inline HttpClientRequestPhaseState* qore_async_action_phase_state(const AbstractAsyncAction* action) {
+    if (!action) {
+        return nullptr;
+    }
+    if (const auto* pa = dynamic_cast<const HttpClientPromiseAction*>(action)) {
+        return pa->getPhaseState();
+    }
+    if (const auto* ca = dynamic_cast<const ChannelAction*>(action)) {
+        return ca->getPhaseState();
+    }
+    return nullptr;
+}
+
+//! Returns the per-request exact-once send-warning flag for an HTTP client completion action, if any
+DLLLOCAL inline std::atomic<bool>* qore_async_action_send_warning_flag(const AbstractAsyncAction* action) {
+    HttpClientRequestPhaseState* phase = qore_async_action_phase_state(action);
+    return phase ? &phase->send_warn_emitted : nullptr;
+}
+
+//! Returns the per-request exact-once recv-warning flag for an HTTP client completion action, if any
+DLLLOCAL inline std::atomic<bool>* qore_async_action_recv_warning_flag(const AbstractAsyncAction* action) {
+    HttpClientRequestPhaseState* phase = qore_async_action_phase_state(action);
+    return phase ? &phase->recv_warn_emitted : nullptr;
+}
 
 #endif // _QORE_INTERN_ASYNCCOMPLETIONACTION_H

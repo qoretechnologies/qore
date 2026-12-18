@@ -162,7 +162,7 @@ public class Cin7CoreFindAssemblyDataProvider inherits Cin7CoreDataProviderBase 
             params.Limit = DefaultPageSize;
         }
 
-        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", params));
+        @debug(log(LoggerLevel::DEBUG, "searchRecordsImpl: params=%y", http_mask_value(params)));
 
         hash<auto> response = doGet("/FinishedGood", params);
         list<hash<auto>> records = response.FinishedGoodList ?? ();

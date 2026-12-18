@@ -227,6 +227,15 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     private:internal string getAuthorizerIdentity(hash<auto> cx, hash<auto> hdr) {
         if (AbstractHttpRequestHandler::objectIsRestricted(authorizer)) {
             hash<HttpFilteredRequestInfo> filtered = filterRequestForCode(cx, hdr);
+            # the query parameters that handleRequest() parsed are parsed again from the filtered path, without the
+            # query parameters that carry the credentials of the platform (qore#9161)
+            if (filtered.cx.url.hasKey("params")) {
+                *string fpath = filtered.cx.url.path;
+                int qpos = fpath ? fpath.find("?") : -1;
+                filtered.cx.url.params = qpos >= 0
+                    ? OneRecordServerHandler::parseQueryParams(substr(fpath, qpos + 1))
+                    : NOTHING;
+            }
             return authorizer.getIdentity(filtered.cx, filtered.hdr);
         }
         return authorizer.getIdentity(cx, hdr);
@@ -235,6 +244,23 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     # ========================================================================
     # Request Dispatch
     # ========================================================================
+
+    #! returns the parameters of a query string as handleRequest() gives them in \c cx.url.params
+    /** The parameters are those of @ref Util::parse_uri_query_params() "parse_uri_query_params()", the tokenizer of
+        the request filter (qore#9161): a parameter without a value is @ref True, of a parameter given more than
+        once the last value is given, and a parameter whose name has a NUL character, which cannot be a key, is not
+        given
+    */
+    private:internal static *hash<auto> parseQueryParams(string query_string) {
+        *hash<auto> query_params;
+        foreach hash<UriQueryParamInfo> param in (parse_uri_query_params(query_string)) {
+            if (param.name.contains(chr(0))) {
+                continue;
+            }
+            query_params{param.name} = param.value ?? True;
+        }
+        return query_params;
+    }
 
     #! Handles an incoming HTTP request
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -257,15 +283,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
         if (qpos >= 0) {
             string query_string = substr(path, qpos + 1);
             path = substr(path, 0, qpos);
-            list<string> parts = query_string.split("&");
-            foreach string part in (parts) {
-                int epos = part.find("=");
-                if (epos >= 0) {
-                    query_params{substr(part, 0, epos)} = substr(part, epos + 1);
-                } else {
-                    query_params{part} = True;
-                }
-            }
+            query_params += OneRecordServerHandler::parseQueryParams(query_string);
             cx.url.params = query_params;
         }
 
@@ -1399,6 +1417,7 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
     private HttpClientIo::HttpClientConnectionManager getNotificationConnectionManager() {
         AutoLock al(notification_mgr_lock);
         if (!notification_mgr) {
+            # tls-options: none - notifications go to subscriber callback URLs; the handler has no TLS options
             notification_mgr = new HttpClientIo::HttpClientConnectionManager(getNotificationConnectionManagerOptions());
         }
         return notification_mgr;
@@ -1440,27 +1459,37 @@ public class OneRecordServerHandler inherits AbstractHttpRequestHandler, Logger:
                 notification{"api:hasLogisticsObject"} = object_data;
             }
 
+            # set when parse_url() accepts the callback URL: a URL that it refuses is not given in the error, as the
+            # credentials in it cannot be found reliably (qore#8959)
+            bool url_parsed = False;
             try {
                 hash<auto> hdr = {
                     "Content-Type": MimeTypeOneRecord,
                 };
                 # user information in the callback URL is sent as basic authentication
                 hash<UrlInfo> url_info = parse_url(s.callbackUrl);
+                url_parsed = True;
                 if (url_info.username.val()) {
-                    hdr.Authorization = "Basic " + make_base64_string(sprintf("%s:%s", url_info.username,
-                        url_info.password ?? ""));
+                    # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+                    hdr.Authorization = "Basic " + make_base64_string(sprintf("%s:%s",
+                        decode_url_userinfo(url_info.username), decode_url_userinfo(url_info.password, True) ?? ""));
                 }
                 hash<auto> resp = getNotificationConnectionManager().request(s.callbackUrl, "POST",
                     get_http_request_target(s.callbackUrl), hdr, make_json(notification));
                 if (resp.status_code < 200 || resp.status_code >= 300) {
                     log(Logger::LoggerLevel::ERROR,
                         "Notification delivery failed to %y: HTTP status code %d received: message: %s",
-                        get_safe_url(s.callbackUrl), resp.status_code, resp.status_message ?? "<no message>");
+                        get_masked_url(s.callbackUrl), resp.status_code, resp.status_message ?? "<no message>");
                 }
             } catch (hash<ExceptionInfo> ex) {
-                log(Logger::LoggerLevel::ERROR,
-                    "Notification delivery failed to %y: %s: %s",
-                    get_safe_url(s.callbackUrl), ex.err, ex.desc);
+                # the error is logged and the other subscribers are still notified
+                if (url_parsed) {
+                    log(Logger::LoggerLevel::ERROR,
+                        "Notification delivery failed to %y: %s: %s",
+                        get_masked_url(s.callbackUrl), ex.err, ex.desc);
+                } else {
+                    log(Logger::LoggerLevel::ERROR, "Notification delivery failed: %s: %s", ex.err, ex.desc);
+                }
             }
         }
     }

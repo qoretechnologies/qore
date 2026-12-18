@@ -963,6 +963,11 @@ file(WRITE \"${CMAKE_BINARY_DIR}/deps.txt\"
         if (!qore_dir) {
             testSkip("QoreConfig.cmake is not available for the build under test");
         }
+        checkExternalQmodRuntime(False);
+        checkExternalQmodRuntime(True);
+    }
+
+    private checkExternalQmodRuntime(bool with_metadata) {
         TmpDir tmp("qore-external-qmod-runtime-", NOTHING, cmakeTmpBase());
         string src_dir = tmp.path + "/src";
         string build_dir = tmp.path + "/build";
@@ -984,6 +989,14 @@ project(QoreExternalQmodRuntime NONE)
 find_package(Qore REQUIRED)
 # the stand-in library, also for a build-tree QoreConfig.cmake, which names the build tree's library
 set(QORE_LIBRARY \"${FIXTURE_QORE_LIBRARY}\")
+if(FIXTURE_METADATA)
+    # Exercise the shared binary/user module environment without building a native module.
+    macro(QORE_BINARY_MODULE_INTERN2)
+    endmacro()
+    qore_external_binary_module(probe 1.0)
+    set(QORE_EXECUTABLE \"${CMAKE_COMMAND}\")
+    set(QORE_QM_METADATA_EXECUTABLE -E copy)
+endif()
 qore_external_user_module(\"qlib/Fixture\" \"\")
 ");
         string library = lib_dir + "/libqore.so";
@@ -1015,9 +1028,9 @@ qore_external_user_module(\"qlib/Fixture\" \"\")
 
         string other_tree = tmp.path + "/other-qore-build";
         string configure = run(sprintf("LD_LIBRARY_PATH=%s cmake -S %s -B %s -DQore_DIR=%s "
-            "-DQORE_QCC_EXECUTABLE=%s -DFIXTURE_QORE_LIBRARY=%s -DQORE_BUILD_AOT_MODULES=ON",
+            "-DQORE_QCC_EXECUTABLE=%s -DFIXTURE_QORE_LIBRARY=%s -DQORE_BUILD_AOT_MODULES=ON -DFIXTURE_METADATA=%s",
             shellQuote(other_tree), shellQuote(src_dir), shellQuote(build_dir), shellQuote(qore_dir),
-            shellQuote(qcc), shellQuote(library)));
+            shellQuote(qcc), shellQuote(library), with_metadata ? "ON" : "OFF"));
         string qmod = build_dir + "/qlib-qmod/Fixture/Fixture.qmod";
         string stamp = build_dir + "/qcc-format.stamp";
 
@@ -1029,12 +1042,39 @@ qore_external_user_module(\"qlib/Fixture\" \"\")
         assertEq(1, compiles());
         assertRegex("aot-runtime-identity=aaaa", read(stamp), "the stamp records the identity qcc reports");
 
-        # qcc runs with the Qore library's directory ahead of the configure-time library path
-        string ld_path = read(log).split("\n")[0];
-        int lib_pos = ld_path.find(lib_dir);
-        int other_pos = ld_path.find(other_tree);
-        assertTrue(lib_pos >= 0 && other_pos > lib_pos,
-            "the Qore library directory precedes the configure-time LD_LIBRARY_PATH: " + ld_path);
+        # An install can reconfigure with a different environment (qore#9116). CMake must not
+        # invalidate the outputs of the custom commands when the library path disappears.
+        string metadata = build_dir + "/qm-metadata/Fixture/Fixture.qm.meta.json";
+        if (with_metadata) {
+            assertTrue(is_file(metadata), "the metadata rule ran: " + build);
+        }
+        string reconfigure = run(sprintf("cmake -E env --unset=LD_LIBRARY_PATH %s -S %s -B %s && echo configured-ok",
+            shellQuote(cmake), shellQuote(src_dir), shellQuote(build_dir)));
+        assertRegex("configured-ok", reconfigure, reconfigure);
+        assertTrue(is_file(qmod), "reconfigure keeps the compiled module");
+        if (with_metadata) {
+            assertTrue(is_file(metadata), "reconfigure keeps the metadata");
+        }
+        assertEq("LD_LIBRARY_PATH=" + build_dir + ":" + lib_dir, read(log).split("\n")[0],
+            "qcc searches only the module build and selected Qore library directories");
+
+        # ...and when it is reconfigured from an environment with another, non-empty loader path (another directory
+        # than the one of the first configuration), the commands are the same too: the outputs stay and the build
+        # that follows recompiles nothing
+        string installer_dir = tmp.path + "/installer-loader-dir";
+        mkdir(installer_dir);
+        string reconfigure2 = run(sprintf("LD_LIBRARY_PATH=%s %s -S %s -B %s && echo configured-ok",
+            shellQuote(installer_dir + ":" + other_tree), shellQuote(cmake), shellQuote(src_dir),
+            shellQuote(build_dir)));
+        assertRegex("configured-ok", reconfigure2, reconfigure2);
+        assertTrue(is_file(qmod), "a reconfigure with another loader path keeps the compiled module");
+        if (with_metadata) {
+            assertTrue(is_file(metadata), "a reconfigure with another loader path keeps the metadata");
+        }
+        runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
+        assertEq(1, compiles(), "a build after a reconfigure with another loader path recompiles nothing");
+        assertEq("LD_LIBRARY_PATH=" + build_dir + ":" + lib_dir, read(log).split("\n")[0],
+            "the other loader path does not reach qcc");
 
         # nothing changed: nothing is recompiled
         runBuild(tmp.path, sprintf("cmake --build %s", shellQuote(build_dir)));
@@ -1746,9 +1786,10 @@ file(WRITE \"${CMAKE_BINARY_DIR}/extinputs-vars.txt\"
         assertEq(recorded, mtime(external_depfile),
             "and leaves an unchanged external-input set unwritten");
         if (!makefiles) {
-            # the build after it has nothing to do: no rule runs in every build (qore#7189)
+            # the build after it has nothing to do: no rule runs in every build (qore#7189);
+            # GNU Ninja prints "no work to do", Alpine's samurai prints "nothing to do" (qore#9394)
             string idle = runBuild(tmp.path, sprintf("cmake --build %s -- -j9", build_dir));
-            assertRegex("no work to do", idle, "a settled Ninja build runs no rule: " + idle);
+            assertRegex("no work to do|nothing to do", idle, "a settled Ninja build runs no rule: " + idle);
         }
 
         # An edit to the module rebuilds the member that reads it, and nothing else.
@@ -1762,7 +1803,7 @@ file(WRITE \"${CMAKE_BINARY_DIR}/extinputs-vars.txt\"
         assertEq(0, occurrences(after_module, "qcc: script-context .qo"),
             "the build after the module edit converges: " + after_module);
         if (!makefiles) {
-            assertRegex("no work to do", after_module, "and with Ninja it runs no rule: " + after_module);
+            assertRegex("no work to do|nothing to do", after_module, "and with Ninja it runs no rule: " + after_module);
         }
 
         if (!makefiles) {

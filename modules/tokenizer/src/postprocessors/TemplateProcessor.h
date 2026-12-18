@@ -129,6 +129,14 @@ public:
 };
 
 //! Sequence post-processor: applies multiple post-processors in order
+/** Passthrough processors (ByteLevel) change nothing.  The first processor that is not a passthrough gets the input
+    (one or two sequences); each later one gets the previous result as a single sequence A, with no sequence B, so it
+    adds its single template's special tokens; the tokens of the previous result keep their type IDs and special
+    tokens mask, and the tokens that it adds are special and get its template's type IDs.  numAddedTokens() counts
+    accordingly: the first processor's count for the input plus the later processors' single counts.  HF tokenizers
+    (0.23.3) defines no result for more than one template processor in a Sequence: it counts the pair template of
+    each, adds more on single input, and fails on pair input.
+*/
 class SequencePostProcessor : public AbstractPostProcessor {
 public:
     //! Constructor: reads config

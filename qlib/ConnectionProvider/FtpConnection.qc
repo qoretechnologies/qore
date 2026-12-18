@@ -47,6 +47,18 @@ public namespace ConnectionProvider {
     \c "ftppoller" data provider (<a href="https://github.com/qoretechnologies/qore/issues/8744">issue 8744</a>);
     neither a data provider option nor a \c ssl_verify_cert option of a \c conn:// file location can set another
     verification than the connection's
+
+    The CA certificate options of other connections (\c ssl_ca_file and \c ssl_ca_cert_data, see
+    @ref ConnectionProvider::HttpConnection::ProtocolTrustOptionNames) are not offered by this connection, and a
+    connection created with one raises \c CONNECTION-OPTION-ERROR for an unknown option: the FTP client of the Qore
+    library has no per-connection CA certificates, so that an FTPS server with a private CA is verified with the
+    CA certificates of the process (\c SSL_CERT_FILE and \c SSL_CERT_DIR) or its certificate verification is turned
+    off with \c ssl_verify_cert (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
+
+    The path of a \c conn:// file location of this connection cannot contain a \c "\@" character: the FTP location
+    handler does not decode percent-encoding, so it could not be escaped, and it could be taken for the end of user
+    information; such a location raises \c LOCATION-ERROR
+    (<a href="https://github.com/qoretechnologies/qore/issues/8931">issue 8931</a>)
 */
 public class FtpConnection inherits AbstractConnectionWithInfo {
     #! The connection's clients connect to a network host (qore#6981)
@@ -67,7 +79,9 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
                 "ftps": True,
                 "ftp": True,
             },
-            "options": (HttpConnection::ConnectionScheme.options - HttpConnection::NegotiateOptionNames) + {
+            # FtpClient takes none of the CA and trust store options of HTTP connections (qore#9124)
+            "options": (HttpConnection::ConnectionScheme.options - HttpConnection::NegotiateOptionNames
+                - HttpConnection::TrustOptionNames) + {
                 "password": <ConnectionOptionInfo>{
                     "display_name": "Password",
                     "short_desc": "Sets the password for authentication",
@@ -259,10 +273,13 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         } else if (sv.typeCode() == NT_STRING) {
             *bool b = parse_boolean_strict(sv);
             if (!exists b) {
+                # the value of a string that is not valid in its encoding, which cannot be written as text, is not
+                # given (qore#8875)
                 throw "CONNECTION-OPTION-ERROR", sprintf("Connection %y (type %y) data provider %y option "
-                    "\"ssl_verify_cert\" was passed with string %y, which is not a boolean value; expecting for "
+                    "\"ssl_verify_cert\" was passed with %s, which is not a boolean value; expecting for "
                     "example \"true\", \"false\", \"yes\", \"no\", \"1\" or \"0\"", name,
-                    getConnectionSchemeInfo().display_name, subtype, sv);
+                    getConnectionSchemeInfo().display_name, subtype,
+                    sv.isEncodingValid() ? sprintf("string %y", sv) : "a string");
             }
             sv = b;
         }
@@ -459,7 +476,10 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         \c ssl_verify_cert, so that the options of a \c conn:// location cannot set another TLS verification than the
         connection's
 
-        @throw LOCATION-ERROR empty path; path resolves outside the connection's base path
+        @throw LOCATION-ERROR empty path; path resolves outside the connection's base path; the path contains a
+        \c "\@", which could be taken for the end of user information and change the target of the location (an FTP
+        location has no percent-encoding to escape it); the user name or the password has a character that the user
+        information of a location cannot carry (see @ref AbstractConnection::checkFileLocationUserInfo())
 
         @note The returned location carries credentials; it must never appear in error messages or log output
 
@@ -467,6 +487,12 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
     */
     private *hash<FileLocationRedirect> getFileLocationRedirectImpl(string path, bool write) {
         string file_path = AbstractConnection::getConfinedFileLocationPath(name, urlh.path ?? "/", path);
+        # the FTP location handler does not decode percent-encoding, so a "@" cannot be escaped in the path; one
+        # could be taken for the end of user information and change the target of the location (qore#8931)
+        if (file_path =~ /@/) {
+            throw "LOCATION-ERROR", sprintf("the path of a file location of FTP connection %y cannot contain a "
+                "\"@\" character", name);
+        }
 
         # build the authority, merging in credentials from options when the URL does not carry them; this mirrors
         # the URL handling in getImpl()
@@ -474,8 +500,10 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         string host = format_url_host(urlh.host);
         string authority;
         if (opts.username.val() && opts.password.val() && (!urlh.username.val() || !urlh.password.val())) {
+            AbstractConnection::checkFileLocationUserInfo(name, opts.username, opts.password);
             authority = sprintf("%s:%s@%s", opts.username, opts.password, host);
         } else if (urlh.username.val() && urlh.password.val()) {
+            AbstractConnection::checkFileLocationUserInfo(name, urlh.username, urlh.password);
             authority = sprintf("%s:%s@%s", urlh.username, urlh.password, host);
         } else {
             authority = host;

@@ -435,9 +435,10 @@ public final class HttpClientCreatorProof {
             if (!m || !(m[0] ?? "").val() || (m[0] ?? "") =~ /@/) {
                 return False;
             }
-            # an authority followed by "?" or "#" is ambiguous: a client's URL with a path after it (QoreURL ends the
-            # authority at the first "/" and reads "?" as a query only when no path follows) has another host and port
-            # than the URL without the path, as a target-only URL is given (qore#7236)
+            # an authority followed by "?" or "#" is ambiguous: a client's URL with a path after it can have another
+            # host and port than the URL without the path, as a target-only URL is given (qore#7236): QoreURL takes a
+            # "?" or "/" followed by an "@" and a ":" as part of a password, and before qore#8827 it ended the
+            # authority neither at a "#" nor at a "?" that a "/" followed
             if (url =~ /^[A-Za-z][-A-Za-z0-9+.]*:\/\/[^\/?#]*[?#]/) {
                 return False;
             }

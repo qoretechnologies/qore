@@ -16,3 +16,4 @@ check_help qdbg-server
 # The remote client's option parser requires a URL even when showing help.
 check_help qdbg-remote ws://127.0.0.1/
 check_help qdbg-vsc-adapter
+check_help qdbg-mcp

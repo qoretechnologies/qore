@@ -1,0 +1,142 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires BulkSqlUtil
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class BulkUpsertOperationInvalidEncodingTest
+
+#! The errors of an upsert strategy and a bulk_load option that are not valid in their encodings (qore#9006)
+/** The value was written with "%y", which put the invalid bytes of a UTF-8 string in the message and raised
+    ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate
+*/
+class BulkUpsertOperationInvalidEncodingTest inherits QUnit::Test {
+    private {
+        *Datasource ds;
+        *SqlUtil::Table table;
+    }
+
+    constructor() : QUnit::Test("BulkUpsertOperationInvalidEncoding", "1.0") {
+        addTestCase("upsert strategy", \upsertStrategy());
+        addTestCase("bulk_load option", \bulkLoad());
+        addTestCase("field names of the data", \fieldNames());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifndef NoSqlite3
+        ds = new Datasource("sqlite3:x@:memory:");
+        ds.exec("create table bu_t (id integer not null primary key, name varchar(20))");
+        table = new SqlUtil::Table(ds, "bu_t");
+%endif
+    }
+
+    globalTearDown() {
+        if (ds) {
+            ds.rollback();
+        }
+    }
+
+    upsertStrategy() {
+        if (!table) {
+            testSkip("no sqlite3 module");
+        }
+        SqlUtil::Table t = table;
+        foreach string str in (invalidStrings()) {
+            checkException("BULK-UPSERT-ERROR", "strategy " + str.encoding(), getError(sub () {
+                new BulkUpsertOperation(t, {"upsert_strategy": str});
+            }), "^invalid upsert strategy code a string that is not valid in its encoding, expecting one of: ");
+        }
+        checkException("BULK-UPSERT-ERROR", "strategy valid", getError(sub () {
+            new BulkUpsertOperation(t, {"upsert_strategy": "zz"});
+        }), "^invalid upsert strategy code \"zz\", expecting one of: ");
+    }
+
+    #! the field names of the queued records and blocks were written with "%y"
+    fieldNames() {
+        if (!table) {
+            testSkip("no sqlite3 module");
+        }
+        SqlUtil::Table t = table;
+        string key = binary_to_string(<61ff>, "UTF-8");
+        checkException("BULK-SQL-OPERATION-ERROR", "field set", getError(sub () {
+            BulkInsertOperation op(t);
+            on_exit op.discard();
+            op.queueData(({"id": 1, "name": "a"}, {"id": 2, key: "b"}));
+        }), "^record 2/2 has a different field set; missing fields: \\[\"name\"\\]; extra fields: \\[a name that is "
+            "not valid in its encoding\\]; expected fields: \\[\"id\", \"name\"\\]$");
+        checkException("BULK-SQL-OPERATION-ERROR", "field set valid", getError(sub () {
+            BulkInsertOperation op(t);
+            on_exit op.discard();
+            op.queueData(({"id": 1, "name": "a"}, {"id": 2, "zz": "b"}));
+        }), "^record 2/2 has a different field set; missing fields: \\[\"name\"\\]; extra fields: \\[\"zz\"\\]; "
+            "expected fields: \\[\"id\", \"name\"\\]$");
+        checkException("BULK-SQL-OPERATION-ERROR", "field values", getError(sub () {
+            BulkInsertOperation op(t);
+            on_exit op.discard();
+            op.queueData({"id": (1, 2), key: ("a",)});
+        }), "^field a name that is not valid in its encoding has 1 values but the record block has 2 records$");
+        checkException("BULK-SQL-OPERATION-ERROR", "field values valid", getError(sub () {
+            BulkInsertOperation op(t);
+            on_exit op.discard();
+            op.queueData({"id": (1, 2), "name": ("a",)});
+        }), "^field \"name\" has 1 values but the record block has 2 records$");
+    }
+
+    bulkLoad() {
+        if (!table) {
+            testSkip("no sqlite3 module");
+        }
+        SqlUtil::Table t = table;
+        foreach string str in (invalidStrings()) {
+            checkException("BULK-SQL-OPERATION-ERROR", "bulk_load " + str.encoding(), getError(sub () {
+                new BulkUpsertOperation(t, {"bulk_load": str});
+            }), "^invalid bulk_load option a string that is not valid in its encoding; expected False, True, or "
+                "\"auto\"$");
+        }
+        checkException("BULK-SQL-OPERATION-ERROR", "bulk_load valid", getError(sub () {
+            new BulkUpsertOperation(t, {"bulk_load": "zz"});
+        }), "^invalid bulk_load option \"zz\"; expected False, True, or \"auto\"$");
+        # a valid value is accepted as before
+        assertEq("BulkUpsertOperation", new BulkUpsertOperation(t, {"bulk_load": "auto"}).className());
+    }
+
+    #! checks an error: its code and its message, which is valid in its encoding
+    private checkException(string err, string label, *hash<ExceptionInfo> ex, string regex) {
+        if (!ex) {
+            assertTrue(False, label + ": no error");
+            return;
+        }
+        assertEq(err, ex.err, label);
+        assertTrue(ex.desc.isEncodingValid(), label + ": the message is valid in its encoding");
+        if (ex.desc.isEncodingValid()) {
+            assertRegex(regex, ex.desc, label);
+        }
+    }
+
+    #! returns the exception that the code raises, if any
+    private *hash<ExceptionInfo> getError(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! returns strings that are not valid in their encodings: invalid UTF-8, and UTF-16LE with a lone surrogate
+    private list<string> invalidStrings() {
+        return (
+            binary_to_string(<61ff>, "UTF-8"),
+            binary_to_string(binary(convert_encoding("abc", "UTF-16LE")) + <00d8>, "UTF-16LE"),
+        );
+    }
+}

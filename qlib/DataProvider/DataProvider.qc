@@ -433,6 +433,10 @@ public class DataProvider {
     }
 
     private:internal {
+        #! The modules of QORE_DATA_PROVIDERS in the environment that the module's Program got, read when the module
+        #! is loaded: the code that calls the module may not read it (qore#9153)
+        static *string env_data_providers = ENV.QORE_DATA_PROVIDERS;
+
         #! data provider factory cache
         static hash<string, AbstractDataProviderFactory> factory_cache = {};
 
@@ -827,6 +831,18 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
 
     # process-wide registry getter (qore#8245)
     #! Returns the given data provider factory or @ref nothing if not present
+    /** @param name the name of the data provider factory to retrieve
+
+        @return the given data provider factory, or @ref nothing if the factory is unknown
+
+        @throw PROVIDER-ERROR the caller is governed by a sandbox and the factory is known (in @ref FactoryMap or the
+        data provider index) but its module is not loaded in the current process
+
+        @note A sandboxed caller can retrieve factories that are already registered in the process, but cannot load
+        factory modules on demand; for factory metadata without loading modules, use
+        @ref tryGetFactoryInfoAsData() or
+        @ref ProviderIndexUtil::ProviderIndexUtil::tryGetIndexedFactoryInfo() "ProviderIndexUtil::tryGetIndexedFactoryInfo()"
+    */
     static *AbstractDataProviderFactory getFactory(string name) {
         DataProvider::checkRequest();
         *AbstractDataProviderFactory factory;
@@ -835,7 +851,17 @@ DataProvider::setModuleHostHooks("TypeScriptActionInterface", {
             on_exit factory_cache_lock.exit();
             factory = factory_cache{name};
         }
-        if (!factory && !ProviderIndexUtil::checkFactoryModule(name)) {
+        if (factory) {
+            return factory;
+        }
+        if (SandboxManager::isSandboxed()) {
+            if (FactoryMap.hasKey(name) || inlist(name, ProviderIndexUtil::getIndexedFactories() ?? ())) {
+                throw "PROVIDER-ERROR", sprintf("data provider factory %y is not loaded and cannot be loaded from "
+                    "a sandbox", name);
+            }
+            return;
+        }
+        if (!ProviderIndexUtil::checkFactoryModule(name)) {
             *string module_name = FactoryMap{name} ?? DataProvider::tryGetFactoryModuleName(name);
             if (!module_name) {
                 return;
@@ -980,15 +1006,17 @@ DbDataProvider db = DataProvider::getFactoryObjectFromStringUseEnv("db{datasourc
         AbstractDataProviderFactory factory;
         if (*AbstractDataProviderFactory cached = DataProvider::getFactory(info.name)) {
             factory = cached;
-        } else if ((*string factory_name = FactoryMap{info.name}) && DataProvider::tryLoad(factory_name)) {
-            factory = DataProvider::getFactoryEx(info.name);
-        } else {
-            *object v = DataProvider::loadFromEnvironment("get_data_provider_map", "data provider", <SymbolInfo>{
-                "type": "factory",
-                "name": info.name,
-            });
-            if (v) {
-                factory = cast<AbstractDataProviderFactory>(v);
+        } else if (!SandboxManager::isSandboxed()) {
+            if ((*string factory_name = FactoryMap{info.name}) && DataProvider::tryLoad(factory_name)) {
+                factory = DataProvider::getFactoryEx(info.name);
+            } else {
+                *object v = DataProvider::loadFromEnvironment("get_data_provider_map", "data provider", <SymbolInfo>{
+                    "type": "factory",
+                    "name": info.name,
+                });
+                if (v) {
+                    factory = cast<AbstractDataProviderFactory>(v);
+                }
             }
         }
         if (factory) {
@@ -1092,8 +1120,11 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
     /** The info is taken from the registered factory, if the factory is registered in the current process;
         otherwise from the data provider index, if the index records it (see
         @ref ProviderIndexUtil::ProviderIndexUtil::tryGetIndexedFactoryInfo() "ProviderIndexUtil::tryGetIndexedFactoryInfo()"),
-        in which case no module is loaded; otherwise the factory's module is loaded on demand, as with
-        @ref getFactory().
+        in which case no module is loaded.  When the index records factory info
+        (@ref ProviderIndexUtil::ProviderIndexUtil::hasIndexedFactoryInfo() "ProviderIndexUtil::hasIndexedFactoryInfo()")
+        or a sandbox governs the caller, no factory module is loaded on demand and @ref nothing is returned on a miss;
+        otherwise (trusted caller without indexed factory info, such as when no index is configured or its factory info
+        is unreadable) the factory's module is loaded on demand, as with @ref getFactory().
 
         @param name the factory name
         @param with_type_info if @ref True then more type information is returned, as with
@@ -1128,6 +1159,11 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         if (*hash<auto> info = ProviderIndexUtil::tryGetIndexedFactoryInfo(name)) {
             # the index holds the info with type information
             return with_type_info ? info : DataProvider::getFactoryInfoWithoutTypeInfo(info);
+        }
+        # when a provider index with factory info is configured, or a sandbox governs the caller,
+        # do not load factory modules on demand for a metadata lookup (qore#9062)
+        if (ProviderIndexUtil::hasIndexedFactoryInfo() || SandboxManager::isSandboxed()) {
+            return;
         }
         factory = DataProvider::getFactory(name);
         if (factory) {
@@ -1305,6 +1341,9 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
 
         @return the given data provider type; @ref NOTHING is returned if the type cannot be resolved
 
+        @throw PROVIDER-ERROR the caller is governed by a sandbox and the path is in a type module of
+        @ref TypeMap that is not loaded: sandboxed code loads no type module on demand (qore#9062)
+
         @note types are stored based on the path provided which may differ from their type names (which may be generic
         and therefore not suitable for indexing)
     */
@@ -1319,7 +1358,8 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
 
         @return the given data provider type; an exception is thrown if the data provide is unknown
 
-        @throw PROVIDER-ERROR the given data provider type path is unknown
+        @throw PROVIDER-ERROR the given data provider type path is unknown, or the caller is governed by a sandbox and
+        the path is in a type module of @ref TypeMap that is not loaded (qore#9062)
 
         @note types are stored based on the path provided which may differ from their type names (which may be generic
         and therefore not suitable for indexing)
@@ -1354,7 +1394,14 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
     }
 
     #! Registers all known data provider factories
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is governed by a sandbox
+    */
     static registerKnownFactories() [dom=PROCESS_CONTROL] {
+        if (SandboxManager::isSandboxed()) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED",
+                "sandboxed code cannot register known data provider factories; bulk factory module loading is "
+                "restricted to trusted host code";
+        }
         # load known modules
         map DataProvider::tryLoad($1, True), FactoryModuleList;
     }
@@ -1367,10 +1414,17 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         @return every failed built-in factory module in stable module-name order; an empty list means that all known
             factory modules loaded successfully
 
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is governed by a sandbox
+
         @since DataProvider 3.8
     */
     static list<hash<DataProviderFactoryModuleLoadFailureInfo>>
             registerKnownFactoriesWithReport() [dom=PROCESS_CONTROL] {
+        if (SandboxManager::isSandboxed()) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED",
+                "sandboxed code cannot register known data provider factories; bulk factory module loading is "
+                "restricted to trusted host code";
+        }
         list<hash<DataProviderFactoryModuleLoadFailureInfo>> failures
             = new list<hash<DataProviderFactoryModuleLoadFailureInfo>>();
         foreach string module_name in (sort(FactoryModuleList)) {
@@ -1951,7 +2005,14 @@ if (errors) {
     }
 
     #! Loads data providers from the environment
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is governed by a sandbox
+    */
     static loadProvidersFromEnvironment(*LoggerInterface logger) {
+        if (SandboxManager::isSandboxed()) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED",
+                "sandboxed code cannot load data providers from the environment; bulk environment module loading "
+                "is restricted to trusted host code";
+        }
         DataProvider::loadFromEnvironment("get_data_provider_map", "data provider", NOTHING, logger);
     }
 
@@ -1972,10 +2033,18 @@ if (errors) {
         the variable, or \c "QORE_DATA_PROVIDERS (nested)" for a provider module that such a module names), \c description is a generic text and \c argument is not set, as the module names, their paths
         and the texts of their errors are information about the host (see @ref sandbox_ambient_host_data)
 
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is governed by a sandbox, as for
+        @ref loadProvidersFromEnvironment() (qore#9062)
+
         @since DataProvider 3.8
     */
     static list<hash<DataProviderEnvironmentLoadFailureInfo>> loadProvidersFromEnvironmentWithReport(
             *LoggerInterface logger) {
+        if (SandboxManager::isSandboxed()) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED",
+                "sandboxed code cannot load data providers from the environment; bulk environment module loading "
+                "is restricted to trusted host code";
+        }
         list<hash<DataProviderEnvironmentLoadFailureInfo>> failures
             = new list<hash<DataProviderEnvironmentLoadFailureInfo>>();
         DataProvider::loadFromEnvironment("get_data_provider_map", "data provider", NOTHING, logger,
@@ -2041,23 +2110,42 @@ if (errors) {
         gets a data provider only for a connection or datasource of a provider module that declares that it resolves
         names for the calling code (see the documentation of the provider modules in the ConnectionProvider and
         DatasourceProvider modules); for any other name, @ref nothing is returned as for an unknown name
+
+        @note For code that a sandbox governs, no module of \c QORE_DATA_PROVIDERS is loaded: if the variable is set,
+        the name is looked up once with the modules that are loaded already (qore#9062)
     */
     static *AbstractDataProvider tryLoadProviderForConnectionFromEnv(string name, *string subtype,
             *LoggerInterface logger) {
         load_module("ConnectionProvider");
         load_module("DatasourceProvider");
-        *object v = DataProvider::loadFromEnvironment("get_data_provider_map", "data provider", <SymbolInfo>{
+        hash<SymbolInfo> info = <SymbolInfo>{
             "type": "connection",
             "name": name,
             "subtype": subtype,
-        }, logger);
+        };
+        *object v;
+        if (SandboxManager::isSandboxed()) {
+            # sandboxed code loads no module of the environment (qore#9062)
+            if (DataProvider::envModuleList(DataProvider::envModulesLive())) {
+                v = DataProvider::checkSymbol(info, logger);
+            }
+        } else {
+            v = DataProvider::loadFromEnvironment("get_data_provider_map", "data provider", info, logger);
+        }
         if (v) {
             return cast<AbstractDataProvider>(v);
         }
     }
 
     #! Registers all known data provider types
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is governed by a sandbox
+    */
     static registerKnownTypes() [dom=PROCESS_CONTROL] {
+        if (SandboxManager::isSandboxed()) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED",
+                "sandboxed code cannot register known data provider types; bulk type module loading is "
+                "restricted to trusted host code";
+        }
         # register basic qore types
         DataProvider::registerType("qore/hash", new HashDataType());
         DataProvider::registerType("qore/string", new QoreStringDataType());
@@ -2072,7 +2160,14 @@ if (errors) {
     }
 
     #! Loads data types from the environment
+    /** @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is governed by a sandbox
+    */
     static loadTypesFromEnvironment(*LoggerInterface logger) {
+        if (SandboxManager::isSandboxed()) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED",
+                "sandboxed code cannot load data provider types from the environment; bulk environment module "
+                "loading is restricted to trusted host code";
+        }
         DataProvider::loadFromEnvironment("get_type_provider_map", "type", NOTHING, logger);
     }
 
@@ -2193,7 +2288,7 @@ if (action.data_provider_info) {
         foreach string key in (DataProviderInfoOptionMembers) {
             rv{key} = exists info{key} ? (map {
                 $1.key: cast<hash<DataProviderOptionInfo>>(getMembersExcept($1.value, "type_info") + {
-                    "type": (map AbstractDataProviderType::get($1), $1.value.type_info),
+                    "type": (map Priv::get_data_type($1), $1.value.type_info),
                 }),
             }, info{key}.pairIterator()) : NOTHING;
         }
@@ -2201,17 +2296,17 @@ if (action.data_provider_info) {
             $1.key: cast<hash<DataProviderExpressionInfo>>(
                 getMembersExcept($1.value, ("args", "return_type_info")) + {
                 "args": (map <DataProviderSignatureTypeInfo>{
-                    "type": AbstractDataProviderType::get($1.type_info),
+                    "type": Priv::get_data_type($1.type_info),
                     "type_code": $1.type_code,
                 }, $1.value.args),
-                "return_type": AbstractDataProviderType::get($1.value.return_type_info),
+                "return_type": Priv::get_data_type($1.value.return_type_info),
             }),
         }, info.expressions.pairIterator()) : NOTHING;
         foreach string key in ("events", "messages") {
             rv{key} = exists info{key} ? (map {
                 $1.key: <DataProviderMessageInfo>{
                     "desc": $1.value.desc,
-                    "type": AbstractDataProviderType::get($1.value.type_info),
+                    "type": Priv::get_data_type($1.value.type_info),
                 },
             }, info{key}.pairIterator()) : NOTHING;
         }
@@ -2431,7 +2526,7 @@ if (action.data_provider_info) {
 
     #! Returns the modules of QORE_DATA_PROVIDERS for the current caller (see envModulesLive())
     private:internal static list<string> envModuleList(bool live) {
-        *string prov = live ? getenv("QORE_DATA_PROVIDERS") : ENV.QORE_DATA_PROVIDERS;
+        *string prov = live ? getenv("QORE_DATA_PROVIDERS") : env_data_providers;
         return prov ? prov.split(PathSep) : ();
     }
 
@@ -2450,7 +2545,8 @@ if (action.data_provider_info) {
         list<string> pl = DataProvider::envModuleList(DataProvider::envModulesLive());
         if (pl) {
             foreach string mod in (pl) {
-                *Program p;
+                # a typed receiver: the calls are resolved when the module is parsed
+                Program p;
                 try {
                     p = DataProviderEnvironmentProgramLoader::load(mod);
                 } catch (hash<ExceptionInfo> ex) {
@@ -2480,6 +2576,14 @@ if (action.data_provider_info) {
     #! Tries to load the given type
     private static *DataProviderTypeEntry tryLoadTypeFromPath(list<string> type_path) {
         string key = type_path[0 .. (type_path.size() - 2)].join("/");
+        # sandboxed code loads no type module, neither a known one nor one of the environment (qore#9062)
+        if (SandboxManager::isSandboxed()) {
+            if (TypeMap{key}) {
+                throw "PROVIDER-ERROR", sprintf("data provider type %y is not loaded and cannot be loaded from a "
+                    "sandbox", type_path.join("/"));
+            }
+            return;
+        }
         *string module_name = TypeMap{key} ?? DataProvider::tryGetTypeModuleName(key);
         if (!module_name) {
             return;
@@ -2527,7 +2631,8 @@ if (action.data_provider_info) {
                     }
                     continue;
                 }
-                *Program p;
+                # a typed receiver: the calls are resolved when the module is parsed
+                Program p;
                 try {
                     p = DataProviderEnvironmentProgramLoader::load(mod);
                 } catch (hash<ExceptionInfo> ex) {
@@ -2916,9 +3021,60 @@ class DataProviderGlobalLogger {
     loads the module of a factory, uses this, also for code that is restricted from the domain (qore#6337)
 */
 class DataProviderModuleLoader {
-    #! Loads every known data provider factory module, as DataProvider::registerKnownFactories() does
-    static loadKnownFactories() {
+    #! Returns True if a provider index directory is configured in ProviderIndexUtil
+    /** Delegates to @ref ProviderIndexUtil::ProviderIndexUtil::hasConfiguredIndexDir()
+        "ProviderIndexUtil::hasConfiguredIndexDir()", using the exact same source of truth that the index reader
+        (\c checkAppModule() / \c checkDataIndex()) uses: the process's startup \c QORE_PROVIDER_INDEX_DIR or a
+        directory set through @ref ProviderIndexUtil::ProviderIndexUtil::setEnvironmentVariable()
+        "ProviderIndexUtil::setEnvironmentVariable()".  Raw runtime \c setenv() / \c unsetenv() calls do not change
+        \c ProviderIndexUtil's configuration, so the discovery gate and the index reader cannot diverge, and sandboxed
+        or \c PO_NO_EXTERNAL_INFO callers ignore raw process environment mutations (qore#8930).
+    */
+    static bool hasProviderIndexDir() {
+        return ProviderIndexUtil::hasConfiguredIndexDir();
+    }
+
+    #! Loads every known data provider factory module unless a provider index directory is configured or a sandbox
+    #! governs the caller
+    /** A sandboxed caller resolves applications and actions only from already-registered modules or from a provider
+        index configured by the host; on a lookup miss without an index, it must not trigger loading every module in
+        @ref DataProvider::FactoryModuleList (qore#8930, qore#9002).
+
+        Uses @ref Qore::SandboxManager::isSandboxed() "SandboxManager::isSandboxed()" (enforced by
+        @ref loadKnownFactories()) so every sandbox enforcement level — including
+        @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY", resource-limit-only sandboxes with uncontrolled APIs allowed,
+        policy barriers, and sandbox-owned objects — avoids mutating process-wide module state on a lookup miss.
+
+        @return True if known factory modules were loaded, False if skipped because a provider index directory is
+        configured or a sandbox governs the caller
+    */
+    static bool loadKnownFactoriesIfNoIndex() {
+        if (DataProviderModuleLoader::hasProviderIndexDir()) {
+            return False;
+        }
+        return DataProviderModuleLoader::loadKnownFactories();
+    }
+
+    #! Loads every known data provider factory module from @ref DataProvider::FactoryModuleList
+    /** No-op returning @ref False when a sandbox governs the caller (qore#9002).  Unlike the explicit public API
+        @ref DataProvider::registerKnownFactories() "DataProvider::registerKnownFactories()", this internal bulk
+        discovery helper refuses sandboxed callers unconditionally (including
+        @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" sandboxes).
+
+        Intentionally not cached across calls (qore#8930):
+        - the module search path can change at runtime (\c %%prepend-module-path, \c %%append-module-path,
+          \c ModuleManager::addModuleDir()) and cannot be observed from Qore code;
+        - caching failed loads could carry a restricted caller's module-load failures over to later trusted callers;
+        - \c DataProvider::registerKnownFactoriesWithReport() requires actual load failures on each call.
+
+        @return True if known factory modules were loaded, False if skipped because a sandbox governs the caller
+    */
+    static bool loadKnownFactories() {
+        if (SandboxManager::isSandboxed()) {
+            return False;
+        }
         map DataProviderModuleLoader::tryLoad($1, True), DataProvider::FactoryModuleList;
+        return True;
     }
 
     #! Loads a module and rolls back the registrations that its initialization made if loading it fails
@@ -3021,7 +3177,8 @@ class DataProviderEnvironmentProgramLoader {
 
     #! returns True if the entry is a module name, which the module path resolves, and not a path
     private:internal static bool isModuleName(string mod) {
-        return mod =~ /^[A-Za-z_][A-Za-z0-9_]*$/;
+        # "\z" and not "$", which also matches before a final newline
+        return mod =~ /^[A-Za-z_][A-Za-z0-9_]*\z/;
     }
 
     #! creates the capability; the method is called by name, so that the module can be loaded by any Program

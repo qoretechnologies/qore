@@ -74,6 +74,7 @@ Socket sub bind(string path) {
 
         SandboxManager manager();
         manager.setNetworkDefaultPolicy(True);
+        manager.setNetworkBindDefaultPolicy(True);
         manager.setFilesystemDefaultPolicy(False);
         manager.addFilesystemAllowedPath(allowed, QSEC_READ | QSEC_WRITE | QSEC_CREATE | QSEC_DELETE);
         sandbox = new Program(PO_MODERN);

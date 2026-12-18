@@ -53,6 +53,9 @@ class InfrastructureTest inherits QUnit::Test {
         addTestCase("hover — user-defined symbol not affected", \testHoverUserDefined());
         addTestCase("hover — unknown symbol returns empty", \testHoverUnknown());
         addTestCase("completion — builtin class in visible symbols", \testCompletionBuiltinClass());
+        addTestCase("completion — builtin function with the name of a method",
+            \testCompletionBuiltinFunctionMethodName());
+        addTestCase("initialize — null, integer and missing processId", \testInitializeProcessId());
         addTestCase("completion — dot access on builtin type", \testCompletionDotBuiltin());
         addTestCase("completion — scope access on builtin class", \testCompletionScopeBuiltin());
         addTestCase("completion resolve — enriches with documentation", \testCompletionResolve());
@@ -344,6 +347,38 @@ class InfrastructureTest inherits QUnit::Test {
         } else {
             testSkip("no completion results (metadata may not be available)");
         }
+    }
+
+    #! a builtin function is completed also when methods of builtin classes have its name (File::printf() and
+    #! StreamWriter::printf() are indexed before the function printf())
+    testCompletionBuiltinFunctionMethodName() {
+        string uri = setupDoc("%modern\nsub test() {\n    pri\n}\n");
+        hash<string, int> kinds = map {$1.label: $1.kind}, sendCompletion(uri, 2, 7).items;
+        # LSP CompletionItemKind 3 is Function
+        assertEq(3, kinds.printf, "printf() is completed as a function");
+        assertEq(3, kinds.print, "print() is completed as a function");
+        assertTrue(exists kinds."private", "the keyword private is still completed");
+    }
+
+    #! an LSP client without a process ID of its own, such as a browser, sends a null processId; the attribute is
+    #! still required
+    testInitializeProcessId() {
+        foreach auto pid in (NULL, getpid()) {
+            QLS::QLSServer srv();
+            hash<auto> resp = parse_json(srv.handleRequest(make_json(makeRequest("initialize", {
+                "processId": pid,
+                "capabilities": {},
+            })))[0]);
+            assertFalse(resp.hasKey("error"), sprintf("initialize with processId %y succeeds: %y", pid, resp.error));
+            assertEq(Type::Hash, resp.result.capabilities.type(),
+                sprintf("the server's capabilities are returned for processId %y", pid));
+        }
+        QLS::QLSServer srv();
+        hash<auto> resp = parse_json(srv.handleRequest(make_json(makeRequest("initialize", {
+            "capabilities": {},
+        })))[0]);
+        assertTrue(resp.hasKey("error"), "initialize without processId is rejected");
+        assertFalse(resp.hasKey("result"), "initialize without processId returns no result");
     }
 
     testCompletionDotBuiltin() {

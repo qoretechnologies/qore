@@ -1,0 +1,256 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS setup of HTTP/1.1, HTTP/2 and HTTP/3 (QUIC) client connections: the CA and client certificate loaded by OpenSSL
+# test-loopback: localhost - the TLS servers listen on both loopback addresses with the same port
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class HttpClientTlsSetupErrorTest
+
+#! A TLS endpoint that answers every request
+class OkEndpoint inherits AbstractHttpRequestHandler {
+    public {
+        int port;
+    }
+
+    private {
+        HttpServer server;
+    }
+
+    constructor(string cert, string key) {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("tls-setup-endpoint", LoggerLevel::getLevelInfo()),
+        });
+        server.setDefaultHandler("all", self);
+        port = add_loopback_listeners(server, {"cert": new SSLCertificate(cert), "key": new SSLPrivateKey(key)});
+    }
+
+    destructor() {
+        delete server;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "{}", {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! Tests the error of a connection whose TLS setup fails (qore#9329, qore#8969)
+/** A TLS setup failure of a connection (a CA file that cannot be loaded, a client certificate and key that do not
+    match) is the error of the connection: it names the cause, as the failure of the TLS handshake does, and no
+    connection candidate (HTTP/1.1, HTTP/2, HTTP/3) is left without an error, which is an assertion failure in a
+    debug build and the error "closed without an error" in a release build.
+
+    The failure is reported at once, not when the wait for the connection times out, by the connection manager and by
+    the HTTPClient class, with the original error in the argument of the manager's error; the error of a CA file does
+    not give its location, over TCP or QUIC; and a failed connection is not left in the manager's pool (qore#8969).
+*/
+class HttpClientTlsSetupErrorTest inherits QUnit::Test {
+    public {
+        #! the connect timeout of the clients: a connection that does not fail waits for it
+        const ConnectTimeout = 20s;
+        #! the longest time that a failure of the TLS setup may take: well below the connect timeout
+        const MaxElapsedUs = 8000000;
+    }
+
+    private {
+        *TmpDir tmp;
+        #! the CA file that cannot be read
+        *string unreadable_ca;
+        *ServiceTlsPki pki;
+        *OkEndpoint endpoint;
+    }
+
+    constructor() : QUnit::Test("HttpClientTlsSetupErrorTest", "1.0") {
+        foreach string protocol in ("h1", "h2", "h3", "auto") {
+            addTestCase("CA file that does not exist: " + protocol, \caFileTest(), (protocol, "missing"));
+            addTestCase("CA file that is not a certificate list: " + protocol, \caFileTest(), (protocol, "key"));
+            addTestCase("CA file that cannot be read: " + protocol, \caFileTest(), (protocol, "unreadable"));
+            addTestCase("client certificate and key that do not match: " + protocol, \clientKeyTest(), (protocol,));
+            addTestCase("a CA path that does not exist verifies nothing: " + protocol, \caPathTest(), (protocol,));
+            addTestCase("a failed connection is not pooled: " + protocol, \notPooledTest(), (protocol,));
+        }
+        foreach string version in ("1.1", "2.0", "auto", "3.0") {
+            addTestCase("HTTPClient: CA file that does not exist: " + version, \httpClientCaFileTest(),
+                (version, "missing"));
+            addTestCase("HTTPClient: CA file that is not a certificate list: " + version, \httpClientCaFileTest(),
+                (version, "key"));
+            addTestCase("HTTPClient: CA file that cannot be read: " + version, \httpClientCaFileTest(),
+                (version, "unreadable"));
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (ServiceTlsPki::unavailable()) {
+            return;
+        }
+        tmp = new TmpDir("http-tls-setup-");
+        pki = new ServiceTlsPki(tmp.path);
+        endpoint = new OkEndpoint(pki.localhost_cert, pki.localhost_key);
+        unreadable_ca = tmp.path + "/unreadable-ca.pem";
+        File f();
+        f.open2(unreadable_ca, O_CREAT | O_WRONLY | O_TRUNC, 0600);
+        f.write(pki.ca_pem);
+        f.close();
+        chmod(unreadable_ca, 0);
+    }
+
+    globalTearDown() {
+        remove endpoint;
+        remove pki;
+        remove tmp;
+    }
+
+    setUp() {
+        if (!pki) {
+            testSkip(ServiceTlsPki::unavailable());
+        }
+    }
+
+    #! Returns the options of a connection manager for the protocol
+    private static hash<HttpClientConnectionManagerOptions> managerOptions(string protocol, hash<auto> opts) {
+        hash<auto> o = {"connect_timeout": ConnectTimeout, "request_timeout": ConnectTimeout + 5s,
+            "max_request_retries": 0} + opts;
+        if (protocol != "auto") {
+            o.protocol = protocol;
+        }
+        return cast<hash<HttpClientConnectionManagerOptions>>(o);
+    }
+
+    #! Makes a request with the options; returns the error raised, which the request must raise
+    private hash<ExceptionInfo> requestError(string protocol, hash<auto> opts) {
+        HttpClientConnectionManager mgr(managerOptions(protocol, opts));
+        on_exit mgr.closeAll();
+        return managerRequestError(mgr, protocol);
+    }
+
+    #! Makes a request with the manager; returns the error raised, which the request must raise at once
+    private hash<ExceptionInfo> managerRequestError(HttpClientConnectionManager mgr, string label) {
+        int start = clock_getmicros_monotonic();
+        try {
+            mgr.request(sprintf("https://localhost:%d", endpoint.port), "GET", "/", NOTHING);
+        } catch (hash<ExceptionInfo> ex) {
+            # the failure is reported at once, not when the wait for the connection times out (qore#8969)
+            assertLt(MaxElapsedUs, clock_getmicros_monotonic() - start, label + ": the failure is reported at once");
+            return ex;
+        }
+        throw "NO-ERROR", "the request did not fail";
+    }
+
+    #! Returns the CA file of a kind of failure
+    private string caFile(string kind) {
+        switch (kind) {
+            case "missing": return tmp.path + "/missing-ca.pem";
+            case "key": return pki.localhost_key;
+            case "unreadable": return unreadable_ca;
+        }
+        throw "TEST-ERROR", sprintf("unknown kind %y", kind);
+    }
+
+    #! Skips the test of a CA file that cannot be read when it can be read
+    private checkUnreadable(string kind) {
+        if (kind == "unreadable" && !getuid()) {
+            testSkip("root can read a file without read permission");
+        }
+    }
+
+    #! Checks that an error does not give the location of the CA file, nor its argument (qore#8969)
+    private checkNoLocation(hash<ExceptionInfo> ex, string label) {
+        assertEq(-1, ex.desc.find(tmp.path), label + ": the location is not given");
+        if (ex.arg.typeCode() == NT_HASH) {
+            assertEq(-1, (ex.arg.desc ?? "").find(tmp.path), label + ": the location is not given in the argument");
+        }
+    }
+
+    #! Checks that the error is that of the TLS setup, with the cause in it
+    private checkSetupError(hash<ExceptionInfo> ex, string cause_regex) {
+        assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, ex.desc);
+        assertRegex(cause_regex, ex.desc);
+        assertFalse(ex.desc =~ /closed without an error/, ex.desc);
+    }
+
+    caFileTest(string protocol, string kind) {
+        checkUnreadable(kind);
+        hash<ExceptionInfo> ex = requestError(protocol, {"ssl_ca_file": caFile(kind)});
+        # HTTP/1.1 and HTTP/2 report the failed load of the CA locations; HTTP/3 and the race that includes it report
+        # that the CA certificates cannot be loaded
+        checkSetupError(ex, "load_verify_locations|cannot load the CA certificates");
+        # the manager's error has the error of the connection in its argument (of the TCP connection in a race)
+        assertEq(protocol == "h3" ? "QUIC-SSL-ERROR" : "SOCKET-SSL-ERROR", ex.arg.err, "the original error");
+        assertRegex("load_verify_locations|cannot load the CA certificates", ex.arg.desc ?? "",
+            "the original description");
+        checkNoLocation(ex, protocol);
+    }
+
+    #! The HTTPClient class fails at once with the error of its TLS setup (qore#8969)
+    httpClientCaFileTest(string version, string kind) {
+        checkUnreadable(kind);
+        int start = clock_getmicros_monotonic();
+        *hash<ExceptionInfo> ex;
+        try {
+            HTTPClient hc({
+                "url": sprintf("https://localhost:%d", endpoint.port),
+                "http_version": version,
+                "ssl_verify_cert": True,
+                "connect_timeout": ConnectTimeout,
+                "timeout": ConnectTimeout,
+                "ssl_ca_file": caFile(kind),
+            });
+            on_exit hc.disconnect();
+            hc.connect();
+        } catch (hash<ExceptionInfo> e) {
+            ex = e;
+        }
+        assertLt(MaxElapsedUs, clock_getmicros_monotonic() - start, "the failure is reported at once");
+        assertTrue(exists ex, "the connection fails");
+        if (!ex) {
+            return;
+        }
+        assertEq(version == "3.0" ? "QUIC-SSL-ERROR" : "SOCKET-SSL-ERROR", ex.err, ex.desc);
+        assertRegex("load_verify_locations|cannot load the CA certificates", ex.desc);
+        assertNRegex("timed out|without an error", ex.desc);
+        checkNoLocation(ex, version);
+    }
+
+    #! A connection that failed in its TLS setup is not left in the pool: the next request fails the same way
+    notPooledTest(string protocol) {
+        HttpClientConnectionManager mgr(managerOptions(protocol, {"ssl_ca_file": caFile("missing")}));
+        on_exit mgr.closeAll();
+        for (int i = 0; i < 2; ++i) {
+            string label = sprintf("%s: request %d", protocol, i);
+            hash<ExceptionInfo> ex = managerRequestError(mgr, label);
+            checkSetupError(ex, "load_verify_locations|cannot load the CA certificates");
+            assertRegex("(?i)no such file", ex.arg.desc ?? "", label + ": the original description");
+        }
+        assertEq(0, mgr.getStats().total_usable_connections, "no usable connection is left");
+    }
+
+    clientKeyTest(string protocol) {
+        hash<ExceptionInfo> ex = requestError(protocol, {
+            "client_cert": new SSLCertificate(pki.localhost_cert),
+            "client_pk": new SSLPrivateKey(pki.other_key),
+        });
+        checkSetupError(ex, "key values mismatch|failed to load client private key");
+    }
+
+    #! OpenSSL accepts a CA directory that does not exist: the certificate of the server is then not trusted
+    caPathTest(string protocol) {
+        hash<ExceptionInfo> ex = requestError(protocol, {"ssl_ca_path": tmp.path + "/missing-ca-dir"});
+        assertEq("SOCKET-SSL-ERROR", ex.err, ex.desc);
+        assertRegex("verify", ex.desc);
+    }
+}

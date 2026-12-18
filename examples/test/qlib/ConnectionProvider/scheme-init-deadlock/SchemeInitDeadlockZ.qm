@@ -1,0 +1,17 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+#! a plain module that the host's pending initialization loads (qore#9062)
+%modern
+
+module SchemeInitDeadlockZ {
+    version = "1.0";
+    desc = "a module loaded by a pending scheme initialization";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+public namespace SchemeInitDeadlockZ {
+public const Z = 1;
+}

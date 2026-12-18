@@ -171,7 +171,7 @@ static const QoreTypeInfo* qore_plus_container_type(qore_type_t lt, const QoreTy
 }
 
 QoreValue QorePlusOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
-    QoreOperandEvalHolder lh(left, xsink, this->snapshotLeft());
+    QoreLeftOperandEvalHolder lh(left, xsink, this->snapshotLeft());
     if (*xsink)
         return QoreValue();
     QoreOperandEvalHolder rh(right, xsink);
@@ -213,11 +213,13 @@ QoreValue QorePlusOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink
             QoreStringNodeValueHelper rstr(*rh);
             str->concat(*rstr, xsink);
         } else {
-            QoreStringValueHelper r(*rh, str->getEncoding(), xsink);
+            QoreStringValueHelper r(*rh, qore_string_private::get(**str)->getEffectiveEncoding(), xsink);
             if (*xsink)
                 return QoreValue();
             str->concat(*r, xsink);
         }
+        if (*xsink)
+            return QoreValue();
         return str.release();
     }
 
@@ -326,7 +328,7 @@ QoreValue QorePlusOperatorNode::evalImpl(bool& needs_deref, ExceptionSink* xsink
         const QoreHashNode* r = rh->get<const QoreHashNode>();
 
         ReferenceHolder<QoreHashNode> h(qore_object_private::get(*l)->getRuntimeMemberHash(xsink), xsink);
-        if (*xsink)
+        if (*xsink || !h)
             return QoreValue();
 
         h->merge(r, xsink);

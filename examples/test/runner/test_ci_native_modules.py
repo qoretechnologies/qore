@@ -59,6 +59,21 @@ class NativeModuleFarmTest(unittest.TestCase):
         path.chmod(0o755)
         return path
 
+    def fake_getconf(self, output, rc=0):
+        """Returns a PATH whose getconf prints the given GNU_LIBC_VERSION and exits with the given status (a getconf
+        that fails prints an error, as musl's does), so that the valgrind options of the gate command do not depend
+        on the glibc of the host"""
+        directory = self.root / "getconf-bin"
+        directory.mkdir(exist_ok=True)
+        getconf = directory / "getconf"
+        getconf.write_text("#!/bin/sh\n"
+                           "[ \"$1\" = GNU_LIBC_VERSION ] || { echo \"unexpected arguments: $*\" >&2; exit 2; }\n"
+                           f"printf '%s\\n' '{output}'\n"
+                           f"[ {rc} -eq 0 ] || echo 'getconf: GNU_LIBC_VERSION: unknown variable' >&2\n"
+                           f"exit {rc}\n")
+        getconf.chmod(0o755)
+        return str(directory) + os.pathsep + os.environ.get("PATH", "")
+
     def module_dir(self, name, files):
         """Makes a module directory with the given (empty) files"""
         path = self.root / name
@@ -123,7 +138,8 @@ class NativeModuleFarmTest(unittest.TestCase):
                                   "--fair-sched=no")):
             with self.subTest(caller=caller):
                 env = {k: v for k, v in os.environ.items() if k != "VALGRIND_OPTS"}
-                env.update(TMPDIR=str(self.root))
+                # a glibc that needs no --keep-debuginfo=yes (see test_gate_command_valgrind_keep_debuginfo)
+                env.update(TMPDIR=str(self.root), PATH=self.fake_getconf("glibc 2.42"))
                 if caller is not None:
                     env["VALGRIND_OPTS"] = caller
                 result = subprocess.run([ROOT / "examples/test/run-with-gate-env.sh", self.root, "sh", "-c",
@@ -131,6 +147,41 @@ class NativeModuleFarmTest(unittest.TestCase):
                                         cwd=ROOT, env=env, text=True, capture_output=True, timeout=60)
                 self.assertEqual(0, result.returncode, result.stdout + result.stderr)
                 self.assertEqual(expected, result.stdout.splitlines()[-1], result.stdout)
+
+    def test_gate_command_valgrind_keep_debuginfo(self):
+        """as run_tests.sh, the gate command adds --keep-debuginfo=yes on glibc 2.38 to 2.41, for the qore#8693
+        entries of valgrind.supp, unless the caller gives the option; a getconf that fails is not an affected glibc"""
+        self.fake_qore("2.4\n")
+        host = self.module_dir("installed modules", ("yaml-api-2.4.qmod",))
+        (self.root / "qore-external-module-dirs.txt").write_text(str(host) + "\n")
+        cases = [
+            # (getconf output, getconf status, the caller's VALGRIND_OPTS, expected options)
+            ("glibc 2.38", 0, None, "--fair-sched=yes --keep-debuginfo=yes"),
+            ("glibc 2.41", 0, None, "--fair-sched=yes --keep-debuginfo=yes"),
+            ("glibc 2.40.2", 0, "--num-callers=40", "--fair-sched=yes --keep-debuginfo=yes --num-callers=40"),
+            ("glibc 2.39", 0, "--keep-debuginfo=no", "--fair-sched=yes --keep-debuginfo=no"),
+            ("glibc 2.37", 0, None, "--fair-sched=yes"),
+            ("glibc 2.42", 0, None, "--fair-sched=yes"),
+            ("glibc 2.410", 0, None, "--fair-sched=yes"),
+            ("glibc 2.39", 1, None, "--fair-sched=yes"),
+            ("", 1, "--num-callers=40", "--fair-sched=yes --num-callers=40"),
+            # getconf absent from PATH: a stand-in exits 127, the shell's status for a command not found
+            ("", 127, None, "--fair-sched=yes"),
+            ("glibc 2.39", 127, "--num-callers=40", "--fair-sched=yes --num-callers=40"),
+        ]
+        for output, rc, caller, expected in cases:
+            with self.subTest(getconf=output, rc=rc, caller=caller):
+                env = {k: v for k, v in os.environ.items() if k != "VALGRIND_OPTS"}
+                env.update(TMPDIR=str(self.root), PATH=self.fake_getconf(output, rc))
+                if caller is not None:
+                    env["VALGRIND_OPTS"] = caller
+                result = subprocess.run([ROOT / "examples/test/run-with-gate-env.sh", self.root, "sh", "-c",
+                                         'printf "%s" "$VALGRIND_OPTS"'],
+                                        cwd=ROOT, env=env, text=True, capture_output=True, timeout=60)
+                self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                self.assertEqual(expected, result.stdout.splitlines()[-1], result.stdout)
+                self.assertNotIn("unknown variable", result.stdout + result.stderr)
+                self.assertNotIn("unexpected arguments", result.stdout + result.stderr)
 
     def test_only_loaded_api(self):
         mods = self.module_dir("mods", ("pgsql-api-2.0.qmod", "pgsql-api-2.1.qmod", "xml-api-2.0.qmod",

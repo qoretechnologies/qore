@@ -1257,6 +1257,7 @@ public class CSTTranslator {
 
     private hash<auto> translateEnumDecl(hash<auto> node) {
         *hash<auto> nameNode = findField(node, "name");
+        *hash<auto> baseTypeNode = findField(node, "base_type");
         *string mods = getModifiers(node);
 
         list<hash<auto>> members = ();
@@ -1285,6 +1286,10 @@ public class CSTTranslator {
         };
         if (exists mods) {
             result.modifiers = mods;
+        }
+        # the declared base type decides the type of the members; without it, it is inferred from their values
+        if (exists baseTypeNode) {
+            result.typeName = {"name": extractText(baseTypeNode)};
         }
         if (members.size() > 0) {
             result.declarations = members;
@@ -1730,8 +1735,9 @@ public class CSTTranslator {
             condition = 2;
         }
 
-        # Find the body block
-        *hash<auto> body = findType(node, "block");
+        # the body is the statement after the keyword (on_exit_statement: keyword, _statement): a block or a single
+        # statement, which is the only named node of the statement
+        *hash<auto> body = node.children[0];
 
         hash<auto> result = {
             "nodetype": ANT_Statement,

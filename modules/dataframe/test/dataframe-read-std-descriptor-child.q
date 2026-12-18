@@ -17,6 +17,22 @@ string dir = ARGV[2];
 
 list<string> lines = ();
 
+# runs of the debug hook that readCSV() calls between its two passes; it runs only on the seekable path, which needs
+# QoreFdStreambuf::seekoff() to report a position, so a count of 1 proves that the seek path ran (qore#8639)
+int pass1_hook_runs = 0;
+
+sub set_pass1_hook() {
+    if (Option::HAVE_LIBRARY_DEBUGGING) {
+        call_function("DataFrame::dbg_csv_set_pass1_hook", sub () { ++pass1_hook_runs; });
+    }
+}
+
+sub clear_pass1_hook() {
+    if (Option::HAVE_LIBRARY_DEBUGGING) {
+        call_function("DataFrame::dbg_csv_set_pass1_hook", NOTHING);
+    }
+}
+
 sub close_stdout() {
     hash<auto> c = cpp_api_fd_write_and_close(1, "/dev/null", "");
     if (!c.same_file || c.close_rc) {
@@ -61,10 +77,15 @@ try {
         close_stdout();
         *int before = Option::HAVE_LIBRARY_DEBUGGING
             ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
+        set_pass1_hook();
         DataFrame df = DataFrame::readCSV(csv_in);
+        clear_pass1_hook();
         *int after = Option::HAVE_LIBRARY_DEBUGGING
             ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
         push lines, sprintf("rows %d", df.numRows());
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            push lines, sprintf("pass1_hook_runs %d", pass1_hook_runs);
+        }
         push lines, sprintf("stdout_after %s", fd_is(1));
         if (exists before && exists after) {
             push lines, sprintf("moves_delta %d", after - before);
@@ -105,6 +126,7 @@ try {
             *int before = Option::HAVE_LIBRARY_DEBUGGING
                 ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
             Counter done(1);
+            set_pass1_hook();
             *DataFrame df;
             string bg_err = "";
             background sub () {
@@ -133,6 +155,7 @@ try {
             wf.close();
             done.waitForZero();
             keep_rd.close();
+            clear_pass1_hook();
             if (bg_err.val()) {
                 throw "READ-CSV-ERROR", bg_err;
             }
@@ -142,6 +165,9 @@ try {
             *int after = Option::HAVE_LIBRARY_DEBUGGING
                 ? call_function("dbg_std_descriptor_move_counts")[1] : NOTHING;
             push lines, sprintf("rows %d", df.numRows());
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                push lines, sprintf("pass1_hook_runs %d", pass1_hook_runs);
+            }
             push lines, sprintf("fd1_during %s", fd1_during);
             push lines, sprintf("stdout_after %s", fd_is(1));
             if (exists before && exists after) {

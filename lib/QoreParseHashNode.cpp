@@ -31,6 +31,7 @@
 
 #include <qore/Qore.h>
 #include "qore/intern/QoreParseHashNode.h"
+#include "qore/intern/QoreStatementTemps.h"
 #include "qore/intern/QoreHashNodeIntern.h"
 #include "qore/intern/QoreHashObjectDereferenceOperatorNode.h"
 #include "qore/intern/SelfVarrefNode.h"
@@ -414,6 +415,9 @@ QoreValue QoreParseHashNode::evalCommon(bool& needs_deref, ExceptionSink* xsink)
             needs_deref = false;
             return QoreValue();
         }
+        // a key borrowed from a variable is pinned while the value is evaluated, which can reassign the variable and
+        // free the key before it is used (qore#8997)
+        QoreBorrowedValuePin key_pin(k, keys[i].needsEval() && values[i].needsEval());
 
         ValueEvalOptimizedRefHolder v(values[i], xsink);
         if (xsink && *xsink) {

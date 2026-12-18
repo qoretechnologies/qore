@@ -106,4 +106,55 @@ static inline int qore_parse_url_port(const char* str, size_t len) {
     return (port >= 1 && port <= 65535) ? port : QORE_URL_PORT_OUT_OF_RANGE;
 }
 
+//! the form of an HTTP request target (RFC 9112 section 3.2)
+enum class QoreHttpTargetForm {
+    //! origin-form: an absolute path, always starting with \c "/"
+    Origin,
+    //! asterisk-form: \c "*" for a server-wide \c OPTIONS request
+    Asterisk,
+    //! authority-form: the \c "host:port" of a \c CONNECT request (not an extended \c CONNECT)
+    Authority,
+};
+
+//! returns the request target that an HTTP client sends for the given method and target (qore#9089)
+/** this is the one rule for the request target of every HTTP client request: the request line of HTTP/1 (where a
+    plain HTTP proxy gets the absolute-form built from it) and the \c ":path" pseudo-header of HTTP/2 and HTTP/3:
+    - a \c CONNECT request that is not an extended \c CONNECT keeps its target (the authority-form)
+    - \c "*" for an \c OPTIONS request is kept (the asterisk-form)
+    - any other target is sent in origin-form: an empty target is sent as \c "/", and a target that does not start
+      with \c "/" gets one prefixed, as Qore 2.x did, so that a target can never become part of the authority of a
+      URL that it is joined to (ex: \c "@host/x" in the absolute-form for a proxy)
+
+    @param method the method of the request
+    @param target the target given for the request; may be null
+    @param buf the storage for a target that is changed
+    @param form the form of the target returned
+    @param extended_connect true if the request is an extended \c CONNECT request (RFC 8441, RFC 9220: with a
+    \c ":protocol" pseudo-header), whose \c ":path" is in origin-form
+
+    @return the target to send: \a target itself, unless it is changed, then the value of \a buf (\c "" for a
+    \c CONNECT request without a target)
+*/
+static inline const char* qore_http_request_target(const char* method, const char* target, std::string& buf,
+        QoreHttpTargetForm& form, bool extended_connect = false) {
+    if (!extended_connect && method && !strcmp(method, "CONNECT")) {
+        form = QoreHttpTargetForm::Authority;
+        return target ? target : "";
+    }
+    if (target && target[0] == '/') {
+        form = QoreHttpTargetForm::Origin;
+        return target;
+    }
+    if (target && target[0] == '*' && !target[1] && method && !strcmp(method, "OPTIONS")) {
+        form = QoreHttpTargetForm::Asterisk;
+        return target;
+    }
+    form = QoreHttpTargetForm::Origin;
+    buf.assign(1, '/');
+    if (target) {
+        buf.append(target);
+    }
+    return buf.c_str();
+}
+
 #endif

@@ -1,0 +1,43 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The service clients of AssemblyAiRestClientIo (getServiceClient()) are clients of other origins: the TLS
+    verification opt-out of the API client applies only to the API host, and the service hosts are verified
+    (qore#9124).  No request is made: the TLS settings of the clients are checked.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires AssemblyAiRestClient
+%exec-class AssemblyAiServiceOriginTest
+
+class AssemblyAiServiceOriginTest inherits QUnit::Test {
+    constructor() : QUnit::Test("AssemblyAI service origin TLS", "1.0") {
+        addTestCase("the service clients verify their servers", \serviceTest());
+        set_return_value(main());
+    }
+
+    serviceTest() {
+        foreach hash<auto> opt_out in ({"accept_all_certs": True}, {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            foreach bool eu in ((False, True)) {
+                string what = sprintf("%y eu: %y", opt_out, eu);
+                AssemblyAiRestClientIo rc({"apikey": "k"} + opt_out
+                    + (eu ? {"url": "https://api.eu.assemblyai.com"} : {}));
+                on_exit rc.close();
+                # premise: the API client does not verify its server
+                assertTrue(rc.getConnectionManager().hasTlsVerificationOptOut(),
+                    what + ": the opt-out of the API client");
+                foreach string service in (("llm-gateway", "streaming", "agents", "sync", "dictation")) {
+                    AssemblyAiRestClientIo sc = rc.getServiceClient(service);
+                    on_exit sc.close();
+                    assertTrue(sc.getUrl().toString() != rc.getUrl().toString(), what + ": " + service);
+                    assertFalse(sc.getConnectionManager().hasTlsVerificationOptOut(),
+                        what + ": " + service + ": the service client verifies its server");
+                }
+            }
+        }
+    }
+}

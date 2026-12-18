@@ -17,6 +17,7 @@
 %requires ../../LiveProviderTest.qm
 %requires Mime
 %requires json
+%requires ../../RefusedQuicPort.qm
 
 %include ../../qore/classes/FtpServer.qc
 
@@ -190,8 +191,9 @@ public class GetFileFromUrlTest inherits QUnit::Test {
         assertEq(binary(), get_file_from_url(base + "/empty", <UrlRetrievalOptions>{"as_binary": True}));
 
         # connection errors are raised
-        int free_port = get_free_port();
-        assertThrows("HTTPCLIENT-CONNECT-ERROR", \get_file_from_url(), sprintf("http://localhost:%d/x", free_port));
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        assertThrows("HTTPCLIENT-CONNECT-ERROR", \get_file_from_url(), sprintf("http://127.0.0.1:%d/x", refused.port));
     }
 
     testGetFileFromUrlFtp() {

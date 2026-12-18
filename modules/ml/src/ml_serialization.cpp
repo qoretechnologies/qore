@@ -26,6 +26,7 @@
 */
 
 #include "ml_serialization.h"
+#include "qore/intern/QoreNeverDestroyed.h"
 
 #include <cmath>
 #include <cstdarg>
@@ -37,8 +38,8 @@ namespace MLSerialization {
 // --- Algorithm registry ---
 
 static std::map<std::string, DeserializeFunc>& getRegistry() {
-    static std::map<std::string, DeserializeFunc> registry;
-    return registry;
+    static QoreNeverDestroyed<std::map<std::string, DeserializeFunc>> registry;
+    return registry.value;
 }
 
 void registerAlgorithm(const std::string& name, DeserializeFunc func) {

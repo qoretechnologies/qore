@@ -966,7 +966,7 @@ static const struct {
 // Qore knows are
 static std::string qore_canonical_charset_name(const char* name) {
     for (const auto& label : qore_untrusted_charset_labels) {
-        if (!strcasecmp(name, label.name)) {
+        if (!qore_ascii_strcasecmp(name, label.name)) {
             return label.name;
         }
     }
@@ -994,7 +994,7 @@ const QoreEncoding* qore_find_untrusted_encoding(const char* name, size_t len) {
     // a label selects the encoding of its name, whatever encodings the program has registered (qore#6570: a program
     // that used "x-sjis" as a name registered an encoding of that name, which a later lookup of the label gave)
     for (const auto& label : qore_untrusted_charset_labels) {
-        if (!strcasecmp(name, label.label)) {
+        if (!qore_ascii_strcasecmp(name, label.label)) {
             const QoreEncoding* enc = qore_encoding_manager_ops::find(label.name);
             return enc ? enc : qore_encoding_manager_private::findCreateTrusted(label.name);
         }

@@ -1,0 +1,14 @@
+fn auto list: [1, 2, 1, 2]
+fn auto hash: {a: 1, b: [1, 2]}
+fn auto nested: [[1, 2], {k: "v"}, "s", [1, 2], {k: "v"}, "s"]
+fn auto loop: [1, 1, 1, 1, 1, 1, 1, 1]
+fn auto shared: [1, 2, 1, 2] [1, 2]
+fn auto then other: [1, 2, 1, 2, 3]
+fn auto reference: [1, 2, 1, 2]
+fn auto reference self: [1, 2, 1, 2, 1, 2, 1, 2]
+fn typed list: [1, 2, 1, 2]
+fn typed hash: {a: 1}
+fn auto string: "abab"
+top auto list: [1, 2, 1, 2]
+top auto hash: {a: 1}
+top typed list: [1, 2, 1, 2]

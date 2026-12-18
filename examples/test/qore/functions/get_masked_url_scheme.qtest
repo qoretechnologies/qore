@@ -1,0 +1,148 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../EncodingCapability.qm
+
+%exec-class GetMaskedUrlSchemeTest
+
+#! get_masked_url_scheme(): the scheme of a URL for messages, given only if it is a valid scheme (qore#8912)
+class GetMaskedUrlSchemeTest inherits QUnit::Test {
+    public {
+        #! valid schemes (RFC 3986 section 3.1), returned as given
+        const Valid = ("http", "HTTPS", "ws", "a", "Z", "a1", "svn+ssh", "x-y.z", "a+.-9", "mllps");
+
+        #! strings that are not schemes, masked
+        const Invalid = ("", "1http", "+a", "-a", ".a", "ht tp", "h_t", "h:t", "h/t", "h@t", "h%41",
+            "user:secret@host/p?u=x", "h\x00t", "http\x00", "\x00", "é", "hé", "h\tt", "h\nt", "<a>");
+    }
+
+    constructor() : QUnit::Test("get_masked_url_scheme", "1.0", \ARGV) {
+        addTestCase("valid schemes", \validTest());
+        addTestCase("invalid schemes", \invalidTest());
+        addTestCase("no scheme", \noSchemeTest());
+        addTestCase("the scheme that parse_url() returns", \parseUrlTest());
+        addTestCase("the rule of the builtin clients", \clientRuleTest());
+        set_return_value(main());
+    }
+
+    validTest() {
+        map assertEq($1, get_masked_url_scheme($1), $1), Valid;
+        # the string is returned as given: its encoding too
+        string s = convert_encoding("ftp", "ISO-8859-1");
+        assertEq("ISO-8859-1", get_masked_url_scheme(s).encoding());
+        # a scheme in an encoding whose bytes are not those of its characters in UTF-8 is read as text and returned as
+        # given (qore#9022)
+        # the reasons why the iconv library of the platform cannot convert to and from an encoding (musl has no EBCDIC)
+        list<string> skipped = ();
+        foreach string enc in ("UTF-16LE", "UTF-16BE", "IBM037") {
+            *string reason = encoding_cannot_convert(enc, "http");
+            if (reason) {
+                skipped += reason;
+                continue;
+            }
+            string e = convert_encoding("http", enc);
+            string rv = get_masked_url_scheme(e);
+            assertEq(binary(e), binary(rv), enc);
+            assertEq(enc, rv.encoding(), enc);
+        }
+        if (skipped) {
+            testSkip("%s", skipped.join("; "));
+        }
+    }
+
+    invalidTest() {
+        map assertEq("<masked>", get_masked_url_scheme($1), sprintf("%y", $1)), Invalid;
+        # a string in another encoding is read as text (qore#9022): one whose text is not a scheme gives "<masked>"
+        list<string> skipped = ();
+        foreach string enc in ("UTF-16LE", "UTF-16BE", "IBM037") {
+            *string reason = encoding_cannot_convert(enc, "usr:pw-");
+            if (reason) {
+                skipped += reason;
+                continue;
+            }
+            string pw = "pw-" + get_random_string();
+            string rv = get_masked_url_scheme(convert_encoding("usr:" + pw, enc));
+            assertEq(binary("<masked>"), binary(convert_encoding(rv, "UTF-8")), enc);
+            assertEq(-1, binary(rv).find(binary(convert_encoding(pw, enc))), enc + ": no password");
+        }
+        if (skipped) {
+            testSkip("%s", skipped.join("; "));
+        }
+    }
+
+    noSchemeTest() {
+        assertEq(NOTHING, get_masked_url_scheme());
+        assertEq(NOTHING, get_masked_url_scheme(NOTHING));
+        assertEq(NOTHING, get_masked_url_scheme(parse_url("host:80").protocol));
+    }
+
+    parseUrlTest() {
+        # the text before the first "://" of a string without a scheme is not a scheme: parse_url() refuses the
+        # string, so the protocol it returns is always a valid scheme (qore#8959)
+        string pw = "pw-" + get_random_string();
+        try {
+            parse_url("user:" + pw + "@host/p?u=x://y");
+            fail("expected an exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PARSE-URL-ERROR", ex.err);
+            assertEq(-1, ex.desc.find(pw));
+        }
+        # the same text is masked by this function when given from another source
+        assertEq("<masked>", get_masked_url_scheme("user:" + pw + "@host/p?u=x"));
+        assertEq("https", get_masked_url_scheme(parse_url("https://user:" + pw + "@host/p?u=x://y").protocol));
+    }
+
+    #! The function gives a scheme exactly when the builtin clients give it in their errors (the same check)
+    clientRuleTest() {
+        foreach string scheme in (Valid + Invalid) {
+            string url = scheme + "://host/";
+            # only the strings that parse_url() gives back as the scheme of a URL can be checked with a client
+            *string protocol;
+            try {
+                protocol = parse_url(url).protocol;
+            } catch (hash<ExceptionInfo> ex) {
+                continue;
+            }
+            if (protocol != scheme.lwr() || scheme.lwr() == "http" || scheme.lwr() == "https") {
+                continue;
+            }
+            # the client refuses a URL with a control character before it checks its scheme
+            if (scheme =~ /[\x00-\x1f\x7f]/) {
+                continue;
+            }
+            bool given = get_masked_url_scheme(scheme) == scheme;
+            try {
+                HTTPClient hc({"url": url});
+                fail(sprintf("%y: expected an exception", scheme));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("HTTP-CLIENT-UNKNOWN-PROTOCOL", ex.err, sprintf("%y: %s", scheme, ex.desc));
+                if (given) {
+                    assertRegex("protocol '" + quote_regex(scheme.lwr()) + "' is not supported", ex.desc,
+                        sprintf("%y", scheme));
+                } else {
+                    assertRegex("not a valid scheme", ex.desc, sprintf("%y", scheme));
+                }
+            }
+        }
+    }
+
+    #! Returns a random string of lower-case letters
+    private static string get_random_string(int len = 12) {
+        string rv;
+        for (int i = 0; i < len; ++i) {
+            rv += chr(ord("a") + rand() % 26);
+        }
+        return rv;
+    }
+
+    #! Returns a regular expression that matches the string as given
+    private static string quote_regex(string str) {
+        return regex_subst(str, "([.+*?()\\[\\]{}|^$\\\\-])", "\\\\$1", RE_Global);
+    }
+}

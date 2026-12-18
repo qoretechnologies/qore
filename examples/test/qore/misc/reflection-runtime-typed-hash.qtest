@@ -62,6 +62,10 @@ class ReflectionRuntimeTypedHashTest inherits QUnit::Test {
         addTestCase("two schemas in one process", \twoSchemas());
         addTestCase("reflection of an unnamed declaration", \reflectionOfUnnamed());
         addTestCase("created while a module loads", \createdDuringModuleLoad());
+        addTestCase("source location", \sourceLocation());
+        addTestCase("live count of a tenant is that of its Program", \liveCountPerProgram());
+        addTestCase("live count after its creator is deleted", \liveCountCreatorDeleted());
+        addTestCase("live count of code safety sandbox", \liveCountCodeSafety());
         set_return_value(main());
     }
 
@@ -250,6 +254,100 @@ class ReflectionRuntimeTypedHashTest inherits QUnit::Test {
             "    return th.doCast({\"id\": 1});\n"
             "}\n", "sandboxed");
         assertEq({"id": 1}, p.callFunction("run"));
+    }
+
+    sourceLocation() {
+        # a hashdecl created at runtime has no source: its location is the builtin one, and is the same for two
+        TypedHash a = TypedHash::create((field("id", "int"),), "A");
+        TypedHash b = TypedHash::create((field("x", "string"),), "B");
+        hash<SourceLocationInfo> loc = a.getSourceLocation();
+        assertEq("<builtin>", loc.file);
+        assertEq(-1, loc.line);
+        assertEq(loc, b.getSourceLocation());
+        # the location of a source declaration is not the builtin one
+        assertNeq("<builtin>", TypedHash::forName("SourceRow").getSourceLocation().file);
+    }
+
+    #! creates a tenant Program whose code can count and create runtime typed hashes
+    private Program tenant() {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse("%requires reflection\n"
+            "int sub live() { return TypedHash::getRuntimeCount(); }\n"
+            "list<TypedHash> sub make(int n) {\n"
+            "    list<TypedHash> l;\n"
+            "    for (int i = 0; i < n; ++i) {\n"
+            "        l += TypedHash::create(({\"name\": \"id\", \"type\": new Type(\"int\")},), \"T\");\n"
+            "    }\n"
+            "    return l;\n"
+            "}\n", "tenant");
+        p.run();
+        return p;
+    }
+
+    liveCountPerProgram() {
+        # the code of a tenant sees the typed hashes of its own Program only (qore#8764)
+        Program t = tenant();
+        Program t2 = tenant();
+        int host_base = liveCount();
+        assertEq(0, t.callFunction("live"));
+        # the host creates some: the tenant does not see them
+        TypedHash h1 = TypedHash::create((field("a", "int"),), "H1");
+        TypedHash h2 = TypedHash::create((field("a", "int"),), "H2");
+        assertEq(host_base + 2, liveCount());
+        assertEq(0, t.callFunction("live"));
+        # the tenant creates three: the host sees all of them, the tenant its own, another tenant none
+        auto keep = t.callFunction("make", 3);
+        assertEq(3, t.callFunction("live"));
+        assertEq(0, t2.callFunction("live"));
+        assertEq(host_base + 5, liveCount());
+        # a tenant that has no typed hashes of its own sees none, whatever the host and the others hold
+        auto keep2 = t2.callFunction("make", 1);
+        assertEq(1, t2.callFunction("live"));
+        assertEq(3, t.callFunction("live"));
+        assertEq(host_base + 6, liveCount());
+        # released declarations leave the count
+        keep = NOTHING;
+        keep2 = NOTHING;
+        assertEq(0, t.callFunction("live"));
+        assertEq(0, t2.callFunction("live"));
+        assertEq(host_base + 2, liveCount());
+    }
+
+    liveCountCreatorDeleted() {
+        # values keep the declarations alive after the Program that created them is deleted: they still count, and
+        # leave the count when released (the counter of the Program lives as long as they do)
+        int base = liveCount();
+        Program t = tenant();
+        auto keep = t.callFunction("make", 2);
+        assertEq(2, t.callFunction("live"));
+        assertEq(base + 2, liveCount());
+        list<hash<auto>> rows = map $1.doCast({"id": 1}), keep;
+        keep = NOTHING;
+        delete t;
+        assertEq(base + 2, liveCount());
+        rows = ();
+        assertEq(base, liveCount());
+    }
+
+    liveCountCodeSafety() {
+        # the code of a sandbox at the enforcement level of code safety is sandboxed too: it sees the typed hashes of
+        # its own Program only, as a tenant does (qore#8764)
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.parse("%requires reflection\nint sub live() { return TypedHash::getRuntimeCount(); }\n"
+            "list<TypedHash> sub make() { return (TypedHash::create(({\"name\": \"id\", \"type\": new Type(\"int\")},), \"S\"),); }\n",
+            "safe");
+        p.run();
+        TypedHash h = TypedHash::create((field("a", "int"),), "H");
+        assertGt(0, liveCount());
+        assertEq(0, p.callFunction("live"));
+        auto keep = p.callFunction("make");
+        assertEq(1, p.callFunction("live"));
+        keep = NOTHING;
+        assertEq(0, p.callFunction("live"));
     }
 
     encodings() {

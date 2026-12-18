@@ -261,7 +261,7 @@ public class GoogleCloudStorageUploadObjectDataProvider inherits GoogleCloudStor
         hash<auto> url = parse_url(location);
         if (!url.path.val()) {
             throw "GCS-UPLOAD-ERROR", sprintf("the resumable upload session URI %y for object %y in "
-                "bucket %y has no path", location, object, bucket);
+                "bucket %y has no path", get_masked_url(location), object, bucket);
         }
         # a relative Location is already a path on this host
         if (url.host.val()) {

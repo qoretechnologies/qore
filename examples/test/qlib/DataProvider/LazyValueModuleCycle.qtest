@@ -1,0 +1,354 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - threads waiting on condition variables for lazy shared values and module-load reservations
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class LazyValueModuleCycleTest
+
+#! Regression test for qore#8919: a lazy registration that loses a cycle of waits for a value and for a module load
+/** The waits for lazy shared values and for module loads share one wait-for graph, and the wait that closes a cycle
+    of them raises instead of a deadlock.  Which wait closes a cycle that has waits of both kinds depends on the order
+    of the threads only, so both raise \c SHARED-INIT-CYCLE: a lazy registration of the action catalog that fails with
+    it runs again for the next reader, which then succeeds, whichever wait closed the cycle.  A cycle of module loads
+    only is a circular dependency of the modules, which repeats: it raises \c CIRCULAR-MODULE-DEPENDENCY, which the
+    catalog retains as the registration's failure.
+
+    The load of a module by another thread is the reservation of a module name with the debug hook
+    \c dbg_module_load_hold(), which a load of that name in another thread waits for until it is released.  The order
+    of the threads is fixed with latches and the debug hooks that wait until a thread waits
+    (\c dbg_module_load_waiters(), \c dbg_lazy_shared_wait_waiting()), with no sleeps.  The waits that would close a
+    cycle have a timeout, so that the test fails instead of hanging if the cycle is not seen.
+*/
+class LazyValueModuleCycleTest inherits QUnit::Test {
+    public {
+        #! the most to wait for another thread, in milliseconds; a deadlock fails the test instead of hanging it
+        const Deadline = 60000;
+
+        #! the timeout of a wait that would close a cycle; reached only if the cycle is not seen
+        const CycleTimeout = 10s;
+    }
+
+    constructor() : Test("LazyValueModuleCycleTest", "1.0") {
+        addTestCase("the registration's wait for a value closes a mixed cycle: the next reader registers",
+            \valueWaitClosesTest());
+        addTestCase("the registration's wait for a module load closes a mixed cycle: the next reader registers",
+            \moduleWaitClosesTest());
+        addTestCase("a cycle of module loads only is a circular dependency, which is retained",
+            \moduleCycleRetainedTest());
+        set_return_value(main());
+    }
+
+    #! The registration holds the module and waits for the value, whose builder waits for the module
+    valueWaitClosesTest() {
+        if (!checkHooks()) {
+            return;
+        }
+        string mod = moduleName("value");
+        string app = LazyValueModuleCycleTest::registerApp("q8919v");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        Counter held(1);
+        Counter go(1);
+        Counter done(2);
+        Queue holder_tid();
+        int builds = 0;
+        int runs = 0;
+        LazySharedValue v(string sub () {
+            if (++builds == 1) {
+                # waits for the registration, which holds the module: the module does not exist, so its load fails
+                # once the registration released it
+                try {
+                    load_module(mod);
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "LOAD-MODULE-ERROR") {
+                        rethrow;
+                    }
+                }
+            }
+            return "built";
+        });
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            if (++runs == 1) {
+                holdModule(mod);
+                on_exit releaseModule(mod);
+                holder_tid.push(gettid());
+                held.dec();
+                go.waitForZero(Deadline);
+                # closes the cycle: the builder waits for the module that this thread holds
+                v.get(CycleTimeout);
+            } else {
+                v.get(Deadline);
+            }
+            LazyValueModuleCycleTest::registerAction(app, "late");
+        });
+
+        *string reader_err;
+        background sub () {
+            on_exit done.dec();
+            try {
+                DataProviderActionCatalog::getActions(app, False);
+            } catch (hash<ExceptionInfo> ex) {
+                reader_err = ex.err;
+            }
+        }();
+        assertEq(0, held.waitForZero(Deadline));
+        holder_tid.get(Deadline);
+
+        *string b_result;
+        background sub () {
+            on_exit done.dec();
+            try {
+                b_result = v.get(Deadline);
+            } catch (hash<ExceptionInfo> ex) {
+                b_result = ex.err;
+            }
+        }();
+        # the builder waits for the module that the registration holds
+        assertTrue(waitLoadWaiters(mod, 1));
+        go.dec();
+        assertEq(0, done.waitForZero(Deadline));
+
+        assertEq("SHARED-INIT-CYCLE", reader_err);
+        assertEq("built", b_result);
+        checkRegistered(app);
+        assertEq(2, runs);
+        assertEq(1, builds);
+    }
+
+    #! The registration builds the value and waits for the module, whose thread waits for the value
+    moduleWaitClosesTest() {
+        if (!checkHooks()) {
+            return;
+        }
+        string mod = moduleName("module");
+        string app = LazyValueModuleCycleTest::registerApp("q8919m");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        Counter held(1);
+        Counter in_build(1);
+        Counter h_go(1);
+        Counter b_go(1);
+        Counter done(2);
+        Queue holder_tid();
+        int builds = 0;
+        int runs = 0;
+        list<string> load_errs = ();
+        LazySharedValue v(string sub () {
+            if (++builds == 1) {
+                in_build.dec();
+                b_go.waitForZero(Deadline);
+                # closes the cycle: the thread that holds the module waits for this build
+                try {
+                    load_module(mod);
+                } catch (hash<ExceptionInfo> ex) {
+                    load_errs += ex.err;
+                    rethrow;
+                }
+            }
+            return "built";
+        });
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            ++runs;
+            v.get(Deadline);
+            LazyValueModuleCycleTest::registerAction(app, "late");
+        });
+
+        *string h_result;
+        background sub () {
+            on_exit done.dec();
+            {
+                # also if the reservation fails, so that the test fails instead of hanging
+                on_exit held.dec();
+                holdModule(mod);
+                holder_tid.push(gettid());
+            }
+            h_go.waitForZero(Deadline);
+            try {
+                h_result = v.get(Deadline);
+            } catch (hash<ExceptionInfo> ex) {
+                h_result = ex.err;
+            }
+            releaseModule(mod);
+        }();
+        assertEq(0, held.waitForZero(Deadline));
+
+        *string reader_err;
+        background sub () {
+            on_exit done.dec();
+            try {
+                DataProviderActionCatalog::getActions(app, False);
+            } catch (hash<ExceptionInfo> ex) {
+                reader_err = ex.err;
+            }
+        }();
+        # the registration builds the value
+        assertEq(0, in_build.waitForZero(Deadline));
+        h_go.dec();
+        # the thread that holds the module waits for the build
+        assertTrue(waitValueWaiting(holder_tid.get(Deadline)));
+        b_go.dec();
+        assertEq(0, done.waitForZero(Deadline));
+
+        assertEq(("SHARED-INIT-CYCLE",), load_errs);
+        assertEq("SHARED-INIT-CYCLE", reader_err);
+        # the waiting thread built the value when the first build failed
+        assertEq("built", h_result);
+        checkRegistered(app);
+        assertEq(2, runs);
+        assertEq(2, builds);
+    }
+
+    #! The registration holds one module and loads another, whose holder loads the first one
+    moduleCycleRetainedTest() {
+        if (!checkHooks()) {
+            return;
+        }
+        string mod_r = moduleName("pure-r");
+        string mod_h = moduleName("pure-h");
+        string app = LazyValueModuleCycleTest::registerApp("q8919p");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+
+        Counter r_held(1);
+        Counter h_held(1);
+        Counter done(2);
+        int runs = 0;
+        list<string> load_errs = ();
+        DataProviderActionCatalog::registerLazyAppActions(app, sub () {
+            ++runs;
+            holdModule(mod_r);
+            on_exit releaseModule(mod_r);
+            r_held.dec();
+            assertEq(0, h_held.waitForZero(Deadline));
+            # the holder of mod_h waits for mod_r
+            if (!waitLoadWaiters(mod_r, 1)) {
+                throw "TEST-ERROR", sprintf("no thread waits for %y", mod_r);
+            }
+            # closes the cycle of module loads
+            try {
+                load_module(mod_h);
+            } catch (hash<ExceptionInfo> ex) {
+                load_errs += ex.err;
+                rethrow;
+            }
+            LazyValueModuleCycleTest::registerAction(app, "late");
+        });
+
+        *string reader_err;
+        background sub () {
+            on_exit done.dec();
+            try {
+                DataProviderActionCatalog::getActions(app, False);
+            } catch (hash<ExceptionInfo> ex) {
+                reader_err = ex.err;
+            }
+        }();
+        assertEq(0, r_held.waitForZero(Deadline));
+
+        *string h_err;
+        background sub () {
+            on_exit done.dec();
+            {
+                on_exit h_held.dec();
+                holdModule(mod_h);
+            }
+            on_exit releaseModule(mod_h);
+            # waits for the registration, which holds mod_r: the module does not exist, so its load fails once the
+            # registration released it.  It is loaded into a Program of its own: a load into this Program would wait
+            # for its parse lock, which the registration holds while it waits for mod_h, before it reaches the wait
+            # for mod_r, and that lock is not in the wait-for graph
+            try {
+                Program p(PO_NEW_STYLE);
+                p.loadModule(mod_r);
+            } catch (hash<ExceptionInfo> ex) {
+                h_err = ex.err;
+            }
+        }();
+        assertEq(0, done.waitForZero(Deadline));
+
+        assertEq(("CIRCULAR-MODULE-DEPENDENCY",), load_errs);
+        assertEq("LOAD-MODULE-ERROR", h_err);
+        # the failure is the registration's: it is retained, and the registration does not run again
+        assertEq(NOTHING, reader_err);
+        assertEq((), map $1.action, DataProviderActionCatalog::getActions(app, False));
+        assertEq(("CIRCULAR-MODULE-DEPENDENCY",),
+            map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)));
+        assertEq((), map $1.action, DataProviderActionCatalog::getActions(app, False));
+        assertEq(1, runs);
+    }
+
+    #! The registration ran again for the next reader and registered its action; no failure is retained
+    private checkRegistered(string app) {
+        assertEq(("late",), map $1.action, DataProviderActionCatalog::getActions(app, False));
+        assertEq((), map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)));
+    }
+
+    private bool checkHooks() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the module load debug hooks are only available in debug builds");
+            return False;
+        }
+        return True;
+    }
+
+    private static string moduleName(string tag) {
+        return sprintf("Qore8919CatalogNoSuchModule_%s_%d", tag, getpid());
+    }
+
+    private holdModule(string mod) {
+        if (!call_function("dbg_module_load_hold", mod)) {
+            throw "TEST-ERROR", sprintf("module %y could not be reserved", mod);
+        }
+    }
+
+    private releaseModule(string mod) {
+        if (!call_function("dbg_module_load_release", mod)) {
+            throw "TEST-ERROR", sprintf("module %y could not be released", mod);
+        }
+    }
+
+    private bool waitLoadWaiters(string mod, int count) {
+        return call_function("dbg_module_load_waiters", mod, count, Deadline);
+    }
+
+    private bool waitValueWaiting(int tid) {
+        return call_function("dbg_lazy_shared_wait_waiting", tid, Deadline);
+    }
+
+    #! Registers a dynamic app
+    private static string registerApp(string prefix) {
+        string app = prefix + "_" + get_random_string(8);
+        DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+            "name": app,
+            "display_name": app,
+            "short_desc": "lazy value and module cycle test",
+            "desc": "lazy value and module cycle test",
+            "groups": (AppGroup::DataTransformation,),
+            "logo": "data",
+            "logo_mime_type": MimeTypeSvg,
+            "logo_file_name": "test.svg",
+            "dynamic": True,
+        });
+        return app;
+    }
+
+    #! Registers an action of a dynamic app
+    private static registerAction(string app, string action) {
+        DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+            "app": app,
+            "action": action,
+            "path": "/" + action,
+            "display_name": action,
+            "short_desc": action,
+            "desc": action,
+            "action_code": DPAT_API,
+        });
+    }
+}

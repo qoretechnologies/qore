@@ -63,12 +63,17 @@ public class ServiceNowRestDataProviderBase inherits DataProvider::AbstractDataP
     #! Returns an asynchronous REST client created with the options and the connection path of a synchronous one
     /** @param rest the synchronous REST client
 
-        @return an asynchronous REST client created with the options and the connection path of \a rest
+        @return an asynchronous REST client created with the options and the connection path of \a rest;
+        the new client masks with the URL path mask of \a rest (see
+        \c RestClient::setUrlPathMask()) through the masking method of \a rest,
+        so it keeps a reference to \a rest while it or a copy of it exists (qoretechnologies/qore#8810)
 
         @since ServiceNowRestDataProvider 2.1
     */
     static ServiceNowRestClient::ServiceNowRestClientIo getAsyncClient(ServiceNowRestClient::ServiceNowRestClient rest) {
-        ServiceNowRestClient::ServiceNowRestClientIo rv(rest.getConstructorOptions());
+        # the asynchronous client masks as the synchronous client does, from before it sends a request (qore#8810)
+        ServiceNowRestClient::ServiceNowRestClientIo rv(rest.getConstructorOptions()
+            + {"url_path_mask_source": rest});
         rv.setConnectionPath(rest.getConnectionPath());
         return rv;
     }

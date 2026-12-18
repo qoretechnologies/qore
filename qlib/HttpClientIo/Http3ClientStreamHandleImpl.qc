@@ -145,6 +145,70 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         throw "COPY-ERROR", "Http3ClientStreamHandle objects cannot be copied";
     }
 
+    #! Returns @ref True: an HTTP/3 connection is always secured with TLS 1.3 (QUIC)
+    /** @throw PERMISSION-DENIED see @ref HttpClientStreamHandle::isSecure()
+
+        @since HttpClientIo 1.2 (qore#9155)
+    */
+    bool isSecure() {
+        return readTlsInfo(auto sub () { return True; });
+    }
+
+    #! Returns the name of the TLS cipher of the QUIC session of the connection
+    /** @throw PERMISSION-DENIED see @ref HttpClientStreamHandle::getSSLCipherName()
+        @throw TLS-EXPORTER-ERROR the QUIC session of the connection is not open
+
+        @since HttpClientIo 1.2 (qore#9155)
+    */
+    *string getSSLCipherName() {
+        return readTlsInfo(auto sub () {
+            return getQuicSocketIntern().getQuicSSLCipherName(getQuicSessionIdIntern());
+        });
+    }
+
+    #! Returns the TLS protocol version of the QUIC session of the connection
+    /** @throw PERMISSION-DENIED see @ref HttpClientStreamHandle::getSSLCipherVersion()
+        @throw TLS-EXPORTER-ERROR the QUIC session of the connection is not open
+
+        @since HttpClientIo 1.2 (qore#9155)
+    */
+    *string getSSLCipherVersion() {
+        return readTlsInfo(auto sub () {
+            return getQuicSocketIntern().getQuicSSLCipherVersion(getQuicSessionIdIntern());
+        });
+    }
+
+    #! Returns an exporter value of the QUIC session of the connection
+    /** As @ref Qore::Socket::getQuicTlsExporter() "Socket::getQuicTlsExporter()" gives it for the session; see
+        @ref HttpClientStreamHandle::getTlsExporter()
+
+        @throw TLS-EXPORTER-ERROR the QUIC session of the connection is not open, or its handshake is not complete
+        @throw PERMISSION-DENIED see @ref HttpClientStreamHandle::getTlsExporter()
+
+        @since HttpClientIo 1.2 (qore#9155)
+    */
+    binary getTlsExporter(string label, int length, *binary ctx) {
+        return readTlsInfo(auto sub () {
+            return getQuicSocketIntern().getQuicTlsExporter(getQuicSessionIdIntern(), label, length, ctx);
+        });
+    }
+
+    #! Returns the socket of the connection for the read-only accessors of this class; never given out
+    private:internal Socket getQuicSocketIntern() {
+        return HttpClientIoSocketAccess::socketOf(h3conn.getPollOperation());
+    }
+
+    #! Returns the ID of the QUIC session of the connection
+    /** @throw TLS-EXPORTER-ERROR the connection has no open QUIC session
+    */
+    private:internal int getQuicSessionIdIntern() {
+        int sid = h3conn.getSessionId();
+        if (sid <= 0) {
+            throw "TLS-EXPORTER-ERROR", "the QUIC session of the HTTP/3 connection of the stream is not open";
+        }
+        return sid;
+    }
+
     #! Protocol-specific async request submission — returns {stream_id, future}
     /** The Future is resolved by a C++ PromiseAction on the I/O thread.
         No user code runs on the I/O thread.
@@ -229,6 +293,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         @throw HTTPCLIENT-STATE-ERROR if the stream is already in use
         @throw HTTPCLIENT-TIMEOUT if connection establishment timed out
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
         request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
         become ready; the wait is a cancellation point, and the stream is not started and can be used again
@@ -305,7 +370,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             }
         }
 
-        log(LoggerLevel::DEBUG, "starting streaming request: %s %s", method, path);
+        log(LoggerLevel::DEBUG, "starting streaming request: %s %s", method, http_client_diagnostic_target(path));
 
         bool cancelled;
         try {
@@ -338,6 +403,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
     #! Starts an SSE streaming request with I/O-thread event parsing
     /** @see HttpClientStreamHandle::startSseStreaming() for full documentation
         @throw HTTPCLIENT-REQUEST-BODY-ERROR a GET request specifies a body or enables request-body streaming
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw THREAD-CANCELLED the thread was cancelled (with @ref Qore::cancel_thread() "cancel_thread()" or by the
         request of a @ref Qore::Thread::CancellationScope "CancellationScope") while it waited for its connection to
         become ready; the wait is a cancellation point, and the stream is not started and can be used again
@@ -398,7 +464,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             }
         }
 
-        log(LoggerLevel::DEBUG, "starting SSE streaming request: %s %s", method, path);
+        log(LoggerLevel::DEBUG, "starting SSE streaming request: %s %s", method, http_client_diagnostic_target(path));
 
         bool cancelled;
         try {
@@ -426,10 +492,15 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         @param trailers map of trailer header name to value; pass \c NOTHING to clear
 
         @throw HTTPCLIENT-STATE-ERROR if not in streaming mode, or the request body is not streamed
+        @throw HTTPCLIENT-REQUEST-HEADER-ERROR a trailer field name is not an HTTP token, a field cannot be in a
+        trailer section (it frames or routes the message, is specific to the connection, or is processed before the
+        content), also given as a variant of its name, or a value contains a control character other than horizontal tab
+        (see @ref httpclientio_request_headers); the trailers set before are kept
 
         @since HttpClientIo 1.0
     */
     setTrailers(*hash<string, string> trailers) {
+        check_http_request_trailers(trailers);
         AutoLock al(lock);
         if (!streaming) {
             throw "HTTPCLIENT-STATE-ERROR", "not in streaming mode";
@@ -475,9 +546,9 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
 
         @throw HTTPCLIENT-STATE-ERROR if not in streaming mode, the stream was not started or was cancelled, it is not
         yet established, or its request body is not streamed
-        @throw HTTPCLIENT-STREAM-CLOSED if the connection is closed, or if the
-        server has stopped reading the stream or closed it without an error, for
-        example with \c STOP_SENDING(H3_NO_ERROR) after sending its complete
+        @throw HTTPCLIENT-STREAM-CLOSED if the connection is closed (whether at entry or while sending, with any
+        recorded connection error in \c ex.arg), or if the server has stopped reading the stream or closed it without
+        an error, for example with \c STOP_SENDING(H3_NO_ERROR) after sending its complete
         response before the request was complete (RFC 9114 section 4.1.2); the
         response can still be read with @ref readData()
         @throw QUIC-STREAM-RESET if the server reset the stream or stopped reading it with an error; every later send
@@ -534,18 +605,20 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
 
         # Check connection state (lock-free atomic read) AFTER the stream-level
         # checks.  The underlying H3 connection may have been closed while the
-        # stream handle's state is still Open.  Catching this here produces a
-        # clean HTTPCLIENT-STREAM-CLOSED instead of an opaque protocol-level
-        # error from sendStreamData().  A draining connection (the server sent
-        # GOAWAY) still completes the streams in progress (RFC 9114 section
-        # 5.2), so their requests can still be sent.
+        # stream handle's state is still Open.  Catching this here (and
+        # translating HTTP3-CONNECTION-CLOSED in the catch block below)
+        # produces a consistent HTTPCLIENT-STREAM-CLOSED regardless of whether
+        # the I/O thread has recorded the close yet (qore#9387).  A draining
+        # connection (the server sent GOAWAY) still completes the streams in
+        # progress (RFC 9114 section 5.2), so their requests can still be sent.
         if (h3conn.isClosed()) {
             if (end_stream && data.empty()) {
                 return;
             }
             throw "HTTPCLIENT-STREAM-CLOSED",
                 sprintf("cannot send data: H3 connection closed (state: %y)",
-                    h3conn.getConnectionState());
+                    h3conn.getConnectionState()),
+                h3conn.getPollOperation().getError();
         }
 
         # trailers end the request body in place of an empty end-of-stream DATA frame
@@ -570,6 +643,12 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             if (trailers && ex.err == "HTTP3-FLOW-CONTROL") {
                 AutoLock al(lock);
                 send_trailers = trailers;
+            }
+            if (ex.err == "HTTP3-CONNECTION-CLOSED") {
+                if (end_stream && data.empty()) {
+                    return;
+                }
+                throw "HTTPCLIENT-STREAM-CLOSED", sprintf("cannot send data: %s", ex.desc), ex.arg;
             }
             if (ex.err == "QUIC-STREAM-CLOSED") {
                 throw "HTTPCLIENT-STREAM-CLOSED", sprintf("cannot send data: stream %d was closed by the server",

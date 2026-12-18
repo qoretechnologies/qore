@@ -53,6 +53,7 @@ bool sub host(string mod_path) {
 }
 
 string mod_path = get_script_dir() + DirSep + "EnvProbe.qm";
+# live-provider-optin: checks only that the test started the process without the variable, whose value it does not read
 printf("start=%s\n", exists ENV.QORE_DATA_PROVIDERS ? "set" : "unset");
 printf("noext=%s\n", probe(mod_path, PO_NO_EXTERNAL_INFO) ? "loaded" : "not-loaded");
 printf("sandboxed=%s\n", probe(mod_path, 0, True) ? "loaded" : "not-loaded");

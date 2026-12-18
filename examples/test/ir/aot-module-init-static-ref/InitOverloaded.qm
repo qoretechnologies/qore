@@ -1,0 +1,58 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# InitOverloaded.qm - test module: the module's init is a call reference to an overloaded static method; the variant
+# without parameters runs, and takes a call reference to a private static method of its class (qore#9237)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module InitOverloaded {
+    version = "1.0";
+    desc = "test module whose init is a call reference to an overloaded static method";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+    init = \InitOverloaded::Setup::init();
+    del = \InitOverloaded::Setup::del();
+}
+
+#! The public definitions of the test module
+public namespace InitOverloaded {
+#! The module's initialization and deletion
+public class Setup {
+    private:internal {
+        #! what the module's initialization recorded
+        static list<string> log = ();
+    }
+
+    #! The module's initialization: the variant that the module's init runs
+    static init() {
+        # a call reference to a private static method of the class can only be taken in the context of the class
+        code c = \Setup::target();
+        push log, call_function(c, "init()");
+    }
+
+    #! A variant that a call without arguments could also run, but that is less specific than init()
+    static init(*string arg) {
+        push log, "init(*string): " + (arg ?? "NOTHING");
+    }
+
+    #! A variant that a call without arguments cannot run
+    static init(int arg) {
+        push log, "init(int): " + arg;
+    }
+
+    #! The module's deletion
+    static del() {
+        printf("del\n");
+    }
+
+    #! Returns what the module's initialization recorded
+    static list<string> getLog() {
+        return log;
+    }
+
+    private static string target(string what) {
+        return what + ": private";
+    }
+}
+}

@@ -728,7 +728,7 @@ static std::string instRegistryGetVariantSignatureRef(const AbstractQoreFunction
         return std::string();
     }
     std::string sig_ref = "sig:";
-    sig_ref += sig->getSignatureText();
+    sig_ref += sig->getAOTSignatureText();
     return sig_ref;
 }
 

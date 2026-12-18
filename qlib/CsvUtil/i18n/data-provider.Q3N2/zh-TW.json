@@ -403,6 +403,18 @@
           "source": "Vertical bar (`|`)",
           "message": "直線符號（`|`）"
         },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.display_name": {
+          "source": "Include source row number",
+          "message": "包含來源行號"
+        },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.short_desc": {
+          "source": "Add a source_row int field with each record's 1-based physical starting line",
+          "message": "新增 int 型別的 source_row 欄位，內含每筆記錄的實體起始行號（從 1 起算）"
+        },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.desc": {
+          "source": "If `true` (default `false`), adds an `int` field named `source_row` to every returned record and to the provider's record type, holding the 1-based physical line number on which the record starts in the input (counting title, header, blank, and any other physical lines).\n\nBecause a quoted field can contain newlines, a record may span multiple physical lines; `source_row` always reports the first physical line on which the record starts, which differs from the record's sequence number.\n\nIf the input already defines an output field named `source_row` when this option is enabled, an `ABSTRACTCSVITERATOR-ERROR` exception is raised (the existing column is never overwritten or silently renamed): at construction when `headers`, `fields`, or a multi-type spec come from options, and at the first `getRecordType()` or `searchRecords()` call on the provider when headers are read from the input via `header_names`. The collision check is case-sensitive on output field names: `tolwr` lowercases headers from `headers` or `header_names` (so `Source_Row` there collides when `tolwr` is `true`), whereas keys of the `fields` option are not lowercased by `tolwr` (so `Source_Row` in `fields` is not a collision even with `tolwr`).",
+          "message": "若為 `true`（預設為 `false`），會在每筆傳回的記錄及提供者的記錄類型中新增名為 `source_row` 的 `int` 欄位，內含記錄在輸入中起始的實體行號（從 1 起算；標題行、標頭行、空白行及其他所有實體行都會計入）。\n\n由於以引號括住的欄位可包含換行字元，一筆記錄可能跨越多個實體行；`source_row` 一律回報記錄起始的第一個實體行，因此與記錄的序號不同。\n\n若啟用此選項時輸入已定義名為 `source_row` 的輸出欄位，則會引發 `ABSTRACTCSVITERATOR-ERROR` 例外狀況（現有的資料行絕不會被覆寫或在未告知的情況下重新命名）：當 `headers`、`fields` 或多類型規格來自選項時，會在建構時引發；當標頭透過 `header_names` 從輸入讀取時，會在對提供者第一次呼叫 `getRecordType()` 或 `searchRecords()` 時引發。衝突檢查會區分輸出欄位名稱的大小寫：`tolwr` 會將 `headers` 或 `header_names` 中的標頭轉換為小寫（因此當 `tolwr` 為 `true` 時，其中的 `Source_Row` 會發生衝突），而 `fields` 選項的鍵不會被 `tolwr` 轉換為小寫（因此即使使用 `tolwr`，`fields` 中的 `Source_Row` 也不算衝突）。"
+        },
         "app.Q3N2.action.cmVhZA.option.dGltZXpvbmU.display_name": {
           "source": "Timezone region",
           "message": "時區區域"
@@ -826,6 +838,18 @@
         "app.Q3N2.action.cmVhZC1kYXRh.option.c2VwYXJhdG9y.allowed-value.c3RyaW5nOnw.desc": {
           "source": "Vertical bar (`|`)",
           "message": "直線符號（`|`）"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.display_name": {
+          "source": "Include source row number",
+          "message": "包含來源行號"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.short_desc": {
+          "source": "Add a source_row int field with each record's 1-based physical starting line",
+          "message": "新增 int 型別的 source_row 欄位，內含每筆記錄的實體起始行號（從 1 起算）"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.desc": {
+          "source": "If `true` (default `false`), adds an `int` field named `source_row` to every returned record and to the provider's record type, holding the 1-based physical line number on which the record starts in the input (counting title, header, blank, and any other physical lines).\n\nBecause a quoted field can contain newlines, a record may span multiple physical lines; `source_row` always reports the first physical line on which the record starts, which differs from the record's sequence number.\n\nIf the input already defines an output field named `source_row` when this option is enabled, an `ABSTRACTCSVITERATOR-ERROR` exception is raised (the existing column is never overwritten or silently renamed): at construction when `headers`, `fields`, or a multi-type spec come from options, and at the first `getRecordType()` or `searchRecords()` call on the provider when headers are read from the input via `header_names`. The collision check is case-sensitive on output field names: `tolwr` lowercases headers from `headers` or `header_names` (so `Source_Row` there collides when `tolwr` is `true`), whereas keys of the `fields` option are not lowercased by `tolwr` (so `Source_Row` in `fields` is not a collision even with `tolwr`).",
+          "message": "若為 `true`（預設為 `false`），會在每筆傳回的記錄及提供者的記錄類型中新增名為 `source_row` 的 `int` 欄位，內含記錄在輸入中起始的實體行號（從 1 起算；標題行、標頭行、空白行及其他所有實體行都會計入）。\n\n由於以引號括住的欄位可包含換行字元，一筆記錄可能跨越多個實體行；`source_row` 一律回報記錄起始的第一個實體行，因此與記錄的序號不同。\n\n若啟用此選項時輸入已定義名為 `source_row` 的輸出欄位，則會引發 `ABSTRACTCSVITERATOR-ERROR` 例外狀況（現有的資料行絕不會被覆寫或在未告知的情況下重新命名）：當 `headers`、`fields` 或多類型規格來自選項時，會在建構時引發；當標頭透過 `header_names` 從輸入讀取時，會在對提供者第一次呼叫 `getRecordType()` 或 `searchRecords()` 時引發。衝突檢查會區分輸出欄位名稱的大小寫：`tolwr` 會將 `headers` 或 `header_names` 中的標頭轉換為小寫（因此當 `tolwr` 為 `true` 時，其中的 `Source_Row` 會發生衝突），而 `fields` 選項的鍵不會被 `tolwr` 轉換為小寫（因此即使使用 `tolwr`，`fields` 中的 `Source_Row` 也不算衝突）。"
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dGltZXpvbmU.display_name": {
           "source": "Timezone region",

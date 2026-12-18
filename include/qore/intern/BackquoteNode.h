@@ -73,7 +73,7 @@ DLLLOCAL QoreStringNode *backquoteEval(const char* cmd, int& rc, ExceptionSink* 
 
 #ifdef DEBUG
 //! the pipe of the output of a command held by qore_dbg_backquote_hold_arm() (qore#8641)
-struct QoreDbgBackquotePipe {
+struct DLLLOCAL QoreDbgBackquotePipe {
     //! the descriptors: [0] the end for reading, [1] the end for writing
     int fds[2] = {-1, -1};
     //! true if the end is close-on-exec (FD_CLOEXEC)

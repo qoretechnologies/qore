@@ -32,7 +32,7 @@ class BuildToolSelectionTest(unittest.TestCase):
         for tool in ("qcc", "qore"):
             (decoys / (tool + self.suffix)).touch(mode=0o755)
         env = os.environ.copy()
-        for key in ("QORE_TEST_BUILD_DIR", "QORE_QCC_EXECUTABLE", "QORE_BINARY"):
+        for key in ("QORE_TEST_BUILD_DIR", "QORE_QCC_EXECUTABLE", "QORE_QPP_EXECUTABLE", "QORE_BINARY"):
             env.pop(key, None)
         env["PATH"] = str(decoys) + os.pathsep + env.get("PATH", "")
         env_patch = patch.dict(os.environ, env, clear=True)
@@ -94,3 +94,21 @@ class BuildToolSelectionTest(unittest.TestCase):
                 with patch.dict(os.environ, {variable: name}):
                     with self.assertRaisesRegex(AssertionError, variable):
                         fresh.build_tool(self.root, name, variable)
+
+    def test_tree_scan_selects_complete_build_as_one_set(self):
+        partial = self.root / "build"
+        partial.mkdir()
+        (partial / "CMakeCache.txt").write_text("")
+        (partial / "libqore.so").write_text("")
+        (partial / ("qore" + self.suffix)).touch(mode=0o755)
+        complete = self.root / "build-debug"
+        complete.mkdir()
+        (complete / "CMakeCache.txt").write_text("")
+        (complete / "libqore.so").write_text("")
+        (complete / ("qore" + self.suffix)).touch(mode=0o755)
+        (complete / ("qcc" + self.suffix)).touch(mode=0o755)
+        case = fresh.QccFreshBuildTest()
+        self.addCleanup(case.doCleanups)
+        case.setUp()
+        self.assertEqual(complete / ("qcc" + self.suffix), case.qcc)
+        self.assertEqual(complete / ("qore" + self.suffix), case.qore)

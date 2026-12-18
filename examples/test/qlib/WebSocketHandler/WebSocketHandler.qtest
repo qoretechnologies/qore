@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - WebSocket handshakes and close deadlines over loopback TCP connections
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -294,6 +295,62 @@ class OverflowWsConnection inherits MyWsConnection {
     }
 }
 
+#! a connection that steps the system clock when a handler's close wait first waits for it, after the wait has
+#! converted its deadline: the step happens during the wait, as a real one does (qore#9262)
+class StepWsConnection inherits MyWsConnection {
+    private {
+        StepWsHandler step_handler;
+    }
+
+    constructor(StepWsHandler handler, string cid, ConnectionEvents events) : MyWsConnection(handler, cid, events) {
+        step_handler = handler;
+    }
+
+    bool waitForEnd(date deadline) {
+        step_handler.applyStep();
+        return WebSocketConnection::waitForEnd(deadline);
+    }
+
+    bool waitForEndMonotonic(int deadline_us) {
+        step_handler.applyStep();
+        return WebSocketConnection::waitForEndMonotonic(deadline_us);
+    }
+}
+
+class StepWsHandler inherits MyWsHandler {
+    public {
+        #! the step in microseconds made by the first wait of a connection; 0 for none (set before the wait starts)
+        int step_us = 0;
+    }
+
+    private {
+        bool stepped = False;
+        Mutex step_lock();
+    }
+
+    constructor(*hash<auto> opts) : MyWsHandler(opts) {
+    }
+
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new StepWsConnection(self, cid, events);
+    }
+
+    #! Arms the step again for the next wait
+    setStepAgain(int step) {
+        AutoLock al(step_lock);
+        step_us = step;
+        stepped = False;
+    }
+
+    applyStep() {
+        AutoLock al(step_lock);
+        if (step_us && !stepped) {
+            stepped = True;
+            call_function("dbg_set_realtime_offset", step_us);
+        }
+    }
+}
+
 class OverflowWsHandler inherits MyWsHandler {
     constructor(*hash<auto> opts) : MyWsHandler(opts) {
     }
@@ -549,7 +606,17 @@ class WebSocketHandlerTest inherits QUnit::Test {
             addTestCase("a step forward of the system clock does not close an idle connection",
                 \clockStepIdleTest());
             addTestCase("a step back of the system clock does not stop the heartbeat", \clockStepHeartbeatTest());
+            foreach hash<auto> st in (({"name": "no step", "us": 0}, {"name": "a step forward", "us": 3600 * 1000000},
+                    {"name": "a step back", "us": -3600 * 1000000})) {
+                int step = st.us;
+                addTestCase(sprintf("the close wait of a date deadline: %s of the system clock", st.name),
+                    sub () { closeWaitClockStepTest(step); });
+                addTestCase(sprintf("the close wait of a monotonic deadline and a timeout: %s of the system clock",
+                    st.name), sub () { closeWaitMonotonicClockStepTest(step); });
+            }
         }
+        addTestCase("the close wait is bounded once for all connections and rejects an absolute timeout",
+            \closeWaitBoundTest());
         addTestCase("HTTP/1.0 opening handshake is rejected", \http10HandshakeTest());
         addTestCase("deregistration hooks do not see the connection that ended", \deregisterHooksTest());
         addTestCase("a stop waits for the deregistration hook of a connection that has ended",
@@ -1629,6 +1696,175 @@ class WebSocketHandlerTest inherits QUnit::Test {
             "Sec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\nSec-WebSocket-Version: 13\r\n\r\n", version,
             connection));
         return s.readHTTPHeader(10s);
+    }
+
+    #! Opens a connection that stays open and registered with the handler: the handshake of a client that then
+    #! sends and reads nothing
+    private Socket openIdleConnection(int port) {
+        Socket s();
+        s.connect("localhost:" + port);
+        hash<auto> hdr = sendHandshake(s, "1.1", "Upgrade");
+        assertEq(101, hdr.status_code, "the WebSocket handshake succeeds");
+        return s;
+    }
+
+    #! Waits until the handler has n connections
+    private static waitConnections(MyWsHandler h, int n) {
+        int deadline = clock_get_monotonic_us() + 10000000;
+        while (h.getConnectionIds().size() < n && clock_get_monotonic_us() < deadline) {
+            usleep(10ms);
+        }
+        if (h.getConnectionIds().size() < n) {
+            throw "TEST-ERROR", sprintf("%d connections not registered in time", n);
+        }
+    }
+
+    #! Runs a wait of the handler in a thread; the handler steps the system clock once the wait waits for a
+    #! connection (see StepWsConnection); returns the microseconds of the monotonic clock that the wait took, or
+    #! NOTHING if it did not return in time
+    /** @param h the handler, with its step set
+        @param body the wait; it is called in a thread of its own, so that a wait that is not bounded cannot hang the
+        test: the open client sockets \a conns are closed when it does not return in time, which ends it
+        @param conns the open client sockets
+    */
+    private *int timedWait(StepWsHandler h, code<nothing()> body, softlist<Socket> conns) {
+        on_exit call_function("dbg_set_realtime_offset", 0);
+        Queue q();
+        Counter done(1);
+        background sub () {
+            on_exit done.dec();
+            int t0 = clock_get_monotonic_us();
+            try {
+                body();
+                q.push(clock_get_monotonic_us() - t0);
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex);
+            }
+        }();
+        *int rv;
+        try {
+            auto r = q.get(15s);
+            if (r instanceof hash) {
+                throw r.err, r.desc;
+            }
+            rv = r;
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+            # the wait is not bounded: ending the connections ends it
+            map $1.close(), conns;
+        }
+        # a wait that is still not over after its connections were closed is reported by the caller as not returned
+        done.waitForZero(20s);
+        return rv;
+    }
+
+    #! The close wait of a date deadline that is not the one that startClosingConnections() returned
+    /** The deadline of a date is converted to the monotonic clock once, on entry; a step of the system clock after
+        that, while the wait waits for the connection, does not change it.  On the system clock, a step forward of an
+        hour made the deadline pass at once, and a step back an hour delayed it by an hour.  The wait for the one open
+        connection runs at least until the deadline.
+    */
+    closeWaitClockStepTest(int step) {
+        StepWsHandler h({"logger": logger});
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "debug": True});
+        on_exit hs.stop();
+        int p = startClockStepServer(hs, h);
+        Socket s = openIdleConnection(p);
+        on_exit s.close();
+        waitRegistered(h);
+
+        # the deadline is made in the thread, just before the wait, so that the start of the thread is not part of it
+        h.step_us = step;
+        *int us = timedWait(h, sub () { h.waitForConnectionsClosed(now_us() + 500ms); }, s);
+        string what = sprintf("step %d s", step / 1000000);
+        assertTrue(exists us, what + ": the wait returns by its deadline");
+        if (exists us) {
+            assertTrue(us >= 450000, sprintf("%s: the wait lasts until the deadline (%d us)", what, us));
+            assertTrue(us < 5000000, sprintf("%s: the wait is bounded by the deadline (%d us)", what, us));
+        }
+    }
+
+    #! The close wait of a time of the monotonic clock and of a timeout
+    /** The two forms measure on the monotonic clock only: a step of the system clock does not change them. */
+    closeWaitMonotonicClockStepTest(int step) {
+        StepWsHandler h({"logger": logger});
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "debug": True});
+        on_exit hs.stop();
+        int p = startClockStepServer(hs, h);
+        Socket s = openIdleConnection(p);
+        on_exit s.close();
+        waitRegistered(h);
+        string what = sprintf("step %d s", step / 1000000);
+
+        h.step_us = step;
+        *int us = timedWait(h, sub () {
+            h.waitForConnectionsClosedMonotonic(clock_get_monotonic_us() + 500000);
+        }, s);
+        assertTrue(exists us, what + ": the wait of a monotonic deadline returns");
+        if (exists us) {
+            assertTrue(us >= 450000, sprintf("%s: the wait lasts until the deadline (%d us)", what, us));
+            assertTrue(us < 5000000, sprintf("%s: the wait of a monotonic deadline is bounded (%d us)", what, us));
+        }
+
+        call_function("dbg_set_realtime_offset", 0);
+        h.setStepAgain(step);
+        us = timedWait(h, sub () { h.waitForConnectionsClosedFor(500ms); }, s);
+        assertTrue(exists us, what + ": the wait of a timeout returns");
+        if (exists us) {
+            assertTrue(us >= 450000, sprintf("%s: the wait of a timeout lasts the timeout (%d us)", what, us));
+            assertTrue(us < 5000000, sprintf("%s: the wait of a timeout is bounded (%d us)", what, us));
+        }
+    }
+
+    #! The wait is bounded once for all the connections, a passed deadline returns at once, and an absolute timeout
+    #! is refused
+    closeWaitBoundTest() {
+        MyWsHandler h({"logger": logger});
+        HttpServer hs(<HttpServerOptionInfo>{"logger": logger, "debug": True});
+        on_exit hs.stop();
+        int p = startClockStepServer(hs, h);
+        list<Socket> conns = ();
+        on_exit map $1.close(), conns;
+        for (int i = 0; i < 3; ++i) {
+            conns += openIdleConnection(p);
+        }
+        waitConnections(h, 3);
+
+        # three connections that stay open: the timeout is not spent for each of them
+        int t0 = clock_get_monotonic_us();
+        h.waitForConnectionsClosedFor(600ms);
+        int us = clock_get_monotonic_us() - t0;
+        assertTrue(us >= 500000, sprintf("the wait lasts the timeout (%d us)", us));
+        assertTrue(us < 1500000, sprintf("the timeout bounds the wait for all three connections (%d us)", us));
+
+        # the same for a date deadline, which is converted once
+        t0 = clock_get_monotonic_us();
+        h.waitForConnectionsClosed(now_us() + 600ms);
+        us = clock_get_monotonic_us() - t0;
+        assertTrue(us >= 500000, sprintf("the wait for a date lasts until the deadline (%d us)", us));
+        assertTrue(us < 1500000, sprintf("a date deadline bounds the wait for all three connections (%d us)", us));
+
+        # a deadline that has passed returns at once, whatever its form
+        t0 = clock_get_monotonic_us();
+        h.waitForConnectionsClosed(now_us() - 1h);
+        h.waitForConnectionsClosedMonotonic(clock_get_monotonic_us() - 1000000);
+        h.waitForConnectionsClosedFor(-1s);
+        h.waitForConnectionsClosedFor(0s);
+        us = clock_get_monotonic_us() - t0;
+        assertTrue(us < 1000000, sprintf("a passed deadline returns at once (%d us)", us));
+
+        # an absolute date is not a timeout
+        assertThrows("WEBSOCKETHANDLER-ARG-ERROR", "absolute date", sub () {
+            h.waitForConnectionsClosedFor(now_us() + 1h);
+        });
+        # no connection to wait for
+        MyWsHandler none({"logger": logger});
+        t0 = clock_get_monotonic_us();
+        none.waitForConnectionsClosedFor(10s);
+        none.waitForConnectionsClosed(now_us() + 10s);
+        assertTrue(clock_get_monotonic_us() - t0 < 1000000, "no connection: the wait returns at once");
     }
 
     #! Starts a server with the given handler options and returns its port; the server is stopped by the caller

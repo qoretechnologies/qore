@@ -104,6 +104,29 @@ class QMulti inherits QCallBase, PrivDtorProbe::Kept {
 class QMultiRev inherits PrivDtorProbe::Kept, QCallBase {
 }
 
+# a Qore base class whose destructor calls the methods of both builtin classes of the object
+class QCallBoth {
+    destructor() {
+        foreach string m in ("name", "other") {
+            try {
+                Log::events += sprintf("QCallBoth destructor %s: %s", m, call_object_method(self, m));
+            } catch (hash<ExceptionInfo> ex) {
+                Log::events += sprintf("QCallBoth destructor %s: %s", m, ex.err);
+            }
+        }
+    }
+}
+
+# two builtin parents, one with the flag and one without: the destructor of the Qore base class runs after the turns of
+# both builtin classes; the private data of the class without the flag has been released at its turn, the private
+# data of the class with the flag has not
+class QMixed inherits QCallBoth, PrivDtorProbe::Other, PrivDtorProbe::Kept {
+}
+
+# the builtin classes in the other order, without a Qore base class
+class QMixedRev inherits PrivDtorProbe::Kept, PrivDtorProbe::Other {
+}
+
 #! the handshake between the destructor of QThreadCall and the thread that calls its method while it runs
 class Handshake {
     public {
@@ -154,6 +177,11 @@ class PrivateDataDtorTest inherits QUnit::Test {
         addTestCase("a subclass in a child Program", \childProgramTest());
         addTestCase("an object that outlives its Program", \outlivesProgramTest());
         addTestCase("an object of the builtin class that outlives its Program", \builtinOutlivesProgramTest());
+        addTestCase("an object created without a Program", \systemObjectTest());
+        addTestCase("a base class with the flag of an object created without a Program", \systemBaseClassTest());
+        addTestCase("negative: an object created without a Program of a class without the flag",
+            \systemObjectReleasedTest());
+        addTestCase("builtin parents with and without the flag", \mixedParentsTest());
         set_return_value(main());
     }
 
@@ -290,6 +318,12 @@ class PrivateDataDtorTest inherits QUnit::Test {
         bool started;
         # the other thread ends also if an assertion fails
         on_exit {
+            if (!started) {
+                # no thread calls the method: the destructor of the object must not wait for the call, and the object
+                # is destroyed before the counters that its destructor uses are replaced
+                Handshake::called.dec();
+                delete o;
+            }
             # the other thread waits for the destructor; release it also if the destructor has not run
             if (Handshake::in_dtor.getCount()) {
                 Handshake::in_dtor.dec();
@@ -383,6 +417,67 @@ PrivDtorProbe::Kept sub mk() {
         delete p;
         # no code of the deleted Program runs: the destructor of the base class calls the method of the class
         delete o;
+        assertEq(("DtorBase destructor: Kept",), Log::take());
+        assertEq(0, PrivDtorProbe::DtorBase::live());
+    }
+
+    systemObjectTest() {
+        # the destructors of an object created without a Program run as system destructors
+        {
+            object o = PrivDtorProbe::DtorBase::makeSystem("Kept");
+            assertEq("Kept", o.name());
+            assertEq(2, PrivDtorProbe::DtorBase::live());
+        }
+        # the destructor of the base class calls the method of the class, which uses its private data
+        assertEq(("DtorBase destructor: Kept",), Log::take());
+        assertEq(0, PrivDtorProbe::DtorBase::live());
+
+        # a system object cannot be deleted with the delete operator: it is destroyed when its last reference is
+        # released
+        object o = PrivDtorProbe::DtorBase::makeSystem("Kept");
+        assertEq(2, PrivDtorProbe::DtorBase::live());
+        remove o;
+        assertEq(("DtorBase destructor: Kept",), Log::take());
+        assertEq(0, PrivDtorProbe::DtorBase::live());
+    }
+
+    systemBaseClassTest() {
+        # the class with the flag is a base class of the object's class, which has no flag: the private data of the
+        # object's class is released at its turn, and the private data of the base class with the flag stays for the
+        # destructor of DtorBase
+        object o = PrivDtorProbe::DtorBase::makeSystem("KeptSub");
+        assertEq("Kept", o.name());
+        assertEq(3, PrivDtorProbe::DtorBase::live());
+        remove o;
+        assertEq(("DtorBase destructor: Kept",), Log::take());
+        assertEq(0, PrivDtorProbe::DtorBase::live());
+    }
+
+    systemObjectReleasedTest() {
+        # without the flag, the private data of the class is released before the destructor of the base class runs
+        object o = PrivDtorProbe::DtorBase::makeSystem("Released");
+        assertEq("Released", o.name());
+        assertThrows("OBJECT-ALREADY-DELETED", sub () { remove o; });
+        assertEq(("DtorBase destructor: OBJECT-ALREADY-DELETED",), Log::take());
+        assertEq(0, PrivDtorProbe::DtorBase::live());
+
+        assertThrows("PRIVDTORPROBE-ERROR", "unknown class 'X'", \PrivDtorProbe::DtorBase::makeSystem(), "X");
+    }
+
+    mixedParentsTest() {
+        {
+            QMixed m();
+            assertEq("Kept", m.name());
+            assertEq("Other", m.other());
+            assertEq(3, PrivDtorProbe::DtorBase::live());
+        }
+        assertEq(("QCallBoth destructor name: Kept", "QCallBoth destructor other: OBJECT-ALREADY-DELETED",
+            "DtorBase destructor: Kept"), Log::take());
+        assertEq(0, PrivDtorProbe::DtorBase::live());
+
+        QMixedRev r();
+        assertEq(3, PrivDtorProbe::DtorBase::live());
+        delete r;
         assertEq(("DtorBase destructor: Kept",), Log::take());
         assertEq(0, PrivDtorProbe::DtorBase::live());
     }

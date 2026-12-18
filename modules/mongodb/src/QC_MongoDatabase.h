@@ -40,6 +40,10 @@ DLLLOCAL void preinitMongoDatabaseClass();
 DLLLOCAL QoreClass* initMongoDatabaseClass(QoreNamespace& ns);
 
 //! MongoDB database wrapper class
+/** A database holds a reference to its client, so that the driver's client, which the driver's database uses, exists
+    as long as the database (qoretechnologies/qore#9278): the driver's database is destroyed before the reference is
+    released.
+*/
 class QoreMongoDatabase : public AbstractPrivateData {
 public:
     //! Create from an existing mongoc_database_t
@@ -49,8 +53,17 @@ public:
 
     //! Destructor
     DLLLOCAL virtual ~QoreMongoDatabase() {
+        // no object of the module is destroyed in a driver call: it would release a Qore value under a client's lock
+        // (qoretechnologies/qore#9298)
+        assert(!qore_mongo_dbg_driver_calls);
         if (database) {
-            mongoc_database_destroy(database);
+            QoreMongoDriverCall driver_call(driverLock(), nullptr);
+            // a nested take of the lock (never made by the module) is refused: the driver's object is left then
+            if (driver_call) {
+                QoreMongoLogScope log_scope(logMask());
+                mongoc_database_destroy(database);
+                QORE_MONGO_DBG_HANDLE(QMDH_DATABASE, false);
+            }
         }
         if (client) {
             client->deref(nullptr);
@@ -71,9 +84,18 @@ public:
         return new QoreStringNode(mongoc_database_get_name(database), QCS_UTF8);
     }
 
-    //! Get a collection handle
-    DLLLOCAL mongoc_collection_t* getCollection(const char* name) const {
-        return database ? mongoc_database_get_collection(database, name) : nullptr;
+    //! Get a collection handle; nullptr with an exception if the wait for the client's lock was cancelled
+    DLLLOCAL mongoc_collection_t* getCollection(const char* name, ExceptionSink* xsink) const {
+        if (!database) {
+            return nullptr;
+        }
+        // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+        QoreMongoLogScope log_scope(logMask());
+        QoreMongoDriverCall driver_call(driverLock(), xsink);
+        if (!driver_call) {
+            return nullptr;
+        }
+        return mongoc_database_get_collection(database, name);
     }
 
     //! List collection names
@@ -83,16 +105,24 @@ public:
             return nullptr;
         }
         bson_error_t error;
-        char** names = mongoc_database_get_collection_names_with_opts(database, nullptr, &error);
+        QoreMongoLogScope log_scope(logMask());
+        char** names;
+        {
+            QoreMongoDriverCall driver_call(driverLock(), xsink);
+            if (!driver_call) {
+                return nullptr;
+            }
+            names = mongoc_database_get_collection_names_with_opts(database, nullptr, &error);
+        }
+        // the names and the error are made into Qore values after the lock is released (see QoreMongoClientLock)
         if (!names) {
-            xsink->raiseException("MONGODB-DATABASE-ERROR", "failed to list collections: %s", error.message);
+            client->getErrorMask()->raise(xsink, "MONGODB-DATABASE-ERROR", "failed to list collections", error);
             return nullptr;
         }
         // the names from the server are UTF-8 text, checked where they enter the program
-        QoreListNode* list = mongo_utf8_string_list(names, "MongoDatabase::listCollectionNames()", "collection name",
-            xsink);
-        bson_strfreev(names);
-        return list;
+        // the names are freed also if their conversion raises std::bad_alloc
+        QoreBsonStrvHolder names_holder(names);
+        return mongo_utf8_string_list(names, "MongoDatabase::listCollectionNames()", "collection name", xsink);
     }
 
     //! Create a collection
@@ -102,10 +132,19 @@ public:
             return nullptr;
         }
         bson_error_t error;
-        mongoc_collection_t* coll = mongoc_database_create_collection(database, name, nullptr, &error);
+        QoreMongoLogScope log_scope(logMask());
+        mongoc_collection_t* coll;
+        {
+            QoreMongoDriverCall driver_call(driverLock(), xsink);
+            if (!driver_call) {
+                return nullptr;
+            }
+            coll = mongoc_database_create_collection(database, name, nullptr, &error);
+        }
+        // the error is raised after the lock is released (see QoreMongoClientLock)
         if (!coll) {
-            xsink->raiseException("MONGODB-DATABASE-ERROR", "failed to create collection '%s': %s",
-                name, error.message);
+            QoreStringMaker what("failed to create collection '%s'", name);
+            client->getErrorMask()->raise(xsink, "MONGODB-DATABASE-ERROR", what.c_str(), error);
         }
         return coll;
     }
@@ -117,8 +156,18 @@ public:
             return false;
         }
         bson_error_t error;
-        if (!mongoc_database_drop(database, &error)) {
-            xsink->raiseException("MONGODB-DATABASE-ERROR", "failed to drop database: %s", error.message);
+        QoreMongoLogScope log_scope(logMask());
+        bool dropped;
+        {
+            QoreMongoDriverCall driver_call(driverLock(), xsink);
+            if (!driver_call) {
+                return false;
+            }
+            dropped = mongoc_database_drop(database, &error);
+        }
+        // the error is raised after the lock is released (see QoreMongoClientLock)
+        if (!dropped) {
+            client->getErrorMask()->raise(xsink, "MONGODB-DATABASE-ERROR", "failed to drop database", error);
             return false;
         }
         return true;
@@ -126,6 +175,16 @@ public:
 
     //! Run a command
     DLLLOCAL QoreHashNode* runCommand(const QoreHashNode* command, ExceptionSink* xsink) const;
+
+    //! Returns the lock of the driver calls of the client, or nullptr if there is no client
+    DLLLOCAL QoreMongoClientLock* driverLock() const {
+        return client ? &client->getDriverLock() : nullptr;
+    }
+
+    //! Returns the mask of the client, for a QoreMongoLogScope, or nullptr if there is no client
+    DLLLOCAL const QoreMongoErrorMask* logMask() const {
+        return client ? client->getErrorMask().get() : nullptr;
+    }
 
     //! Get the client reference
     DLLLOCAL QoreMongoClient* getClient() const {

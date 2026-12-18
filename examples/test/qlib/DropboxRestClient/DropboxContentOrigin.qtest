@@ -1,0 +1,66 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The client of the Dropbox content host (getContentClient()) is a client of another origin: the TLS verification
+    opt-out of the API client, given as an option or set with a method, applies only to the API host, and the
+    content host is verified (qore#9124).  No request is made: the TLS settings of the clients are checked.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DropboxRestClient
+%exec-class DropboxContentOriginTest
+
+class DropboxContentOriginTest inherits QUnit::Test {
+    constructor() : QUnit::Test("Dropbox content origin TLS", "1.0") {
+        addTestCase("the synchronous content client verifies its server", \syncTest());
+        addTestCase("the non-blocking content client verifies its server", \ioTest());
+        set_return_value(main());
+    }
+
+    syncTest() {
+        hash<string, code> opt_outs = {
+            "ssl_verify_cert option": DropboxRestClient sub () {
+                return new DropboxRestClient({"token": "t", "ssl_verify_cert": False}, True);
+            },
+            "acceptAllCertificates()": DropboxRestClient sub () {
+                DropboxRestClient rc({"token": "t"}, True);
+                rc.acceptAllCertificates(True);
+                return rc;
+            },
+            "setSslVerifyMode()": DropboxRestClient sub () {
+                DropboxRestClient rc({"token": "t"}, True);
+                rc.setSslVerifyMode(SSL_VERIFY_NONE);
+                return rc;
+            },
+        };
+        foreach hash<auto> i in (opt_outs.pairIterator()) {
+            DropboxRestClient rc = i.value();
+            # premise: the API client does not verify its server
+            assertTrue(rc.getAcceptAllCertificates() || !(rc.getSslVerifyMode() & SSL_VERIFY_PEER),
+                i.key + ": the opt-out of the API client");
+            DropboxRestClient content = rc.getContentClient();
+            assertEq("https://content.dropboxapi.com", content.getURL(), i.key);
+            assertFalse(content.getAcceptAllCertificates(), i.key + ": the content client accepts no certificate");
+            assertTrue((content.getSslVerifyMode() & SSL_VERIFY_PEER) != 0, i.key + ": the content client verifies");
+        }
+    }
+
+    ioTest() {
+        foreach hash<auto> opt_out in ({"accept_all_certs": True}, {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            string what = sprintf("%y", opt_out);
+            DropboxRestClientIo rc({"token": "t"} + opt_out);
+            on_exit rc.close();
+            # premise: the API client does not verify its server
+            assertTrue(rc.getConnectionManager().hasTlsVerificationOptOut(), what + ": the opt-out of the API client");
+            DropboxRestClientIo content = rc.getContentClient();
+            on_exit content.close();
+            assertEq("https://content.dropboxapi.com", content.getUrl().toString(), what);
+            assertFalse(content.getConnectionManager().hasTlsVerificationOptOut(),
+                what + ": the content client verifies its server");
+        }
+    }
+}

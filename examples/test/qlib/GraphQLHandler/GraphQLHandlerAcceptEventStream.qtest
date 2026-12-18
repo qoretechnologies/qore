@@ -1,0 +1,74 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+# GraphQLHandler answers with Server-Sent Events only if the Accept field of the request gives text/event-stream a
+# higher quality value than application/json (RFC 9110 section 12.5.1); otherwise it answers with JSON (qore#8746).
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires GraphQLHandler
+
+%exec-class GraphQLHandlerAcceptEventStreamTest
+
+#! gives the test the handler's decision
+class TestGraphQLHandler inherits GraphQLHandler {
+    constructor() : GraphQLHandler("type Query { x: Int }", {}) {
+    }
+
+    bool testWantsEventStream(hash<auto> hdr) {
+        return wantsEventStream(hdr);
+    }
+}
+
+class GraphQLHandlerAcceptEventStreamTest inherits QUnit::Test {
+    public {
+        #! Accept fields, and whether the response is SSE
+        const Cases = (
+            # no Accept field, or one without elements
+            (NOTHING, False),
+            ("", False),
+            # SSE is preferred
+            ("text/event-stream", True),
+            ("TEXT/EVENT-STREAM", True),
+            (("application/json;q=0.5", "text/event-stream"), True),
+            ("text/event-stream, application/json;q=0.9", True),
+            ("text/event-stream, */*;q=0.1", True),
+            # no preference for SSE
+            ("*/*", False),
+            ("text/*", True),
+            ("application/json", False),
+            ("text/event-stream, application/json", False),
+            ("application/json, text/event-stream;q=0.5", False),
+            # SSE is not acceptable
+            ("text/event-stream;q=0", False),
+            ("text/event-stream;q=0, */*", False),
+            # text/event-stream only inside a parameter of another media range
+            ("application/json;x=\"text/event-stream\"", False),
+            # not valid: no preference that can be relied on
+            ("text/event-stream;q=2", False),
+            ("text/event-stream, te xt", False),
+        );
+    }
+
+    constructor() : Test("GraphQLHandlerAcceptEventStreamTest", "1.0", \ARGV) {
+        addTestCase("the choice of an SSE response", \eventStreamTest());
+        set_return_value(main());
+    }
+
+    eventStreamTest() {
+        TestGraphQLHandler handler();
+        foreach list<auto> c in (Cases) {
+            string desc = sprintf("%y", c[0]);
+            # the field as received, and with the name in other letter cases
+            assertEq(c[1], handler.testWantsEventStream({"accept": c[0]}), desc);
+            assertEq(c[1], handler.testWantsEventStream({"Accept": c[0]}), desc + " Accept");
+        }
+        assertFalse(handler.testWantsEventStream({}));
+        # field lines given separately under names in different letter cases are one field
+        assertTrue(handler.testWantsEventStream({"accept": "text/event-stream", "ACCEPT": "application/json;q=0.1"}));
+        assertFalse(handler.testWantsEventStream({"accept": "text/event-stream", "ACCEPT": "application/json"}));
+    }
+}

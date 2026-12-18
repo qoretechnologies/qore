@@ -75,7 +75,9 @@ function(qore_aot_runtime_identity_targets)
         set(_qari_domain_byproducts ${_QARI_DOMAIN_TABLE})
     endif()
     # The target runs in every build, and its scripts rewrite their outputs only when their content changes; it touches
-    # a stamp after them, from which run_tests.sh tells whether the build has a change of a script (qore#7902).
+    # a stamp after them, from which run_tests.sh tells whether the build has a change of a script (qore#7902).  Keep
+    # ${_qari_ran} out of BYPRODUCTS so Ninja implementations with per-edge restat (such as Alpine's samurai) do not
+    # treat touching ${_qari_ran} as updating ${_QARI_STAMP} / ${_QARI_HEADER} on an unchanged build (qore#9394).
     set(_qari_ran ${CMAKE_BINARY_DIR}/CMakeFiles/qcc-format-version.stamp)
     add_custom_target(qcc-format-version
         ${_qari_domain_command}
@@ -89,7 +91,7 @@ function(qore_aot_runtime_identity_targets)
             -DOUTPUT=${_QARI_HEADER}
             -P ${_QORE_MACROS_INTERN_DIR}/QoreWriteAOTRuntimeIdentity.cmake
         COMMAND ${CMAKE_COMMAND} -E touch ${_qari_ran}
-        BYPRODUCTS ${_qari_domain_byproducts} ${_QARI_STAMP} ${_QARI_HEADER} ${_qari_ran}
+        BYPRODUCTS ${_qari_domain_byproducts} ${_QARI_STAMP} ${_QARI_HEADER}
         COMMENT "Checking the qcc format-version fingerprint and the AOT runtime identity"
         VERBATIM
     )

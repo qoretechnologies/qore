@@ -19,6 +19,7 @@
 %requires WebSocketHandler
 %requires WebSocketClient
 %requires AsyncSocketIo
+%requires ../../TestSocketRecv.qm
 
 %exec-class WebSocketPingPollOperationTest
 
@@ -136,7 +137,7 @@ class RawHandshakeServer {
             conn.send(response);
             # wait for the client to close the connection
             try {
-                conn.recv(-1, 10s);
+                TestSocketRecv::recv_binary_until_close(conn, 10s);
             } catch (hash<ExceptionInfo> ex) {
                 # the client closed or reset the connection
             }

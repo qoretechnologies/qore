@@ -459,13 +459,22 @@ public class AbstractDataProviderType inherits Qore::Serializable {
             "tags", "default_field_type_info");
     }
 
+    private:internal {
+        #! True if the tenant of an isolation domain owns the type: it was created for code that the sandbox of an isolation domain governs
+        /** Such a type is not a shared object and cannot be frozen; only its tenant changes it (qore#8966); set by the
+            constructor and by copy(); see checkChange(), freeze() and DataProviderSandboxState::takeForCallerTenant()
+        */
+        transient bool tenant_owned = False;
+    }
+
     private {
         #! type options
         hash<auto> options;
 
-        #! True if the type was created by code that no sandbox governs, such as the initialization of a module
+        #! True if the type was created by code that is not restricted and that no isolation domain governs, such as the initialization of a module
         /** Such a type can be shared by every Program of the process (in a constant or a static variable of a
-            module), so sandboxed code cannot change it (qore#6843); see checkChange()
+            module), so sandboxed code cannot change it (qore#6843); see checkChange().  A type that the tenant of an
+            isolation domain owns is not shared (see \c tenant_owned)
         */
         transient bool shared_object = SandboxManager::createsSharedObjects();
 
@@ -490,10 +499,12 @@ public class AbstractDataProviderType inherits Qore::Serializable {
 
     #! creates the type
     constructor() {
+        initTenantOwnership();
     }
 
     #! creates the type
     constructor(string path) {
+        initTenantOwnership();
         self.path = path;
     }
 
@@ -505,6 +516,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         @throw TYPE-OPTION-ERROR option value has an invalid type
     */
     constructor(hash<auto> options, *hash<auto> tags, *string path) {
+        initTenantOwnership();
         setOptions(options);
         if (tags) {
             self.tags = tags;
@@ -522,6 +534,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         @throw TYPE-OPTION-ERROR option value has an invalid type
     */
     constructor(*hash<auto> options, hash<auto> tags, *string path) {
+        initTenantOwnership();
         if (options) {
             setOptions(options);
         }
@@ -582,10 +595,10 @@ public class AbstractDataProviderType inherits Qore::Serializable {
         }
         Regex re(pattern);
         # a type that is a shared object caches what it compiles from itself in an update scope (qore#6843)
-        if (SandboxManager::isSharedObject(self) || SandboxManager::isRegisteredObject(self)) {
+        if (SandboxManager::isSharedObject(self)) {
             SandboxManager::updateSharedObject(self, sub () { pattern_cache = {"src": pattern, "re": re}; });
         } else {
-            pattern_cache = {"src": pattern, "re": re};
+            Priv::write_unshared_cache(self, sub () { pattern_cache = {"src": pattern, "re": re}; });
         }
         return re;
     }
@@ -1241,17 +1254,25 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         # declared outside the condition: a variable declared in it is not in scope after the statement, where
         # "options" is the member that holds the values of the options set
         *hash<string, hash<DataProviderTypeOptionInfo>> supported = getSupportedOptions();
-        if (!supported{opt}) {
-            throw "TYPE-OPTION-ERROR", sprintf("option %y is not supported by type %y; supported options: %y",
-                opt, getName(), keys supported);
+        # a key that is not valid in its encoding is no option, and cannot be looked up (a UTF-16 key raises
+        # ENCODING-CONVERSION-ERROR) nor written (qore#9006)
+        if (AbstractDataProvider::isEncodingInvalid(opt) || !supported{opt}) {
+            throw "TYPE-OPTION-ERROR", sprintf("option %s is not supported by type %y; supported options: %y",
+                AbstractDataProvider::getErrorName(opt), getName(), keys supported);
         }
         string value_type = value.type();
         if (value_type == "object") {
             value_type = value.fullType();
         }
         if (supported{opt}.type != value_type) {
+            # the value of an option can be a credential, so a value that can hold one is not given, and a string
+            # that is not valid in its encoding is described (qore#9006)
+            string value_desc = (value.typeCode() == NT_HASH || value.typeCode() == NT_LIST
+                    || value.typeCode() == NT_OBJECT)
+                ? "the value is not given"
+                : "value: " + AbstractDataProvider::getErrorValue(value);
             throw "TYPE-OPTION-ERROR", sprintf("type %y expects type %y for option %y; got type %y instead "
-                "(value: %y)", getName(), supported{opt}.type, opt, value.type(), value);
+                "(%s)", getName(), supported{opt}.type, opt, value.type(), value_desc);
         }
 
         setOptionIntern(opt, value);
@@ -1273,8 +1294,15 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
                 if (i.value.type == "list" && value_type != "list") {
                     value = (value,);
                 } else if (i.value.type != value_type) {
+                    # the value of an option can be a credential, so a value that can hold one is not given, and a
+                    # string that is not valid in its encoding is described; the message had a place for the value
+                    # but was given none (qore#9006)
+                    string value_desc = (value.typeCode() == NT_HASH || value.typeCode() == NT_LIST
+                            || value.typeCode() == NT_OBJECT)
+                        ? "the value is not given"
+                        : "value: " + AbstractDataProvider::getErrorValue(value);
                     throw "TYPE-OPTION-ERROR", sprintf("type %y expects type %y for option %y; got type %y instead "
-                        "(value: %y)", getName(), i.value.type, i.key, value.type());
+                        "(%s)", getName(), i.value.type, i.key, value.type(), value_desc);
                 }
                 setOptionIntern(i.key, value);
             }
@@ -1325,11 +1353,22 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         type cache (qore#7735).  A type or field that sandboxed code created cannot be marked, so a type that is a
         shared object, or that is registered in the process-wide type cache, cannot hold one: registering such a type,
         or adding such a type or field to a type that is a shared object, raises \c DATA-PROVIDER-REGISTRATION-DENIED
-        (qore#7740).
+        (qore#7740).  A type that belongs to the tenant of an isolation domain, as it was created for code that the
+        sandbox of an isolation domain governs, cannot be frozen, as its tenant could change it for every other
+        caller (qore#8966): a module that keeps the types that it builds for every caller builds them in code that
+        no isolation domain governs.
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the type belongs to the tenant of an isolation domain, or it holds a
+        type or field that cannot be marked as a shared object
 
         @since DataProvider 3.12
     */
     freeze() {
+        # a type that the tenant of an isolation domain owns is not shared by every Program: its tenant could change
+        # it for every other caller (qore#8966)
+        if (tenant_owned) {
+            Priv::refuse_tenant_owned_share("data type", getName());
+        }
         bool can_share = SandboxManager::canShareObjects();
         if (frozen) {
             if (SandboxManager::isSharedObject(self)) {
@@ -1345,17 +1384,34 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             if (!can_share) {
                 return;
             }
-        } else {
-            # a type that a process-wide registration accepted before it was frozen (with the graph of another value)
-            # is frozen in an update scope, as its reader can be restricted (qore#7882)
-            code mark_frozen = sub () {
+        } else if (SandboxManager::isSharedObject(self)) {
+            # a type that is a shared object before it is frozen (one that a publication marked: see
+            # SandboxManager::freezePublishedObjects()) is frozen in its update scope, as its reader can be restricted
+            SandboxManager::updateSharedObject(self, sub () {
                 frozen = True;
                 shared_object = True;
-            };
-            if (SandboxManager::isRegisteredObject(self)) {
-                SandboxManager::updateSharedObject(self, mark_frozen);
-            } else {
-                mark_frozen();
+            });
+        } else {
+            # a type that a process-wide registration accepted before it was frozen (with the graph of another value)
+            # and that is not shared gets no update scope: code that a sandbox governs sets the flags with the checks
+            # of a registered object, which allow plain data; code under an isolation domain, which they refuse any
+            # change, cannot set them (qore#8934)
+            if (!Priv::write_unshared_cache(self, sub () {
+                frozen = True;
+                shared_object = True;
+            })) {
+                # the shared_object flag guards the type against changes (checkChange()): a type that already has
+                # it (one that host code created) is left as it is; one that does not cannot be frozen here.  The
+                # types and fields that a type left as it is holds are not frozen here either (freezeImpl() is not
+                # called): one that does not have the flag keeps it unset, and code under an isolation domain still
+                # cannot change it, as the core refuses it any change of a registered object
+                if (!shared_object) {
+                    throw "SANDBOX-REGISTRATION-ERROR", sprintf("a data provider type of class '%s' that a "
+                        "process-wide registration accepted and that is not shared cannot be frozen by code that a "
+                        "sandbox with an isolation domain governs, which cannot change it; freeze it with other code "
+                        "(qore#8934)", self.className());
+                }
+                return;
             }
         }
         # marked before the types and fields that it holds, so that a type that holds itself, directly or through
@@ -1371,16 +1427,143 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         }
     }
 
+    #! Freezes the type as freeze() does, unless the tenant of the calling code owns it
+    /** For a type that the calling code keeps in a cache of its own, such as a cache of its %Program or of a schema
+        that it owns: a type that belongs to the tenant of an isolation domain cannot be frozen (see freeze()); one
+        that belongs to the tenant of the calling code (see createsTenantTypes()) is left as it is, as only that
+        tenant and code that no sandbox governs change it (qore#8966).  Every other type is frozen.  Code that keeps
+        the type for other callers, such as in a process-wide cache, uses freeze(), which refuses a type of a tenant.
+
+        @return @ref True if the type was frozen, @ref False if it belongs to the tenant of the calling code
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the type belongs to the tenant of an isolation domain that is not the
+        tenant of the calling code, or it cannot be marked as a shared object; see freeze()
+
+        @since DataProvider 3.15
+    */
+    bool freezeForCaller() {
+        if (tenant_owned && DataProviderSandboxState::callerHasTenant()
+            && SandboxManager::isObjectOwnedByCaller(self)) {
+            return False;
+        }
+        freeze();
+        return True;
+    }
+
+    #! Returns @ref True if the data types and fields that library code creates for the calling code belong to its tenant
+    /** They do if the sandbox of one @ref sandbox_isolation_domains "isolation domain" governs the calling code at the
+        enforcement level of tenant isolation and the code is not restricted: such a type or field is not a shared
+        object, only its tenant and code that no sandbox governs change it, and it cannot be frozen (see freeze() and
+        freezeForCaller()).  Decided only by the state of the sandboxes that govern the calling code (qore#8966).
+
+        @return @ref True if the types and fields that library code creates for the calling code belong to its
+        tenant
+
+        @since DataProvider 3.15
+    */
+    static bool createsTenantTypes() {
+        return DataProviderSandboxState::callerHasTenant();
+    }
+
+    #! Returns @ref True if a type build of a schema module that runs now builds the types of the tenant of the calling code
+    /** It does if the calling code has a tenant (see createsTenantTypes()), and either the tenant's own code called
+        the code of the tenant build modules (RestSchemaValidator, OpenApi3, Swagger, RestSchemaActions, Mapper,
+        TableMapper, SqlUtil and the SqlUtil drivers that create types, see
+        DataProviderSandboxState::TenantBuildModules) alone, which then calls this method, or that code runs a build
+        that the tenant's own code started in a tenant build scope (see runTenantTypeBuild()).  Trusted code that
+        calls a method of an object of the tenant's, such as a schema that the tenant's code constructed, acts for
+        the tenant, and has its tenant, but the types that the schema modules build for it are not the tenant's; nor
+        are those that they build for the code of another module that the tenant's code calls in its build (fail
+        closed; qore#8966)
+
+        @return @ref True if a type build of a schema module that runs now builds the types of the tenant of the calling
+        code
+
+        @since DataProvider 3.15
+    */
+    static bool buildsForCallerTenant() {
+        # code that no sandbox governs has no tenant (see createsTenantTypes()): tested first, as the schema modules
+        # ask on every lookup, and such code is their common caller (qore#8966)
+        return SandboxManager::isSandboxed() && DataProviderSandboxState::buildsForCallerTenant();
+    }
+
+    #! Runs a type build of a schema module, whose types belong to the tenant of the calling code (qore#8966)
+    /** The types and fields that a tenant build module (RestSchemaValidator, OpenApi3, Swagger, RestSchemaActions,
+        Mapper, TableMapper, SqlUtil and the SqlUtil drivers that create types) creates
+        in a build that it runs for the code of a tenant (see createsTenantTypes()) belong to that tenant, so that
+        the module can complete them; the build runs in a tenant build scope, which is bound to the run of the
+        module's code that called this method: the types that other code creates in the build, such as a module that
+        keeps types in a process-wide cache of its own, or the code of another %Program that the build calls back,
+        are classified as outside of it, and so are those of a build of another schema that runs in it with
+        runNonTenantTypeBuild().  The scope ends with the build, also when it fails, and a thread that the build starts is
+        not in it.  For code that a sandbox governs, only the unrestricted code of a schema module calls this
+        method; code that no sandbox governs, and code without a tenant, runs the build directly.
+
+        @param build the build
+
+        @return the value that \a build returns
+
+        @throw DATA-PROVIDER-TENANT-BUILD-ERROR the immediate caller is sandboxed code, or acts for it, or is not the
+        code of a schema module
+
+        @since DataProvider 3.15
+    */
+    static auto runTenantTypeBuild(code build) {
+        return DataProviderSandboxState::runTenantTypeBuild(build);
+    }
+
+    #! Runs a type build that builds for no tenant, outside of any tenant build scope (see runTenantTypeBuild())
+    /** A tenant build scope that is open on the current thread is suspended for the build and restored on every path
+        out of it, also an exception, so that the types and fields that the build creates are classified as outside
+        of a scope: a schema module runs the builds of a schema that does not build types for the calling tenant
+        (such as a shared schema whose schema object the tenant reaches from a schema that it owns) with it, so that
+        a type cached by that schema never belongs to the tenant of an enclosing build (qore#8966).  It can only take
+        types away from a tenant, so any code can call it.
+
+        @param build the build
+
+        @return the value that \a build returns
+
+        @since DataProvider 3.15
+    */
+    static auto runNonTenantTypeBuild(code build) {
+        return DataProviderSandboxState::runOutsideTenantBuildScope(build);
+    }
+
+    #! Returns @ref True if a tenant build scope is open on the current thread (see runTenantTypeBuild())
+    /** @since DataProvider 3.15
+    */
+    static bool inTenantTypeBuild() {
+        return DataProviderSandboxState::inTenantBuildScope();
+    }
+
     #! Makes a copy of the type that belongs to the code that makes it
     /** A copy is a new type: it is shared only if code that no sandbox governs makes it, as for a type that such code
-        creates, whatever the type copied was (qore#6843).  The types and fields that the copy holds are those of the
-        type copied.
+        creates, whatever the type copied was (qore#6843).  A copy that code governed by the sandbox of an isolation
+        domain makes of a type of that tenant belongs to the tenant, as a new type does (qore#8966); a copy of a type
+        that no tenant owns, such as a shared type, is classified as the copy of code that no isolation domain
+        governs is, as the copy is not handed to the tenant.  The types and fields that the copy holds are those of
+        the type copied.
 
         @since DataProvider 3.12
     */
     copy() {
         shared_object = SandboxManager::createsSharedObjects();
+        tenant_owned = False;
+        initTenantOwnership();
         frozen = False;
+    }
+
+    #! Gives the new type to the tenant of the calling code if the sandbox of one isolation domain governs that code
+    /** Called first by every constructor and by copy(), before the type can be changed; not in the initialization of
+        a member, which a copy and a deserialization run again where the object is not available (qore#8966)
+    */
+    private:internal initTenantOwnership() {
+        # no call where no tenant build scope is open on the current thread (the cost of the common path)
+        if (Priv::_tenant_build_scope && DataProviderSandboxState::takeForCallerTenant(self)) {
+            tenant_owned = True;
+            shared_object = False;
+        }
     }
 
     #! Freezes a type or field that the type holds from now on, as it is frozen; see freeze()
@@ -1420,26 +1603,39 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     private freezeImpl() {
     }
 
-    #! Raises an exception if the caller cannot change this type, because it is shared by every Program of the process
+    #! Raises an exception if the caller cannot change this type, because it is shared by every Program of the process or another tenant owns it
     /** For the methods of subclasses that change the type; public, so that a subclass declared in a sandboxed Program
         can call it.  A type that is shared by every %Program can be changed by code that creates shared objects
         (trusted code, also where a trusted, governed, sandbox without an isolation domain governs it), by the
         registry's own changes while a registration that the value-aware checks allowed runs detached, and, under a
         sandbox with an isolation domain (the tenant boundary for process-wide state), only by the tenant whose
         sandbox created the type (see Qore::SandboxManager::isObjectOwnedByCaller()); restricted code and code that
-        acts for it cannot change it (all fail closed; qore#7879, qore#7745)
+        acts for it cannot change it (all fail closed; qore#7879, qore#7745).
+
+        A type that is created for code that the sandbox of an isolation domain governs, also by library code, belongs
+        to that tenant and is not shared: only the tenant and code that no sandbox governs can change it (qore#8966;
+        see DataProviderSandboxState::takeForCallerTenant())
 
         @param what what is changed, for the error message
 
         @throw SANDBOX-REGISTRATION-ERROR the type is shared, and the caller is restricted or acts for restricted
         code, or a sandbox with an isolation domain (or a mixed or unresolvable one) governs it and did not create the
         type
+        @throw SANDBOX-OBJECT-ACCESS-ERROR the tenant of an isolation domain owns the type, and the caller's sandbox
+        does not own it
 
         @since DataProvider 3.12
     */
     checkChange(string what) {
-        if (shared_object && !DataProviderSandboxState::mayChangeShared(self)) {
-            DataProviderSandboxState::refuseSharedChange(sprintf("change the %s of data type %y", what, getName()));
+        if (shared_object) {
+            if (!DataProviderSandboxState::mayChangeShared(self)) {
+                DataProviderSandboxState::refuseSharedChange(sprintf("change the %s of data type %y", what,
+                    getName()));
+            }
+        } else if (tenant_owned && !SandboxManager::isObjectOwnedByCaller(self)) {
+            # the message is made only for a refusal: a type that is being constructed may have no name yet (qore#9189)
+            DataProviderSandboxState::checkTenantChange(self, sprintf("change the %s of data type %y", what,
+                getName()));
         }
     }
 
@@ -1748,6 +1944,14 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     #! Returns an appropriate object for the given type
     static AbstractDataProviderType get(Type type, *hash<auto> options, *hash<auto> tags,
             auto default_value, *hash<NameDescInfo> attr) {
+        # the types that the factory creates for the tenant's code belong to the tenant; code that no sandbox
+        # governs has no tenant and opens no factory scope, the common path (qore#8966)
+        *hash<TenantBuildScope> saved_scope;
+        bool scoped = SandboxManager::isSandboxed()
+            && DataProviderSandboxState::openFactoryScope(\saved_scope);
+        on_exit if (scoped) {
+            DataProviderSandboxState::closeTenantBuildScope(saved_scope);
+        }
         if (type.isTypedHash()) {
             return new HashDeclDataType(type, options, tags, default_value, attr);
         } else if (type.getBaseTypeCode() == NT_HASH) {
@@ -1766,18 +1970,26 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @param options type options for the data type object
     */
     static AbstractDataProviderType get(string typename, *hash<auto> options) {
+        # the types that the factory creates for the tenant's code belong to the tenant; code that no sandbox
+        # governs has no tenant and opens no factory scope, the common path (qore#8966)
+        *hash<TenantBuildScope> saved_scope;
+        bool scoped = SandboxManager::isSandboxed()
+            && DataProviderSandboxState::openFactoryScope(\saved_scope);
+        on_exit if (scoped) {
+            DataProviderSandboxState::closeTenantBuildScope(saved_scope);
+        }
         if (*list<string> union_types = AbstractDataProviderType::splitTypeUnion(typename)) {
             return new QoreUnionDataType(union_types);
         }
         if (*Type t = DataTypeMap{typename}) {
-            return AbstractDataProviderType::get(t, options);
+            return Priv::get_data_type(t, options);
         }
         # class-backed named types (e.g. "file", "rgbcolor", "email", "uuid") live only in
         # NamedClassBackedTypeMap, not DataTypeMap
         if (*AbstractDataProviderType adt = NamedClassBackedTypeMap{typename}) {
             return adt;
         }
-        return AbstractDataProviderType::get(new Type(typename), options);
+        return Priv::get_data_type(new Type(typename), options);
     }
 
     #! Split a type string into top-level union alternatives
@@ -1867,6 +2079,14 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         descriptions give, and none if the description gives none
     */
     static AbstractDataProviderType get(hash<DataTypeInfo> info) {
+        # the types that the factory creates for the tenant's code belong to the tenant; code that no sandbox
+        # governs has no tenant and opens no factory scope, the common path (qore#8966)
+        *hash<TenantBuildScope> saved_scope;
+        bool scoped = SandboxManager::isSandboxed()
+            && DataProviderSandboxState::openFactoryScope(\saved_scope);
+        on_exit if (scoped) {
+            DataProviderSandboxState::closeTenantBuildScope(saved_scope);
+        }
         bool toplevel = !rctx;
         if (toplevel) {
             rctx = <TypeRestoreState>{"graph": info.type_graph};
@@ -1896,6 +2116,14 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @since DataProvider 3.11
     */
     static AbstractDataProviderType getFromGraph(hash<DataTypeGraphInfo> graph) {
+        # the types that the factory creates for the tenant's code belong to the tenant; code that no sandbox
+        # governs has no tenant and opens no factory scope, the common path (qore#8966)
+        *hash<TenantBuildScope> saved_scope;
+        bool scoped = SandboxManager::isSandboxed()
+            && DataProviderSandboxState::openFactoryScope(\saved_scope);
+        on_exit if (scoped) {
+            DataProviderSandboxState::closeTenantBuildScope(saved_scope);
+        }
         *hash<TypeRestoreState> saved = remove rctx;
         on_exit {
             rctx = saved;
@@ -1999,7 +2227,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             on_exit if (key) {
                 remove rctx.pending{key};
             }
-            rv.setUnionTypes(map AbstractDataProviderType::get($1), info.union_types);
+            rv.setUnionTypes(map Priv::get_data_type($1), info.union_types);
             return rv;
         }
         # a hash type is restored by its name and description when the name is not a Qore type, even if it has no
@@ -2039,7 +2267,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             # empty list; it is restored as get(Type) returns it
             if (soft && info.mandatory && inlist("nothing", info.types_accepted)
                     && AbstractDataProviderType::isQoreTypeName(info.name)) {
-                AbstractDataProviderType rv = AbstractDataProviderType::get(new Type(info.name), info.options,
+                AbstractDataProviderType rv = Priv::get_data_type(new Type(info.name), info.options,
                     info.tags, info.default_value, name_desc);
                 return AbstractDataProviderType::setDataTypeInfo(rv, info);
             }
@@ -2066,7 +2294,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             on_exit if (key) {
                 remove rctx.pending{key};
             }
-            rv.updateElementType(AbstractDataProviderType::get(info.element_type), True);
+            rv.updateElementType(Priv::get_data_type(info.element_type), True);
             return rv;
         }
         *Type t = DataTypeMap{info.name};
@@ -2116,11 +2344,11 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
             # its "or nothing" equivalent are created from the mandatory type, like the original
             if (info.options && !info.mandatory && info.name =~ /^\*/
                     && (*Type mandatory_type = DataTypeMap{info.name.substr(1)})) {
-                AbstractDataProviderType rv = AbstractDataProviderType::get(mandatory_type, info.options, info.tags,
+                AbstractDataProviderType rv = Priv::get_data_type(mandatory_type, info.options, info.tags,
                     info.default_value, name_desc);
                 return AbstractDataProviderType::setDataTypeInfo(rv.getOrNothingType(), info);
             }
-            AbstractDataProviderType rv = AbstractDataProviderType::get(t, info.options, info.tags, info.default_value,
+            AbstractDataProviderType rv = Priv::get_data_type(t, info.options, info.tags, info.default_value,
                 name_desc);
             return AbstractDataProviderType::setDataTypeInfo(rv, info);
         }
@@ -2255,7 +2483,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         if (info.default_field_type_info && (rv instanceof HashDataType)) {
             HashDataType hdt = cast<HashDataType>(rv);
             if (!hdt.getDefaultOtherFieldType()) {
-                hdt.setDefaultOtherFieldType(AbstractDataProviderType::get(info.default_field_type_info));
+                hdt.setDefaultOtherFieldType(Priv::get_data_type(info.default_field_type_info));
             }
         }
         if (info.required_groups && (rv instanceof HashDataType)) {
@@ -2273,7 +2501,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     private static setHashDataTypeInfo(HashDataType rv, hash<DataTypeInfo> info) {
         # a hash type without fields accepts any other fields by default, so an absent default is restored as none
         rv.setDefaultOtherFieldType(info.default_field_type_info
-            ? AbstractDataProviderType::get(info.default_field_type_info)
+            ? Priv::get_data_type(info.default_field_type_info)
             : NOTHING);
         if (info.required_groups) {
             rv.setRequiredGroups(info.required_groups);
@@ -2339,6 +2567,37 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
 }
 
 namespace Priv {
+#! Runs a write of a cache of an object of the module that is not shared (no update scope)
+/** For a registered object that is not shared, the write is checked as a change of a registered object (qore#8934):
+    code that a sandbox governs cannot store an object that no registration accepted, and code under an isolation
+    domain cannot change the object at all.  A cache only saves work, so a write that these checks refuse is skipped:
+    the caller uses what it computed, which is not kept, and its read does not fail
+
+    Every \c SANDBOX-REGISTRATION-ERROR that \a write raises is taken as such a refusal: \a write must therefore only
+    assign members of \a obj (as every caller's closure does), and never call other code, whose own
+    \c SANDBOX-REGISTRATION-ERROR would be taken as a refused write and skipped
+
+    @param obj the object whose cache is written
+    @param write the write: assignments of members of \a obj only
+
+    @return @ref True if the write was made, @ref False if the checks of a registered object refused it
+*/
+bool sub write_unshared_cache(object obj, code write) {
+    if (!SandboxManager::isRegisteredObject(obj)) {
+        write();
+        return True;
+    }
+    try {
+        write();
+        return True;
+    } catch (hash<ExceptionInfo> ex) {
+        if (ex.err == "SANDBOX-REGISTRATION-ERROR") {
+            return False;
+        }
+        rethrow;
+    }
+}
+
 #! Recursive info map: unique key -> True
 thread_local hash<string, bool> rimap;
 
@@ -2531,6 +2790,66 @@ sub check_held_shared(DataProvider::AbstractDataProviderType t, *bool shallow) {
             }
         }
     }
+}
+
+#! Refuses to share a type or field that the tenant of an isolation domain owns; see AbstractDataProviderType::freeze()
+/** @throw DATA-PROVIDER-REGISTRATION-DENIED always
+*/
+sub refuse_tenant_owned_share(string what, string name) {
+    throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("%s %y belongs to the tenant of an isolation domain, as it was "
+        "created for code that the sandbox of an isolation domain governs: it cannot be shared by every Program of "
+        "the process, such as in a process-wide cache, as its tenant could change it for every other caller", what,
+        name);
+}
+
+#! Returns a type from a static factory of AbstractDataProviderType for the code of this module itself
+/** No factory scope is opened for the call (see DataProviderSandboxState::openFactoryScope()): the type is created for
+    this module's code, also where the immediate caller is the tenant's code, as in a method of an object that the
+    tenant's code created; a scope that is open already stays in force (qore#8966).  Where no sandbox governs the
+    calling code, the factory opens no scope anyway, and the thread-local flag is not set (the cost of the common
+    path)
+*/
+AbstractDataProviderType sub get_data_type(Type type, *hash<auto> options, *hash<auto> tags, auto default_value,
+        *hash<NameDescInfo> attr) {
+    if (!SandboxManager::isSandboxed()) {
+        return AbstractDataProviderType::get(type, options, tags, default_value, attr);
+    }
+    *bool old = _internal_factory_call;
+    _internal_factory_call = True;
+    on_exit {
+        _internal_factory_call = old;
+    }
+    return AbstractDataProviderType::get(type, options, tags, default_value, attr);
+}
+
+#! Returns a type from a static factory of AbstractDataProviderType for the code of this module itself
+/** See get_data_type(Type, *hash<auto>, *hash<auto>, auto, *hash<NameDescInfo>)
+*/
+AbstractDataProviderType sub get_data_type(string typename, *hash<auto> options) {
+    if (!SandboxManager::isSandboxed()) {
+        return AbstractDataProviderType::get(typename, options);
+    }
+    *bool old = _internal_factory_call;
+    _internal_factory_call = True;
+    on_exit {
+        _internal_factory_call = old;
+    }
+    return AbstractDataProviderType::get(typename, options);
+}
+
+#! Returns a type restored from its description by a static factory of AbstractDataProviderType for the code of this module itself
+/** See get_data_type(Type, *hash<auto>, *hash<auto>, auto, *hash<NameDescInfo>)
+*/
+AbstractDataProviderType sub get_data_type(hash<DataTypeInfo> info) {
+    if (!SandboxManager::isSandboxed()) {
+        return AbstractDataProviderType::get(info);
+    }
+    *bool old = _internal_factory_call;
+    _internal_factory_call = True;
+    on_exit {
+        _internal_factory_call = old;
+    }
+    return AbstractDataProviderType::get(info);
 }
 
 #! Raises the error of a type or field that is not a shared object, which a shared type cannot hold

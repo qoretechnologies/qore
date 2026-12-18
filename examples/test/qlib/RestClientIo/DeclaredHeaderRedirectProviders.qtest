@@ -1,0 +1,445 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    A header that the REST client of a data provider declares sensitive, with a name that does not carry credentials
+    by itself, is sent only to the origin of the original request when a redirect is followed in the requests that
+    the Anthropic, ElevenLabs and Firecrawl data providers make with the connection manager of the client, and in
+    those of DataStreamClientIo, also when the name is declared after the client was created and when the manager is
+    shared; a same-origin redirect keeps it, and a redirect chain that returns to the original origin sends it there
+    again
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClientIo
+%requires DataProvider
+%requires AnthropicDataProvider
+%requires ElevenLabsDataProvider
+%requires FirecrawlDataProvider
+%requires DataStreamClientIo
+
+%exec-class DeclaredHeaderRedirectProvidersTest
+
+#! Records every request with its lower-case headers; answers the targets with routes by their routes, the landing
+#! targets with the final response, and every other target with the default route, if any
+class CapturePeer inherits AbstractHttpRequestHandler {
+    private {
+        #! target -> response: code and headers
+        hash<string, hash<auto>> routes;
+        #! the response to every target without a route that is not a landing target, if any
+        *hash<auto> default_route;
+        #! the body and content type of the final response
+        hash<auto> final_resp = {"body": binary("{}"), "content_type": MimeTypeJson};
+        #! the requests received
+        list<hash<auto>> requests = ();
+        #! serializes access
+        Mutex m();
+    }
+
+    setRoute(string target, int code, *hash<auto> headers) {
+        AutoLock al(m);
+        routes{target} = {"code": code, "headers": headers};
+    }
+
+    setDefaultRoute(*hash<auto> route) {
+        AutoLock al(m);
+        default_route = route;
+    }
+
+    setFinal(binary body, string content_type) {
+        AutoLock al(m);
+        final_resp = {"body": body, "content_type": content_type};
+    }
+
+    clear() {
+        AutoLock al(m);
+        requests = ();
+    }
+
+    list<hash<auto>> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *hash<auto> route;
+        hash<auto> f;
+        {
+            AutoLock al(m);
+            requests += {
+                "method": hdr.method,
+                "target": cx.raw_path,
+                "headers": hdr,
+            };
+            route = routes{cx.raw_path};
+            if (!route && !inlist(cx.raw_path, ("/landed", "/so-landed", "/back"))) {
+                route = default_route;
+            }
+            f = final_resp;
+        }
+        if (route) {
+            return makeResponse(route.headers ?? {}, route.code, binary());
+        }
+        return makeResponse({"Content-Type": f.content_type}, 200, f.body);
+    }
+}
+
+#! A path under test
+hashdecl PathCase {
+    #! the name of the path
+    string name;
+    #! the body of the final response
+    binary body;
+    #! the content type of the final response
+    string content_type = MimeTypeJson;
+    #! makes one request with a client that has the request headers as its default headers
+    code request;
+}
+
+public class DeclaredHeaderRedirectProvidersTest inherits QUnit::Test {
+    private {
+        HttpServer server_a;
+        HttpServer server_b;
+        CapturePeer peer_a();
+        CapturePeer peer_b();
+        string url_a;
+        string url_b;
+
+        #! the declared header: its name does not carry credentials by itself (fake value)
+        const Declared = "X-Declared";
+        #! the lower-case name of the declared header
+        const DeclaredLwr = "x-declared";
+
+        #! the default headers of each client
+        const RequestHeaders = {
+            Declared: "declared-fake-value",
+            "X-Other": "keep",
+        };
+
+        #! the names of the paths under test; see getPaths()
+        const PathNames = (
+            "AnthropicDataProvider files/upload after a late declaration",
+            "AnthropicDataProvider skills/create after a late declaration",
+            "AnthropicDataProvider skills/create with a shared manager",
+            "AnthropicDataProvider files/upload with a shared manager",
+            "ElevenLabsDataProvider text-to-speech after a late declaration",
+            "ElevenLabsDataProvider create-voice after a late declaration",
+            "ElevenLabsDataProvider create-voice with a shared manager",
+            "ElevenLabsDataProvider text-to-speech with a shared manager",
+            "FirecrawlDataProvider parse after a late declaration",
+            "FirecrawlDataProvider parse with a shared manager",
+            "DataStreamClientIo restDoRequest() after a late declaration",
+            "DataStreamClientIo manager request() after a late declaration",
+            "DataStreamClientIo restDoRequest() with a shared manager after a late declaration",
+        );
+    }
+
+    constructor() : Test("DeclaredHeaderRedirectProvidersTest", "1.0") {
+        # one test case per path, so that each path is checked
+        foreach string name in (PathNames) {
+            addTestCase(name, \pathTest(), name);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        hash<HttpServerOptionInfo> opts = <HttpServerOptionInfo>{
+            "logger": new Logger("test", LoggerLevel::getLevelInfo()),
+            "debug": True,
+        };
+        server_a = new HttpServer(opts);
+        server_a.setDefaultHandler("peer-a", peer_a);
+        url_a = sprintf("http://127.0.0.1:%d",
+            server_a.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port);
+        server_b = new HttpServer(opts);
+        server_b.setDefaultHandler("peer-b", peer_b);
+        url_b = sprintf("http://127.0.0.1:%d",
+            server_b.addListener(<HttpListenerOptionInfo>{"service": 0, "node": "127.0.0.1"}).port);
+        # the redirect chain that returns to the original origin
+        peer_b.setRoute("/bounce", 302, {"Location": url_a + "/back"});
+    }
+
+    globalTearDown() {
+        delete server_a;
+        delete server_b;
+    }
+
+    #! Returns a client of the original origin that declares the header after it was created
+    private RestClientIo::RestClientIo lateClient() {
+        RestClientIo::RestClientIo rest({"url": url_a, "data": "json", "headers": RequestHeaders});
+        rest.addSensitiveHeaders(Declared);
+        return rest;
+    }
+
+    #! Returns a client of the original origin that declares the header with a manager that it shares
+    private RestClientIo::RestClientIo sharedClient(HttpClientIo::HttpClientConnectionManager mgr) {
+        return new RestClientIo::RestClientIo({"url": url_a, "data": "json", "headers": RequestHeaders,
+            "sensitive_headers": Declared}, mgr);
+    }
+
+    private anthropicFileUpload(RestClientIo::RestClientIo rest) {
+        AnthropicDataProvider::AnthropicDataProvider prov(rest);
+        hash<auto> resp = prov.getChildProvider("files").getChildProvider("upload").doRequest({
+            "file": {"name": "t.pdf", "content": "dGVzdA==", "mime_type": "application/pdf"},
+        });
+        assertEq("file_1", resp.id);
+    }
+
+    private elevenLabsTts(RestClientIo::RestClientIo rest) {
+        ElevenLabsDataProvider::ElevenLabsDataProvider prov(rest);
+        hash<auto> resp = prov.getChildProvider("text-to-speech").doRequest({
+            "voice_id": "voice-1",
+            "text": "hello",
+        });
+        assertEq("audio/mpeg", resp.content_type);
+    }
+
+    private anthropicSkillCreate(RestClientIo::RestClientIo rest) {
+        AnthropicDataProvider::AnthropicDataProvider prov(rest);
+        hash<auto> resp = prov.getChildProvider("skills").getChildProvider("create").doRequest({
+            "name": "test-skill",
+            "display_title": "T",
+            "description": "d",
+        });
+        assertEq("skill_1", resp.id);
+    }
+
+    private elevenLabsCreateVoice(RestClientIo::RestClientIo rest) {
+        ElevenLabsDataProvider::ElevenLabsDataProvider prov(rest);
+        hash<auto> resp = prov.getChildProvider("create-voice").doRequest({"name": "v"});
+        assertEq("voice-2", resp.voice_id);
+    }
+
+    private firecrawlParse(RestClientIo::RestClientIo rest) {
+        FirecrawlDataProvider::FirecrawlDataProvider prov(rest);
+        hash<auto> resp = prov.getChildProvider("parse").doRequest({
+            "file": {"name": "t.pdf", "content": "dGVzdA==", "mime_type": "application/pdf"},
+        });
+        assertTrue(resp.success);
+    }
+
+    #! Returns the paths under test
+    private list<hash<PathCase>> getPaths() {
+        binary anthropic_file = binary(make_json({"id": "file_1", "type": "file", "filename": "t.pdf"}));
+        binary anthropic_skill = binary(make_json({"id": "skill_1", "type": "skill", "display_title": "T"}));
+        binary elevenlabs_voice = binary(make_json({"voice_id": "voice-2", "requires_verification": False}));
+        binary firecrawl_parse = binary(make_json({"success": True, "data": {"markdown": "x"}}));
+        binary ok = binary("{\"ok\": true}");
+        return (
+            <PathCase>{
+                "name": "AnthropicDataProvider files/upload after a late declaration",
+                "body": anthropic_file,
+                "request": sub () {
+                    RestClientIo::RestClientIo rest = lateClient();
+                    on_exit rest.close();
+                    anthropicFileUpload(rest);
+                },
+            },
+            <PathCase>{
+                "name": "AnthropicDataProvider skills/create after a late declaration",
+                "body": anthropic_skill,
+                "request": sub () {
+                    RestClientIo::RestClientIo rest = lateClient();
+                    on_exit rest.close();
+                    anthropicSkillCreate(rest);
+                },
+            },
+            <PathCase>{
+                "name": "AnthropicDataProvider skills/create with a shared manager",
+                "body": anthropic_skill,
+                "request": sub () {
+                    HttpClientIo::HttpClientConnectionManager mgr();
+                    on_exit mgr.closeAll();
+                    anthropicSkillCreate(sharedClient(mgr));
+                },
+            },
+            <PathCase>{
+                "name": "AnthropicDataProvider files/upload with a shared manager",
+                "body": anthropic_file,
+                "request": sub () {
+                    HttpClientIo::HttpClientConnectionManager mgr();
+                    on_exit mgr.closeAll();
+                    anthropicFileUpload(sharedClient(mgr));
+                },
+            },
+            <PathCase>{
+                "name": "ElevenLabsDataProvider text-to-speech after a late declaration",
+                "body": binary("fake-audio"),
+                "content_type": "audio/mpeg",
+                "request": sub () {
+                    RestClientIo::RestClientIo rest = lateClient();
+                    on_exit rest.close();
+                    elevenLabsTts(rest);
+                },
+            },
+            <PathCase>{
+                "name": "ElevenLabsDataProvider create-voice after a late declaration",
+                "body": elevenlabs_voice,
+                "request": sub () {
+                    RestClientIo::RestClientIo rest = lateClient();
+                    on_exit rest.close();
+                    elevenLabsCreateVoice(rest);
+                },
+            },
+            <PathCase>{
+                "name": "ElevenLabsDataProvider create-voice with a shared manager",
+                "body": elevenlabs_voice,
+                "request": sub () {
+                    HttpClientIo::HttpClientConnectionManager mgr();
+                    on_exit mgr.closeAll();
+                    elevenLabsCreateVoice(sharedClient(mgr));
+                },
+            },
+            <PathCase>{
+                "name": "ElevenLabsDataProvider text-to-speech with a shared manager",
+                "body": binary("fake-audio"),
+                "content_type": "audio/mpeg",
+                "request": sub () {
+                    HttpClientIo::HttpClientConnectionManager mgr();
+                    on_exit mgr.closeAll();
+                    elevenLabsTts(sharedClient(mgr));
+                },
+            },
+            <PathCase>{
+                "name": "FirecrawlDataProvider parse after a late declaration",
+                "body": firecrawl_parse,
+                "request": sub () {
+                    RestClientIo::RestClientIo rest = lateClient();
+                    on_exit rest.close();
+                    firecrawlParse(rest);
+                },
+            },
+            <PathCase>{
+                "name": "FirecrawlDataProvider parse with a shared manager",
+                "body": firecrawl_parse,
+                "request": sub () {
+                    HttpClientIo::HttpClientConnectionManager mgr();
+                    on_exit mgr.closeAll();
+                    firecrawlParse(sharedClient(mgr));
+                },
+            },
+            <PathCase>{
+                "name": "DataStreamClientIo restDoRequest() after a late declaration",
+                "body": ok,
+                "request": sub () {
+                    DataStreamClient::DataStreamClientIo client({"url": url_a, "headers": RequestHeaders});
+                    on_exit client.close();
+                    client.addSensitiveHeaders(Declared);
+                    hash<auto> resp = client.restDoRequest("POST", "/ds", {"a": 1});
+                    assertEq(200, resp.status_code);
+                },
+            },
+            <PathCase>{
+                "name": "DataStreamClientIo manager request() after a late declaration",
+                "body": ok,
+                "request": sub () {
+                    DataStreamClient::DataStreamClientIo client({"url": url_a, "headers": RequestHeaders});
+                    on_exit client.close();
+                    client.addSensitiveHeaders(Declared);
+                    hash<auto> resp = client.getConnectionManager().request(url_a, "POST", "/ds",
+                        RequestHeaders, "x");
+                    assertEq(200, resp.status_code);
+                },
+            },
+            <PathCase>{
+                "name": "DataStreamClientIo restDoRequest() with a shared manager after a late declaration",
+                "body": ok,
+                "request": sub () {
+                    HttpClientIo::HttpClientConnectionManager mgr();
+                    on_exit mgr.closeAll();
+                    DataStreamClient::DataStreamClientIo client({"url": url_a, "headers": RequestHeaders}, mgr);
+                    client.addSensitiveHeaders(Declared);
+                    hash<auto> resp = client.restDoRequest("POST", "/ds", {"a": 1});
+                    assertEq(200, resp.status_code);
+                },
+            },
+        );
+    }
+
+    pathTest(string name) {
+        list<hash<PathCase>> paths = select getPaths(), $1.name == name;
+        assertEq(1, paths.size(), name);
+        hash<PathCase> c = paths[0];
+        peer_a.setFinal(c.body, c.content_type);
+        peer_b.setFinal(c.body, c.content_type);
+        on_exit peer_a.setDefaultRoute();
+
+        # cross-origin with 307, 302 and 303
+        foreach int code in ((307, 302, 303)) {
+            string msg = sprintf("%s %d", c.name, code);
+            peer_a.setDefaultRoute({"code": code, "headers": {"Location": url_b + "/landed"}});
+            peer_a.clear();
+            peer_b.clear();
+            c.request();
+            list<hash<auto>> a = peer_a.getRequests();
+            list<hash<auto>> b = peer_b.getRequests();
+            assertEq(1, a.size(), msg);
+            assertEq(("/landed",), (map $1.target, b), msg);
+            # sent to the original origin, not to the other one
+            assertEq(RequestHeaders{Declared}, a[0].headers{DeclaredLwr}, msg + ": A");
+            assertNothing(b[0].headers{DeclaredLwr}, msg + ": B");
+            assertEq("keep", b[0].headers."x-other", msg + ": B control header");
+        }
+
+        # a chain that returns to the original origin sends it there again
+        {
+            string msg = c.name + " return to the original origin";
+            peer_a.setDefaultRoute({"code": 307, "headers": {"Location": url_b + "/bounce"}});
+            peer_a.clear();
+            peer_b.clear();
+            c.request();
+            list<hash<auto>> a = peer_a.getRequests();
+            list<hash<auto>> b = peer_b.getRequests();
+            assertEq(2, a.size(), msg);
+            assertEq("/back", a[1].target, msg);
+            assertEq(("/bounce",), (map $1.target, b), msg);
+            assertEq(RequestHeaders{Declared}, a[0].headers{DeclaredLwr}, msg + ": A");
+            assertNothing(b[0].headers{DeclaredLwr}, msg + ": B");
+            assertEq(RequestHeaders{Declared}, a[1].headers{DeclaredLwr}, msg + ": A again");
+        }
+
+        # a same-origin redirect keeps it
+        {
+            string msg = c.name + " same-origin";
+            peer_a.setDefaultRoute({"code": 307, "headers": {"Location": "/so-landed"}});
+            peer_a.clear();
+            peer_b.clear();
+            c.request();
+            list<hash<auto>> a = peer_a.getRequests();
+            assertEq(2, a.size(), msg);
+            assertEq("/so-landed", a[1].target, msg);
+            assertEq((), peer_b.getRequests(), msg);
+            assertEq(RequestHeaders{Declared}, a[0].headers{DeclaredLwr}, msg);
+            assertEq(RequestHeaders{Declared}, a[1].headers{DeclaredLwr}, msg);
+        }
+    }
+}

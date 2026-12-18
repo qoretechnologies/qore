@@ -34,7 +34,7 @@
 
 %requires(reexport) DataProvider
 %requires(reexport) AsyncApi
-%requires WebSocketClient
+%requires WebSocketClient >= 2.6
 
 # optional module for JSON serialization
 %requires json

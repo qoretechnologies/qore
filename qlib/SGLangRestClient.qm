@@ -28,6 +28,7 @@
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
 
+%requires Util >= 3.0
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 1.3.1
 %requires(reexport) RestClientIo
@@ -113,9 +114,12 @@ printf("%Y\n", ans.body);
     own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
     \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
     of a connection; a client or connection that does not set verification itself follows the process-wide TLS
-    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections have
-    no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
-    and \c SSL_CERT_DIR environment variables.
+    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections take
+    the trust options too (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store; a CA file that is not a PEM
+    certificate or holds a private key is refused when the connection is created, see
+    @ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); without them, they verify their
+    server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment
+    variables.
 
     @section SGLangRestClientRelnotes Release Notes
 
@@ -655,7 +659,8 @@ public class SGLangEmbedder inherits AbstractEmbedder {
             pinEndpointStyle(StyleOpenAi);
             return rv;
         } catch (hash<ExceptionInfo> ex) {
-            if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 404) {
+            if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.typeCode() == NT_HASH && ex.arg.hasKey("status_code")
+                    && ex.arg.status_code == 404) {
                 # try the native endpoint
             } else if (ex.err == "REST-RESPONSE-ERROR"
                     && isPermanentEmbedderConfigError(ex)) {
@@ -761,11 +766,13 @@ public class SGLangEmbedder inherits AbstractEmbedder {
     }
 
     private bool isPermanentEmbedderConfigError(hash<ExceptionInfo> ex) {
-        *int status_code = ex.arg.status_code;
+        # ex.arg is of any type (a hashdecl without these members, an object, NOTHING): read it as a hash
+        hash<auto> arg = get_exception_arg_hash(ex.arg);
+        *int status_code = arg.status_code.typeCode() == NT_INT ? arg.status_code : NOTHING;
         if (status_code != 400 && status_code != 404) {
             return False;
         }
-        auto body = ex.arg.body;
+        auto body = arg.body.typeCode() == NT_HASH ? {} + arg.body : (arg.body.typeCode() == NT_STRING ? arg.body : NOTHING);
         *string error_type = body.object;
         if (error_type == "error") {
             # SGLang OpenAI-compat error envelope: treat as permanent only
@@ -837,6 +844,9 @@ public class SGLangEmbedder inherits AbstractEmbedder {
         if (exists effective_connect) {
             opts.connect_timeout = effective_connect;
         }
+        # the TLS client options of options.restclient_options; the server's TLS certificate and host name are
+        # verified unless they opt out (qore#9124)
+        opts += HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
         return opts;
     }
 

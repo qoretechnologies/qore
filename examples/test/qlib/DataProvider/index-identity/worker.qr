@@ -16,7 +16,8 @@ if (mode == "read" || mode == "legacy") {
     bool loaded = ProviderIndexUtil::checkAppModule("IndexIdentityFixture");
     printf("%s\n", make_json({"loaded_app": loaded,
         "loaded": get_module_hash().IndexIdentityFixture.filename,
-        "unloaded": ProviderIndexUtil::getAllAppModulesToLoad()}));
+        "unloaded": ProviderIndexUtil::getAllAppModulesToLoad(),
+        "exec_mode": int((new Program(get_parse_options())).getExecMode())}));
     exit(0);
 }
 load_module(target);
@@ -33,4 +34,5 @@ ProviderIndex::createDataProviderIndex(<DataProviderIndexInfo>{
 # compare the canonical YAML independently of optional MessagePack support
 string index_yaml = ReadOnlyFile::readTextFile(ENV.QORE_PROVIDER_INDEX_DIR + "/qore-data-index.yaml");
 printf("%s\n", make_json({"index_yaml": index_yaml, "loaded": artifact,
-    "unloaded": ProviderIndexUtil::getAllAppModulesToLoad()}));
+    "unloaded": ProviderIndexUtil::getAllAppModulesToLoad(),
+    "exec_mode": int((new Program(get_parse_options())).getExecMode())}));

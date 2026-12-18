@@ -117,6 +117,7 @@ set(MONGODB_CPP_SRC
     src/MongoCursor.cpp
     src/ObjectId.cpp
     src/QoreMongoStream.cpp
+    src/QoreMongoErrorMask.cpp
 )
 
 set(QORE_DOX_MONGODB_TMPL_SRC
@@ -161,6 +162,21 @@ add_executable(qore-mongodb-bson-encoding-test EXCLUDE_FROM_ALL
 target_link_libraries(qore-mongodb-bson-encoding-test PRIVATE
     $<TARGET_LINKER_FILE:libqore> ${MONGODB_LIBRARIES})
 add_dependencies(qore-mongodb-bson-encoding-test libqore MONGODB_QPP_GENERATED_FILES)
+
+# The driver's error texts masked with the values of the client's URI (issue #8944)
+add_executable(qore-mongodb-error-mask-test EXCLUDE_FROM_ALL
+    test/error-mask.cpp src/QoreMongoErrorMask.cpp)
+target_link_libraries(qore-mongodb-error-mask-test PRIVATE
+    $<TARGET_LINKER_FILE:libqore> ${MONGODB_LIBRARIES})
+add_dependencies(qore-mongodb-error-mask-test libqore)
+
+# The tests link libqore's file, not its target, so CMake gives them no run path to libqore's directory in the build
+# tree on macOS: there it adds the directory of a linked file only when the file's install name, read when the build
+# is generated, uses @rpath, and libqore has not been built then.  Name the directory, as it would be for the target;
+# without it dyld does not find @rpath/libqore.<N>.dylib.  Other platforms add the directory of a linked shared
+# library in any case.
+set_target_properties(qore-mongodb-bson-array-test qore-mongodb-bson-encoding-test qore-mongodb-error-mask-test
+    PROPERTIES BUILD_RPATH "$<TARGET_FILE_DIR:libqore>")
 
 if (DOXYGEN_FOUND)
     # Add MongoDB logo SVG to the module docs (reuse the logo from MongoDbDataProvider)

@@ -16,3 +16,10 @@ span.stringliteral {
 }
 
 body {background-color:#1a1a1a;}
+
+/* the navigation tree on the left and the page outline on the right: light text on the dark panels, and white text
+   on a clear band for the selected page and the sections on screen; the crimson theme's own link colour has too
+   little contrast there (qore#9431) */
+#nav-tree .label a, ul.page-outline a {color:#F6C3DA;}
+#nav-tree .selected, ul.page-outline li.vis {background-color:#5C0F36;}
+#nav-tree .selected a, ul.page-outline li.vis a {color:#FFFFFF;}

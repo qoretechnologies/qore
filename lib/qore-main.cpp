@@ -574,11 +574,16 @@ void qore_cleanup() {
     // delete pseudo-methods
     pseudo_classes_del();
 
-    // delete static system namespace after modules
-    delete staticSystemNamespace;
-#ifdef DEBUG
-    staticSystemNamespace = nullptr;
-#endif
+    // delete static system namespace after modules; clear the global pointer unconditionally under lck_programMap
+    // before deleting so QoreProgramRegistryForkHandler::child() never dereferences a deleted or half-destroyed
+    // staticSystemNamespace in a release build or during a concurrent fork()
+    StaticSystemNamespace* ssn;
+    {
+        QoreAutoRWReadLocker al(&qore_program_private::getProgramMapLock());
+        ssn = staticSystemNamespace;
+        staticSystemNamespace = nullptr;
+    }
+    delete ssn;
 
     // Module-owned Qore state has been released when the modules were deleted above (see QoreModuleInfo::ns and
     // QoreNamespace::purge()); a module namespace with static storage duration that was not registered still holds

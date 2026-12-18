@@ -180,6 +180,7 @@ class JITSmokeBase inherits QUnit::Test {
         addPartCase(3, "guard deopt fires on_block_exit handlers", \testGuardDeoptOnBlockExit());
         addPartCase(3, "reference compound assignment writes through", \testReferenceCompoundAssignment());
         addPartCase(3, "reference shift assignment writes through", \testReferenceShiftAssignment());
+        addPartCase(3, "reference assignment binds and writes through", \testReferenceAssignment());
         addPartCase(3, "hash/list key store via closure", \testHashKeyStoreClosure());
         addPartCase(3, "map with single-value iterator", \testMapSingleValueIterator());
         addPartCase(3, "map with optional hash pairIterator", \testHashMapOptionalPairIterator());
@@ -7084,9 +7085,9 @@ printf(\"%d\\n\", a);
 
         # Test 1: Initial binding of reference
         string bind_code = "%modern
-int \$x = 42;
-reference<int> \$ref = \\\$x;
-printf(\"%d %d\\n\", \$x, \$ref);
+int x = 42;
+reference<int> ref = \\x;
+printf(\"%d %d\\n\", x, ref);
 ";
         foreach string mode in ("ast", "ir", "jit") {
             string result = trim(runScript(bind_code, mode));
@@ -7095,22 +7096,22 @@ printf(\"%d %d\\n\", \$x, \$ref);
 
         # Test 2: Write-through assignment via reference
         string write_code = "%modern
-int \$x = 42;
-reference<int> \$ref = \\\$x;
-\$ref = 100;
-printf(\"%d %d\\n\", \$x, \$ref);
+int x = 42;
+reference<int> ref = \\x;
+ref = 100;
+printf(\"%d %d\\n\", x, ref);
 ";
         foreach string mode in ("ast", "ir", "jit") {
             string result = trim(runScript(write_code, mode));
             assertEq("100 100", result, sprintf("reference write-through assignment %s", mode));
         }
 
-        # Test 3: Hash write-through via reference (Qorus pattern that caused segfault)
+        # Test 3: Hash write-through via reference (a pattern that caused a segfault)
         string hash_code = "%modern
-hash<auto> \$h = {\"a\": 1};
-reference<hash<auto>> \$ref = \\\$h;
-\$ref{\"b\"} = 2;
-printf(\"%d %d\\n\", \$h{\"a\"}, \$h{\"b\"});
+hash<auto> h = {\"a\": 1};
+reference<hash<auto>> ref = \\h;
+ref{\"b\"} = 2;
+printf(\"%d %d\\n\", h{\"a\"}, h{\"b\"});
 ";
         foreach string mode in ("ast", "ir", "jit") {
             string result = trim(runScript(hash_code, mode));
@@ -7119,12 +7120,12 @@ printf(\"%d %d\\n\", \$h{\"a\"}, \$h{\"b\"});
 
         # Test 4: Nested reference assignment in loop (stress test)
         string loop_code = "%modern
-int \$total = 0;
+int total = 0;
 for (int i = 0; i < 100; ++i) {
-    reference<int> \$ref = \\\$total;
-    \$ref = i;
+    reference<int> ref = \\total;
+    ref = i;
 }
-printf(\"%d\\n\", \$total);
+printf(\"%d\\n\", total);
 ";
         foreach string mode in ("ast", "ir", "jit") {
             string result = trim(runScript(loop_code, mode));

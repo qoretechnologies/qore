@@ -1,0 +1,417 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%requires MysqlSqlUtil
+%requires OracleSqlUtilBase
+%requires Sqlite3SqlUtil
+
+# MysqlDatabase's constructor opens a datasource of the mysql DBI driver (MysqlSqlUtil.qm, ds.newDatasource()); the
+# case that constructs one is skipped where the driver is not installed
+%try-module mysql
+%define NoMysql
+%endtry
+
+%exec-class SqlUtilErrorArgShapesTest
+
+#! the argument of a database exception that is a hashdecl instance without the "alterr" and "alterr_code" members,
+#! as of a real RUNTIME-TYPE-ERROR
+hashdecl ErrArgOtherMembers {
+    string other;
+}
+
+#! the argument of a database exception that is a hashdecl instance with the members that the drivers give
+hashdecl ErrArgDriverMembers {
+    string alterr;
+    int alterr_code;
+}
+
+#! the argument of a database exception that is a hashdecl instance with the "alterr" member only
+hashdecl ErrArgAlterrOnly {
+    string alterr;
+}
+
+#! the argument of a SQLite exception that is a hashdecl instance with the extended result code
+hashdecl ErrArgExtendedCode {
+    int extended_code;
+}
+
+#! an object argument that is not a Java exception
+class PlainErrArg {
+    public {
+        int x = 1;
+    }
+}
+
+#! an object argument that has the methods of a java.sql.SQLException
+class FakeSqlException {
+    private {
+        string sqlstate;
+        int code;
+    }
+
+    constructor(string sqlstate, int code) {
+        self.sqlstate = sqlstate;
+        self.code = code;
+    }
+
+    string getSQLState() {
+        return sqlstate;
+    }
+
+    int getErrorCode() {
+        return code;
+    }
+}
+
+#! a datasource that does not connect: it gives a driver name and a server version, and fails the second query that
+#! reads a row with the exception given
+class ErrorDatasource inherits Qore::SQL::AbstractDatasource {
+    public {
+        list<string> log = ();
+        #! the exception to throw from the second selectRow() call: its arg, desc
+        *hash<auto> fail;
+        int rows = 0;
+    }
+
+    private {
+        string driver;
+        auto version;
+    }
+
+    constructor(string driver, auto version) {
+        self.driver = driver;
+        self.version = version;
+    }
+
+    string getDriverRealName() { return driver; }
+    *string getPassword() {}
+    *string getOSEncoding() {}
+    *string getDBName() { return "testdb"; }
+    *string getUserName() { return "testuser"; }
+    *string getHostName() {}
+    *int getPort() {}
+    *string getDBEncoding() {}
+    string getDriverName() { return driver; }
+    auto getServerVersion() { return version; }
+    auto getClientVersion() {}
+    string getConfigString() { return driver + ":testuser@testdb"; }
+    hash<auto> getConfigHash() { return {"type": driver, "user": "testuser", "db": "testdb"}; }
+    auto getOption(string opt) {}
+    bool inTransaction() { return False; }
+    bool currentThreadInTransaction() { return False; }
+    nothing beginTransaction() {}
+    nothing commit() {}
+    nothing rollback() {}
+
+    auto exec(string sql, ...) { log += sql; return 0; }
+    auto vexec(string sql, *softlist<auto> vargs) { log += sql; return 0; }
+    auto execRaw(string sql) { log += sql; return 0; }
+    auto select(string sql, ...) { log += sql; }
+    auto vselect(string sql, *softlist<auto> vargs) { log += sql; }
+    auto selectRow(string sql, ...) { return nextRow(sql); }
+    auto vselectRow(string sql, *softlist<auto> vargs) { return nextRow(sql); }
+    auto selectRows(string sql, ...) { log += sql; return (); }
+    auto vselectRows(string sql, *softlist<auto> vargs) { log += sql; return (); }
+    auto selectTyped(string sql, ...) {}
+    auto vselectTyped(string sql, *softlist<auto> vargs) {}
+    auto selectRowsTyped(string sql, ...) {}
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) {}
+
+    private auto nextRow(string sql) {
+        log += sql;
+        if (sql =~ /sys_context/) {
+            # the session's current schema is not the login user: the segments are read from dba_segments
+            return {"current_schema": "OTHER", "login_user": "LOGIN", "val": 0};
+        }
+        if (fail) {
+            throw "DB-ERROR", fail.desc ?? "the query failed", fail.arg;
+        }
+    }
+}
+
+#! calls the Oracle database's error callback, which is private
+class ProbeOracleDatabase inherits OracleDatabase {
+    constructor(AbstractDatasource ds) : OracleDatabase(ds) {
+    }
+
+    probeErrorCallback(hash<ExceptionInfo> ex) {
+        oracleErrorCallback(AC_Create, "materialized_view", "mv", NOTHING, NOTHING, NOTHING, "create", ex);
+    }
+}
+
+#! calls the MySQL database's check of the refusal to create the sequence function, which is private
+class ProbeMysqlDatabase inherits MysqlDatabase {
+    constructor(AbstractDatasource ds) : MysqlDatabase(ds) {
+    }
+
+    probeSequenceRefusal(string sql, hash<ExceptionInfo> ex) {
+        checkSequenceFunctionRefusal(sql, ex);
+    }
+}
+
+#! The error helpers of SqlUtil and of the drivers' modules never raise an exception of their own on the argument of an
+#! exception, whatever its type
+/** The argument of a database exception is a hash for the native drivers (a plain hash, or a hashdecl instance without
+    the driver's members, as of a RUNTIME-TYPE-ERROR), the Java exception for the jdbc driver, and anything or
+    @ref nothing for an exception of another origin.  A member read of a hashdecl instance without that member raised
+    INVALID-MEMBER, which replaced the original exception (qore#9047).
+*/
+class SqlUtilErrorArgShapesTest inherits QUnit::Test {
+    constructor() : Test("SqlUtilErrorArgShapesTest", "1.0", \ARGV) {
+        addTestCase("sqlutil_get_sql_state() and sqlutil_get_vendor_error_code()", \sqlUtilHelpers());
+        addTestCase("isLockNotAvailable() of PostgreSQL, MySQL and Oracle tables", \lockNotAvailable());
+        addTestCase("Oracle: the schema size of an unreadable dba_segments", \oracleSchemaSize());
+        addTestCase("Oracle: the error callback of a materialized view", \oracleErrorCallbackTest());
+        addTestCase("get_restart_transaction_reason()", \restartReason());
+        addTestCase("SQLite: isDuplicateRowError()", \sqliteDuplicateRow());
+        addTestCase("MySQL: the refusal to create the sequence function", \mysqlSequenceRefusal());
+        set_return_value(main());
+    }
+
+    #! returns the exception thrown with the argument and description given
+    private static hash<ExceptionInfo> mkex(auto arg, string desc = "the statement failed") {
+        try {
+            throw "DB-ERROR", desc, arg;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! the argument shapes that carry nothing that a helper reads, by name
+    private static hash<string, auto> emptyShapes() {
+        return {
+            "hashdecl without the members": <ErrArgOtherMembers>{"other": "x"},
+            "empty hash": {},
+            "hash without the members": {"other": "x"},
+            "plain object": new PlainErrArg(),
+            "string": "55P03",
+            "int": 1205,
+            "list": ("55P03", 1205),
+            "nothing": NOTHING,
+        };
+    }
+
+    #! returns the exception thrown with the error, argument and description given
+    private static hash<ExceptionInfo> mkexErr(string err, auto arg) {
+        try {
+            throw err, "the statement failed", arg;
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    #! The restart policy classifies each exception of a chain, so an argument of any type must not raise (qore#9047)
+    restartReason() {
+        foreach hash<auto> i in (emptyShapes().pairIterator()) {
+            assertNothing(get_restart_transaction_reason("mysql", mkexErr("DBI:MYSQL:ERROR", i.value)),
+                "mysql: " + i.key);
+            assertNothing(get_restart_transaction_reason("pgsql", mkexErr("DBI:PGSQL:ERROR", i.value)),
+                "pgsql: " + i.key);
+            assertNothing(get_restart_transaction_reason("oracle", mkexErr("DBI:ORACLE:OCI-ERROR", i.value)),
+                "oracle: " + i.key);
+            # a lost connection needs no code
+            assertRegex("not available", get_restart_transaction_reason("pgsql",
+                mkexErr("DBI:PGSQL:CONNECTION-ERROR", i.value)), "pgsql connection: " + i.key);
+        }
+
+        # the members that the drivers give
+        assertRegex("^MySQL aborted the transaction \\(error 1213\\)", get_restart_transaction_reason("mysql",
+            mkexErr("DBI:MYSQL:ERROR", {"alterr_code": 1213})), "mysql: plain hash");
+        assertRegex("^MySQL aborted the transaction \\(error 1205\\)", get_restart_transaction_reason("mysql",
+            mkexErr("DBI:MYSQL:ERROR", <ErrArgDriverMembers>{"alterr": "HY000", "alterr_code": 1205})),
+            "mysql: hashdecl with the members");
+        assertRegex("^PostgreSQL aborted the transaction \\(SQLSTATE 40P01\\)", get_restart_transaction_reason(
+            "pgsql", mkexErr("DBI:PGSQL:ERROR", {"alterr": "40P01"})), "pgsql: plain hash");
+        assertRegex("^PostgreSQL aborted the transaction \\(SQLSTATE 40001\\)", get_restart_transaction_reason(
+            "pgsql", mkexErr("DBI:PGSQL:ERROR", <ErrArgDriverMembers>{"alterr": "40001", "alterr_code": 0})),
+            "pgsql: hashdecl with the members");
+        assertRegex("\\(SQLSTATE 08006\\)", get_restart_transaction_reason("pgsql",
+            mkexErr("DBI:PGSQL:ERROR", {"alterr": "08006"})), "pgsql: connection state");
+        assertNothing(get_restart_transaction_reason("mysql", mkexErr("DBI:MYSQL:ERROR", {"alterr_code": 1062})));
+        assertNothing(get_restart_transaction_reason("pgsql", mkexErr("DBI:PGSQL:ERROR", {"alterr": "23505"})));
+    }
+
+    mysqlSequenceRefusal() {
+%ifdef NoMysql
+        testSkip("the mysql DBI driver is not available: the MySQL database object opens a datasource of it");
+%endif
+        ErrorDatasource myds("mysql", 80400);
+        ProbeMysqlDatabase db(myds);
+        # the statement that creates the sequence function (the default name of the emulation)
+        string sql = "create function sqlutil_nextval(name varchar(100)) returns bigint";
+
+        # an argument without the vendor code, or with another code, is no refusal: nothing is raised
+        foreach hash<auto> i in (emptyShapes().pairIterator()) {
+            assertNothing(db.probeSequenceRefusal(sql, mkex(i.value)), "no refusal: " + i.key);
+        }
+        assertNothing(db.probeSequenceRefusal(sql, mkex({"alterr_code": 1062})), "another code");
+        assertNothing(db.probeSequenceRefusal(sql, mkex(<ErrArgDriverMembers>{"alterr": "HY000",
+            "alterr_code": 1062})), "another code, hashdecl");
+
+        # the refusal of another statement is not that of the sequence function
+        assertNothing(db.probeSequenceRefusal("create function f(x int) returns int", mkex(
+            <ErrArgDriverMembers>{"alterr": "HY000", "alterr_code": 1418})), "another function");
+
+        # the refusal of the sequence function: a hash, a hashdecl instance, and the object of the jdbc driver
+        foreach auto arg in ({"alterr_code": 1418}, {"alterr_code": 1419},
+                <ErrArgDriverMembers>{"alterr": "HY000", "alterr_code": 1418},
+                <ErrArgDriverMembers>{"alterr": "HY000", "alterr_code": 1419},
+                new FakeSqlException("HY000", 1418)) {
+            assertThrows("MYSQL-SEQUENCE-ERROR", "log_bin_trust_function_creators",
+                sub () { db.probeSequenceRefusal(sql, mkex(arg)); }, NOTHING, sprintf("%y", arg));
+        }
+    }
+
+    #! The duplicate row check of a SQLite table reads the extended result code of a hash argument only (qore#9047)
+    sqliteDuplicateRow() {
+        ErrorDatasource sqlds("sqlite3", "3.45.0");
+        Sqlite3Table t(sqlds, "t");
+
+        # an argument without the code, or with another code, and a description that is no constraint failure
+        foreach hash<auto> i in (emptyShapes().pairIterator()) {
+            assertFalse(t.isDuplicateRowError(mkex(i.value)), i.key);
+        }
+        assertFalse(t.isDuplicateRowError(mkex({"extended_code": 787})), "foreign key constraint code");
+        assertFalse(t.isDuplicateRowError(mkex(<ErrArgDriverMembers>{"alterr": "x", "alterr_code": 19})),
+            "hashdecl with the members of other drivers");
+
+        # the extended codes of a primary key and a unique constraint violation: a hash and a hashdecl instance
+        assertTrue(t.isDuplicateRowError(mkex({"extended_code": Sqlite3SqlUtil::SQLITE_CONSTRAINT_PRIMARYKEY})));
+        assertTrue(t.isDuplicateRowError(mkex({"extended_code": Sqlite3SqlUtil::SQLITE_CONSTRAINT_UNIQUE})));
+        assertTrue(t.isDuplicateRowError(mkex(<ErrArgExtendedCode>{"extended_code": 2067})), "hashdecl, unique");
+        assertTrue(t.isDuplicateRowError(mkex(<ErrArgExtendedCode>{"extended_code": 1555})), "hashdecl, primary key");
+        assertFalse(t.isDuplicateRowError(mkex(<ErrArgExtendedCode>{"extended_code": 787})), "hashdecl, other code");
+
+        # a driver that reports no code: the message decides, for any argument
+        foreach hash<auto> i in (emptyShapes().pairIterator()) {
+            assertTrue(t.isDuplicateRowError(mkex(i.value, "UNIQUE constraint failed: t.id")), "message: " + i.key);
+        }
+    }
+
+    sqlUtilHelpers() {
+        foreach hash<auto> i in (emptyShapes().pairIterator()) {
+            hash<ExceptionInfo> ex = mkex(i.value);
+            assertNothing(sqlutil_get_sql_state(ex), "state: " + i.key);
+            assertNothing(sqlutil_get_vendor_error_code(ex), "code: " + i.key);
+        }
+
+        # wrong types of the members
+        hash<ExceptionInfo> ex = mkex({"alterr": 55, "alterr_code": "1205"});
+        assertNothing(sqlutil_get_sql_state(ex), "state: members of other types");
+        assertNothing(sqlutil_get_vendor_error_code(ex), "code: members of other types");
+
+        # the members that the drivers give: a plain hash and a hashdecl instance
+        ex = mkex({"alterr": "55P03", "alterr_code": 1205});
+        assertEq("55P03", sqlutil_get_sql_state(ex), "state: plain hash");
+        assertEq(1205, sqlutil_get_vendor_error_code(ex), "code: plain hash");
+        ex = mkex(<ErrArgDriverMembers>{"alterr": "OCI-00054", "alterr_code": 54});
+        assertEq("OCI-00054", sqlutil_get_sql_state(ex), "state: hashdecl with the members");
+        assertEq(54, sqlutil_get_vendor_error_code(ex), "code: hashdecl with the members");
+
+        # one of the two members only
+        ex = mkex({"alterr": "55P03"});
+        assertEq("55P03", sqlutil_get_sql_state(ex));
+        assertNothing(sqlutil_get_vendor_error_code(ex));
+        ex = mkex({"alterr_code": 1205});
+        assertNothing(sqlutil_get_sql_state(ex));
+        assertEq(1205, sqlutil_get_vendor_error_code(ex));
+
+        # the jdbc driver's Java exception
+        ex = mkex(new FakeSqlException("55P03", 1205));
+        assertEq("55P03", sqlutil_get_sql_state(ex), "state: object with getSQLState()");
+        assertEq(1205, sqlutil_get_vendor_error_code(ex), "code: object with getErrorCode()");
+    }
+
+    lockNotAvailable() {
+        ErrorDatasource pgds("pgsql", 170000);
+        ErrorDatasource myds("mysql", 80400);
+        ErrorDatasource orads("oracle", "Oracle Database 19c Enterprise Edition Release 19.0.0.0.0");
+        PgsqlTable pg(pgds, "t");
+        MysqlTable mysqlt(myds, "t");
+        OracleDatabase ora(orads);
+
+        foreach hash<auto> i in (emptyShapes().pairIterator()) {
+            hash<ExceptionInfo> ex = mkex(i.value);
+            assertFalse(pg.isLockNotAvailable(ex), "pgsql: " + i.key);
+            assertFalse(mysqlt.isLockNotAvailable(ex), "mysql: " + i.key);
+            assertFalse(ora.isLockNotAvailable(ex), "oracle: " + i.key);
+        }
+
+        assertTrue(pg.isLockNotAvailable(mkex({"alterr": "55P03"})));
+        assertFalse(pg.isLockNotAvailable(mkex({"alterr": "23505"})));
+        assertTrue(pg.isLockNotAvailable(mkex(<ErrArgDriverMembers>{"alterr": "55P03", "alterr_code": 0})));
+        assertTrue(pg.isLockNotAvailable(mkex(new FakeSqlException("55P03", 0))));
+
+        assertTrue(mysqlt.isLockNotAvailable(mkex({"alterr_code": 1205})));
+        assertTrue(mysqlt.isLockNotAvailable(mkex({"alterr_code": 3572})));
+        assertFalse(mysqlt.isLockNotAvailable(mkex({"alterr_code": 1062})));
+        assertTrue(mysqlt.isLockNotAvailable(mkex(<ErrArgDriverMembers>{"alterr": "HY000", "alterr_code": 3572})));
+        assertTrue(mysqlt.isLockNotAvailable(mkex(new FakeSqlException("HY000", 1205))));
+
+        assertTrue(ora.isLockNotAvailable(mkex({"alterr": "OCI-00054"})));
+        assertTrue(ora.isLockNotAvailable(mkex({"alterr": "ORA-30006"})));
+        assertFalse(ora.isLockNotAvailable(mkex({"alterr": "OCI-00942"})));
+        assertTrue(ora.isLockNotAvailable(mkex(<ErrArgAlterrOnly>{"alterr": "OCI-00054"})));
+        assertTrue(ora.isLockNotAvailable(mkex(new FakeSqlException("61000", 54))));
+    }
+
+    oracleSchemaSize() {
+        ErrorDatasource ds("oracle", "Oracle Database 19c Enterprise Edition Release 19.0.0.0.0");
+        OracleDatabase db(ds);
+
+        # a privilege error of the dba_segments query: the schema cannot be measured
+        foreach auto arg in (({"alterr": "OCI-00942"}, {"alterr": "OCI-01031"},
+                <ErrArgDriverMembers>{"alterr": "OCI-01031", "alterr_code": 0})) {
+            ds.fail = {"arg": arg};
+            assertEq(-1, db.getCurrentSchemaPhysicalSize(),
+                sprintf("arg: %y", arg));
+        }
+
+        # the description is checked too, for an argument that has no code
+        foreach hash<auto> i in (emptyShapes().pairIterator()) {
+            ds.fail = {"arg": i.value, "desc": "ORA-00942: table or view does not exist"};
+            assertEq(-1, db.getCurrentSchemaPhysicalSize(),
+                "desc: " + i.key);
+        }
+
+        # any other error is the caller's, whatever the argument: not INVALID-MEMBER of the check
+        foreach hash<auto> i in (emptyShapes().pairIterator()) {
+            ds.fail = {"arg": i.value, "desc": "ORA-01017: invalid username/password"};
+            try {
+                db.getCurrentSchemaPhysicalSize();
+                assertTrue(False, "no exception: " + i.key);
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DB-ERROR", ex.err, "error: " + i.key);
+            }
+        }
+    }
+
+    oracleErrorCallbackTest() {
+        ErrorDatasource ds("oracle", "Oracle Database 19c Enterprise Edition Release 19.0.0.0.0");
+        ProbeOracleDatabase db(ds);
+
+        foreach hash<auto> i in (emptyShapes().pairIterator()) {
+            ds.log = ();
+            db.probeErrorCallback(mkex(i.value));
+            assertEq((), ds.log, "no statement for " + i.key);
+        }
+
+        # ORA-01031 creating a materialized view: the table that Oracle created is dropped
+        foreach auto arg in (({"alterr": "OCI-01031"}, <ErrArgDriverMembers>{"alterr": "OCI-01031", "alterr_code": 0})) {
+            ds.log = ();
+            db.probeErrorCallback(mkex(arg));
+            assertEq(1, ds.log.size(), sprintf("arg: %y", arg));
+            assertRegex("drop table", ds.log[0]);
+        }
+        ds.log = ();
+        db.probeErrorCallback(mkex({"alterr": "OCI-00942"}));
+        assertEq((), ds.log);
+    }
+}

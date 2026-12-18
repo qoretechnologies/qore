@@ -1,0 +1,1843 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The cases of the ConnectionSchemePendingSandbox-<n>.qtest tests: each runs one part of them (see addPartCase()), and
+# together they run every case.  Part 1 has the rows of the sandbox kinds; part 2 the rows of trusted code and of a
+# default sandbox only.  The rows of code restricted by PO_NO_PROCESS_CONTROL make the modules that it loads fail for
+# the whole process, after which every trusted getLoadAll() parses the modules of SchemeMap again for over a minute,
+# so the rows of trusted getLoadAll() calls run in part 2, in a process that has no such row.
+
+#! the pending schemes that the host registers survive the calls of sandboxed code (qore#9062)
+/** ConnectionSchemeCache::getLoadAll() took every pending initialization off the registry and ran it directly, not as
+    a lookup does: for a restricted caller, the registration of the initialization was refused, and the scheme was gone
+    from the cache, the pending schemes and listAllSchemeNames() for the whole process; one failed initialization also
+    dropped the others.  Each row registers pending schemes in the host, lets sandboxed code of one kind make the call,
+    and checks that the host still has the schemes and can use them.
+*/
+public class ConnectionSchemePendingSandboxBase inherits QUnit::Test {
+    public {
+        #! the sandbox kinds: every kind that the registry distinguishes
+        const Kinds = (
+            # a default sandbox (restricted): the initialization runs as trusted deferred initialization
+            "default",
+            # a restricted sandbox whose Program cannot load modules
+            "sandbox+po-no-modules",
+            # a restricted sandbox whose Program is also restricted from process control
+            "sandbox+po-no-proc",
+            # a sandbox with an isolation domain, which cannot run code detached
+            "isolation-domain",
+            # code restricted by its parse options only, with no sandbox manager
+            "po-no-proc-only",
+            # a trusted (governed) sandbox: the initialization runs detached from it
+            "uncontrolled",
+            # a code-safety sandbox
+            "code-safety",
+            # a closure of a default sandbox, called by the host
+            "sandbox-provenance",
+            # a background thread of a default sandbox
+            "background-thread",
+        );
+
+        #! the kinds that sandboxes govern; "po-no-proc-only" is restricted, but not sandboxed
+        const SandboxedKinds = select Kinds, $1 != "po-no-proc-only";
+
+        #! the bound of a row's wait for a lookup that another thread makes (see getBounded())
+        const LookupTimeout = 120s;
+
+        #! the bound of a row's wait for a change of the registry that another thread makes (see getBounded())
+        const ChangeTimeout = 30s;
+
+        #! the changes that the host makes to a scheme while its initialization runs for a sandbox, before it fails
+        const ChangesInInit = ("deregistered", "registered", "registered as pending again");
+
+        #! the sandboxed code
+        const SandboxSource = "
+auto sub call(string what, string scheme) {
+    switch (what) {
+        case \"getLoadAll\": return ConnectionSchemeCache::getLoadAll().hasKey(scheme);
+        case \"getScheme\": return exists ConnectionSchemeCache::getScheme(scheme);
+        case \"getSchemeEx\": return exists ConnectionSchemeCache::getSchemeEx(scheme);
+    }
+    throw \"TEST-ERROR\", what;
+}
+auto sub call_loader(string scheme, code loader) {
+    return ConnectionSchemeCache::getSchemeImpl(scheme, False, loader);
+}
+code sub make_cb(string what, string scheme) {
+    return auto sub () { return call(what, scheme); };
+}
+auto sub run_bg(string what, string scheme) {
+    Queue q();
+    background sub () {
+        try {
+            q.push({\"ok\": True, \"val\": call(what, scheme)});
+        } catch (hash<ExceptionInfo> ex) {
+            q.push({\"ok\": False, \"err\": ex.err, \"desc\": ex.desc});
+        }
+    }();
+    hash<auto> h = q.get(60s);
+    if (!h.ok) {
+        throw h.err, h.desc;
+    }
+    return h.val;
+}
+";
+    }
+
+    private {
+        #! the part of the cases that this test runs (see addPartCase())
+        int part;
+        #! a counter for unique scheme names
+        int seq = 0;
+        #! a prefix for the scheme names of this process
+        string prefix = "pend9062-" + get_random_string(6).lwr() + "-";
+        #! the runs of the initializations of the schemes: scheme -> count
+        hash<string, int> init_runs = {};
+        #! the exceptions raised by the changes that the initializations make: scheme -> error
+        hash<string, string> init_errors = {};
+    }
+
+    constructor(string name, int part) : QUnit::Test(name, "1.0", \ARGV) {
+        self.part = part;
+        # one test case per row, so that every row is checked on its own
+        foreach string kind in (Kinds) {
+            addPartCase(1, kind + ": a sandboxed getLoadAll() initializes the host's pending scheme for the host",
+                bindCase(\loadAllKeepsSchemeTest(), kind));
+        }
+        foreach string kind in (SandboxedKinds) {
+            addPartCase(1, kind + ": a sandboxed getLoadAll() keeps the host's pending scheme whose initialization "
+                "fails for it", bindCase(\loadAllFailedInitKeptTest(), kind));
+            foreach string what in (("getScheme", "getSchemeEx")) {
+                addPartCase(1, kind + ": a sandboxed " + what + "() keeps the host's pending scheme whose "
+                    "initialization fails for it", bindCase(\lookupFailedInitKeptTest(), kind, what));
+            }
+        }
+        foreach string kind in (SandboxedKinds) {
+            foreach string what in (("getScheme", "getSchemeEx", "getLoadAll")) {
+                addPartCase(1, kind + ": a failed initialization that a sandboxed " + what + "() puts back leaves the "
+                    "registry revision as it was", bindCase(\failedInitRevisionTest(), kind, what));
+            }
+            foreach string what in (("getScheme", "getLoadAll")) {
+                foreach string change in (ChangesInInit) {
+                    addPartCase(1, kind + ": a failed initialization run by a sandboxed " + what + "() is not put back "
+                        "after the scheme was " + change + " while it ran", bindCase(\changedInInitTest(), kind, what,
+                        change));
+                }
+            }
+        }
+        addPartCase(1, "a sandboxed getLoadAll() raises the first exception of its initializations",
+            \sandboxedFirstExceptionTest());
+        addPartCase(1, "a failed initialization does not drop the others for trusted code", \trustedFailedInitTest());
+        foreach string kind in (("trusted", "default")) {
+            addPartCase(1, kind + ": the scheme stays pending, with the revision unchanged, while its "
+                "initialization runs without the lock of the registry", bindCase(\runningVisibleTest(), kind));
+        }
+        addPartCase(1, "a failed initialization run by trusted code does not drop the pending initialization that "
+            "replaced it while it ran", \trustedReplacedInInitTest());
+        addPartCase(2, "a lookup whose initialization is cancelled takes the lock of the registry again",
+            \cancelledInitTest());
+        addPartCase(2, "a lookup of a scheme from its own initialization does not run it again",
+            \ownLookupInInitTest());
+        addPartCase(2, "a lookup of a scheme whose initialization another thread runs gets the registered scheme",
+            \concurrentLookupTest());
+        foreach string who in (("trusted", "default")) {
+            foreach string what in (("getScheme", "getSchemeEx", "getLoadAll")) {
+                foreach string change in (("deregistered", "registered as pending again")) {
+                    addPartCase(2, who + ": a scheme that the host " + change + " while its initialization ran for a "
+                        + what + "() is not registered again by the initialization",
+                        bindCase(\hostChangedInRunTest(), who, what, change));
+                }
+            }
+            foreach string how in (("registerPendingScheme", "scheme_loader")) {
+                addPartCase(2, who + ": the initialization of a scheme that the host deregistered while it ran "
+                    "does not register it with " + how, bindCase(\endedRunRegistrationTest(), who, how));
+            }
+        }
+        addPartCase(2, "a thread registers a scheme as any other after the run of its initialization on the thread",
+            \threadAfterRunTest());
+        foreach string who in (("trusted", "default")) {
+            foreach string what in (("getScheme", "getLoadAll")) {
+                addPartCase(2, who + ": an initialization that registers itself as pending again runs once per "
+                    + what + "()", bindCase(\selfRependTest(), who, what));
+            }
+            addPartCase(2, who + ": a lookup follows one replacement of the scheme by another thread, not two",
+                bindCase(\twoReplacementsTest(), who));
+        }
+        foreach string who in (("trusted", "default")) {
+            foreach string what in (("getScheme", "getLoadAll")) {
+                addPartCase(2, who + ": an initialization that returns without registering its scheme "
+                    + (who == "trusted" ? "is consumed by a " : "stays pending after a ") + what + "()",
+                    bindCase(\unregisteredInitTest(), who, what));
+            }
+        }
+        addPartCase(2, "default: an initialization that returns without registering its scheme when the sandbox "
+            "refuses its optional module stays pending for the host", \optionalModuleInitTest());
+        addPartCase(2, "the lookup of a sandbox whose scheme loader is cancelled takes the lock of the registry again",
+            \cancelledLoaderTest());
+        addPartCase(2, "a lookup that waits for an initialization that waits for a lock that the lookup's thread holds "
+            "raises THREAD-DEADLOCK", \userLockDeadlockTest());
+        foreach string who in (("trusted", "default")) {
+            addPartCase(2, who + ": an initialization that registers, deregisters and registers its scheme again "
+                "leaves it registered", bindCase(\reregisterInInitTest(), who));
+        }
+        addPartCase(2, "the rollback of a failed module initialization in an initialization that a lookup runs with "
+            "the lock of the registry held removes the module's scheme", \rollbackUnderLockTest());
+        foreach string how in (("interrupt", "wall time limit")) {
+            foreach string what in (("getScheme", "getLoadAll")) {
+                addPartCase(2, "default: the sandbox's " + how + " ends the host's initialization that its " + what
+                    + "() runs while another thread holds the lock of the registry, and the scheme stays pending",
+                    bindCase(\interruptInInitTest(), how, what));
+            }
+        }
+        foreach string who in (("trusted", "default")) {
+            addPartCase(2, who + ": a deregistration that the host makes on another thread after the initialization "
+                "registered its scheme stands", bindCase(\hostChangeAfterOwnChangeTest(), who));
+        }
+        foreach string what in (("getScheme", "getLoadAll")) {
+            addPartCase(2, "a " + what + "() whose taking of the lock of the registry after the initialization raises "
+                "THREAD-DEADLOCK changes nothing without the lock, and the next lookup runs the initialization again",
+                bindCase(\relockDeadlockTest(), what));
+        }
+        foreach string who in (("trusted", "default")) {
+            foreach string how in (("deregisterScheme", "rollback")) {
+                addPartCase(2, who + ": a " + how + " that the initialization makes after the host deregistered and "
+                    "registered the scheme on another thread leaves the host's registration, and the host's thread "
+                    "changes the scheme as any thread after the run", bindCase(\endedDeregisterTest(), who, how));
+            }
+        }
+        addPartCase(2, "a rollback of the initialization's registration that runs after the run has ended leaves the "
+            "registration that the host made while the initialization ran", sub () { lateRollbackTest(True); });
+        addPartCase(2, "a rollback of the initialization's registration that runs after the run has ended removes the "
+            "registration when the scheme was not changed meanwhile", sub () { lateRollbackTest(False); });
+        set_return_value(main());
+    }
+
+    #! Adds the case if it is in the part that this test runs
+    private addPartCase(int case_part, string name, code call, *softlist<auto> args) {
+        if (case_part == part) {
+            addTestCase(name, call, args);
+        }
+    }
+
+    #! every kind: getLoadAll() runs the host's initialization, which registers the scheme for every caller
+    loadAllKeepsSchemeTest(string kind) {
+        string scheme = registerPending(kind);
+        hash<auto> res = invoke(kind, "getLoadAll", scheme);
+        assertEq({"ok": True, "val": True}, res, kind + ": the sandboxed getLoadAll() returns the scheme");
+        checkRegistered(kind, scheme);
+    }
+
+    #! every sandboxed kind: an initialization that fails for the sandbox stays pending for the host, and the other
+    #! one of the same call, registered after it, is registered
+    loadAllFailedInitKeptTest(string kind) {
+        string failing = registerPending(kind + "-fail", True);
+        string other = registerPending(kind + "-ok");
+        hash<auto> res = invoke(kind, "getLoadAll", other);
+        assertEq(False, res.ok, kind + ": the sandboxed getLoadAll() fails");
+        assertEq("TEST-SANDBOX-INIT", res.err, kind + ": the initialization's exception is raised");
+        checkPending(kind, failing);
+        assertTrue(inlist(other, ConnectionSchemeCache::listSchemes()),
+            kind + ": the other initialization of the call registered its scheme");
+        checkRegistered(kind, other);
+        checkRegistered(kind, failing);
+    }
+
+    #! every sandboxed kind: a lookup whose initialization fails for the sandbox leaves the scheme pending
+    lookupFailedInitKeptTest(string kind, string what) {
+        string label = kind + " " + what;
+        string scheme = registerPending(label, True);
+        hash<auto> res = invoke(kind, what, scheme);
+        assertEq(False, res.ok, label + ": the sandboxed lookup fails");
+        assertEq("TEST-SANDBOX-INIT", res.err, label + ": the initialization's exception is raised");
+        checkPending(label, scheme);
+        checkRegistered(label, scheme);
+    }
+
+    #! every sandboxed kind: a failed initialization that is put back is no change of the registry: its revision is
+    #! unchanged, a snapshot of the registry taken before stays valid, and a sandbox that fails it again and again
+    #! does not advance it either (qore#9062)
+    failedInitRevisionTest(string kind, string what) {
+        string label = kind + " " + what + " revision";
+        string scheme = registerPending(label, True);
+        int revision = ConnectionSchemeCache::getRegistryRevision();
+        for (int i = 0; i < 3; ++i) {
+            hash<auto> res = invoke(kind, what, scheme);
+            assertEq("TEST-SANDBOX-INIT", res.err, label + ": the initialization's exception is raised");
+        }
+        assertEq(3, init_runs{scheme}, label + ": each lookup runs the initialization again");
+        assertEq(revision, ConnectionSchemeCache::getRegistryRevision(), label + ": the revision is unchanged");
+        assertEq("published", ConnectionSchemeCache::publishStableRegistrySnapshot(revision,
+            string sub () { return "published"; }), label + ": a snapshot taken before is still valid");
+        checkPending(label, scheme);
+        checkRegistered(label, scheme);
+    }
+
+    #! every sandboxed kind: the host changes the scheme in the initialization that a sandboxed lookup runs, and then
+    #! the initialization fails for the sandbox: the change is kept, and the initialization is not put back
+    changedInInitTest(string kind, string what, string change) {
+        string label = kind + " " + what + " " + change;
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        # set by the initialization that the host registers again in the initialization
+        bool new_init_ran;
+        code change_code;
+        switch (change) {
+            case "deregistered":
+                change_code = sub (string s) { ConnectionSchemeCache::deregisterScheme(s); };
+                break;
+            case "registered":
+                change_code = sub (string s) { ConnectionSchemeCache::registerScheme(s, info); };
+                break;
+            case "registered as pending again":
+                change_code = sub (string s) {
+                    ConnectionSchemeCache::registerPendingScheme(s, sub () {
+                        new_init_ran = True;
+                        ConnectionSchemeCache::registerScheme(s, info);
+                    });
+                };
+                break;
+        }
+        string scheme = registerPending(label, True, NOTHING, change_code);
+        hash<auto> res = invoke(kind, what, scheme);
+        assertEq("TEST-SANDBOX-INIT", res.err, label + ": the initialization's exception is raised");
+        assertEq(NOTHING, init_errors{scheme}, label + ": the host's change was made");
+        switch (change) {
+            case "deregistered":
+                assertFalse(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()),
+                    label + ": the scheme stays removed");
+                break;
+            case "registered":
+                assertTrue(inlist(scheme, ConnectionSchemeCache::listSchemes()), label + ": the scheme is registered");
+                checkRegistered(label, scheme);
+                assertEq(1, init_runs{scheme}, label + ": the failed initialization is not pending");
+                break;
+            case "registered as pending again":
+                checkPending(label, scheme);
+                checkRegistered(label, scheme);
+                assertTrue(new_init_ran, label + ": the new initialization is the pending one");
+                assertEq(1, init_runs{scheme}, label + ": the failed initialization is not pending");
+                break;
+        }
+    }
+
+    #! a sandboxed getLoadAll() with two initializations that fail for it raises the first one's exception, and keeps
+    #! both pending
+    sandboxedFirstExceptionTest() {
+        # the pending schemes that the failed rows of a broken registry left behind would run first
+        resolveLeftovers();
+        string first = registerPending("first-exception-1", True);
+        string second = registerPending("first-exception-2", True);
+        hash<auto> res = invoke("default", "getLoadAll", first);
+        assertEq("TEST-SANDBOX-INIT", res.err, "the initialization's exception is raised");
+        assertEq(first, res.desc, "the first initialization's exception is raised");
+        assertEq(1, init_runs{second}, "the second initialization ran too");
+        checkPending("first exception 1", first);
+        checkPending("first exception 2", second);
+        checkRegistered("first exception 1", first);
+        checkRegistered("first exception 2", second);
+    }
+
+    #! trusted code: the first exception of a failed initialization is raised, the others are registered, and the
+    #! failed one is not kept, as before
+    trustedFailedInitTest() {
+        string failing = registerPending("trusted-fail", False, True);
+        string other1 = registerPending("trusted-ok1");
+        string failing2 = registerPending("trusted-fail2", False, True);
+        string other2 = registerPending("trusted-ok2");
+        assertThrows("TEST-HOST-INIT", failing, \ConnectionSchemeCache::getLoadAll());
+        assertEq(1, init_runs{failing2}, "trusted: the second failing initialization ran too");
+        assertFalse(inlist(failing2, ConnectionSchemeCache::listAllSchemeNames()),
+            "trusted: the second failed initialization of trusted code is not kept");
+        assertTrue(inlist(other1, ConnectionSchemeCache::listSchemes()), "trusted: the other scheme is registered");
+        assertTrue(inlist(other2, ConnectionSchemeCache::listSchemes()), "trusted: the other scheme is registered");
+        assertFalse(inlist(failing, ConnectionSchemeCache::listAllSchemeNames()),
+            "trusted: the failed initialization of trusted code is not kept");
+
+        # a trusted lookup does not keep its failed initialization either
+        failing = registerPending("trusted-fail-lookup", False, True);
+        int rev = ConnectionSchemeCache::getRegistryRevision();
+        assertThrows("TEST-HOST-INIT", \ConnectionSchemeCache::getScheme(), failing);
+        assertTrue(ConnectionSchemeCache::getRegistryRevision() > rev,
+            "trusted lookup: consuming the failed initialization advances the revision");
+        assertFalse(inlist(failing, ConnectionSchemeCache::listAllSchemeNames()),
+            "trusted lookup: the failed initialization of trusted code is not kept");
+    }
+
+    #! the initialization of a pending scheme runs without the lock of the registry: another thread sees the scheme
+    #! pending and the revision unchanged while it runs, and a failure for a sandbox leaves both so
+    runningVisibleTest(string kind) {
+        string label = kind + " running";
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        int rev = ConnectionSchemeCache::getRegistryRevision();
+        string scheme = prefix + (++seq) + "-running-" + kind;
+        # what another thread sees while the initialization runs
+        hash<auto> seen;
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            Queue q();
+            # another thread: it would block on the lock of the registry if the initialization held it
+            background sub () {
+                try {
+                    q.push({
+                        "names": ConnectionSchemeCache::listAllSchemeNames(),
+                        "registered": ConnectionSchemeCache::listSchemes(),
+                        "revision": ConnectionSchemeCache::getRegistryRevision(),
+                        "snapshot": ConnectionSchemeCache::publishStableRegistrySnapshot(rev,
+                            string sub () { return "published"; }),
+                    });
+                } catch (hash<ExceptionInfo> ex) {
+                    q.push({"err": ex.err});
+                }
+            }();
+            # bounded: the other thread waits until the initialization ends if it holds the lock of the registry
+            try {
+                seen = q.get(30s);
+            } catch (hash<ExceptionInfo> ex) {
+                seen = {"err": ex.err};
+            }
+            if (SandboxManager::isSandboxed()) {
+                throw "TEST-SANDBOX-INIT", scheme;
+            }
+            ConnectionSchemeCache::registerScheme(scheme, info);
+        });
+        rev = ConnectionSchemeCache::getRegistryRevision();
+        if (kind == "trusted") {
+            hash<ConnectionSchemeInfo> rv = ConnectionSchemeCache::getSchemeEx(scheme);
+            assertEq(info.cls, rv.cls, label + ": the scheme is resolved");
+        } else {
+            hash<auto> res = invoke(kind, "getScheme", scheme);
+            assertEq("TEST-SANDBOX-INIT", res.err, label + ": the initialization's exception is raised");
+        }
+        assertEq(NOTHING, seen.err, label + ": the other thread's calls succeed");
+        assertTrue(inlist(scheme, seen.names), label + ": the other thread sees the scheme as known");
+        assertFalse(inlist(scheme, seen.registered), label + ": the other thread sees the scheme as not registered");
+        assertEq(rev, seen.revision, label + ": the other thread sees the revision unchanged while it runs");
+        assertEq("published", seen.snapshot, label + ": a snapshot taken before is valid while it runs");
+        if (kind == "trusted") {
+            assertTrue(ConnectionSchemeCache::getRegistryRevision() > rev, label + ": the registration advances the "
+                "revision");
+        } else {
+            assertEq(rev, ConnectionSchemeCache::getRegistryRevision(), label + ": the revision is unchanged");
+            assertEq("published", ConnectionSchemeCache::publishStableRegistrySnapshot(rev,
+                string sub () { return "published"; }), label + ": a snapshot taken before is still valid");
+            checkPending(label, scheme);
+            checkRegistered(label, scheme);
+        }
+    }
+
+    #! trusted code: the host registers the scheme as pending again in its initialization, which then fails; the new
+    #! initialization stays pending, and the failed one is consumed
+    trustedReplacedInInitTest() {
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        bool new_init_ran;
+        string scheme = registerPending("trusted-replaced", False, True, sub (string s) {
+            ConnectionSchemeCache::registerPendingScheme(s, sub () {
+                new_init_ran = True;
+                ConnectionSchemeCache::registerScheme(s, info);
+            });
+        });
+        int rev = ConnectionSchemeCache::getRegistryRevision();
+        assertThrows("TEST-HOST-INIT", scheme, \ConnectionSchemeCache::getScheme(), scheme);
+        assertEq(NOTHING, init_errors{scheme}, "the host's change was made");
+        assertTrue(ConnectionSchemeCache::getRegistryRevision() > rev, "the new registration advances the revision");
+        checkPending("trusted replaced", scheme);
+        checkRegistered("trusted replaced", scheme);
+        assertTrue(new_init_ran, "the new initialization is the pending one");
+        assertEq(1, init_runs{scheme}, "the failed initialization ran once");
+    }
+
+    #! the thread of a lookup is cancelled while the initialization runs without the lock of the registry: the lock
+    #! is taken again for the end of the run and released by the lookup, and the registry stays usable
+    cancelledInitTest() {
+        string scheme = prefix + (++seq) + "-cancelled";
+        Counter started(1);
+        Counter gate(1);
+        on_exit gate.dec();
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            started.dec();
+            # the cancellation request ends the wait
+            gate.waitForZero();
+        });
+        Queue q();
+        int tid = background sub () {
+            list<string> errs = ();
+            try {
+                ConnectionSchemeCache::getSchemeEx(scheme);
+            } catch (hash<ExceptionInfo> ex) {
+                # the loop below is a cancellation point
+                clear_thread_cancel();
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    errs += e.err + ": " + e.desc;
+                    e = e.next;
+                }
+            }
+            clear_thread_cancel();
+            q.push(errs);
+        }();
+        # bounded, so that a broken registry fails the row instead of hanging it
+        if (started.waitForZero(30s)) {
+            fail("the initialization does not start");
+            return;
+        }
+        cancel_thread(tid, "test");
+        *list<string> errs = getBounded(q, "cancelled initialization");
+        if (!exists errs) {
+            return;
+        }
+        assertTrue(errs[0] =~ /^THREAD-CANCELLED/, "the cancellation is raised: " + errs.join("; "));
+        assertEq((), (select errs, $1 !~ /^THREAD-CANCELLED/), "no other error is raised: " + errs.join("; "));
+        assertEq(1, init_runs{scheme}, "the initialization ran once");
+        # the failed initialization of trusted code is consumed, and the registry is usable
+        assertFalse(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()),
+            "the cancelled initialization of trusted code is not kept");
+        string other = registerPending("after-cancelled");
+        checkRegistered("after cancelled", other);
+    }
+
+    #! a lookup of a scheme from its own initialization does not run the initialization again, nor wait for itself
+    ownLookupInInitTest() {
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        string scheme = prefix + (++seq) + "-own-lookup";
+        *hash<auto> inner;
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            inner = ConnectionSchemeCache::getScheme(scheme);
+            ConnectionSchemeCache::registerScheme(scheme, info);
+        });
+        hash<ConnectionSchemeInfo> rv = ConnectionSchemeCache::getSchemeEx(scheme);
+        assertEq(info.cls, rv.cls, "the scheme is resolved");
+        assertEq(NOTHING, inner, "the scheme is not resolved in its own initialization");
+        assertEq(1, init_runs{scheme}, "the initialization ran once");
+    }
+
+    #! an initialization that returns without registering its scheme: the lookup returns unresolved; trusted code
+    #! consumes it, once, while it stays pending, with the revision unchanged, after the lookup of a sandbox, whose
+    #! policies can make the host's initialization return early (qore#9062)
+    unregisteredInitTest(string who, string what) {
+        string label = who + " " + what + " unregistered";
+        if (what == "getLoadAll") {
+            # the pending schemes that the failed rows of a broken registry left behind would run first
+            resolveLeftovers();
+        }
+        string scheme = prefix + (++seq) + "-unregistered-" + (label =~ s/[^a-z0-9]+/-/gi).lwr();
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+        });
+        int rev = ConnectionSchemeCache::getRegistryRevision();
+        hash<auto> res;
+        if (who == "trusted") {
+            try {
+                switch (what) {
+                    case "getLoadAll":
+                        res = {"ok": True, "val": ConnectionSchemeCache::getLoadAll().hasKey(scheme)};
+                        break;
+                    case "getScheme":
+                        res = {"ok": True, "val": exists ConnectionSchemeCache::getScheme(scheme)};
+                        break;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                res = {"ok": False, "err": ex.err, "desc": ex.desc};
+            }
+        } else {
+            res = invoke(who, what, scheme);
+        }
+        assertEq({"ok": True, "val": False}, res, label + ": the lookup returns unresolved");
+        assertEq(1, init_runs{scheme}, label + ": the initialization ran once");
+        if (who != "trusted") {
+            checkPending(label, scheme);
+            assertEq(rev, ConnectionSchemeCache::getRegistryRevision(), label + ": the revision is unchanged");
+            # the host's lookup consumes it
+            assertEq(NOTHING, ConnectionSchemeCache::getScheme(scheme), label + ": the host's lookup returns "
+                "unresolved");
+            assertEq(2, init_runs{scheme}, label + ": the host's lookup runs the initialization");
+        }
+        assertFalse(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()),
+            label + ": the initialization is consumed");
+        assertTrue(ConnectionSchemeCache::getRegistryRevision() > rev, label + ": the revision advances");
+    }
+
+    #! the host's initialization gives up when its optional module cannot be loaded, and the policies of a default
+    #! sandbox refuse the load: the scheme stays pending after the sandbox's getScheme() and getLoadAll(), with the
+    #! revision unchanged, and the host's lookup then loads the module and resolves the scheme (qore#9062)
+    optionalModuleInitTest() {
+        string label = "optional module";
+        string mod = "SchemeInitDeadlockZ";
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        # the pending schemes that the failed rows of a broken registry left behind would run first in getLoadAll()
+        resolveLeftovers();
+        assertFalse(get_module_hash().hasKey(mod), label + ": the module is not loaded yet");
+        string scheme = prefix + (++seq) + "-optional-module";
+        list<string> load_errs = ();
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            try {
+                load_module(mod);
+            } catch (hash<ExceptionInfo> ex) {
+                # the module is optional: without it, there is no scheme
+                load_errs += ex.err;
+                return;
+            }
+            ConnectionSchemeCache::registerScheme(scheme, info);
+        });
+        int rev = ConnectionSchemeCache::getRegistryRevision();
+        foreach string what in (("getScheme", "getLoadAll")) {
+            hash<auto> res = invoke("default", what, scheme);
+            assertEq({"ok": True, "val": False}, res, label + " " + what + ": the sandbox's lookup returns unresolved");
+            checkPending(label + " " + what, scheme);
+            assertEq(rev, ConnectionSchemeCache::getRegistryRevision(), label + " " + what
+                + ": the revision is unchanged");
+        }
+        assertEq(2, init_runs{scheme}, label + ": each lookup of the sandbox runs the initialization");
+        assertEq(2, load_errs.size(), label + ": the sandbox refuses the load of the module: " + load_errs.join(", "));
+        assertFalse(get_module_hash().hasKey(mod), label + ": the module is not loaded by the sandbox's lookups");
+        checkRegistered(label, scheme);
+        assertTrue(get_module_hash().hasKey(mod), label + ": the host's lookup loads the module");
+        assertEq(3, init_runs{scheme}, label + ": the host's lookup runs the initialization");
+    }
+
+    #! every kind of caller: an initialization that registers itself as pending again (to retry later) is run once by
+    #! a lookup, which returns unresolved, and the next lookup runs the new initialization (qore#9062)
+    /** The initialization registers itself again at most 50 times, then registers the scheme, so that a registry that
+        runs the new initialization in the same lookup ends the row with a failed check instead of looping
+    */
+    selfRependTest(string who, string what) {
+        string label = who + " " + what + " self-repend";
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        string scheme = prefix + (++seq) + "-self-repend-" + (label =~ s/[^a-z0-9]+/-/gi).lwr();
+        code init;
+        init = sub () {
+            if (++init_runs{scheme} < 50) {
+                ConnectionSchemeCache::registerPendingScheme(scheme, init);
+            } else {
+                ConnectionSchemeCache::registerScheme(scheme, info);
+            }
+        };
+        ConnectionSchemeCache::registerPendingScheme(scheme, init);
+        # the initialization, which registers itself again on every run, is not left to the getLoadAll() calls of the
+        # later rows, whose checks of the revision of the registry it would change
+        on_exit ConnectionSchemeCache::deregisterScheme(scheme);
+        hash<auto> res = lookup(who, what, scheme);
+        assertEq(1, init_runs{scheme}, label + ": the lookup runs the initialization once");
+        assertEq({"ok": True, "val": False}, res, label + ": the lookup returns unresolved");
+        checkPending(label, scheme);
+        res = lookup(who, what, scheme);
+        assertEq(2, init_runs{scheme}, label + ": the next lookup runs the new initialization once");
+        checkPending(label, scheme);
+    }
+
+    #! every kind of caller: another thread replaces the scheme with a new pending initialization while the lookup's
+    #! run of it runs, and again while the run of the replacement runs: the lookup runs the first replacement, and
+    #! leaves the second pending for the next lookup (qore#9062)
+    twoReplacementsTest(string who) {
+        string label = who + " two replacements";
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        string scheme = prefix + (++seq) + "-two-replacements-" + who;
+        Counter started1(1);
+        Counter gate1(1);
+        Counter started2(1);
+        Counter gate2(1);
+        # the initializations are released also when an assertion fails before their gates are opened
+        on_exit {
+            if (gate1.getCount()) {
+                gate1.dec();
+            }
+            if (gate2.getCount()) {
+                gate2.dec();
+            }
+        }
+        hash<string, int> runs = {};
+        code init3 = sub () {
+            ++runs."3";
+            ConnectionSchemeCache::registerScheme(scheme, info);
+        };
+        code init2 = sub () {
+            ++runs."2";
+            started2.dec();
+            gate2.waitForZero();
+            ConnectionSchemeCache::registerScheme(scheme, info);
+        };
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++runs."1";
+            started1.dec();
+            gate1.waitForZero();
+            ConnectionSchemeCache::registerScheme(scheme, info);
+        });
+        Queue lq();
+        background sub () {
+            lq.push(lookup(who, "getScheme", scheme));
+        }();
+        # the waits are bounded, so that a registry that does not run a replacement fails the row instead of
+        # blocking it
+        assertEq(0, started1.waitForZero(30s), label + ": the lookup runs the first initialization");
+        # another thread replaces the initialization that the lookup's thread runs
+        if (!changeBounded(label + ": the first replacement",
+                sub () { ConnectionSchemeCache::registerPendingScheme(scheme, init2); })) {
+            return;
+        }
+        gate1.dec();
+        if (started2.waitForZero(30s)) {
+            fail(label + ": the lookup does not run the first replacement; runs: " + sprintf("%y", runs));
+            return;
+        }
+        if (!changeBounded(label + ": the second replacement",
+                sub () { ConnectionSchemeCache::registerPendingScheme(scheme, init3); })) {
+            return;
+        }
+        gate2.dec();
+        *hash<auto> res = getBounded(lq, label + ": the lookup");
+        if (!exists res) {
+            return;
+        }
+        assertEq({"1": 1, "2": 1}, runs, label + ": the lookup runs the first replacement only");
+        assertEq({"ok": True, "val": False}, res, label + ": the lookup returns unresolved");
+        checkPending(label, scheme);
+        checkRegistered(label, scheme);
+        assertEq({"1": 1, "2": 1, "3": 1}, runs, label + ": the next lookup runs the second replacement");
+    }
+
+    #! a lookup of a kind of caller
+    private hash<auto> lookup(string who, string what, string scheme) {
+        if (who != "trusted") {
+            return invoke(who, what, scheme);
+        }
+        try {
+            switch (what) {
+                case "getLoadAll":
+                    return {"ok": True, "val": ConnectionSchemeCache::getLoadAll().hasKey(scheme)};
+                case "getScheme":
+                    return {"ok": True, "val": exists ConnectionSchemeCache::getScheme(scheme)};
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return {"ok": False, "err": ex.err, "desc": ex.desc};
+        }
+        throw "TEST-ERROR", what;
+    }
+
+    #! after the run of an initialization on a thread has ended, the thread's registrations of the scheme are made as
+    #! any other's (qore#9062)
+    threadAfterRunTest() {
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        string scheme = registerPending("thread-after-run");
+        # the initialization runs on this thread
+        assertEq(info.cls, ConnectionSchemeCache::getSchemeEx(scheme).cls, "the scheme is resolved");
+        assertEq(info.cls, ConnectionSchemeCache::deregisterScheme(scheme).cls, "the scheme is deregistered");
+        assertTrue(ConnectionSchemeCache::registerScheme(scheme, info), "the thread registers the scheme again");
+        assertEq(info.cls, ConnectionSchemeCache::deregisterScheme(scheme).cls, "the scheme is deregistered again");
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ConnectionSchemeCache::registerScheme(scheme, info);
+        });
+        assertTrue(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()),
+            "the thread registers the scheme as pending again");
+        checkRegistered("thread after run", scheme);
+    }
+
+    #! the host deregisters the scheme on another thread while its initialization runs, and the initialization then
+    #! registers a new pending initialization of the scheme, or registers it with a scheme loader: neither is made
+    #! (qore#9062)
+    endedRunRegistrationTest(string who, string how) {
+        string label = who + " " + how + " after deregistration";
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        string scheme = prefix + (++seq) + "-ended-" + (label =~ s/[^a-z0-9]+/-/gi).lwr();
+        Counter started(1);
+        Counter gate(1);
+        # the initialization is released also when an assertion fails before the gate is opened
+        on_exit if (gate.getCount()) {
+            gate.dec();
+        }
+        *string init_err;
+        *bool loader_ran;
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            started.dec();
+            gate.waitForZero();
+            try {
+                if (how == "registerPendingScheme") {
+                    ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+                        ConnectionSchemeCache::registerScheme(scheme, info);
+                    });
+                } else {
+                    ConnectionSchemeCache::getSchemeImpl(scheme, False, *hash<ConnectionSchemeInfo> sub (string s) {
+                        loader_ran = True;
+                        return info;
+                    });
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                init_err = sprintf("%s: %s", ex.err, ex.desc);
+            }
+        });
+        Queue lq();
+        background sub () {
+            if (who == "trusted") {
+                try {
+                    lq.push({"ok": True, "val": exists ConnectionSchemeCache::getScheme(scheme)});
+                } catch (hash<ExceptionInfo> ex) {
+                    lq.push({"ok": False, "err": ex.err, "desc": ex.desc});
+                }
+            } else {
+                lq.push(invoke(who, "getScheme", scheme));
+            }
+        }();
+        # the waits are bounded, so that a registry that makes the host's change wait for the initialization fails
+        # the row instead of hanging it
+        if (started.waitForZero(30s)) {
+            fail(label + ": the initialization does not start");
+            return;
+        }
+        # the host's change is made on a thread of its own (see hostChangedInRunTest())
+        Queue cq();
+        background sub () {
+            try {
+                ConnectionSchemeCache::deregisterScheme(scheme);
+                cq.push("done");
+            } catch (hash<ExceptionInfo> ex) {
+                cq.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        *string changed = getBounded(cq, label + ": the host's deregistration", ChangeTimeout);
+        assertEq("done", changed, label + ": the host's change is made while the initialization runs");
+        gate.dec();
+        *hash<auto> res = getBounded(lq, label + ": the lookup");
+        if (!exists changed) {
+            getBounded(cq, label + ": the host's deregistration after the initialization");
+        }
+        if (!exists res) {
+            return;
+        }
+        assertEq(NOTHING, init_err, label + ": the initialization's registration raises no error");
+        if (how == "scheme_loader") {
+            assertTrue(loader_ran, label + ": the scheme loader ran");
+        }
+        assertEq({"ok": True, "val": False}, res, label + ": the lookup does not get the deregistered scheme");
+        assertFalse(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()),
+            label + ": the scheme stays deregistered");
+        assertEq(1, init_runs{scheme}, label + ": the initialization ran once");
+    }
+
+    #! a lookup of a scheme whose initialization another thread runs gets the scheme that the initialization
+    #! registers, and does not run it again
+    concurrentLookupTest() {
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        string scheme = prefix + (++seq) + "-concurrent";
+        Counter started(1);
+        Counter gate(1);
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            started.dec();
+            gate.waitForZero();
+            ConnectionSchemeCache::registerScheme(scheme, info);
+        });
+        Queue q();
+        background sub () {
+            try {
+                q.push({"cls": ConnectionSchemeCache::getSchemeEx(scheme).cls});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+        if (started.waitForZero(30s)) {
+            fail("the initialization does not start");
+            return;
+        }
+        # the other lookup, while the initialization runs or after it ended, gets the registered scheme
+        background sub () {
+            try {
+                q.push({"cls": ConnectionSchemeCache::getSchemeEx(scheme).cls});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+        gate.dec();
+        *hash<auto> r1 = getBounded(q, "the first lookup");
+        *hash<auto> r2 = getBounded(q, "the second lookup");
+        assertEq(info.cls, r1.cls, "the first lookup gets the scheme: " + (r1.desc ?? ""));
+        assertEq(info.cls, r2.cls, "the second lookup gets the scheme: " + (r2.desc ?? ""));
+        assertEq(1, init_runs{scheme}, "the initialization ran once");
+    }
+
+    #! the host deregisters the scheme, or registers it as pending again, on another thread while its initialization
+    #! runs, and the initialization then registers the scheme: the host's change stands (qore#9062)
+    /** The initialization waits on a gate after it starts; the host's change is made while it waits, and the gate is
+        opened only then, so the order is the same in every run.  The change is made on a thread of its own, and waited
+        for with a bound, so that a registry that makes it wait for the initialization fails the row instead of
+        hanging it
+    */
+    hostChangedInRunTest(string who, string what, string change) {
+        string label = who + " " + what + " " + change + " in run";
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        string scheme = prefix + (++seq) + "-host-" + (label =~ s/[^a-z0-9]+/-/gi).lwr();
+        Counter started(1);
+        Counter gate(1);
+        # the initialization is released also when an assertion fails before the gate is opened
+        on_exit if (gate.getCount()) {
+            gate.dec();
+        }
+        # the result of the registration that the initialization makes after the change
+        *bool reg_result;
+        bool new_init_ran;
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            started.dec();
+            gate.waitForZero();
+            reg_result = ConnectionSchemeCache::registerScheme(scheme, info);
+        });
+        Queue lq();
+        background sub () {
+            if (who == "trusted") {
+                try {
+                    auto v;
+                    switch (what) {
+                        case "getLoadAll": v = ConnectionSchemeCache::getLoadAll().hasKey(scheme); break;
+                        case "getScheme": v = exists ConnectionSchemeCache::getScheme(scheme); break;
+                        case "getSchemeEx": v = exists ConnectionSchemeCache::getSchemeEx(scheme); break;
+                    }
+                    lq.push({"ok": True, "val": v});
+                } catch (hash<ExceptionInfo> ex) {
+                    lq.push({"ok": False, "err": ex.err, "desc": ex.desc});
+                }
+            } else {
+                lq.push(invoke(who, what, scheme));
+            }
+        }();
+        if (started.waitForZero(30s)) {
+            fail(label + ": the initialization does not start");
+            return;
+        }
+        Queue cq();
+        background sub () {
+            try {
+                if (change == "deregistered") {
+                    ConnectionSchemeCache::deregisterScheme(scheme);
+                } else {
+                    ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+                        new_init_ran = True;
+                        ConnectionSchemeCache::registerScheme(scheme, info);
+                    });
+                }
+                cq.push("done");
+            } catch (hash<ExceptionInfo> ex) {
+                cq.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        *string changed;
+        try {
+            changed = cq.get(ChangeTimeout);
+        } catch (hash<ExceptionInfo> ex) {
+            # the change waits for the initialization
+        }
+        assertEq("done", changed, label + ": the host's change is made while the initialization runs");
+        gate.dec();
+        *hash<auto> res = getBounded(lq, label + ": the lookup");
+        if (!exists changed) {
+            getBounded(cq, label + ": the host's change after the initialization");
+        }
+        if (!exists res) {
+            return;
+        }
+        assertEq(1, init_runs{scheme}, label + ": the initialization ran once");
+        assertEq(False, reg_result, label + ": the registration of the initialization after the change is ignored");
+        if (change == "deregistered") {
+            if (what == "getSchemeEx") {
+                assertEq("SCHEME-ERROR", res.err, label + ": the lookup does not get the deregistered scheme");
+            } else {
+                assertEq({"ok": True, "val": False}, res, label + ": the lookup does not get the deregistered scheme");
+            }
+            assertFalse(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()),
+                label + ": the scheme stays deregistered");
+            assertFalse(ConnectionSchemeCache::get().hasKey(scheme), label + ": the scheme is not in the cache");
+        } else {
+            assertEq({"ok": True, "val": True}, res,
+                label + ": the lookup gets the scheme from the initialization that replaced it");
+            assertTrue(new_init_ran, label + ": the initialization that replaced it ran");
+            checkRegistered(label, scheme);
+        }
+    }
+
+    #! the thread of a sandbox's lookup is cancelled while the scheme loader, which runs without the lock of the
+    #! registry for a caller that cannot register schemes, runs: the lock is taken again for the lookup, which releases
+    #! it, and the registry stays usable (qore#9062)
+    cancelledLoaderTest() {
+        string scheme = prefix + (++seq) + "-cancelled-loader";
+        Program sp = makeProgram("default");
+        Counter started(1);
+        Counter gate(1);
+        on_exit gate.dec();
+        Queue q();
+        int tid = background sub () {
+            list<string> errs = ();
+            *bool loader_ran;
+            try {
+                sp.callFunction("call_loader", scheme, *hash<ConnectionSchemeInfo> sub (string s) {
+                    loader_ran = True;
+                    started.dec();
+                    # the cancellation request ends the wait
+                    gate.waitForZero();
+                    return NOTHING;
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                # the loop below is a cancellation point
+                clear_thread_cancel();
+                *hash<ExceptionInfo> e = ex;
+                while (e) {
+                    errs += e.err + ": " + e.desc;
+                    e = e.next;
+                }
+            }
+            clear_thread_cancel();
+            q.push({"errs": errs, "loader_ran": loader_ran});
+        }();
+        if (started.waitForZero(30s)) {
+            fail("the scheme loader does not start");
+            return;
+        }
+        cancel_thread(tid, "test");
+        *hash<auto> h = getBounded(q, "cancelled scheme loader");
+        if (!exists h) {
+            return;
+        }
+        assertTrue(h.loader_ran, "the scheme loader ran");
+        assertTrue(h.errs[0] =~ /^THREAD-CANCELLED/, "the cancellation is raised: " + h.errs.join("; "));
+        assertEq((), (select h.errs, $1 !~ /^THREAD-CANCELLED/), "no other error is raised: " + h.errs.join("; "));
+        # the registry is usable
+        string other = registerPending("after-cancelled-loader");
+        checkRegistered("after cancelled loader", other);
+    }
+
+    #! the interrupt or the wall time limit of a default sandbox ends the host's initialization that the sandbox's
+    #! lookup runs without the lock of the registry, while another thread holds that lock in a trusted scheme loader:
+    #! the lookup raises the sandbox's error, the lock is taken again on the way out (no LOCK-ERROR), and the scheme
+    #! stays pending, with the revision unchanged, for the host, which then resolves it (qore#9062)
+    /** The other thread releases the lock as soon as the interrupt is requested (for the wall time limit, which fires
+        later, at once), as the end of the run needs the lock, and nothing tells when the run waits for it: the run
+        takes it again whether or not the other thread still holds it then; seen from the other side, the interrupt
+        and the wall time limit are pending while the run takes the lock again
+    */
+    interruptInInitTest(string how, string what) {
+        string label = "default " + how + " " + what;
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        if (what == "getLoadAll") {
+            # the pending schemes that the failed rows of a broken registry left behind would run first
+            resolveLeftovers();
+        }
+        string scheme = prefix + (++seq) + "-" + (label =~ s/[^a-z0-9]+/-/gi).lwr();
+        Counter started(1);
+        Counter gate(1);
+        on_exit if (gate.getCount()) {
+            gate.dec();
+        }
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            if (++init_runs{scheme} == 1) {
+                started.dec();
+                # the sandbox's interrupt or wall time limit ends the wait; bounded, so that a registry that misses
+                # them fails the row instead of hanging it
+                gate.waitForZero(LookupTimeout);
+            }
+            ConnectionSchemeCache::registerScheme(scheme, info);
+        });
+        SandboxManager sm();
+        if (how == "wall time limit") {
+            # long enough for the lookup to reach the initialization on a loaded machine or under valgrind
+            sm.setWallTimeLimit(5000);
+        }
+        Program sp = makeProgram("default", sm);
+        int rev = ConnectionSchemeCache::getRegistryRevision();
+        Queue q();
+        background sub () {
+            try {
+                q.push({"ok": True, "val": sp.callFunction("call", what, scheme)});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"ok": False, "err": ex.err, "desc": ex.desc});
+            }
+        }();
+        if (started.waitForZero(30s)) {
+            fail(label + ": the initialization does not start");
+            return;
+        }
+        # another thread takes the lock of the registry in a trusted scheme loader, and holds it
+        string other = prefix + (++seq) + "-lock-holder";
+        Counter loading(1);
+        Counter release(1);
+        on_exit if (release.getCount()) {
+            release.dec();
+        }
+        Queue lq();
+        background sub () {
+            try {
+                ConnectionSchemeCache::getSchemeImpl(other, False, *hash<ConnectionSchemeInfo> sub (string s) {
+                    loading.dec();
+                    release.waitForZero(LookupTimeout);
+                    return NOTHING;
+                });
+                lq.push("ok");
+            } catch (hash<ExceptionInfo> ex) {
+                lq.push(ex.err + ": " + ex.desc);
+            }
+        }();
+        if (loading.waitForZero(30s)) {
+            fail(label + ": the scheme loader does not start");
+            return;
+        }
+        if (how == "interrupt") {
+            sm.requestInterrupt();
+        }
+        release.dec();
+        assertEq("ok", getBounded(lq, label + ": the thread that holds the lock"),
+            label + ": the thread that holds the lock goes on");
+        *hash<auto> res = getBounded(q, label + ": the sandbox's lookup");
+        if (!exists res) {
+            return;
+        }
+        string err = how == "interrupt" ? "PROGRAM-INTERRUPTED" : "SANDBOX-TIMEOUT";
+        assertEq({"ok": False, "err": err}, res - "desc", label + ": the lookup raises the sandbox's error: "
+            + res.desc);
+        assertEq(1, init_runs{scheme}, label + ": the initialization ran once");
+        checkPending(label, scheme);
+        assertEq(rev, ConnectionSchemeCache::getRegistryRevision(), label + ": the revision is unchanged");
+        # the host's lookup runs the initialization again, and it registers the scheme
+        gate.dec();
+        checkRegistered(label, scheme);
+        assertEq(2, init_runs{scheme}, label + ": the host's lookup runs the initialization");
+    }
+
+    #! a thread that holds a user lock looks up a scheme whose initialization another thread runs, and the
+    #! initialization takes the user lock: Qore's deadlock detection sees the wait of the lookup, and raises
+    #! THREAD-DEADLOCK in the thread whose lock call closes the cycle, so that both threads go on (qore#9062)
+    /** Before qore#9062 the initialization ran with the lock of the registry held, and the lookup waited for that lock,
+        which the detection sees; a wait that it does not see would block both threads for good.  Which thread raises
+        the error depends on which of them blocks first; either way, exactly one of them raises it.  The lock of the
+        initialization is bounded, so that a registry whose wait the detection does not see fails the row instead of
+        hanging it
+    */
+    userLockDeadlockTest() {
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        string scheme = prefix + (++seq) + "-user-lock";
+        Mutex user_lock();
+        Counter started(1);
+        Counter locked(1);
+        # the initialization is released also when an assertion fails before the lock is taken
+        on_exit if (locked.getCount()) {
+            locked.dec();
+        }
+        *string init_result;
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            started.dec();
+            locked.waitForZero();
+            try {
+                if (user_lock.lock(30s)) {
+                    init_result = "timeout";
+                } else {
+                    user_lock.unlock();
+                    init_result = "locked";
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                init_result = ex.err;
+                rethrow;
+            }
+            ConnectionSchemeCache::registerScheme(scheme, info);
+        });
+        Queue rq();
+        background sub () {
+            try {
+                rq.push({"ok": True, "val": exists ConnectionSchemeCache::getScheme(scheme)});
+            } catch (hash<ExceptionInfo> ex) {
+                rq.push({"ok": False, "err": ex.err});
+            }
+        }();
+        if (started.waitForZero(30s)) {
+            fail("the initialization does not start");
+            return;
+        }
+        string lookup_result;
+        {
+            user_lock.lock();
+            on_exit user_lock.unlock();
+            locked.dec();
+            try {
+                lookup_result = sprintf("%y", exists ConnectionSchemeCache::getScheme(scheme));
+            } catch (hash<ExceptionInfo> ex) {
+                lookup_result = ex.err;
+            }
+        }
+        *hash<auto> run = getBounded(rq, "the lookup that runs the initialization");
+        if (!exists run) {
+            return;
+        }
+        list<string> deadlocks = select (lookup_result, init_result), $1 == "THREAD-DEADLOCK";
+        assertEq(1, deadlocks.size(), sprintf("exactly one thread raises THREAD-DEADLOCK: lookup %y, initialization "
+            "%y", lookup_result, init_result));
+        assertEq(1, init_runs{scheme}, "the initialization ran once");
+        if (init_result == "THREAD-DEADLOCK") {
+            # the waiting lookup goes on when the failed initialization of trusted code ends
+            assertEq({"ok": False, "err": "THREAD-DEADLOCK"}, run, "the lookup that runs the initialization raises "
+                "its error");
+            assertEq("False", lookup_result, "the waiting lookup does not resolve the scheme");
+        } else {
+            assertEq("locked", init_result, "the initialization takes the lock after the lookup's error");
+            assertEq({"ok": True, "val": True}, run, "the lookup that runs the initialization resolves the scheme");
+        }
+    }
+
+    #! an initialization that registers its scheme, deregisters it and registers it again: its own changes do not end
+    #! its run, and its registrations are made as any thread's, so the scheme stays registered (qore#9062)
+    reregisterInInitTest(string who) {
+        string label = who + " re-register";
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        string scheme = prefix + (++seq) + "-reregister-" + who;
+        list<auto> results = ();
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            results += ConnectionSchemeCache::registerScheme(scheme, info);
+            results += ConnectionSchemeCache::deregisterScheme(scheme).cls == info.cls;
+            results += ConnectionSchemeCache::registerScheme(scheme, info);
+        });
+        int rev = ConnectionSchemeCache::getRegistryRevision();
+        hash<auto> res = lookup(who, "getScheme", scheme);
+        assertEq((True, True, True), results, label + ": each change of the initialization is made");
+        assertEq(rev + 3, ConnectionSchemeCache::getRegistryRevision(), label + ": each change advances the "
+            "revision once, and the end of the run, whose pending initialization the changes removed, does not");
+        assertEq({"ok": True, "val": True}, res, label + ": the lookup resolves the scheme");
+        assertEq(1, init_runs{scheme}, label + ": the initialization ran once");
+        assertTrue(inlist(scheme, ConnectionSchemeCache::listSchemes()), label + ": the scheme is registered");
+        checkRegistered(label, scheme);
+    }
+
+    #! an initialization registers its scheme, the host deregisters it on another thread, and the initialization
+    #! registers it again: the initialization's own registration did not end its run, so the host's later change
+    #! does, and the initialization's second registration is ignored (qore#9062)
+    hostChangeAfterOwnChangeTest(string who) {
+        string label = who + " host change after own change";
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        string scheme = prefix + (++seq) + "-own-then-host-" + who;
+        Counter registered(1);
+        Counter deregistered(1);
+        # the initialization is released also when an assertion fails before the host's change
+        on_exit if (deregistered.getCount()) {
+            deregistered.dec();
+        }
+        list<auto> results = ();
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            results += ConnectionSchemeCache::registerScheme(scheme, info);
+            registered.dec();
+            deregistered.waitForZero(LookupTimeout);
+            results += ConnectionSchemeCache::registerScheme(scheme, info);
+        });
+        int rev = ConnectionSchemeCache::getRegistryRevision();
+        Queue lq();
+        background sub () {
+            lq.push(lookup(who, "getScheme", scheme));
+        }();
+        if (registered.waitForZero(30s)) {
+            fail(label + ": the initialization does not register its scheme");
+            return;
+        }
+        if (!changeBounded(label + ": the host's deregistration",
+                sub () { ConnectionSchemeCache::deregisterScheme(scheme); })) {
+            return;
+        }
+        deregistered.dec();
+        *hash<auto> res = getBounded(lq, label + ": the lookup");
+        if (!exists res) {
+            return;
+        }
+        assertEq((True, False), results, label + ": the initialization's second registration is ignored");
+        assertEq(rev + 2, ConnectionSchemeCache::getRegistryRevision(), label + ": the initialization's registration "
+            "and the host's deregistration advance the revision once each, and the end of the run does not");
+        assertEq({"ok": True, "val": False}, res, label + ": the lookup does not resolve the scheme");
+        assertEq(1, init_runs{scheme}, label + ": the initialization ran once");
+        assertFalse(inlist(scheme, ConnectionSchemeCache::listSchemes()), label + ": the scheme is not registered");
+        assertFalse(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()),
+            label + ": the scheme is not pending");
+        # the registry has no trace of the run: the scheme can be registered again
+        assertTrue(ConnectionSchemeCache::registerScheme(scheme, info),
+            label + ": the host registers the scheme again");
+        checkRegistered(label, scheme);
+    }
+
+    #! a thread holds a lock and looks up a scheme whose initialization it runs; a publisher of
+    #! publishStableRegistrySnapshot(), which holds the lock of the registry, waits for that lock, and the lookup takes
+    #! the lock of the registry again after the initialization: the cycle of two threads raises THREAD-DEADLOCK in one
+    #! of them (qore#9062)
+    /** When the lookup raises it (its taking of the lock of the registry closes the cycle), the end of its run changes
+        nothing in the registry, which it does not lock, and its caller does not release the lock that it does not
+        hold: no LOCK-ERROR follows, the scheme stays pending, and the next lookup ends the abandoned run and runs the
+        initialization again.  When the publisher raises it (its lock call closes the cycle, as the lookup was waiting
+        for the lock of the registry first), the lookup ends as any other: the initialization of trusted code that
+        returned without registering its scheme is consumed.  Which thread blocks first is not controlled; either way,
+        exactly one of them raises the error
+
+        @param what the lookup: \c getScheme (the caller is getSchemeImpl()) or \c getLoadAll (the caller is
+        initPendingScheme()); each releases the lock of the registry only if it holds it
+    */
+    relockDeadlockTest(string what) {
+        string label = "relock " + what;
+        string scheme = prefix + (++seq) + "-relock-" + what.lwr();
+        Mutex user_lock();
+        Counter started(1);
+        Counter gate(1);
+        # the initialization is released also when an assertion fails before the publisher opens the gate
+        on_exit if (gate.getCount()) {
+            gate.dec();
+        }
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            if (++init_runs{scheme} == 1) {
+                started.dec();
+                gate.waitForZero(LookupTimeout);
+                # returns without registering the scheme
+                return;
+            }
+            ConnectionSchemeCache::registerScheme(scheme, HttpConnection::ConnectionScheme);
+        });
+        Queue lq();
+        Counter ldone(1);
+        int ltid = background sub () {
+            on_exit ldone.dec();
+            user_lock.lock();
+            on_exit user_lock.unlock();
+            try {
+                lq.push({"ok": True, "val": what == "getLoadAll"
+                    ? ConnectionSchemeCache::getLoadAll().hasKey(scheme)
+                    : exists ConnectionSchemeCache::getScheme(scheme)});
+            } catch (hash<ExceptionInfo> ex) {
+                list<string> errs = (ex.err,);
+                while (ex.next) {
+                    ex = ex.next;
+                    errs += ex.err;
+                }
+                lq.push({"ok": False, "errs": errs});
+            }
+        }();
+        # a thread that has not ended when the row ends is ended, so that a broken registry fails the row instead of
+        # keeping the test process from ending
+        on_exit endUnread(label + ": the lookup", ltid, ldone);
+        if (started.waitForZero(30s)) {
+            fail(label + ": the initialization does not start");
+            return;
+        }
+        Queue pq();
+        Counter pdone(1);
+        int ptid;
+        on_exit endUnread(label + ": the publisher", ptid, pdone);
+        ptid = background sub () {
+            on_exit pdone.dec();
+            try {
+                pq.push(ConnectionSchemeCache::publishStableRegistrySnapshot(
+                    ConnectionSchemeCache::getRegistryRevision(), string sub () {
+                        gate.dec();
+                        user_lock.lock();
+                        user_lock.unlock();
+                        return "locked";
+                    }));
+            } catch (hash<ExceptionInfo> ex) {
+                pq.push(ex.err);
+            }
+        }();
+        *hash<auto> lres = getBounded(lq, label + ": the lookup");
+        *string pres = getBounded(pq, label + ": the publisher");
+        if (!exists lres || !exists pres) {
+            return;
+        }
+        assertEq(1, init_runs{scheme}, label + ": the initialization ran once");
+        if (!lres.ok) {
+            assertEq(("THREAD-DEADLOCK",), lres.errs, label + ": the lookup raises THREAD-DEADLOCK only, with no "
+                "LOCK-ERROR from its caller");
+            assertEq("locked", pres, label + ": the publisher takes the lock after the lookup's error");
+            checkPending(label, scheme);
+            # the next lookup ends the abandoned run and runs the initialization again; it is bounded, so that a
+            # registry that does not end the abandoned run fails the row instead of spinning
+            if (resolveBounded(label, scheme)) {
+                checkRegistered(label, scheme);
+            }
+            assertEq(2, init_runs{scheme}, label + ": the next lookup runs the initialization again");
+        } else {
+            assertEq("THREAD-DEADLOCK", pres, label + ": the publisher raises THREAD-DEADLOCK");
+            assertEq({"ok": True, "val": False}, lres, label + ": the lookup does not resolve the scheme");
+            assertFalse(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()),
+                label + ": the initialization that returned without registering its scheme is consumed");
+        }
+        # the registry is usable
+        string other = prefix + (++seq) + "-relock-other-" + what.lwr();
+        ConnectionSchemeCache::registerPendingScheme(other, sub () {
+            ConnectionSchemeCache::registerScheme(other, HttpConnection::ConnectionScheme);
+        });
+        checkRegistered(label + " other", other);
+    }
+
+    #! the initialization registers its scheme in a savepoint of ImplicitModuleTransaction that the lookup's thread
+    #! opened, as a module that a module load initializes does, and the thread rolls the savepoint back after the
+    #! lookup has returned, as the load of a module that fails after its lookup does: the rollback removes the
+    #! initialization's registration only while it is the scheme's registration (qore#9062)
+    /** @param host_change if @ref True, the host deregisters and registers the scheme on this thread while the
+        initialization waits on a gate, so the order is the same in every run
+    */
+    lateRollbackTest(bool host_change) {
+        string label = "late rollback" + (host_change ? " after the host's change" : "");
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        string scheme = prefix + (++seq) + "-late-rollback" + (host_change ? "-changed" : "");
+        Counter started(1);
+        Counter gate(1);
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            ConnectionSchemeCache::registerScheme(scheme, info);
+            started.dec();
+            gate.waitForZero(LookupTimeout);
+        });
+        Queue lq();
+        Counter ldone(1);
+        int ltid = background sub () {
+            on_exit ldone.dec();
+            hash<auto> r = {};
+            try {
+                int sp = ImplicitModuleTransaction::savepoint();
+                r.lookup = exists ConnectionSchemeCache::getScheme(scheme);
+                ImplicitModuleTransaction::rollback(sp);
+            } catch (hash<ExceptionInfo> ex) {
+                r.err = sprintf("%s: %s", ex.err, ex.desc);
+            }
+            lq.push(r);
+        }();
+        # the initialization is released, and a lookup that has not ended is ended, also when an assertion fails
+        on_exit {
+            if (gate.getCount()) {
+                gate.dec();
+            }
+            endUnread(label + ": the lookup", ltid, ldone);
+        }
+        if (started.waitForZero(30s)) {
+            fail(label + ": the initialization does not start");
+        }
+        if (host_change) {
+            assertEq(info.cls, ConnectionSchemeCache::deregisterScheme(scheme).cls,
+                label + ": the host deregisters the initialization's registration while the initialization runs");
+            assertTrue(ConnectionSchemeCache::registerScheme(scheme, info),
+                label + ": the host registers the scheme while the initialization runs");
+        }
+        gate.dec();
+        *hash<auto> r = getBounded(lq, label + ": the lookup");
+        if (!exists r) {
+            return;
+        }
+        assertEq(NOTHING, r.err, label + ": the lookup and the rollback raise no error");
+        assertEq(1, init_runs{scheme}, label + ": the initialization ran once");
+        assertEq(True, r.lookup, label + ": the lookup resolves the scheme");
+        if (host_change) {
+            assertTrue(inlist(scheme, ConnectionSchemeCache::listSchemes()),
+                label + ": the host's registration stands after the rollback");
+            checkRegistered(label, scheme);
+        } else {
+            assertFalse(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()),
+                label + ": the rollback removes the initialization's registration");
+        }
+    }
+
+    #! the host deregisters the scheme and registers it on a thread of its own while its initialization runs, and the
+    #! initialization then deregisters the scheme, or rolls back the registration that it made before the host's
+    #! change (as the rollback of a failed module initialization does): the host's registration stands; after the run,
+    #! the host's thread deregisters and registers the scheme as any thread (qore#9062)
+    /** The initialization waits on a gate after it starts; the host's change is made while it waits, and the gate is
+        opened only then, so the order is the same in every run
+
+        @param who the caller of the lookup that runs the initialization: \c trusted or a kind of sandbox
+        @param how \c deregisterScheme or \c rollback
+    */
+    endedDeregisterTest(string who, string how) {
+        string label = who + " " + how + " after the host's change";
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        string scheme = prefix + (++seq) + "-ended-" + (label =~ s/[^a-z0-9]+/-/gi).lwr();
+        Counter started(1);
+        Counter gate(1);
+        # the initialization is released also when an assertion fails before the gate is opened
+        on_exit if (gate.getCount()) {
+            gate.dec();
+        }
+        # the commands to the host's thread, and its results
+        Queue hq();
+        Queue hr();
+        # what the initialization's deregistration returns
+        auto init_result = "not called";
+        *string init_err;
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            try {
+                int sp;
+                if (how == "rollback") {
+                    sp = ImplicitModuleTransaction::savepoint();
+                    ConnectionSchemeCache::registerScheme(scheme, info);
+                }
+                started.dec();
+                gate.waitForZero(LookupTimeout);
+                if (how == "rollback") {
+                    ImplicitModuleTransaction::rollback(sp);
+                } else {
+                    init_result = ConnectionSchemeCache::deregisterScheme(scheme);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                init_err = sprintf("%s: %s", ex.err, ex.desc);
+                if (started.getCount()) {
+                    started.dec();
+                }
+            }
+        });
+        Queue lq();
+        Counter ldone(1);
+        int ltid = background sub () {
+            on_exit ldone.dec();
+            lq.push(lookup(who, "getScheme", scheme));
+        }();
+        # a lookup that has not ended when the row ends is ended, so that a broken registry fails the row instead of
+        # keeping the test process from ending; the initialization is released first, so that a lookup that waits for
+        # it ends by itself
+        on_exit {
+            if (gate.getCount()) {
+                gate.dec();
+            }
+            endUnread(label + ": the lookup", ltid, ldone);
+        }
+        if (started.waitForZero(30s)) {
+            fail(label + ": the initialization does not start");
+            return;
+        }
+        Counter hdone(1);
+        int htid;
+        # the host's thread gets its last command and is given time to end; one that does not end is ended
+        on_exit {
+            hq.push("stop");
+            endUnread(label + ": the host's thread", htid, hdone, ChangeTimeout);
+        }
+        htid = background sub () {
+            on_exit hdone.dec();
+            try {
+                ConnectionSchemeCache::deregisterScheme(scheme);
+                hr.push(ConnectionSchemeCache::registerScheme(scheme, info) ? "done" : "not registered");
+            } catch (hash<ExceptionInfo> ex) {
+                hr.push(sprintf("%s: %s", ex.err, ex.desc));
+                return;
+            }
+            *string cmd;
+            try {
+                cmd = hq.get(LookupTimeout + ChangeTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            if (cmd != "again") {
+                return;
+            }
+            try {
+                hash<auto> h = {"dereg": exists ConnectionSchemeCache::deregisterScheme(scheme)};
+                h.reg = ConnectionSchemeCache::registerScheme(scheme, info);
+                hr.push(h);
+            } catch (hash<ExceptionInfo> ex) {
+                hr.push({"err": ex.err, "desc": ex.desc});
+            }
+        }();
+        *string changed = getBounded(hr, label + ": the host's change", ChangeTimeout);
+        assertEq("done", changed, label + ": the host deregisters and registers the scheme while the initialization "
+            "runs");
+        gate.dec();
+        *hash<auto> res = getBounded(lq, label + ": the lookup");
+        if (changed != "done" || !exists res) {
+            return;
+        }
+        assertEq(NOTHING, init_err, label + ": the initialization raises no error");
+        assertEq(1, init_runs{scheme}, label + ": the initialization ran once");
+        if (how == "deregisterScheme") {
+            assertEq(NOTHING, init_result, label + ": the initialization's deregistration removes nothing");
+        }
+        assertEq({"ok": True, "val": True}, res, label + ": the lookup gets the host's registration");
+        assertTrue(inlist(scheme, ConnectionSchemeCache::listSchemes()), label + ": the host's registration stands");
+        # the thread that made the host's change has no trace of the run: it changes the scheme as any thread
+        hq.push("again");
+        *hash<auto> again = getBounded(hr, label + ": the host thread's change after the run", ChangeTimeout);
+        assertEq({"dereg": True, "reg": True}, again, label + ": the host's thread deregisters and registers the "
+            "scheme again after the run");
+        checkRegistered(label, scheme);
+    }
+
+    #! ends a background thread of a row that has not ended, and waits a bounded time for it to end
+    /** The thread decrements \a done when it ends (in an \c on_exit block); one that has ended is not cancelled, so
+        that a thread ID that another thread was given since is never cancelled.  A thread that was not started
+        (\a tid is 0) is not cancelled either; with a \a grace period, the thread is given that time to end first
+    */
+    private endUnread(string label, int tid, Counter done, timeout grace = 0) {
+        if (!tid || !done.getCount()) {
+            return;
+        }
+        # a thread that is told to end is given time to do so (a timeout of 0 would wait without a limit)
+        if (grace > 0 && !done.waitForZero(grace)) {
+            return;
+        }
+        cancel_thread(tid, "test");
+        timeout wait = ChangeTimeout;
+        if (done.waitForZero(wait)) {
+            fail(sprintf("%s: not ended within %d ms after its cancellation", label, wait));
+        }
+    }
+
+    #! returns the next result of \a q, or @ref nothing if none arrives within \a timeout; unlike getBounded(), it
+    #! does not fail the row, so that the caller can end its threads first
+    private auto tryGet(Queue q, timeout timeout) {
+        try {
+            return q.get(timeout);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+    }
+
+    #! looks up the scheme on another thread and returns @ref True if it resolves; the lookup is bounded, and cancelled
+    #! when it does not end in time, so that a broken registry fails the row instead of spinning
+    private bool resolveBounded(string label, string scheme) {
+        Queue q();
+        Counter done(1);
+        int tid = background sub () {
+            on_exit done.dec();
+            try {
+                q.push({"ok": True, "val": exists ConnectionSchemeCache::getScheme(scheme)});
+            } catch (hash<ExceptionInfo> ex) {
+                q.push({"ok": False, "err": ex.err, "desc": ex.desc});
+            }
+        }();
+        timeout wait = ChangeTimeout;
+        *hash<auto> r = tryGet(q, wait);
+        if (!exists r) {
+            # the thread is ended before the row fails: fail() throws
+            endUnread(label + ": the next lookup", tid, done);
+            fail(sprintf("%s: the next lookup: no result within %d ms", label, wait));
+        }
+        assertEq({"ok": True, "val": True}, r, label + ": the next lookup resolves the scheme");
+        return r.val ?? False;
+    }
+
+    #! a lookup made with the lock of the registry held (in a publisher of publishStableRegistrySnapshot()) runs an
+    #! initialization that loads a module in a savepoint of ImplicitModuleTransaction; the module registers a scheme
+    #! and fails, and the rollback, which runs on the thread that holds the lock of the registry, removes the scheme
+    #! (qore#9062)
+    rollbackUnderLockTest() {
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        string mod = "SchemeInitFailReg";
+        string mod_scheme = "scheme-init-fail-reg";
+        string scheme = prefix + (++seq) + "-rollback-under-lock";
+        *string load_err;
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            int sp = ImplicitModuleTransaction::savepoint();
+            try {
+                load_module(mod);
+                ImplicitModuleTransaction::commit(sp);
+            } catch (hash<ExceptionInfo> ex) {
+                load_err = ex.err;
+                ImplicitModuleTransaction::rollback(sp);
+            }
+            ConnectionSchemeCache::registerScheme(scheme, info);
+        });
+        string res;
+        try {
+            res = sprintf("%y", ConnectionSchemeCache::publishStableRegistrySnapshot(
+                ConnectionSchemeCache::getRegistryRevision(),
+                bool sub () { return exists ConnectionSchemeCache::getScheme(scheme); }));
+        } catch (hash<ExceptionInfo> ex) {
+            res = sprintf("%s: %s", ex.err, ex.desc);
+        }
+        assertEq("True", res, "the lookup with the lock of the registry held resolves the scheme");
+        assertEq(1, init_runs{scheme}, "the initialization ran once");
+        assertTrue(exists load_err, "the module fails to load");
+        assertFalse(ConnectionSchemeCache::get().hasKey(mod_scheme), "the rollback removes the module's scheme");
+        assertFalse(inlist(mod_scheme, ConnectionSchemeCache::listAllSchemeNames()),
+            "the module's scheme is not known");
+        checkRegistered("rollback under lock", scheme);
+    }
+
+    #! makes a change of the registry on a thread of its own, as the host does while an initialization runs, so that a
+    #! registry that makes the change wait for the initialization fails the row instead of blocking it; returns True
+    #! if the change was made within @ref ChangeTimeout
+    private bool changeBounded(string what, code change) {
+        Queue cq();
+        background sub () {
+            try {
+                change();
+                cq.push("done");
+            } catch (hash<ExceptionInfo> ex) {
+                cq.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        *string changed = getBounded(cq, what, ChangeTimeout);
+        if (!exists changed) {
+            return False;
+        }
+        assertEq("done", changed, what + ": the change is made while the initialization runs");
+        return changed == "done";
+    }
+
+    #! returns the next value of the queue, or fails the row and returns @ref NOTHING if none comes in time
+    /** Every wait of a row for another thread is bounded, so that a broken registry fails the row instead of hanging
+        the test
+
+        @param q the queue
+        @param what for the failure
+        @param timeout the bound: @ref LookupTimeout for a lookup, which can be a trusted getLoadAll() that tries to
+        load the modules of all schemes of SchemeMap again, and @ref ChangeTimeout for a change of the registry, which
+        does not wait for anything when the registry works
+    */
+    private auto getBounded(Queue q, string what, timeout timeout = LookupTimeout) {
+        try {
+            return q.get(timeout);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+        fail(sprintf("%s: no result within %d ms", what, timeout));
+    }
+
+    #! returns a test case that calls the given method with the given arguments; the arguments of a closure created in
+    #! a loop would be the loop's variables, which have their last values when the case runs
+    private code bindCase(code method, string kind, *string what, *string change) {
+        return sub () {
+            if (exists change) {
+                method(kind, what, change);
+            } else if (exists what) {
+                method(kind, what);
+            } else {
+                method(kind);
+            }
+        };
+    }
+
+    #! registers a pending scheme in the host
+    /** @param label for the scheme name
+        @param fail_sandboxed the initialization fails when a sandbox governs the caller
+        @param fail_always the initialization always fails
+        @param change called by the initialization with the scheme before it fails; an exception that it raises is
+        recorded in @ref init_errors
+
+        @return the scheme
+    */
+    private string registerPending(string label, *bool fail_sandboxed, *bool fail_always, *code change) {
+        string scheme = prefix + (++seq) + "-" + (label =~ s/[^a-z0-9]+/-/g);
+        hash<ConnectionSchemeInfo> info = HttpConnection::ConnectionScheme;
+        ConnectionSchemeCache::registerPendingScheme(scheme, sub () {
+            ++init_runs{scheme};
+            if (change) {
+                try {
+                    change(scheme);
+                } catch (hash<ExceptionInfo> ex) {
+                    init_errors{scheme} = sprintf("%s: %s", ex.err, ex.desc);
+                }
+            }
+            if (fail_always) {
+                throw "TEST-HOST-INIT", scheme;
+            }
+            if (fail_sandboxed && SandboxManager::isSandboxed()) {
+                throw "TEST-SANDBOX-INIT", scheme;
+            }
+            ConnectionSchemeCache::registerScheme(scheme, info);
+        });
+        assertTrue(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()), scheme + ": pending");
+        assertFalse(inlist(scheme, ConnectionSchemeCache::listSchemes()), scheme + ": not registered yet");
+        return scheme;
+    }
+
+    #! resolves the pending schemes of this test that are still pending, as the host
+    private resolveLeftovers() {
+        hash<string, bool> registered = map {$1: True}, ConnectionSchemeCache::listSchemes();
+        foreach string scheme in (ConnectionSchemeCache::listAllSchemeNames()) {
+            if (scheme.equalPartial(prefix) && !registered{scheme}) {
+                try {
+                    ConnectionSchemeCache::getScheme(scheme);
+                } catch (hash<ExceptionInfo> ex) {
+                    # an initialization of trusted code that fails is not kept
+                }
+            }
+        }
+    }
+
+    #! checks that the scheme is still pending for the host: known, and not registered
+    private checkPending(string label, string scheme) {
+        assertTrue(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()),
+            label + ": the host's listAllSchemeNames() has the pending scheme");
+        assertFalse(inlist(scheme, ConnectionSchemeCache::listSchemes()),
+            label + ": the pending scheme is not registered");
+        assertFalse(ConnectionSchemeCache::get().hasKey(scheme), label + ": the pending scheme is not in the cache");
+    }
+
+    #! checks that the host has the scheme: it resolves it (running its initialization if it is still pending), and the
+    #! scheme is registered and in the cache, in listAllSchemeNames(), and usable
+    private checkRegistered(string label, string scheme) {
+        hash<ConnectionSchemeInfo> info = ConnectionSchemeCache::getSchemeEx(scheme);
+        assertEq(HttpConnection::ConnectionScheme.cls, info.cls, label + ": the host resolves the scheme");
+        assertTrue(inlist(scheme, ConnectionSchemeCache::listSchemes()), label + ": the scheme is registered");
+        assertTrue(ConnectionSchemeCache::get().hasKey(scheme), label + ": the scheme is in the cache");
+        assertTrue(inlist(scheme, ConnectionSchemeCache::listAllSchemeNames()),
+            label + ": the host's listAllSchemeNames() has the scheme");
+        # the host can use it
+        object conn = info.cls.newObject({
+            "name": scheme,
+            "desc": "test",
+            "url": "http://127.0.0.1:1",
+        }, {"monitor": False});
+        assertEq(HttpConnection::ConnectionScheme.cls.getName(), conn.className(),
+            label + ": the host creates a connection of the scheme");
+    }
+
+    #! runs a call of the given sandboxed code of a kind
+    private hash<auto> invoke(string kind, string what, string scheme) {
+        Program sp = makeProgram(kind);
+        try {
+            auto v;
+            switch (kind) {
+                case "sandbox-provenance": {
+                    code cb = sp.callFunction("make_cb", what, scheme);
+                    v = cb();
+                    break;
+                }
+                case "background-thread":
+                    v = sp.callFunction("run_bg", what, scheme);
+                    break;
+                default:
+                    v = sp.callFunction("call", what, scheme);
+                    break;
+            }
+            return {"ok": True, "val": v};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"ok": False, "err": ex.err, "desc": ex.desc};
+        }
+    }
+
+    #! returns a Program with the sandboxed code of a kind, governed by the given sandbox manager, if any
+    private Program makeProgram(string kind, *SandboxManager given) {
+        int po = PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS;
+        if (kind == "sandbox+po-no-proc" || kind == "po-no-proc-only") {
+            po |= PO_NO_PROCESS_CONTROL;
+        }
+        Program sp(po);
+        string hdr = "%modern\n";
+        if (kind == "sandbox+po-no-modules") {
+            sp.loadModule("ConnectionProvider");
+        } else {
+            hdr += "%requires ConnectionProvider\n";
+        }
+        if (kind != "po-no-proc-only") {
+            SandboxManager sm = given ?? new SandboxManager();
+            switch (kind) {
+                case "isolation-domain":
+                    sm.setIsolationDomain("pend9062-tenant");
+                    break;
+                case "uncontrolled":
+                    sm.setUncontrolledApiPolicy(True);
+                    break;
+                case "code-safety":
+                    sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+                    sm.setUncontrolledApiPolicy(True);
+                    break;
+            }
+            sp.setSandboxManager(sm);
+        }
+        if (kind == "sandbox+po-no-modules") {
+            sp.setParseOptions(PO_NO_MODULES);
+        }
+        sp.parse(hdr + SandboxSource, "sbx-" + kind);
+        return sp;
+    }
+}

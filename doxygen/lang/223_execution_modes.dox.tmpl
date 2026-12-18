@@ -115,6 +115,28 @@ QORE_JIT_SYNC_COMPILE=1 qore --exec-mode=jit script.qr
     diagnostics; leave it unset in production, where the point of background
     compilation is that execution continues while LLVM works.
 
+    @subsection cow_copy_trace Tracing Copy-on-Write Copies
+
+    Operators that change a variable's string, list, hash or binary value in place, such as \c +=, \c push,
+    \c splice and \c extract, change it where it is when the variable is the only owner of the value, in every
+    execution mode, and copy it first only when another variable or container shares it.  Only the compiled tiers'
+    own extra references to the value are released before the change; the temporaries of the operands, such as
+    objects that an operand creates, are unaffected: they are released as the AST interpreter releases them (those
+    of \c splice and \c extract when the statement ends, so that a destructor sees the value after the change).  Set
+    \c QORE_TRACE_COW_COPY to make the runtime write a line to stderr with the type and size of the value copied
+    when the copy is made by the lvalue code, in every execution mode, or by the string append and list \c push
+    helpers of the compiled tiers, which are the copies that these operators make of a variable's value; other
+    copies, such as those that the compiled tiers make when they store an element of a list or a hash, a weak
+    reference's copy or the copy of a compound assignment's generic path, are not reported:
+
+    @code{.sh}
+QORE_TRACE_COW_COPY=1 qore --exec-mode=ir script.qr
+    @endcode
+
+    A loop that changes a variable reports at most the copy of the variable's initial value; a copy reported on
+    every iteration shows that the loop copies the whole value each time, so that its cost grows with the square
+    of the number of iterations.
+
     @subsection jit_debugging Debugging JIT-Compiled Code
 
     With \c QORE_JIT_DEBUG_INFO set (see @ref environment_variables), the JIT emits
@@ -236,7 +258,7 @@ QORE_JIT_MAX_IR_INSTRUCTIONS=50000 qore --exec-mode=jit script.qr
     function, the members of a batch).  Code is compiled to native code if its cost is at most that of one function of
     the size given by the \c QORE_JIT_MAX_LLVM_INSTRUCTIONS environment variable, so a function compiles up to that size
     exactly; larger code stays on the IR tier.  The default is the size of one function that compiles in about 3
-    seconds of CPU: 73000 LLVM instructions at JIT optimization level 0, 64000 at level 1, 66000 at level 2 and 52000
+    seconds of CPU: 780000 LLVM instructions at JIT optimization level 0, 103000 at level 1, 115000 at level 2 and 112000
     at level 3 (the largest function of the standard tests lowers to about 41000); \c QORE_JIT_MAX_LLVM_INSTRUCTIONS
     sets it for every level, \c 0 means "no limit", and when it is not set and \c QORE_JIT_MAX_IR_INSTRUCTIONS is
     \c 0, there is no limit either.  The decision depends only on instruction counts, so it is the same on every host.
@@ -364,8 +386,10 @@ qore --exec-mode=tiered --jit-ir-threshold=50 --jit-jit-threshold=500 script.qr
     On Windows, a MinGW import-library link can omit the COFF weak external reference to
     \c qore_rt_object_param_mark even when the \c libqore DLL exports it. A dynamically linked AOT
     executable may therefore always call \c qore_rt_object_slot_replace to mark object parameters.
-    This fallback preserves program behavior but misses the faster marking operation. Verification
-    with the native Windows loader is pending.
+    The same applies to \c qore_rt_take_param_raw_aot, which a standard entry that calls its fast entry
+    uses to move the value of a parameter of no type; without it, the value is loaded and moved with
+    \c qore_rt_load_local_raw_aot and \c qore_rt_take_param_aot. These fallbacks preserve program
+    behavior but miss the faster operations. Verification with the native Windows loader is pending.
 
     Unlike direct script execution with \c qore, a generated AOT executable
     dispatches a named Qore entry function. The default entry is \c main(); use
@@ -522,6 +546,12 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     Source-stripped artifacts contain QORD metadata and native code but not
     readable Qore source text. Missing AOT metadata is an error; source is not
     used as a runtime fallback for incomplete artifacts.
+
+    A function or method variant loaded from an AOT-compiled artifact runs only
+    its native body: a variant whose native body was not bound to it when its
+    program was loaded raises an \c AOT-BODY-ERROR exception when it is called,
+    instead of running as an empty body (which would, for example, return from a
+    constructor without initializing the object).
 
     @subsection aot_exception_locations Exception Source Locations
 
@@ -731,7 +761,10 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     symbol-equivalent to the single-object build.
 
     - Only modules at or above \c QCC_SPLIT_THRESHOLD optimized-IR instructions (default
-      \c 50000) are split, so small modules keep the single-object path.
+      \c 50000) are split, so small modules keep the single-object path.  At \c -O0 a module is
+      split only when \c QCC_SPLIT_THRESHOLD is set: the backend of an unoptimized module is cheap,
+      and splitting it took more wall time than it saved for 22 of the 24 standard modules
+      measured, and more CPU time, memory and a larger object for all of them.
     - A module that is split is always split into 4 parts, so the compiled module depends
       only on its source and the compiler: identical source gives an identical compiled module
       whatever the load of the build, the number of CPUs of the machine, or the number of

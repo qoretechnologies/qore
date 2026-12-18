@@ -21,6 +21,7 @@ public class FtpClientDataProviderTest inherits QUnit::Test {
     constructor() : Test("FtpClientDataProvider Test", "1.0") {
         addTestCase("connection test", \connectionTest());
         addTestCase("test", \ftpDataProviderTest());
+        addTestCase("stat and delete switch to TYPE I before SIZE (issue #9356)", \sizeInAsciiModeTest());
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
@@ -156,6 +157,98 @@ public class FtpClientDataProviderTest inherits QUnit::Test {
             "path": dir,
         });
         assertEq("DIRECTORY", h.type);
+    }
+
+    #! issue #9356: FtpClientStatDataProvider and FtpClientDeleteDataProvider use FtpClient::size() (TYPE I before
+    #! SIZE), so servers refusing SIZE in ASCII mode stat and delete regular files cleanly
+    sizeInAsciiModeTest() {
+        FtpServer serv(0, m_options.verbose - 1, "127.0.0.1");
+        on_exit serv.shutdown();
+        serv.setFs();
+        serv.setDirect();
+        serv.setRefuseSizeInAscii(True);
+        int port = serv.getPort();
+        string url = sprintf("ftp://user:pass@127.0.0.1:%d", port);
+
+        # Populate a file and directory first
+        {
+            FtpClientDataProvider setup({"url": url});
+            setup.getChildProviderEx("create-file").doRequest({
+                "path": "/ascii_test.bin",
+                "data": binary("0123456789"),
+            });
+            setup.getChildProviderEx("mkdir").doRequest({"path": "/ascii_dir"});
+        }
+
+        # 1. Fresh connection starts in ASCII mode: stat must succeed on regular file and directory, and fail cleanly on missing
+        {
+            FtpClientDataProvider root({"url": url});
+            AbstractDataProvider stat_prov = root.getChildProviderEx("stat");
+            hash<auto> st = stat_prov.doRequest({"path": "/ascii_test.bin"});
+            assertEq("REGULAR", st.type, "stat regular file in ASCII-refusing session");
+            assertEq(10, st.size, "stat returns exact file size");
+            hash<auto> dst = stat_prov.doRequest({"path": "/ascii_dir"});
+            assertEq("DIRECTORY", dst.type, "stat directory");
+            try {
+                stat_prov.doRequest({"path": "/no_such_file.bin"});
+                fail("expected FTP-STAT-ERROR on missing path");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("FTP-STAT-ERROR", ex.err);
+            }
+            # Non-550 SIZE failure raises FTP-STAT-ERROR
+            serv.setSizeReply(500, "SIZE not implemented");
+            on_exit serv.clearSizeReply();
+            try {
+                stat_prov.doRequest({"path": "/ascii_test.bin"});
+                fail("expected FTP-STAT-ERROR on 500 SIZE reply");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("FTP-STAT-ERROR", ex.err);
+                assertRegex("500 SIZE not implemented", ex.desc);
+            }
+        }
+
+        # 2. Fresh connection starts in ASCII mode: delete must remove regular file without DELETE-ERROR, and remove directory
+        {
+            FtpClientDataProvider root({"url": url});
+            AbstractDataProvider del_prov = root.getChildProviderEx("delete");
+            hash<auto> dh = del_prov.doRequest({"path": "/ascii_test.bin"});
+            assertEq("/ascii_test.bin", dh.path, "delete regular file succeeds without DELETE-ERROR");
+            assertThrows("FTP-STAT-ERROR", \root.getChildProviderEx("stat").doRequest(), {
+                "path": "/ascii_test.bin",
+            });
+            hash<auto> ddh = del_prov.doRequest({"path": "/ascii_dir"});
+            assertEq("/ascii_dir", ddh.path, "delete directory succeeds");
+            assertThrows("FTP-STAT-ERROR", \root.getChildProviderEx("stat").doRequest(), {
+                "path": "/ascii_dir",
+            });
+            # Delete on a nonexistent path raises DELETE-ERROR
+            try {
+                del_prov.doRequest({"path": "/no_such_file.bin"});
+                fail("expected DELETE-ERROR on missing path");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("DELETE-ERROR", ex.err);
+            }
+            # Non-550 SIZE failure on delete rethrows FTP-SIZE-ERROR without attempting del/rmdir
+            root.getChildProviderEx("create-file").doRequest({
+                "path": "/keep_on_500.bin",
+                "data": binary("keep"),
+            });
+            {
+                serv.setSizeReply(500, "SIZE not implemented");
+                on_exit serv.clearSizeReply();
+                try {
+                    del_prov.doRequest({"path": "/keep_on_500.bin"});
+                    fail("expected FTP-SIZE-ERROR on 500 SIZE reply in delete");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("FTP-SIZE-ERROR", ex.err);
+                    assertRegex("500 SIZE not implemented", ex.desc);
+                }
+            }
+            # File was not deleted when SIZE failed with 500
+            hash<auto> kept = root.getChildProviderEx("stat").doRequest({"path": "/keep_on_500.bin"});
+            assertEq("REGULAR", kept.type);
+            assertEq(4, kept.size);
+        }
     }
 
     private softint getPort() {

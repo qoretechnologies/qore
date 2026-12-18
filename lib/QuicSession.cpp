@@ -48,6 +48,7 @@
 #include <openssl/evp.h>
 #include <openssl/kdf.h>
 #include "qore/intern/QoreOpenSSLErrorScope.h"
+#include "qore/intern/QoreTlsExporter.h"
 
 #include "qore/intern/QoreDatagramDispatcher.h"
 #include "qore/intern/QuicSessionTicketCache.h"
@@ -391,6 +392,12 @@ std::string QuicSession::getCipherName() const {
     return cipher ? cipher : "";
 }
 
+BinaryNode* QuicSession::exportKeyingMaterial(const QoreTlsExporterArgs& args, const char* mname,
+        ExceptionSink* xsink) const {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    return qore_tls_export_keying_material(ssl_, args, mname, xsink);
+}
+
 std::string QuicSession::getCipherVersion() const {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     if (!ssl_ || !SSL_is_init_finished(ssl_)) {
@@ -507,6 +514,12 @@ bool qore_quic_test_wait_settings_waiters(int64_t count, int64_t timeout_ms) {
     std::unique_lock<std::mutex> ul(quic_test_settings_m);
     return quic_test_settings_cond.wait_for(ul, std::chrono::milliseconds(timeout_ms),
         [count] () { return quic_test_settings_waiters >= count; });
+}
+
+bool qore_quic_test_wait_held_client_settings(int64_t count, int64_t timeout_ms) {
+    std::unique_lock<std::mutex> ul(quic_test_settings_m);
+    return quic_test_settings_cond.wait_for(ul, std::chrono::milliseconds(timeout_ms),
+        [count] () { return static_cast<int64_t>(quic_test_held_sessions.size()) >= count; });
 }
 
 //! The total advance of the QUIC test clock in nanoseconds; see qore_quic_test_advance_clock()
@@ -718,6 +731,11 @@ int64_t qore_quic_test_advance_clock(int64_t ms, ExceptionSink* xsink) {
 
 int64_t qore_quic_test_clock_advance_ms() {
     return quic_test_clock_offset_ns.load(std::memory_order_acquire) / 1000000LL;
+}
+
+int64_t qore_quic_test_shift_clock(int64_t ms) {
+    return (quic_test_clock_offset_ns.fetch_add(ms * 1000000LL, std::memory_order_acq_rel) + ms * 1000000LL)
+        / 1000000LL;
 }
 
 void qore_quic_test_packets_received(int64_t& client, int64_t& server) {
@@ -1608,6 +1626,8 @@ void QuicSession::onRemoteSettings(bool enable_connect_protocol) {
             test_settings_held_ = true;
             test_held_enable_connect_ = enable_connect_protocol;
             quic_test_held_sessions[this] = weak_from_this();
+            // a test waits for the session to be recorded (qore_quic_test_wait_held_client_settings())
+            quic_test_settings_cond.notify_all();
             return;
         }
     }
@@ -1641,8 +1661,9 @@ const char* QuicSession::raiseSettingsWaitCloseError(ExceptionSink* xsink) const
                 "acknowledge a request before its HTTP/3 SETTINGS were received; the request was not sent");
             return "HTTP3-PEER-UNRESPONSIVE";
         case CloseReason::PeerClose:
+            // the peer's error tells a refused client certificate (a TLS alert) from other closes (qore#8896)
             xsink->raiseException("HTTP3-PEER-CLOSE", "QUIC connection closed by the server before its HTTP/3 "
-                "SETTINGS were received; the request was not sent");
+                "SETTINGS were received (%s); the request was not sent", describeCloseError().c_str());
             return "HTTP3-PEER-CLOSE";
         case CloseReason::StatelessReset:
             xsink->raiseException("HTTP3-STATELESS-RESET", "QUIC connection reset by the server (stateless reset): "
@@ -1830,8 +1851,11 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
             unsigned long err = ERR_get_error();
             char buf[256];
             ERR_error_string_n(err, buf, sizeof(buf));
-            xsink->raiseException("QUIC-SSL-ERROR", "cannot load the CA certificates (file: '%s', path: '%s'): %s",
-                sock_->ssl_ca_file.c_str(), sock_->ssl_ca_path.c_str(), buf);
+            // the locations are not given, as for a TLS connection over TCP (see SSLSocketHelper::applyVerifyMode()):
+            // the error of the TLS library tells why they cannot be loaded, and a location can be a path of the
+            // system that a caller may not see (qore#8969)
+            xsink->raiseException("QUIC-SSL-ERROR", "cannot load the CA certificates of the CA file or directory: "
+                "SSL_CTX_load_verify_locations(): %s", buf);
             return -1;
         }
     } else {
@@ -1899,9 +1923,14 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
     if (ssl_verify_mode != SSL_VERIFY_NONE && !accept_all && !pinned) {
         SSL_set_hostflags(ssl_, X509_CHECK_FLAG_NO_PARTIAL_WILDCARDS);
         if (!qore_ssl_set1_host(ssl_, host)) {
-            xsink->raiseException("QUIC-SSL-ERROR", "failed to set the host name '%s' for certificate verification",
-                host);
-            return -1;
+            // OpenSSL cannot use the name as a DNS name or IP address (OpenSSL 4.0 refuses names that earlier
+            // versions take, such as one with a byte outside of the host name characters).  Without the expected host
+            // any certificate issued by a trusted CA would be accepted, so the handshake must fail.  The setup does
+            // not fail here, because QUIC has no connect step before it: a target that refuses the datagrams must
+            // still be reported as refused, and a host name that cannot be set as the SNI host name as that, on every
+            // OpenSSL version.  (A TLS connection over TCP raises in its TLS setup instead, which follows the TCP
+            // connect.)  So the handshake refuses every certificate once a server answers (qore#9190)
+            SSL_set_verify(ssl_, ssl_verify_mode, rejectHostSetupVerifyCallback);
         }
     }
 
@@ -1913,7 +1942,7 @@ int QuicSession::setupClientSslCtx(const char* host, int ssl_verify_mode, Except
 
     // Set SNI hostname for virtual hosting
     if (!SSL_set_tlsext_host_name(ssl_, host)) {
-        xsink->raiseException("QUIC-SSL-ERROR", "failed to set SNI hostname '%s'", host);
+        xsink->raiseException("QUIC-SSL-ERROR", "failed to set SNI hostname '%s'", qore_msg_text(host).c_str());
         return -1;
     }
 
@@ -2491,6 +2520,7 @@ int QuicSession::resetHttp3(ExceptionSink* xsink) {
     // Clear all stream state from the rejected 0-RTT attempt: streams opened during
     // 0-RTT (including internal uni-streams created by nghttp3) were discarded by ngtcp2
     streams_.clear();
+    client_send_snapshots_.clear();
     body_data_.clear();
     streaming_body_data_.clear();
     responded_streams_.clear();
@@ -2908,6 +2938,24 @@ int QuicSession::clientVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx
     return preverify_ok;
 }
 
+int QuicSession::rejectHostSetupVerifyCallback(int preverify_ok, X509_STORE_CTX* x509_ctx) {
+    // NOTE: called from OpenSSL (C code): C++ exceptions must not propagate
+    try {
+        SSL* ssl = static_cast<SSL*>(X509_STORE_CTX_get_ex_data(x509_ctx, SSL_get_ex_data_X509_STORE_CTX_idx()));
+        auto* conn_ref = ssl ? static_cast<ngtcp2_crypto_conn_ref*>(SSL_get_app_data(ssl)) : nullptr;
+        if (conn_ref && conn_ref->user_data) {
+            static_cast<QuicSession*>(conn_ref->user_data)->verify_error_ = "OpenSSL cannot use the host name as the "
+                "host that the certificate of the server must be valid for";
+        }
+    } catch (...) {
+        // the reason is optional: the error raised for the refused handshake still has the verification result
+    }
+    if (preverify_ok) {
+        X509_STORE_CTX_set_error(x509_ctx, X509_V_ERR_APPLICATION_VERIFICATION);
+    }
+    return 0;
+}
+
 int QuicSession::pinnedCertVerifyCallback(X509_STORE_CTX* x509_ctx, void* arg) {
     QuicSession* session = static_cast<QuicSession*>(arg);
     assert(session);
@@ -3072,7 +3120,10 @@ void QuicSession::accountStreamWrite(int64_t stream_id, ngtcp2_ssize ndatalen, i
             total += vec[i].len;
         }
         if (static_cast<size_t>(ndatalen) == total) {
-            it->second->fin_written = true;
+            if (!it->second->fin_written) {
+                it->second->fin_written = true;
+                it->second->fin_written_us = q_get_monotonic_us();
+            }
         }
     }
 }
@@ -3646,8 +3697,9 @@ bool QuicSession::refuseRequestOnClosedLocked(ExceptionSink* xsink) {
                 "sent; the request was not sent");
             break;
         case CloseReason::PeerClose:
+            // the peer's error tells a refused client certificate (a TLS alert) from other closes (qore#8896)
             xsink->raiseException("HTTP3-PEER-CLOSE", "QUIC connection closed by the peer before the request was "
-                "sent; the request was not sent");
+                "sent (%s); the request was not sent", describeCloseError().c_str());
             break;
         case CloseReason::StatelessReset:
             xsink->raiseException("HTTP3-STATELESS-RESET", "QUIC connection reset by the server (stateless reset): "
@@ -3737,9 +3789,31 @@ QuicTimerWriteResult QuicSession::processTimerAndWrite(QuicPacketBatch& packets,
 
 // ===== HTTP/3 Request/Response =====
 
+static int quic_check_plain_connect(const char* method, const qore_http_header_pairs_t& headers,
+        ExceptionSink* xsink) {
+    // a CONNECT request that is not an extended CONNECT has only the ":method" and ":authority" pseudo-headers, with
+    // the target in ":authority" (RFC 9114 section 4.4); the request built here would have the pseudo-headers of
+    // another request, which a server rejects as malformed, so it is refused before it is sent (qore#9089; support
+    // for it is qore#9133)
+    if (!method || strcmp(method, "CONNECT")) {
+        return 0;
+    }
+    const std::string* protocol = qore_find_http_header(headers, ":protocol");
+    if (protocol && !protocol->empty()) {
+        return 0;
+    }
+    xsink->raiseException("HTTP3-CONNECT-UNSUPPORTED", "a CONNECT request without a \":protocol\" pseudo-header "
+        "(that is not an extended CONNECT request) cannot be sent on an HTTP/3 connection; the request was not sent");
+    return -1;
+}
+
 int64_t QuicSession::submitRequest(const char* method, const char* path,
                                    const qore_http_header_pairs_t& headers,
                                    const void* body, size_t body_len, ExceptionSink* xsink) {
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, true, xsink)) {
+        return -1;
+    }
     // the pseudo-headers of the request are built here, and others are not sent: an extended CONNECT request
     // (RFC 9220) without its :protocol would be a malformed CONNECT (RFC 9114 section 4.4)
     {
@@ -3749,6 +3823,9 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
                 "\":protocol\" pseudo-header) must be made as a streaming request; the request was not sent");
             return -1;
         }
+    }
+    if (quic_check_plain_connect(method, headers, xsink)) {
+        return -1;
     }
     // Build header name-value pairs OUTSIDE the lock (reserve to avoid
     // reallocations: 4 pseudo-headers + user headers).
@@ -3769,28 +3846,12 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
         });
     };
 
-    // Defensive path normalization: RFC 9114 §4.3.1 requires ":path" to start
-    // with "/" (the only exceptions are the asterisk-form "*" for OPTIONS and
-    // "CONNECT" where ":path" is omitted).  nghttp3 enforces this — a server
-    // receiving a malformed ":path" responds with H3_MALFORMED_HTTP_HEADER
-    // (-105) and closes the QUIC connection before the handler runs, leaving
-    // no clue in the service log.  Silently prepend the slash here and log a
-    // warning so the caller can find and fix the root cause instead of
-    // chasing a mysterious "QUIC connection closed by peer during read".
+    // the request target, by the rule for every HTTP client request (qore#9089): ":path" is in origin-form (RFC 9114
+    // section 4.3.1), with a leading '/' prefixed if missing, except "*" for OPTIONS; every CONNECT request is refused
+    // above (an extended CONNECT is a streaming request, and a plain CONNECT is not supported)
     std::string path_norm;
-    if (path && *path && *path != '/' && strcmp(method, "CONNECT") != 0
-            && !(strcmp(method, "OPTIONS") == 0 && strcmp(path, "*") == 0)) {
-        qore_async_io_log(QORE_LOG_LEVEL_WARN,
-            "QuicSession::submitRequest: caller passed non-absolute :path %s for "
-            "method %s — auto-prepending leading '/' to avoid "
-            "H3_MALFORMED_HTTP_HEADER rejection; fix the caller to pass an "
-            "absolute path",
-            path, method);
-        path_norm.reserve(strlen(path) + 1);
-        path_norm.push_back('/');
-        path_norm.append(path);
-        path = path_norm.c_str();
-    }
+    QoreHttpTargetForm target_form;
+    path = qore_http_request_target(method, path, path_norm, target_form);
 
     // Pseudo-headers
     add_nv(":method", 7, method, strlen(method));
@@ -3815,12 +3876,12 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
     lower_keys.reserve(headers.size());
     bool has_content_length = false;
     for (const auto& h : headers) {
-        if (h.first.empty() || h.first[0] == ':' || strcasecmp(h.first.c_str(), "host") == 0) {
+        if (h.first.empty() || h.first[0] == ':' || qore_ascii_strcasecmp(h.first.c_str(), "host") == 0) {
             continue;
         }
         std::string lower_key = h.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return qore_tolower(c); });
+                       [](unsigned char c) { return qore_ascii_tolower(c); });
         // Skip HTTP/1.x hop-by-hop headers forbidden in HTTP/3
         if (h3_forbidden_headers.count(lower_key)) {
             continue;
@@ -3838,8 +3899,8 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
     // POST, while leaving bodyless GET, HEAD, and TRACE requests without the
     // header.  Streaming HTTP/3 requests use a separate submission path.
     std::string content_length;
-    if (!has_content_length && (body_len > 0 || (strcasecmp(method, "GET")
-            && strcasecmp(method, "HEAD") && strcasecmp(method, "TRACE")))) {
+    if (!has_content_length && (body_len > 0 || (qore_ascii_strcasecmp(method, "GET")
+            && qore_ascii_strcasecmp(method, "HEAD") && qore_ascii_strcasecmp(method, "TRACE")))) {
         content_length = std::to_string(body_len);
         add_nv("content-length", 14, content_length.c_str(), content_length.size());
     }
@@ -3910,6 +3971,13 @@ int64_t QuicSession::submitRequest(const char* method, const char* path,
 int64_t QuicSession::submitRequestStreaming(const char* method, const char* path,
                                             const qore_http_header_pairs_t& headers,
                                             ExceptionSink* xsink) {
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, true, xsink)) {
+        return -1;
+    }
+    if (quic_check_plain_connect(method, headers, xsink)) {
+        return -1;
+    }
     // Build header name-value pairs OUTSIDE the lock (same pattern as submitRequest)
     std::vector<nghttp3_nv> nva;
     nva.reserve(headers.size() + 4);
@@ -3922,20 +3990,14 @@ int64_t QuicSession::submitRequestStreaming(const char* method, const char* path
         });
     };
 
-    // Defensive path normalization — see submitRequest() for rationale
+    // the request target, by the rule for every HTTP client request (qore#9089): ":path" is in origin-form, with a
+    // leading '/' prefixed if missing, except "*" for OPTIONS; a CONNECT request here is an extended CONNECT request
+    // (RFC 9220: with a ":protocol" pseudo-header), as a plain CONNECT is refused above
     std::string path_norm;
-    if (path && *path && *path != '/' && strcmp(method, "CONNECT") != 0
-            && !(strcmp(method, "OPTIONS") == 0 && strcmp(path, "*") == 0)) {
-        qore_async_io_log(QORE_LOG_LEVEL_WARN,
-            "QuicSession::submitRequestStreaming: caller passed non-absolute "
-            ":path %s for method %s — auto-prepending leading '/' to avoid "
-            "H3_MALFORMED_HTTP_HEADER rejection; fix the caller to pass an "
-            "absolute path",
-            path, method);
-        path_norm.reserve(strlen(path) + 1);
-        path_norm.push_back('/');
-        path_norm.append(path);
-        path = path_norm.c_str();
+    QoreHttpTargetForm target_form;
+    {
+        const std::string* protocol = qore_find_http_header(headers, ":protocol");
+        path = qore_http_request_target(method, path, path_norm, target_form, protocol && !protocol->empty());
     }
 
     // Pseudo-headers
@@ -3966,12 +4028,12 @@ int64_t QuicSession::submitRequestStreaming(const char* method, const char* path
     std::vector<std::string> lower_keys;
     lower_keys.reserve(headers.size());
     for (const auto& h : headers) {
-        if (h.first.empty() || h.first[0] == ':' || strcasecmp(h.first.c_str(), "host") == 0) {
+        if (h.first.empty() || h.first[0] == ':' || qore_ascii_strcasecmp(h.first.c_str(), "host") == 0) {
             continue;
         }
         std::string lower_key = h.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return qore_tolower(c); });
+                       [](unsigned char c) { return qore_ascii_tolower(c); });
         if (h3_forbidden_headers.count(lower_key)) {
             continue;
         }
@@ -4049,6 +4111,14 @@ int64_t QuicSession::submitRequestStreaming(const char* method, const char* path
 
 int QuicSession::submitTrailers(int64_t stream_id, const qore_http_header_pairs_t& trailers,
                                 ExceptionSink* xsink) {
+    // a trailer section with a field that cannot be in one is refused before anything is sent: an intermediary that
+    // writes it to an HTTP/1.1 message would write a CR or LF in a value, or a name that is not a token, as given
+    for (const auto& t : trailers) {
+        if (q_check_http_trailer_field(t.first.c_str(), t.first.size(), t.second.c_str(), t.second.size(),
+                "HTTP-HEADER-ERROR", xsink)) {
+            return -1;
+        }
+    }
     // Build trailer name-value pairs OUTSIDE the lock
     std::vector<nghttp3_nv> nva;
     nva.reserve(trailers.size());
@@ -4060,7 +4130,7 @@ int QuicSession::submitTrailers(int64_t stream_id, const qore_http_header_pairs_
         }
         std::string lower_key = t.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return qore_tolower(c); });
+                       [](unsigned char c) { return qore_ascii_tolower(c); });
         lower_keys.push_back(std::move(lower_key));
         nva.push_back({
             const_cast<uint8_t*>(reinterpret_cast<const uint8_t*>(lower_keys.back().c_str())),
@@ -4146,6 +4216,10 @@ int QuicSession::submitResponse(int64_t stream_id, int status_code,
     if (h3_check_final_status(status_code, "QUIC-HTTP3-ERROR", xsink)) {
         return -1;
     }
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, false, xsink)) {
+        return -1;
+    }
     // Build header name-value pairs OUTSIDE the lock (reserve to avoid
     // reallocations: 1 status pseudo-header + user headers).
     //
@@ -4178,7 +4252,7 @@ int QuicSession::submitResponse(int64_t stream_id, int status_code,
         }
         std::string lower_key = h.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return qore_tolower(c); });
+                       [](unsigned char c) { return qore_ascii_tolower(c); });
         // Skip HTTP/1.x hop-by-hop headers forbidden in HTTP/3
         if (isForbiddenResponseHeader(lower_key)) {
             continue;
@@ -4290,6 +4364,10 @@ int QuicSession::submitResponseStreaming(int64_t stream_id, int status_code,
     if (h3_check_final_status(status_code, "QUIC-HTTP3-ERROR", xsink)) {
         return -1;
     }
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, false, xsink)) {
+        return -1;
+    }
     // Build header name-value pairs OUTSIDE the lock (same pattern as submitResponse)
     std::vector<nghttp3_nv> nva;
     nva.reserve(headers.size() + 1);
@@ -4315,7 +4393,7 @@ int QuicSession::submitResponseStreaming(int64_t stream_id, int status_code,
         }
         std::string lower_key = h.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return qore_tolower(c); });
+                       [](unsigned char c) { return qore_ascii_tolower(c); });
         if (isForbiddenResponseHeader(lower_key)) {
             continue;
         }
@@ -4798,6 +4876,10 @@ int QuicSession::submitConnectResponse(int64_t stream_id, int status_code,
     if (h3_check_final_status(status_code, "QUIC-HTTP3-ERROR", xsink)) {
         return -1;
     }
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, false, xsink)) {
+        return -1;
+    }
     // Build header name-value pairs OUTSIDE the lock
     std::vector<nghttp3_nv> nva;
     nva.reserve(headers.size() + 1);
@@ -4823,7 +4905,7 @@ int QuicSession::submitConnectResponse(int64_t stream_id, int status_code,
         }
         std::string lower_key = h.first;
         std::transform(lower_key.begin(), lower_key.end(), lower_key.begin(),
-                       [](unsigned char c) { return qore_tolower(c); });
+                       [](unsigned char c) { return qore_ascii_tolower(c); });
         if (isForbiddenResponseHeader(lower_key)) {
             continue;
         }
@@ -5513,6 +5595,9 @@ std::unique_ptr<QuicStreamInfo> QuicSession::takeCompletedStream() {
                 (long long)getSessionId(), (long long)it->first,
                 (int)it->second->is_connect);
             auto result = std::move(it->second);
+            if (result) {
+                saveClientSendSnapshotLocked(*result);
+            }
             if (result->dispatched) {
                 dispatched_stream_count_.fetch_sub(1,
                     std::memory_order_release);
@@ -5618,6 +5703,45 @@ void QuicSession::takeResponseHeaderEvents(std::vector<QuicResponseHeaderEvent>&
         out.push_back(std::move(event));
     }
     pending_header_events_.clear();
+}
+
+bool QuicSession::getClientStreamSendProgress(int64_t stream_id, int64_t& tx_bytes_out,
+        bool& fin_written_out, int64_t& fin_written_us_out, bool erase, int64_t* rx_bytes_out) {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    auto it = streams_.find(stream_id);
+    if (it != streams_.end() && it->second) {
+        tx_bytes_out = static_cast<int64_t>(it->second->tx_bytes);
+        fin_written_out = it->second->fin_written;
+        fin_written_us_out = it->second->fin_written_us;
+        if (rx_bytes_out) {
+            *rx_bytes_out = it->second->getClientRecvBytes();
+        }
+        if (erase) {
+            it->second->send_progress_consumed = true;
+            client_send_snapshots_.erase(stream_id);
+        }
+        return true;
+    }
+    auto sit = client_send_snapshots_.find(stream_id);
+    if (sit != client_send_snapshots_.end()) {
+        tx_bytes_out = sit->second.tx_bytes;
+        fin_written_out = sit->second.fin_written;
+        fin_written_us_out = sit->second.fin_written_us;
+        if (rx_bytes_out) {
+            *rx_bytes_out = sit->second.rx_bytes;
+        }
+        if (erase) {
+            client_send_snapshots_.erase(sit);
+        }
+        return true;
+    }
+    tx_bytes_out = 0;
+    fin_written_out = false;
+    fin_written_us_out = 0;
+    if (rx_bytes_out) {
+        *rx_bytes_out = 0;
+    }
+    return false;
 }
 
 bool QuicSession::serveFastRoute(QuicStreamInfo& stream) {
@@ -5872,6 +5996,9 @@ bool QuicSession::cleanupStream(int64_t stream_id) {
             queued_frame = true;
         }
         bool notify_data = false;
+        if (it->second) {
+            saveClientSendSnapshotLocked(*it->second);
+        }
         if (it->second->dispatched) {
             dispatched_stream_count_.fetch_sub(1,
                 std::memory_order_release);
@@ -6015,6 +6142,9 @@ int QuicSession::resetStream(int64_t stream_id) {
             (long long)getSessionId(), (long long)stream_id,
             (int)it->second->is_connect);
         bool notify_data = false;
+        if (it->second) {
+            saveClientSendSnapshotLocked(*it->second);
+        }
         if (it->second->dispatched) {
             dispatched_stream_count_.fetch_sub(1,
                 std::memory_order_release);
@@ -6221,6 +6351,111 @@ ngtcp2_ccerr QuicSession::getCloseError() const {
     return err;
 }
 
+std::string QuicSession::describeCloseError() const {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    if (!conn_) {
+        return std::string();
+    }
+    const ngtcp2_ccerr* ccerr = ngtcp2_conn_get_ccerr(conn_);
+    return ccerr ? describeCloseError(*ccerr) : std::string();
+}
+
+std::string QuicSession::describeCloseError(const ngtcp2_ccerr& ccerr) {
+    // RFC 9000 section 20.1
+    static const char* transport_names[] = {
+        "NO_ERROR", "INTERNAL_ERROR", "CONNECTION_REFUSED", "FLOW_CONTROL_ERROR", "STREAM_LIMIT_ERROR",
+        "STREAM_STATE_ERROR", "FINAL_SIZE_ERROR", "FRAME_ENCODING_ERROR", "TRANSPORT_PARAMETER_ERROR",
+        "CONNECTION_ID_LIMIT_ERROR", "PROTOCOL_VIOLATION", "INVALID_TOKEN", "APPLICATION_ERROR",
+        "CRYPTO_BUFFER_EXCEEDED", "KEY_UPDATE_ERROR", "AEAD_LIMIT_REACHED", "NO_VIABLE_PATH",
+    };
+    // RFC 9114 section 8.1
+    static const char* h3_names[] = {
+        "H3_NO_ERROR", "H3_GENERAL_PROTOCOL_ERROR", "H3_INTERNAL_ERROR", "H3_STREAM_CREATION_ERROR",
+        "H3_CLOSED_CRITICAL_STREAM", "H3_FRAME_UNEXPECTED", "H3_FRAME_ERROR", "H3_EXCESSIVE_LOAD", "H3_ID_ERROR",
+        "H3_SETTINGS_ERROR", "H3_MISSING_SETTINGS", "H3_REQUEST_REJECTED", "H3_REQUEST_CANCELLED",
+        "H3_REQUEST_INCOMPLETE", "H3_MESSAGE_ERROR", "H3_CONNECT_ERROR", "H3_VERSION_FALLBACK",
+    };
+    // RFC 8446 section 6 (the alerts of TLS 1.3, which QUIC uses); the TLS library does not name all of them
+    // constant data of a plain aggregate, which is trivially destructible: no destructor of a function-local static
+    // runs at the exit of the process (see examples/test/runner/test_teardown_statics.py)
+    struct AlertName {
+        int num;
+        const char* name;
+    };
+    static constexpr AlertName alert_names[] = {
+        {0, "close notify"}, {10, "unexpected message"}, {20, "bad record mac"}, {22, "record overflow"},
+        {40, "handshake failure"}, {42, "bad certificate"}, {43, "unsupported certificate"},
+        {44, "certificate revoked"}, {45, "certificate expired"}, {46, "certificate unknown"},
+        {47, "illegal parameter"}, {48, "unknown CA"}, {49, "access denied"}, {50, "decode error"},
+        {51, "decrypt error"}, {70, "protocol version"}, {71, "insufficient security"}, {80, "internal error"},
+        {86, "inappropriate fallback"}, {90, "user canceled"}, {109, "missing extension"},
+        {110, "unsupported extension"}, {112, "unrecognized name"}, {113, "bad certificate status response"},
+        {115, "unknown PSK identity"}, {116, "certificate required"}, {120, "no application protocol"},
+    };
+    const unsigned long long code = static_cast<unsigned long long>(ccerr.error_code);
+    char buf[160];
+    switch (ccerr.type) {
+        case NGTCP2_CCERR_TYPE_TRANSPORT:
+            if ((code & ~0xffull) == NGTCP2_CRYPTO_ERROR) {
+                int alert = static_cast<int>(code & 0xff);
+                const char* alert_name = "unknown alert";
+                for (const AlertName& an : alert_names) {
+                    if (an.num == alert) {
+                        alert_name = an.name;
+                        break;
+                    }
+                }
+                snprintf(buf, sizeof buf, "transport error 0x%llx (CRYPTO_ERROR: TLS alert %d: %s)", code, alert,
+                    alert_name);
+            } else if (code < sizeof transport_names / sizeof *transport_names) {
+                snprintf(buf, sizeof buf, "transport error 0x%llx (%s)", code, transport_names[code]);
+            } else {
+                snprintf(buf, sizeof buf, "transport error 0x%llx", code);
+            }
+            break;
+        case NGTCP2_CCERR_TYPE_APPLICATION:
+            if (code >= 0x100 && code - 0x100 < sizeof h3_names / sizeof *h3_names) {
+                snprintf(buf, sizeof buf, "application error 0x%llx (%s)", code, h3_names[code - 0x100]);
+            } else {
+                snprintf(buf, sizeof buf, "application error 0x%llx", code);
+            }
+            break;
+        // the other types are set by ngtcp2 for a close that sends no CONNECTION_CLOSE frame
+        case NGTCP2_CCERR_TYPE_VERSION_NEGOTIATION:
+            snprintf(buf, sizeof buf, "version negotiation (error code 0x%llx)", code);
+            break;
+        case NGTCP2_CCERR_TYPE_IDLE_CLOSE:
+            snprintf(buf, sizeof buf, "idle close (error code 0x%llx)", code);
+            break;
+        case NGTCP2_CCERR_TYPE_DROP_CONN:
+            snprintf(buf, sizeof buf, "connection dropped (error code 0x%llx)", code);
+            break;
+        case NGTCP2_CCERR_TYPE_RETRY:
+            snprintf(buf, sizeof buf, "retry (error code 0x%llx)", code);
+            break;
+        default:
+            snprintf(buf, sizeof buf, "close type %d, error code 0x%llx", static_cast<int>(ccerr.type), code);
+            break;
+    }
+    std::string desc(buf);
+    if (ccerr.reason && ccerr.reasonlen) {
+        // the phrase is the peer's text: it is quoted and given as printable ASCII only, so that it cannot break the
+        // message or a log line
+        const size_t max_len = 256;
+        size_t len = std::min(ccerr.reasonlen, max_len);
+        desc += ", reason \"";
+        for (size_t i = 0; i < len; ++i) {
+            uint8_t c = ccerr.reason[i];
+            desc += (c >= 0x20 && c < 0x7f && c != '"' && c != '\\') ? static_cast<char>(c) : '?';
+        }
+        if (ccerr.reasonlen > len) {
+            desc += "...";
+        }
+        desc += '"';
+    }
+    return desc;
+}
+
 int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, ExceptionSink* xsink) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
 
@@ -6333,6 +6568,9 @@ int QuicSession::cancelStream(int64_t stream_id, uint64_t app_error_code, Except
     // Remove from tracking
     auto sit = streams_.find(stream_id);
     if (sit != streams_.end()) {
+        if (sit->second) {
+            saveClientSendSnapshotLocked(*sit->second);
+        }
         if (sit->second->dispatched) {
             dispatched_stream_count_.fetch_sub(1,
                 std::memory_order_release);
@@ -6413,6 +6651,11 @@ int QuicSession::submitDrainNotice(ExceptionSink* xsink) {
 bool QuicSession::hasActiveApplicationStreams() const {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
     return hasActiveApplicationStreamsLocked();
+}
+
+bool QuicSession::hasOpenRequestStreams() const {
+    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    return !open_bidi_streams_.empty();
 }
 
 int QuicSession::submitShutdown(ExceptionSink* xsink) {
@@ -7618,6 +7861,9 @@ int QuicSession::h3EndHeadersCallback(nghttp3_conn* /* conn */, int64_t stream_i
         }
         stream->headers_complete = true;
         stream->headers_end_stream = (fin != 0);
+        if (!session->is_server_ && stream->status_code >= 200) {
+            stream->client_recv_header_bytes = HttpClientEventSink::estimateHttpHeaderMapBytes(stream->headers);
+        }
         // record the response header for the event sink of the client that issued the request: the
         // stream is erased from the session as soon as its response completes, which can happen before
         // the caller's poll operation runs again
@@ -7874,6 +8120,7 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
         // map for the next chunk.
         if (stream->streaming && !session->is_server_) {
             stream->body.insert(stream->body.end(), data, data + datalen);
+            stream->client_recv_body_bytes += static_cast<int64_t>(datalen);
             session->completed_streams_.push(stream_id);
             session->has_completed_streams_.store(true, std::memory_order_release);
             // the connection credit is granted now; the stream credit when the application consumes the data, if a
@@ -7957,6 +8204,9 @@ int QuicSession::h3RecvDataCallback(nghttp3_conn* /* conn */, int64_t stream_id,
             }
         }
         stream->body.insert(stream->body.end(), data, data + datalen);
+        if (!session->is_server_ && !stream->is_connect) {
+            stream->client_recv_body_bytes += static_cast<int64_t>(datalen);
+        }
 
         // Extend flow control for DATA payload bytes.
         // nghttp3_conn_read_stream2() intentionally excludes DATA payload from its
@@ -7984,6 +8234,10 @@ int QuicSession::h3EndStreamCallback(nghttp3_conn* /* conn */, int64_t stream_id
         // normal completed_streams_ path so ChannelAction/readData() sees the
         // terminal end_stream event.
         auto it = session->streams_.find(stream_id);
+        if (it != session->streams_.end() && !session->is_server_ && !it->second->trailers.empty()) {
+            it->second->client_recv_header_bytes +=
+                HttpClientEventSink::estimateHttpHeaderMapBytes(it->second->trailers);
+        }
         if (it != session->streams_.end() && it->second->is_connect) {
             it->second->state = QuicStreamState::Closed;
             it->second->body_complete = true;
@@ -8593,6 +8847,10 @@ int QuicSession::h3ShutdownCallback(nghttp3_conn* /* conn */, int64_t id,
 
 void QuicSession::setStreamInputStream(int64_t stream_id, InputStream* is, ExceptionSink* xsink) {
     std::lock_guard<std::recursive_mutex> lock(mtx_);
+    if (isMarkedClosed() || isClosed()) {
+        xsink->raiseException("QUIC-ERROR", "QUIC session is closed");
+        return;
+    }
     if (!is->isIoThreadSafe()) {
         xsink->raiseException("QUIC-ERROR", "InputStream is not I/O thread safe");
         return;
@@ -8892,7 +9150,16 @@ void QuicSession::checkInputStreamSendBound() {
 
 // errors are the streams' own: none is raised to the caller (qore#7434)
 void QuicSession::processStreamInputStreams(ExceptionSink* /* xsink */) {
-    std::lock_guard<std::recursive_mutex> lock(mtx_);
+    if (isMarkedClosed() || isClosed()) {
+        cleanupStreamInputStreams();
+        return;
+    }
+    std::unique_lock<std::recursive_mutex> lock(mtx_);
+    if (isMarkedClosed() || isClosed()) {
+        lock.unlock();
+        cleanupStreamInputStreams();
+        return;
+    }
     // the bounds of the bodies are checked first, so that a body that ends is cleaned up in this pass (qore#7280)
     checkInputStreamSendBound();
     printd(5, "QuicSession::processStreamInputStreams() stream_count=%d\n",
@@ -9023,23 +9290,39 @@ void QuicSession::processStreamInputStream(int64_t stream_id, StreamInputStreamI
 }
 
 void QuicSession::cleanupStreamInputStreams() {
-    // Called only from ~QuicSession() when shared_ptr refcount has reached 0; no I/O thread
-    // can access this session concurrently, and unassignThreadOf() is a lock-free atomic CAS
-    // that safely releases each stream's thread assignment from any thread (qore#8547).
-    for (auto& [stream_id, info] : stream_input_streams_) {
-        if (info.claim_tid >= 0) {
-            ExceptionSink tmp;
-            info.input_stream->unassignThreadOf(info.claim_tid, &tmp);
-            assert(!tmp);
-            info.claim_tid = -1;
-            if (tmp) {
-                tmp.clear();
+    // Thread-safe and idempotent: called on session close/abort/reap while another thread may
+    // still hold a shared_ptr<QuicSession>, and as a backstop from ~QuicSession()
+    // (qore#8547, qore#9115).  Swap the map out AND execute every lock-free atomic
+    // unassignThreadOf() CAS under mtx_ so any concurrent caller of cleanupStreamInputStreams()
+    // that acquires mtx_ and observes an empty map is strictly serialized AFTER every stream's
+    // recorded TID has been released.  Keep potentially reentrant stream reference destruction
+    // outside mtx_ (when streams_to_release leaves scope below).
+    std::unordered_map<int64_t, StreamInputStreamInfo> streams_to_release;
+    {
+        std::lock_guard<std::recursive_mutex> lock(mtx_);
+        streams_to_release.swap(stream_input_streams_);
+        bound_bodies_.clear();
+        has_active_input_streams_.store(false, std::memory_order_release);
+#ifdef DEBUG
+        if (!streams_to_release.empty()) {
+            if (qore_dbg_stream_cleanup_hold_hook_t hook =
+                    qore_dbg_stream_cleanup_hold_hook.load(std::memory_order_acquire)) {
+                hook("quic");
+            }
+        }
+#endif
+        for (auto& [stream_id, info] : streams_to_release) {
+            if (info.claim_tid >= 0) {
+                ExceptionSink tmp;
+                info.input_stream->unassignThreadOf(info.claim_tid, &tmp);
+                assert(!tmp);
+                info.claim_tid = -1;
+                if (tmp) {
+                    tmp.clear();
+                }
             }
         }
     }
-    stream_input_streams_.clear();
-    bound_bodies_.clear();
-    has_active_input_streams_.store(false, std::memory_order_release);
 }
 
 bool QuicSession::needsTimedInputStreamPass() const {

@@ -36,11 +36,15 @@
 #include "qore/QoreThreadLock.h"
 
 #include <atomic>
+#include <cstdint>
 #include <functional>
 #include <memory>
 #include <string>
 #include <map>
 #include <vector>
+#ifndef _Q_WINDOWS
+#include <sys/types.h>
+#endif
 
 DLLLOCAL void init_debug_functions(QoreNamespace& qns);
 
@@ -97,6 +101,12 @@ DLLLOCAL int64 qore_get_flag_violations();
 //! concurrently with the store; set by dbg_hold_constant_store()
 typedef void (*qore_dbg_constant_store_hook_t)(const char* name);
 DLLLOCAL extern std::atomic<qore_dbg_constant_store_hook_t> qore_dbg_constant_store_hook;
+
+//! called by Http2Session::cleanupStreamInputStreams() and QuicSession::cleanupStreamInputStreams()
+//! after detaching stream_input_streams_ and before releasing recorded TID ownership (qore#9115);
+//! set by dbg_hold_stream_cleanup()
+typedef void (*qore_dbg_stream_cleanup_hold_hook_t)(const char* kind);
+DLLLOCAL extern std::atomic<qore_dbg_stream_cleanup_hold_hook_t> qore_dbg_stream_cleanup_hold_hook;
 
 //! called by qore_object_private::customDeref() when a dereference of an object that has a collection decision to
 //! make has taken its count, before it decides; called with no lock held; set by dbg_hold_deref_decide()
@@ -471,7 +481,17 @@ enum class QoreDbgHttp1SendEvent : unsigned char {
 //! called by the HTTP/1 client poll operation at the points of QoreDbgHttp1SendEvent; \a fd is the descriptor of the
 //! connection, \a err the error code for QoreDbgHttp1SendEvent::ErrorPublished; set by dbg_http1_send_failure_arm()
 typedef void (*qore_dbg_http1_send_hook_t)(QoreDbgHttp1SendEvent event, int fd, const char* err);
-DLLLOCAL extern std::atomic<qore_dbg_http1_send_hook_t> qore_dbg_http1_send_hook;
+//! stores the hook as an integer so libqore does not export std::atomic<qore_dbg_http1_send_hook_t> (qore#8563)
+struct DLLLOCAL Http1SendHookPtr {
+    std::atomic<uintptr_t> ptr{0};
+    DLLLOCAL qore_dbg_http1_send_hook_t load(std::memory_order mo = std::memory_order_seq_cst) const noexcept {
+        return reinterpret_cast<qore_dbg_http1_send_hook_t>(ptr.load(mo));
+    }
+    DLLLOCAL void store(qore_dbg_http1_send_hook_t fn, std::memory_order mo = std::memory_order_seq_cst) noexcept {
+        ptr.store(reinterpret_cast<uintptr_t>(fn), mo);
+    }
+};
+DLLLOCAL extern Http1SendHookPtr qore_dbg_http1_send_hook;
 
 //! one-shot: returns true if the HTTP/1 client response header or body read operation about to be created at \a site
 //! must fail
@@ -484,7 +504,13 @@ DLLLOCAL bool qore_dbg_http1_header_read_op_must_fail(const char* site);
 //! \c "send-stream-and-read-header")
 DLLLOCAL bool qore_dbg_http_header_text_alloc_must_fail(const char* site);
 
-//! returns true if the buffer of a binary value must not grow to \a size bytes; set by dbg_fail_binary_reserve_over()
+//! one-shot: returns true if the growth of the buffer of a message body read at \a site must fail, once the growths
+//! that the hook skips have been made; armed by dbg_fail_http_body_grow(), which names the site (\c "recv-grow",
+//! \c "append-binary" or \c "append-string")
+DLLLOCAL bool qore_dbg_http_body_grow_must_fail(const char* site);
+
+//! returns true if the buffer of a binary value must not grow to \a size bytes (BinaryNode::append() and
+//! BinaryNode::preallocate()); set by dbg_fail_binary_reserve_over()
 DLLLOCAL bool qore_dbg_binary_reserve_must_fail(size_t size);
 
 //! one-shot: returns true if the allocation of the bucket array of the next hardening of the key map of a hash must
@@ -504,6 +530,29 @@ DLLLOCAL std::map<std::string, uint64_t> qore_dbg_get_keyed_hash_sites();
 //! old one abandoned, still reachable) in the child, and the parent's table is unchanged; returns 0 if so, or a mask
 //! of the checks that failed
 DLLLOCAL int qore_dbg_ut_fork_smart_lock_sites();
+
+#ifndef _Q_WINDOWS
+//! Result pipe for fork-child unit tests so Valgrind --error-exitcode=99 on _exit() does not mask child pass status
+class QoreUtForkPipe {
+public:
+    DLLLOCAL QoreUtForkPipe();
+    DLLLOCAL ~QoreUtForkPipe();
+
+    QoreUtForkPipe(const QoreUtForkPipe&) = delete;
+    QoreUtForkPipe& operator=(const QoreUtForkPipe&) = delete;
+
+    //! Writes the 1-byte result code to the pipe and terminates the child with _exit(rc)
+    [[noreturn]] DLLLOCAL void childExit(int rc);
+
+    //! Reaps \a pid and returns its exit status (or the pipe result byte when running under Valgrind, see
+    //! qore_running_under_valgrind()), or -1/-2 on error; under Valgrind a child's own memcheck errors are not reported
+    //! through the result (they still appear in valgrind's own output)
+    DLLLOCAL int waitChild(pid_t pid);
+
+private:
+    int fds[2] = {-1, -1};
+};
+#endif
 
 //! notes that thread \a tid starts waiting on a lock, for dbg_lock_wait_wait(); called by VLock::waitOn()
 DLLLOCAL void qore_dbg_note_lock_wait(const AbstractSmartLock* asl, int tid);
@@ -609,6 +658,10 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! operation wakes its I/O thread first, so that the request is sent and its response can arrive before the
     //! request is registered
     Http3Register,
+    //! the submitting thread has its QUIC stream ID but has not reported it to the poll operation (qore#8769)
+    Http3BeforeSubmitOk,
+    //! simulate a delivery exception after a partial HTTP/3 body has been dispatched (qore#8769)
+    Http3DeliveryError,
     //! an HTTP/3 client poll operation received the response of a request that is not registered yet and kept it for
     //! the registration (the I/O thread; armed with a release Counter of 0, the point only reports it; with another,
     //! it holds the thread with no lock held; qore#8819)
@@ -700,22 +753,149 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! armed with a release Counter of 0, the point only reports it; with another, it holds the thread with no lock
     //! held; qore#8527, qore#8819)
     Http3EndUnclaimed,
+    //! a callback worker popped a dispatched timer work item (DT_CALLBACK with timer_id > 0) and is about to check
+    //! shutdown / claim the timer before invoking its callback; held with no lock held (qore#8925)
+    TimerBeforeCall,
+    //! a callback worker claimed a dispatched timer work item (claimDispatchedTimer() returned true) and is about to
+    //! invoke its callback; held with no lock held so tests can exercise the residual claim-to-invoke window
+    //! (qore#8925)
+    TimerAfterClaim,
+    //! QoreCallDispatcher::workerLoop() or AbortThenDeliverTask::deliver() checked spop_obj->isCurrent() and is about
+    //! to call onComplete() on the poll operation (the worker thread, with no lock held; armed for the operation's
+    //! object; qore#9112)
+    OnCompleteBeforeCall,
+    //! QoreCallDispatcher::workerLoop() checked spop_obj->isCurrent() and is about to call abort() on the poll
+    //! operation (the worker thread, with no lock held; armed for the operation's object; qore#9112)
+    AbortBeforeCall,
+    //! AsyncIoControllerPriv::exec() pushed SubmitOp onto the I/O thread's command queue and is about to wait on the
+    //! result queue (the calling thread, with no lock held; armed for the socket's AbstractPollableIoObjectBase;
+    //! qore#9379)
+    SyncExecSubmitted,
+    //! AsyncIoControllerPriv::cancelAndCloseOnThread() pushed CancelAndCloseSocket onto the I/O thread's command queue
+    //! and is about to wait for completion (the closing thread, with no lock held; armed for the socket's
+    //! AbstractPollableIoObjectBase; qore#9379)
+    CancelSocketQueued,
+    //! QoreSocketObjectQuicEnqueuePollOperation::continuePoll() completed a Request/RequestStreaming submit and is
+    //! about to return nullptr to the controller (the I/O thread, with no lock held; armed for the socket's
+    //! AbstractPollableIoObjectBase; qore#9379)
+    QuicEnqueueCompleted,
+    //! a read pass of an HTTP/3 client poll operation found that the QUIC session ended, before it records the error
+    //! and marks the connection closed (the I/O thread, with no lock held; armed for the operation's object;
+    //! qore#9137)
+    Http3SessionEnded,
+    //! an HTTP/3 client poll operation's read pass sent its pending packets and is about to read again before it
+    //! waits for its socket (the thread that drives the operation, with the socket's lock held; after the release, it
+    //! waits until the socket is readable; qore#9267)
+    Http3FastRead,
+    //! an HTTP/3 server poll operation's drain is about to send the CONNECTION_CLOSE of a session that has no request
+    //! left (the thread that drives the operation, with the socket's lock held; qore#9267)
+    Http3DrainClose,
+    //! an HTTP/3 client poll operation's read pass read again after its send, found the session open, and is about to
+    //! send what that read left to send; only a pass of a connection with a request that waits for the peer's
+    //! acknowledgement reaches it (the thread that drives the operation, with the socket's lock held; qore#9267)
+    Http3PreFlush,
+    //! an HTTP/2 client poll operation recorded the close of the connection and notified its pending streams
+    //! (the polling thread, with no lock held; armed for the operation's object; qore#9387)
+    Http2ReadClosed,
+    //! an HTTP/2 client poll operation entered sendStreamData(), before it checks the operation's state
+    //! (the sending thread, with no lock held; armed for the operation's object; qore#9387)
+    Http2ClientSend,
+    //! an HTTP/1.1, HTTP/2, or HTTP/3 client poll operation recorded the request's recv warning/stats and is about to
+    //! resolve the completion action (the I/O thread, with no lock held; qore#9399)
+    AfterRecvAccounting,
+    //! an HTTP/1.1 client poll operation captured partial body bytes (>= qore_dbg_h1_recv_hold_min_bytes) from the
+    //! socket with io_dispatching set and is about to reacquire stream_lock to publish the delta (I/O thread, no lock
+    //! held; qore#9399)
+    Http1AfterRecvRead,
+    //! one-shot test point at the same unlocked gap as Http1AfterRecvRead: when held and released, the owning I/O
+    //! thread immediately invokes abort() before publishing the delta to exercise failure handoff (I/O thread, no lock
+    //! held; qore#9399)
+    Http1AbortAfterRecvRead,
+    //! an HTTP/1.1 client poll operation published partial body bytes (>= qore_dbg_h1_recv_hold_min_bytes) and
+    //! released stream_lock with io_dispatching cleared (I/O thread, no lock held; qore#9399)
+    Http1AfterRecvPublish,
+    //! Http1ClientPollOperationPriv::cancelStream() finished handing off the active stream and calling publishError(),
+    //! before returning to abandonRequest()/closeAndEvict() (caller thread, no lock held; qore#9399)
+    Http1AfterCancelHandoff,
+    //! an HTTP/1.1 client poll operation finished flushing usage/transfer stats and delivering a handed-off end on the
+    //! I/O thread (I/O thread, no lock held; qore#9399)
+    Http1AfterHandoffFlush,
+    //! Http1ClientPollOperationPriv::handleRecvBodyLength() is about to invoke its first continueCurrentRecvOp()
+    //! (current_op_recv_accounted == 0; I/O thread, no lock held; qore#9399)
+    Http1BeforeBodyRecv,
+    //! an HTTP/1.1 client poll operation captured partial send progress (poll_info != nullptr) from
+    //! SocketSendPollOperation and is about to publish the delta (I/O thread, no lock held; qore#9399)
+    Http1AfterSendWrite,
+    //! Http1ClientPollOperationPriv::startBufferedFullDuplex() armed req_recv_start_us via markRecvStart() while the
+    //! buffered request body is still sending, before entering handleFullDuplex() (I/O thread, no lock held; qore#9399)
+    Http1AfterDuplexRecvArmed,
     //! the number of hold points
     Count,
 };
+
+//! Minimum cumulative body bytes required before Http1AfterRecvRead / Http1AbortAfterRecvRead / Http1AfterRecvPublish
+//! fire (set by dbg_http1_set_recv_hold_min_bytes(); qore#9399)
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_h1_recv_hold_min_bytes;
 
 //! holds the calling thread at the given point if dbg_http_hold_at() armed it (one-shot)
 /** @param point the hold point
     @param target the object that reaches the point (the Qore object of a poll operation), if any: a point armed for
     an object holds only the thread that reaches it for that object
+
+    @return true if the thread was held (and released), false if the point was not armed for it
 */
-DLLLOCAL void qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target = nullptr);
+DLLLOCAL bool qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target = nullptr);
 
 //! true while dbg_http_hold_at() has armed QoreDbgHttpHoldPoint::ContinuePoll and no thread has reached it yet
 /** Read before the hold point, which is on a path that runs for each step of a poll operation, so that the path takes
     no lock while the point is not armed
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_continue_poll_hold_armed;
+
+//! true while dbg_http_hold_at() has armed QoreDbgHttpHoldPoint::TimerBeforeCall and no thread has reached it yet
+/** Read before the hold point in QoreCallDispatcher::workerLoop(), so that normal timer dispatch takes no lock while
+    the point is not armed (qore#8925)
+*/
+DLLLOCAL extern std::atomic<bool> qore_dbg_timer_before_call_hold_armed;
+
+//! true while dbg_http_hold_at() has armed QoreDbgHttpHoldPoint::TimerAfterClaim and no thread has reached it yet
+/** Read before the hold point in QoreCallDispatcher::workerLoop(), so that normal timer dispatch takes no lock while
+    the point is not armed (qore#8925)
+*/
+DLLLOCAL extern std::atomic<bool> qore_dbg_timer_after_claim_hold_armed;
+
+//! true while dbg_http_hold_at() has armed OnCompleteBeforeCall or AbortBeforeCall and no thread has reached it yet
+/** Read before the hold point on AsyncIoController callback dispatch paths so that the path takes no lock while
+    neither point is armed (qore#9112)
+*/
+DLLLOCAL extern std::atomic<bool> qore_dbg_callback_before_call_hold_armed;
+
+//! true while dbg_http_hold_at() has armed SyncExecSubmitted, CancelSocketQueued, or QuicEnqueueCompleted and no
+//! thread has reached it yet
+/** Read before the hold points on synchronous AsyncIoController::exec() / cancelAndCloseOnThread() and QUIC enqueue
+    paths so that normal socket calls take no lock while none of these points is armed (qore#9379)
+*/
+DLLLOCAL extern std::atomic<bool> qore_dbg_sync_exec_hold_armed;
+
+//! true while dbg_http_hold_at() has armed QoreDbgHttpHoldPoint::Http3FastRead and no thread has reached it yet
+/** Read before the hold point, which is on the path of every read pass of an HTTP/3 client poll operation, so that the
+    path takes no lock while the point is not armed (qore#9267)
+*/
+DLLLOCAL extern std::atomic<bool> qore_dbg_h3_fast_read_hold_armed;
+
+//! true while dbg_http_hold_at() has armed QoreDbgHttpHoldPoint::Http3PreFlush and no thread has reached it yet
+/** Read before the hold point, which is on the path of every read pass of an HTTP/3 client poll operation, so that the
+    path takes no lock while the point is not armed (qore#9267)
+*/
+DLLLOCAL extern std::atomic<bool> qore_dbg_h3_pre_flush_hold_armed;
+
+//! the number of calls in which an HTTP/3 client poll operation was about to send the pending packets of a QUIC
+//! session that was already closed (dbg_h3_client_closed_sends(); qore#9267)
+/** A read pass that processes the peer's CONNECTION_CLOSE ends the connection at once: it makes no such call.  The
+    count is over every HTTP/3 client poll operation of the process: a test reads it before and after a step of an
+    operation while no other client connection of the process is active
+*/
+DLLLOCAL extern std::atomic<int64_t> qore_dbg_h3_client_closed_sends;
 
 //! holds the creation of a child Program after its options were checked and before the Program is created, if
 //! dbg_hold_child_program_create() armed it (one-shot)
@@ -756,7 +936,7 @@ DLLLOCAL extern std::atomic<int> qore_dbg_cares_lost_query_count;
 DLLLOCAL std::string qore_dbg_cares_set_servers(const std::string& servers);
 
 //! The query options of the c-ares channels that ask the DNS servers of qore_dbg_cares_set_servers()
-struct QoreDbgCaresQueryOptions {
+struct DLLLOCAL QoreDbgCaresQueryOptions {
     //! the timeout of the first try of a query; c-ares (1.32 and later) caps it with its maximum timeout, which the
     //! channels are given as the greater of this timeout and c-ares's default maximum (5 s), and it takes a timeout
     //! from the latency of a server once it has a few answers from it (five times the average latency, at least
@@ -868,13 +1048,21 @@ DLLLOCAL extern std::atomic<qore_dbg_queue_push_locked_hook_t> qore_dbg_queue_pu
     if callers is not empty, whose caller frame has one of those call names) waits right after the location is
     published until the stacks have been read; implemented in lib/thread.cpp.  See dbg_read_stacks_at_frame().
 
+    @param on_armed if not nullptr, called without arguments right after the hook is armed, before waiting: it can let
+    the thread to be parked go on; the first matching location that another thread publishes after the hook is armed is
+    parked.
+    The timeout starts after it returns, so it must not wait for the thread that it lets go on
+    @param on_parked if not nullptr, called with the hash returned while the thread is still parked; it must not wait
+    for the parked thread or for a lock that it may hold
+
     @return a hash: \c tid: the TID of the thread parked, \c kind: \c "native" or \c "ordinary", the kind of call
     that published the location, \c stacks: the result of get_all_thread_call_stacks() read while that thread was
-    parked; nullptr with an exception raised on error or if no thread published a matching location within the
-    timeout
+    parked; nullptr with an exception raised on error, if a callback raised one, or if no thread published a matching
+    location within the timeout
 */
 DLLLOCAL QoreHashNode* qore_dbg_read_stacks_at_frame(const QoreListNode* names, const QoreListNode* callers,
-    int64 timeout_ms, ExceptionSink* xsink);
+    int64 timeout_ms, const ResolvedCallReferenceNode* on_armed, const ResolvedCallReferenceNode* on_parked,
+    ExceptionSink* xsink);
 #endif
 
 inline QoreRecordedValueReadLocker::QoreRecordedValueReadLocker(QoreThreadLock& lck, const void* target, bool value)

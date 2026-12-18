@@ -67,6 +67,18 @@ public hashdecl HttpClientIoPollOptions {
         @ref Qore::HTTPClient "HTTPClient"
     */
     string assume_encoding = "ISO-8859-1";
+
+    #! Additional credential-bearing header names stripped on cross-origin redirects
+    *list<string> sensitive_headers;
+
+    #! The request target (a path with any query), given separately from the URL of the operation
+    /** If set, only the scheme, host, and port of the URL are used, and the target is never parsed as part of a
+        URL, so a \c ":" or an \c "\@" in it cannot change the host that the request is sent to; see the \c path
+        option of @ref HttpClientIo::HttpClientRequestPollOptions "HttpClientRequestPollOptions" (qore#8827)
+
+        @since ConnectionProvider 3.1
+    */
+    *string path;
 }
 
 #! A non-blocking HTTP request made with an HttpClientIo connection manager
@@ -109,6 +121,118 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
     private {
         #! An optional logger
         *Logger::LoggerInterface logger;
+    }
+
+    #! Returns the argument of an exception raised for the output of a request, with its credentials masked
+    /** The exception of a ping can be logged, as by
+        @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" and its subclasses, so the
+        output is masked, failing closed:
+        - \c code, \c status_code, \c http_version and \c protocol are given as they are when they are an integer,
+          masked with @ref HttpServer::http_mask_data() "http_mask_data()" when they are a string, and masked with
+          @ref HttpServer::http_mask_value() "http_mask_value()" when they have any other type
+        - the query of \c effective_url is masked with @ref HttpServer::http_mask_url() "http_mask_url()"
+        - \c response-body (also in \c info) is described with
+          @ref HttpServer::http_get_value_summary() "http_get_value_summary()", without its data
+        - the other keys, such as \c headers (with \c Set-Cookie and \c Location), \c request-headers (with
+          \c Authorization), \c status_message, \c redirects, \c info and any key that is not known, are masked
+          together as one hash with @ref HttpServer::http_mask_value() "http_mask_value()", so that a key with a
+          sensitive name (such as \c password) has its value masked and a key that is not valid text is masked
+          too
+
+        @param output the output of the request (see @ref HttpClientIo::HttpClientRequestPollOperation "the output of
+        an HTTP request")
+
+        @return the output with its credentials masked; if it cannot be masked, only its status code
+
+        @note this method does not throw exceptions
+
+        @since ConnectionProvider 3.2
+    */
+    static hash<auto> getMaskedErrorArg(hash<auto> output) {
+        try {
+            # the keys that are given as they are when they are an integer
+            list<string> plain_keys = ("code", "status_code", "http_version", "protocol");
+            hash<auto> rv = {};
+            foreach string key in (plain_keys) {
+                if (!output.hasKey(key)) {
+                    continue;
+                }
+                auto v = output{key};
+                switch (v.typeCode()) {
+                    case NT_INT:
+                        rv{key} = v;
+                        break;
+                    case NT_STRING:
+                        rv{key} = http_mask_data(v);
+                        break;
+                    default:
+                        rv{key} = http_mask_value(v);
+                        break;
+                }
+            }
+            if (output.hasKey("effective_url")) {
+                rv.effective_url = output.effective_url.typeCode() == NT_STRING
+                    ? http_mask_url(get_masked_url(output.effective_url))
+                    : http_mask_value(output.effective_url);
+            }
+            if (output.hasKey("response-body")) {
+                rv."response-body" = http_get_value_summary(output."response-body");
+            }
+            hash<auto> rest = output - (plain_keys + ("effective_url", "response-body"));
+            if (rest.info.typeCode() == NT_HASH) {
+                hash<auto> rinfo = rest.info;
+                if (rinfo.hasKey("response-body")) {
+                    rinfo."response-body" = http_get_value_summary(rinfo."response-body");
+                }
+                foreach string k in (keys rinfo) {
+                    if (rinfo{k}.typeCode() == NT_STRING) {
+                        if (k == "request-uri") {
+                            rinfo{k} = http_mask_url(rinfo{k});
+                        } else if (k == "effective-url" || k =~ /^redirect-[0-9]+$/) {
+                            rinfo{k} = http_mask_url(get_masked_url(rinfo{k}));
+                        }
+                    }
+                }
+                if (rinfo.redirects.typeCode() == NT_LIST) {
+                    rinfo.redirects = map HttpClientIoPollOperation::maskRedirectInfo($1), rinfo.redirects;
+                }
+                rest.info = rinfo;
+            }
+            if (rest.redirects.typeCode() == NT_LIST) {
+                rest.redirects = map HttpClientIoPollOperation::maskRedirectInfo($1), rest.redirects;
+            }
+            return rv + http_mask_value(rest);
+        } catch () {
+            return {"code": output.code.typeCode() == NT_INT ? output.code : NOTHING};
+        }
+    }
+
+    #! Masks single-URL fields and Location headers of a redirect entry via get_masked_url() before http_mask_url()
+    private static auto maskRedirectInfo(auto r) {
+        if (r.typeCode() != NT_HASH) {
+            return r;
+        }
+        hash<auto> rv = r;
+        foreach string k in ("request_url", "target_url", "location") {
+            if (rv{k}.typeCode() == NT_STRING) {
+                rv{k} = http_mask_url(get_masked_url(rv{k}));
+            }
+        }
+        if (rv.headers.typeCode() == NT_HASH) {
+            hash<auto> hdrs = rv.headers;
+            foreach string hk in (keys hdrs) {
+                string lhk = hk.lwr();
+                if (lhk == "location" || lhk == "content-location") {
+                    if (hdrs{hk}.typeCode() == NT_STRING) {
+                        hdrs{hk} = http_mask_url(get_masked_url(hdrs{hk}));
+                    } else if (hdrs{hk}.typeCode() == NT_LIST) {
+                        hdrs{hk} = map $1.typeCode() == NT_STRING ? http_mask_url(get_masked_url($1)) : $1, hdrs{hk};
+                    }
+                }
+            }
+            rv.headers = hdrs;
+        }
+        return rv;
     }
 
     #! Creates the operation; no I/O is performed until @ref continuePoll() is called
@@ -173,6 +297,17 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         if (exists max_connect_retries) {
             rv.max_connect_retries = max_connect_retries;
         }
+        if (exists http_opts.sensitive_headers) {
+            list<string> sh = ();
+            foreach auto h in (http_opts.sensitive_headers) {
+                if (h.typeCode() == NT_STRING && h.val()) {
+                    sh += h;
+                }
+            }
+            if (sh) {
+                rv.sensitive_headers = sh;
+            }
+        }
         return rv;
     }
 
@@ -184,8 +319,25 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         @return the absolute URL of the request
     */
     static string getRequestUrl(string base_url, string path) {
+        hash<auto> req = HttpClientIoPollOperation::getRequestParts(base_url, path);
+        return exists req.path ? req.url + req.path : req.url;
+    }
+
+    #! Returns the URL and the request target of a request, which are given to the operation separately
+    /** @param base_url the URL of the connection
+        @param path the request path; a relative path is appended to any path in \a base_url, an absolute path
+        replaces it, and an absolute URL is used as the URL of the request
+
+        @return a hash with the \c url key, the origin of \a base_url or the absolute URL in \a path, and the
+        \c path key, the request target if \a path is not an absolute URL; the target is never joined to the origin
+        and parsed with it, where a \c ":" and an \c "\@" in it could be read as user information and the text
+        after the \c "\@" as the host (qore#8827)
+
+        @since ConnectionProvider 3.1
+    */
+    static hash<auto> getRequestParts(string base_url, string path) {
         if (path =~ /^https?:\/\//i) {
-            return path;
+            return {"url": path};
         }
         hash<auto> target = HttpClientIoPollOperation::splitUrl(base_url);
         if (path[0] != "/") {
@@ -195,7 +347,24 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
             }
             path = base_path + path;
         }
-        return target.origin + path;
+        return {
+            "url": target.origin,
+            "path": path,
+        };
+    }
+
+    #! Returns the options of a request with the request target given separately
+    /** @param opts the options of the operation
+        @param req the URL and request target as returned by @ref getRequestParts()
+
+        @return \a opts with the \c path option set to the request target, if any
+    */
+    private static hash<HttpClientIoPollOptions> getTargetOptions(hash<HttpClientIoPollOptions> opts,
+            hash<auto> req) {
+        if (exists req.path) {
+            opts.path = req.path;
+        }
+        return opts;
     }
 
     #! Returns request headers for the given HTTP connection options
@@ -215,8 +384,9 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         rv += headers;
         if (!(map 1, keys rv, $1.lwr() == "authorization")) {
             hash<UrlInfo> u = parse_url(url);
-            *string username = u.username;
-            *string password = u.password;
+            # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+            *string username = decode_url_userinfo(u.username);
+            *string password = decode_url_userinfo(u.password, True);
             if (!username.val() && !password.val()) {
                 username = http_opts.username;
                 password = http_opts.password;
@@ -260,12 +430,15 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
     static hash<auto> splitUrl(string url) {
         *list<*string> parts = (url =~ x/^([A-Za-z][A-Za-z0-9+.-]*):\/\/([^\/?#]*)([^#]*)/s);
         if (!parts || !parts[1].val()) {
-            throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has no host", get_masked_url(url));
+            # a URL that parse_url() refuses is not given in any form, as the credentials in it cannot be found
+            # reliably (qore#8959)
+            throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has no host",
+                http_mask_url(get_masked_url(url)));
         }
         string scheme = parts[0].lwr();
         if (scheme != "http" && scheme != "https") {
             throw "HTTP-CLIENT-URL-ERROR", sprintf("URL %y has unsupported scheme %y; expecting \"http\" or "
-                "\"https\"", get_masked_url(url), scheme);
+                "\"https\"", http_mask_url(get_masked_url(url)), scheme);
         }
         # user information is never part of the origin
         string authority = parts[1];
@@ -301,11 +474,42 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         if (ex.err == "HTTPCLIENT-TIMEOUT") {
             throw "SOCKET-TIMEOUT", ex.desc, ex.arg;
         }
-        if (ex.err == "HTTPCLIENT-CONNECT-ERROR" && ex.arg.typeCode() == NT_HASH && ex.arg.err.typeCode() == NT_STRING
-            && ex.arg.err =~ /^SOCKET-/) {
-            throw ex.arg.err, ex.arg.desc ?? ex.desc, ex.arg.arg;
+        if (*hash<ExceptionInfo> conn_err = HttpClientIoPollOperation::getConnectionError(ex)) {
+            throw conn_err.err, conn_err.desc, conn_err.arg;
         }
         throw ex.err, ex.desc, ex.arg;
+    }
+
+    #! Returns the error of the connection that caused an \c HTTPCLIENT-CONNECT-ERROR, if it is a \c SOCKET-* error
+    /** The error of an earlier attempt that the error names (\c last_attempt_error, qore#9114) is kept: the
+        description of the connection's error ends with <tt>"; the attempt before failed with <err>: <desc>"</tt>, and
+        its argument has \c last_attempt_error
+
+        @param ex the error
+
+        @return the error of the connection, or @ref nothing if \a ex is not an \c HTTPCLIENT-CONNECT-ERROR caused by a
+        \c SOCKET-* error
+    */
+    private static *hash<ExceptionInfo> getConnectionError(hash<ExceptionInfo> ex) {
+        if (ex.err != "HTTPCLIENT-CONNECT-ERROR" || ex.arg.typeCode() != NT_HASH || ex.arg.err.typeCode() != NT_STRING
+            || ex.arg.err !~ /^SOCKET-/) {
+            return;
+        }
+        hash<ExceptionInfo> rv = <ExceptionInfo>{
+            "err": ex.arg.err,
+            "desc": ex.arg.desc ?? ex.desc,
+            "arg": ex.arg.arg,
+        };
+        if (ex.arg.last_attempt_error.typeCode() == NT_HASH) {
+            hash<ExceptionInfo> before = <ExceptionInfo>{
+                "err": ex.arg.last_attempt_error.err ?? "UNKNOWN",
+                "desc": ex.arg.last_attempt_error.desc ?? "unknown",
+                "arg": ex.arg.last_attempt_error.arg,
+            };
+            rv.desc = HttpClientIo::HttpClientConnectionManager::getRetriedTimeoutDesc(rv.desc, before);
+            rv.arg = HttpClientIo::HttpClientConnectionManager::getRetriedTimeoutArg(rv.arg, before);
+        }
+        return rv;
     }
 
     #! Returns the URL of a request after checking that it has a host and an \c http or \c https scheme
@@ -328,8 +532,14 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
             "timeout": opts.timeout_ms,
             "assume_encoding": opts.assume_encoding,
         };
+        if (exists opts.path) {
+            rv.path = opts.path;
+        }
         if (exists opts.max_connect_retries) {
             rv.max_connect_retries = opts.max_connect_retries;
+        }
+        if (opts.sensitive_headers) {
+            rv.sensitive_headers = opts.sensitive_headers;
         }
         return rv;
     }
@@ -340,15 +550,7 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
             ex.err = "SOCKET-TIMEOUT";
             return ex;
         }
-        if (ex.err == "HTTPCLIENT-CONNECT-ERROR" && ex.arg.typeCode() == NT_HASH && ex.arg.err.typeCode() == NT_STRING
-            && ex.arg.err =~ /^SOCKET-/) {
-            return <ExceptionInfo>{
-                "err": ex.arg.err,
-                "desc": ex.arg.desc ?? ex.desc,
-                "arg": ex.arg.arg,
-            };
-        }
-        return ex;
+        return HttpClientIoPollOperation::getConnectionError(ex) ?? ex;
     }
 
     #! Returns the output of a connect-only operation after validating it
@@ -369,10 +571,11 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         string http_version = resp.http_version ?? HttpClientIoPollOperation::getHttpVersion(resp.protocol);
         string status_message = resp.status_message ?? "";
         hash<auto> hdrs = resp.headers;
-        if (logger && resp.redirects) {
+        # the URLs are masked only if they are logged (qore#9192)
+        if (logger && resp.redirects && logger.isDebugEnabled()) {
             foreach hash<HttpRedirectInfo> r in (resp.redirects) {
-                logger.debug("%s: followed redirect %d from %y to %y", opts.goal, r.status_code, r.request_url,
-                    r.target_url);
+                logger.debug("%s: followed redirect %d from %y to %y", opts.goal, r.status_code,
+                    http_mask_url(get_masked_url(r.request_url)), http_mask_url(get_masked_url(r.target_url)));
             }
         }
         hash<auto> info = {
@@ -512,21 +715,25 @@ public class HttpPingPollOperation inherits HttpClientIoPollOperation {
             *Logger::LoggerInterface logger, string err_code = "HTTP-PING-ERROR",
             string log_prefix = "HttpConnection")
             : HttpClientIoPollOperation(HttpConnection::getAsyncConnectionManager(http_opts, logger, base_url),
-                HttpClientIoPollOperation::getRequestUrl(base_url, path ?? "/"), method ?? "GET",
+                HttpClientIoPollOperation::getRequestParts(base_url, path ?? "/").url, method ?? "GET",
                 HttpClientIoPollOperation::getRequestHeaders(base_url, http_opts, headers),
                 HttpClientIoPollOperation::getRequestBody(method ?? "GET", body),
-                HttpClientIoPollOperation::getOptions("http-ping", http_opts, 0), logger) {
+                HttpClientIoPollOperation::getTargetOptions(HttpClientIoPollOperation::getOptions("http-ping",
+                    http_opts, 0), HttpClientIoPollOperation::getRequestParts(base_url, path ?? "/")), logger) {
         self.err_code = err_code;
-        if (logger) {
+        # the path is masked only if it is logged (qore#9192)
+        if (logger && logger.isInfoEnabled()) {
             logger.logArgs("INFO", sprintf("%s async ping start: method=%s path=%y url=%y",
-                log_prefix, self.method, self.path, get_masked_url(base_url)));
+                log_prefix, self.method, self.path ? http_mask_url(self.path) : self.path,
+                http_mask_url(get_masked_url(base_url))));
         }
     }
 
     #! Raises an error if the status code of the response is not in the range 200 - 299
     private validateResponse(hash<auto> output) {
         if (output.code < 200 || output.code > 299) {
-            throw err_code, sprintf("request failed with HTTP code %d (expected 200-299)", output.code), output;
+            throw err_code, sprintf("request failed with HTTP code %d (expected 200-299)", output.code),
+                getMaskedErrorArg(output);
         }
     }
 }
@@ -567,13 +774,16 @@ public class HttpRequestPollOperation inherits HttpClientIoPollOperation {
     constructor(string base_url, string method, string path, auto body, *hash<auto> http_opts,
             *hash<auto> headers, *Logger::LoggerInterface logger)
             : HttpClientIoPollOperation(HttpConnection::getAsyncConnectionManager(http_opts, logger, base_url),
-                HttpClientIoPollOperation::getRequestUrl(base_url, path), method,
+                HttpClientIoPollOperation::getRequestParts(base_url, path).url, method,
                 HttpClientIoPollOperation::getRequestHeaders(base_url, http_opts, headers),
                 HttpClientIoPollOperation::getRequestBody(method, body),
-                HttpClientIoPollOperation::getOptions("http-request", http_opts), logger) {
-        if (logger) {
+                HttpClientIoPollOperation::getTargetOptions(HttpClientIoPollOperation::getOptions("http-request",
+                    http_opts), HttpClientIoPollOperation::getRequestParts(base_url, path)), logger) {
+        # the path is masked only if it is logged (qore#9192)
+        if (logger && logger.isInfoEnabled()) {
             logger.logArgs("INFO", sprintf("HttpRequest async start: method=%s path=%y url=%y",
-                self.method, self.path, get_masked_url(base_url)));
+                self.method, self.path ? http_mask_url(self.path) : self.path,
+                http_mask_url(get_masked_url(base_url))));
         }
     }
 }
@@ -731,6 +941,26 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
     */
     private bool hasBoundClient() {
         return False;
+    }
+
+    #! Returns client options with the CA certificate options converted for the client (qore#8969)
+    /** The \c ssl_ca_cert_data option, and an \c ssl_ca_file option that is a location with a scheme, which a
+        client does not read by itself, are given to the client as an \c ssl_trust_store option (see
+        @ref HttpClientIo::http_client_ca_trust_options() "http_client_ca_trust_options()"); a connection that creates
+        a client from its \c real_opts without the HttpClientIo module's own processing of the TLS client options (a
+        synchronous client that is an \c HTTPClient) gives it the options with this method
+
+        @param client_opts the options of the connection's client
+
+        @return the options of the client
+
+        @throw CONNECTION-OPTION-ERROR the CA certificate options are invalid or cannot be read; see
+        @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()"
+
+        @since ConnectionProvider 3.5
+    */
+    private hash<auto> getCaTrustClientOptions(hash<auto> client_opts) {
+        return HttpClientIo::http_client_ca_trust_options(client_opts, "CONNECTION-OPTION-ERROR");
     }
 
     #! Returns \c real_opts: the copy of the options that the clients of HTTP-based connections are created from

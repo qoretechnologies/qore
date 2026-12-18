@@ -131,7 +131,7 @@ public class JotformDeleteSubmissionDataProvider inherits JotformDataProviderBas
 
         hash<auto> response = doDelete(sprintf("/submission/%s", submission_id));
 
-        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: delete response=%y", response));
+        @debug(log(LoggerLevel::DEBUG, "doRequestImpl: delete response=%y", http_mask_value(response)));
 
         return {
             "success": True,

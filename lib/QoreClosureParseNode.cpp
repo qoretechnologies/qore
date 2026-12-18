@@ -34,6 +34,7 @@
 #include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/typed_hash_decl_private.h"
+#include "qore/intern/QoreAllocFailure.h"
 
 #include <mutex>
 
@@ -68,8 +69,9 @@ static const qore_class_private* qore_closure_method_class(const UserClosureFunc
     return qc ? qore_class_private::get(*qc) : nullptr;
 }
 
+//! creates an object closure if the code runs in an object context; the closure takes the captured variables of \a cvh
 static QoreClosureBase* qore_closure_try_object_context(const QoreClosureParseNode* closure, LocalVar* self_lv,
-        cvv_vec_t* cvec) {
+        ClosureVarVecHolder& cvh) {
     QoreObject* o = nullptr;
     const qore_class_private* c_ctx = nullptr;
     runtime_get_object_and_class(o, c_ctx);
@@ -80,7 +82,12 @@ static QoreClosureBase* qore_closure_try_object_context(const QoreClosureParseNo
         if (const qore_class_private* method_class = closure->getMethodClass()) {
             c_ctx = method_class;
         }
-        return new QoreObjectClosureNode(o, c_ctx, closure, cvec);
+#ifdef DEBUG
+        qore_dbg_closure_creation_fail_point();
+#endif
+        QoreClosureBase* rv = new QoreObjectClosureNode(o, c_ctx, closure, *cvh);
+        cvh.release();
+        return rv;
     }
 
     if (!self_lv) {
@@ -113,7 +120,19 @@ static QoreClosureBase* qore_closure_try_object_context(const QoreClosureParseNo
     o = self_val.get<QoreObject>();
     const QoreClass* qc = o->getClass();
     c_ctx = qc ? qore_class_private::get(*qc) : nullptr;
-    QoreClosureBase* rv = new QoreObjectClosureNode(o, c_ctx, closure, cvec);
+    QoreClosureBase* rv;
+    try {
+#ifdef DEBUG
+        qore_dbg_closure_creation_fail_point();
+#endif
+        rv = new QoreObjectClosureNode(o, c_ctx, closure, *cvh);
+    } catch (...) {
+        if (needs_deref) {
+            self_val.discard(nullptr);
+        }
+        throw;
+    }
+    cvh.release();
     if (needs_deref) {
         self_val.discard(nullptr);
     }
@@ -134,11 +153,10 @@ QoreClosureParseNode::QoreClosureParseNode(const QoreProgramLocation* loc, UserC
 }
 
 QoreClosureParseNode::~QoreClosureParseNode() {
-    if (is_deferred) {
-        QoreProgram* pgm = getProgram();
-        if (pgm) {
-            qore_program_private::get(*pgm)->removeDeferredCode(this);
-        }
+    // a closure whose initialization is deferred is removed from the code that the commit of the parse of its
+    // Program initializes; an initialized one has removed itself (parseInitDeferred())
+    if (is_deferred && deferred_pgm) {
+        qore_program_private::get(*deferred_pgm)->removeDeferredCode(this);
     }
     delete uf;
 }
@@ -146,28 +164,40 @@ QoreClosureParseNode::~QoreClosureParseNode() {
 QoreClosureBase* QoreClosureParseNode::evalClosure() const {
     // Capture only the variables referenced by this closure.  Capturing the whole cvstack retains
     // unrelated AOT-preinstantiated closure locals and can create uncollectable cycles.
-    cvv_vec_t* cvec = thread_get_closure_vars_for_vlist(getVList());
+    // held until the closure takes them: released if the closure cannot be created (qore#8942)
+    ClosureVarVecHolder cvh(thread_get_closure_vars_for_vlist(getVList()));
 
     // Source-stripped AOT can reconstruct a method-local closure with lexical
     // self in its vlist even if the closure's in-method flag is unavailable.
     // Preserve object-closure semantics so delayed invocation (for example
     // Program::setThreadInit()) still sees the method receiver.
     if (LocalVar* self_lv = qore_closure_vlist_self(getVList())) {
-        if (QoreClosureBase* rv = qore_closure_try_object_context(this, self_lv, cvec)) {
+        if (QoreClosureBase* rv = qore_closure_try_object_context(this, self_lv, cvh)) {
             return rv;
         }
     }
 
-    return new QoreClosureNode(this, cvec, static_class);
+#ifdef DEBUG
+    qore_dbg_closure_creation_fail_point();
+#endif
+    QoreClosureBase* rv = new QoreClosureNode(this, *cvh, static_class);
+    cvh.release();
+    return rv;
 }
 
 QoreClosureBase* QoreClosureParseNode::evalObjectClosure() const {
-    cvv_vec_t* cvec = thread_get_closure_vars_for_vlist(getVList());
-    if (QoreClosureBase* rv = qore_closure_try_object_context(this, qore_closure_vlist_self(getVList()), cvec)) {
+    // held until the closure takes them: released if the closure cannot be created (qore#8942)
+    ClosureVarVecHolder cvh(thread_get_closure_vars_for_vlist(getVList()));
+    if (QoreClosureBase* rv = qore_closure_try_object_context(this, qore_closure_vlist_self(getVList()), cvh)) {
         return rv;
     }
 
-    return new QoreClosureNode(this, cvec, static_class ? static_class : runtime_get_class());
+#ifdef DEBUG
+    qore_dbg_closure_creation_fail_point();
+#endif
+    QoreClosureBase* rv = new QoreClosureNode(this, *cvh, static_class ? static_class : runtime_get_class());
+    cvh.release();
+    return rv;
 }
 
 QoreValue QoreClosureParseNode::evalImpl(bool& needs_deref, ExceptionSink* xsink) const {
@@ -187,6 +217,9 @@ QoreString* QoreClosureParseNode::getAsString(bool& del, int foff, ExceptionSink
 }
 
 int QoreClosureParseNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_context) {
+    // a closure in an expression that may not use user code is recorded (qore#9207); it is still deferred below, so
+    // that it is removed from the Program's deferred code when it is released with the refused expression
+    parse_context.recordUserCode("creates a closure");
     if (!parse_context.oflag) {
         // a closure parsed in a class without an object context runs in the class context of its class, as the code
         // of a static method does, also when it is created by a call's default value in the caller's context
@@ -205,6 +238,7 @@ int QoreClosureParseNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
     int err = 0;
     if (parse_context.pflag & PF_CONST_EXPRESSION) {
         qore_program_private::get(*parse_context.pgm)->deferCodeInitialization(this);
+        deferred_pgm = parse_context.pgm;
         is_deferred = true;
 
         parse_qc = parse_get_class_priv();
@@ -297,6 +331,11 @@ int QoreClosureParseNode::parseInitDeferred() {
         return 0;
     }
     assert(uf);
+    // the closure is no longer initialized by the commit: it can be freed before it, which must not find it
+    // (qore#9207)
+    if (deferred_pgm) {
+        qore_program_private::get(*deferred_pgm)->removeDeferredCode(this);
+    }
     deferred_init_running = true;
     // the closure is initialized once, also if its initialization fails
     struct DeferredInitDone {
@@ -383,14 +422,24 @@ QoreClosureBase* QoreClosureParseNode::evalBackground(ExceptionSink* xsink) cons
     // ClosureVarValue, which is shared with the frame that started the thread, so both see each other's changes.
     // Capturing the thread's whole closure-variable stack instead kept every closure-bound variable of the frame
     // that started the thread, and of all its callers, alive until the thread ended.
-    cvv_vec_t* cvv = thread_get_closure_vars_for_vlist(getVList());
+    // held until the closure takes them: released if the closure cannot be created (qore#8942)
+    ClosureVarVecHolder cvh(thread_get_closure_vars_for_vlist(getVList()));
 
+    QoreClosureBase* rv;
     if (in_method) {
         QoreObject* o;
         const qore_class_private* c_ctx;
         runtime_get_object_and_class(o, c_ctx);
-        return new QoreObjectClosureNode(o, c_ctx, this, cvv);
+#ifdef DEBUG
+        qore_dbg_closure_creation_fail_point();
+#endif
+        rv = new QoreObjectClosureNode(o, c_ctx, this, *cvh);
+    } else {
+#ifdef DEBUG
+        qore_dbg_closure_creation_fail_point();
+#endif
+        rv = new QoreClosureNode(this, *cvh, static_class);
     }
-
-    return new QoreClosureNode(this, cvv, static_class);
+    cvh.release();
+    return rv;
 }

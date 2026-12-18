@@ -27,7 +27,7 @@
 %requires qore >= 2.3
 %requires yaml
 %requires Mime >= 1.0
-%requires HttpServerUtil
+%requires HttpServerUtil >= 1.7
 %requires(reexport) DataProvider
 %requires HttpClientIo
 %requires AsyncSocketIo

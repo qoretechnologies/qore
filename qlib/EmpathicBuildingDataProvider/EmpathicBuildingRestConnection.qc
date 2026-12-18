@@ -144,9 +144,14 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
         # the request body (credentials or the refresh token) is not logged, and the request and response headers
         # are logged with their credentials redacted
         on_error debug("Haltian: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
-            url, $1.err, $1.desc, info."request-uri", RestDiagnostics::headers(info.headers), info."response-uri",
-            RestDiagnostics::headers(info."response-headers-raw"), info."response-body");
-        return RestClient::doRequestIntern("POST", url, login, \info).body;
+            url, $1.err, http_mask_data($1.desc), info."request-uri".typeCode() == NT_STRING
+                ? http_mask_url(info."request-uri")
+                : info."request-uri",
+            RestDiagnostics::headers(info.headers), info."response-uri".typeCode() == NT_STRING
+                ? http_mask_url(info."response-uri")
+                : info."response-uri",
+            RestDiagnostics::headers(info."response-headers-raw"), http_get_masked_excerpt(info."response-body"));
+        return doHaltianTokenRequest(url, login, \info);
     }
 
     #! Returns the deserialized response body of a Haltian authorization / token request
@@ -161,8 +166,23 @@ public class EmpathicBuildingRestClient inherits RestClient::RestClient {
         # the request body (credentials or the refresh token) is not logged, and the request and response headers
         # are logged with their credentials redacted
         on_error debug("Haltian: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
-            url, $1.err, $1.desc, info."request-uri", RestDiagnostics::headers(info.headers), info."response-uri",
-            RestDiagnostics::headers(info."response-headers-raw"), info."response-body");
+            url, $1.err, http_mask_data($1.desc), info."request-uri".typeCode() == NT_STRING
+                ? http_mask_url(info."request-uri")
+                : info."request-uri",
+            RestDiagnostics::headers(info.headers), info."response-uri".typeCode() == NT_STRING
+                ? http_mask_url(info."response-uri")
+                : info."response-uri",
+            RestDiagnostics::headers(info."response-headers-raw"), http_get_masked_excerpt(info."response-body"));
+        return doHaltianTokenRequest(url, login, \info);
+    }
+
+    #! Sends a Haltian login or token refresh request and returns the deserialized response body
+    /** The request does not follow redirects, as a redirect would send the credentials or the refresh token in its
+        body again to its target (see @ref restclient_token_redirects)
+    */
+    private hash<auto> doHaltianTokenRequest(string url, hash<auto> login, *reference<hash<auto>> info) {
+        int max_redirects = enterTokenRequest();
+        on_exit exitTokenRequest(max_redirects);
         return RestClient::doRequestIntern("POST", url, login, \info).body;
     }
 
@@ -243,6 +263,7 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         @param shared_mgr an optional shared connection manager
 
         @throw RESTCLIENTIO-ERROR the \c url option is missing
+        @throw PARSE-URL-ERROR the \c url option cannot be parsed or has an ambiguous authority
         @throw REST-RESPONSE-ERROR the login request returned an error response; the exception argument is the
         response
         @throw EMPATHICBUILDING-LOGIN-ERROR the login response has no token
@@ -253,7 +274,8 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         # the caller's options with the credentials, also any given in the URL, so that copyWithUrl() creates a
         # client with the same credentials
         saved_opts = {};
-        saved_opts += opts;
+        # the client that the client is derived from is not kept (see RestClientIo::inheritUrlPathMaskFrom())
+        saved_opts += opts - "url_path_mask_source";
         foreach hash<auto> i in (creds.pairIterator()) {
             if (i.value.val()) {
                 saved_opts{i.key} = i.value;
@@ -265,8 +287,9 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
             AutoWriteLock al(config_lock);
             refresh_token = creds.refresh_token;
         }
+        # the login of the constructor masks its exceptions with the URL path mask of the client, if any (qore#8810)
         if (!opts.skip_login) {
-            checkLogin();
+            constructorLogin();
         }
     }
 
@@ -277,6 +300,8 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         @param opts the options passed to the constructor
 
         @return the options for the @ref RestClientIo::RestClientIo "RestClientIo" constructor
+
+        @throw PARSE-URL-ERROR the \c url option cannot be parsed or has an ambiguous authority
     */
     static hash<auto> getOptions(hash<auto> opts) {
         # the defaults have string values, so the hash must not take their narrow type
@@ -285,7 +310,7 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         rv += opts;
         remove rv{"username", "password", "refresh_token", "oauth2_refresh_token"};
         if (rv.url.typeCode() == NT_STRING) {
-            rv.url =~ s/^([a-z][a-z0-9+.-]*:\/\/)[^@\/]*@/$1/i;
+            rv.url = RestClientIo::RestClientIo::stripUrlUserInfo(rv.url);
         }
         rv.skip_login = True;
         return rv;
@@ -305,9 +330,10 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
         if ((!rv.username.val() || !rv.password.val()) && opts.url.typeCode() == NT_STRING) {
             hash<UrlInfo> url_info = parse_url(opts.url);
             if (url_info.username.val() && url_info.password.val()) {
-                # the user information in a URL is percent-encoded
-                rv.username = decode_url(url_info.username);
-                rv.password = decode_url(url_info.password);
+                # the user information in a URL is percent-decoded with the rules of HTTPClient: credentials that
+                # cannot be sent are refused (qore#9200)
+                rv.username = decode_url_userinfo(url_info.username);
+                rv.password = decode_url_userinfo(url_info.password, True);
             }
         }
         return rv;
@@ -486,8 +512,10 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
             "content-type": MimeTypeFormUrlEncoded,
             "accept": MimeTypeJson,
         };
-        log(LoggerLevel::DEBUG, "Haltian: POST %s%s", url, path);
-        hash<auto> raw = mgr.request(url, "POST", path, hdr, mime_get_form_urlencoded_string(args));
+        log(LoggerLevel::DEBUG, "Haltian: POST %s%s", http_mask_url(get_masked_url(url)), http_mask_url(path));
+        # a redirect is not followed, as it would send the credentials in the body again to its target
+        hash<auto> raw = mgr.request(url, "POST", path, hdr, mime_get_form_urlencoded_string(args), NOTHING, True,
+            <HttpClientIo::HttpClientRequestOptions>{"max_redirects": 0});
         auto body = raw.body;
         if (body.typeCode() == NT_BINARY) {
             body = body.toString();
@@ -503,7 +531,8 @@ public class EmpathicBuildingRestClientIo inherits RestClientIo::RestClientIo {
             throw "REST-RESPONSE-ERROR", sprintf("HTTP %d response received to POST %s", raw.status_code, path),
                 <RestClient::RestResponseInfo>{
                     "status_code": raw.status_code,
-                    "headers": raw.headers,
+                    # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
+                    "headers": RestClient::RestDiagnostics::redact(raw.headers),
                     "body": body,
                     "request_method": "POST",
                     "request_path": path,

@@ -160,8 +160,11 @@ public class ParallelToolDispatcher {
     constructor(*hash<auto> options) {
         foreach string k in (keys options) {
             if (!inlist(k, Options)) {
+                # a name that is not valid in its encoding cannot be written; this mirrors
+                # DataProvider::AbstractDataProvider::getErrorName() (qore#9006)
                 throw "PARALLEL-DISPATCH-ARG-ERROR",
-                    sprintf("unknown option %y; known options: %y", k, Options);
+                    sprintf("unknown option %s; known options: %y", k.isEncodingValid() ? sprintf("%y", k)
+                        : "a name that is not valid in its encoding", Options);
             }
         }
         max_concurrent = options.max_concurrent ?? 5;

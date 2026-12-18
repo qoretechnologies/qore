@@ -404,8 +404,18 @@ class TestServer inherits HttpServer {
         return dt;
     }
 
+    #! Returns the most recently created HttpListener for direct listening-socket closure checks
+    HttpListener getLastListener() {
+        return last_listener;
+    }
+
+    private HttpListener getListener(HttpServer server, int id, hash<HttpListenerOptionInfo> info) {
+        return last_listener = HttpServer::getListener(server, id, info);
+    }
+
     private {
         DeletingTarget dt;
+        *HttpListener last_listener;
     }
 }
 
@@ -661,11 +671,17 @@ class HttpServerDeletedDispatchObjectsTest inherits QUnit::Test {
         }
 
         # the first connection is accepted by an accept operation that was submitted before the target was deleted,
-        # and closed; the listening socket is closed before it, so the next one is refused
+        # which discovers the deleted target, closes the listening socket, logs the stop, and closes the accepted
+        # connection; verify listening-socket closure directly rather than probing the now-freed port, which another
+        # parallel test could reuse (qore#9166)
+        HttpListener listener = srv.getLastListener();
+        assertTrue(listener.isOpen(), "the listening socket is open before the accept discovers the deleted target");
+        assertEq(li.port, listener.getSocketInfo(False).port,
+            "the listening socket is bound to the test port before the accept discovers the deleted target");
         string first = connectNoTarget(li.port);
         assertEq("closed", first, "the first connection after the target was deleted is closed");
-        assertEq("refused", connectNoTarget(li.port), "the next connection is refused");
-        assertEq("refused", connectNoTarget(li.port), "the listener accepts no connection");
+        assertFalse(listener.isOpen(), "the listening socket is closed after the target was deleted");
+        assertThrows("SOCKET-NOT-OPEN", \listener.getSocketInfo(), False);
         assertEq(by_request ? 1 : 0, h.handled.size(), "no handler runs after the target was deleted");
         assertEq(1, elog.matching("async target of listener .* was deleted: the listener accepts no new "
             "connections").size(), "the stop of the listener's accepts is logged once");

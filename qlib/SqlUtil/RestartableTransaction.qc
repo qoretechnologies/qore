@@ -181,22 +181,22 @@ public *string sub get_restart_transaction_reason(string driver,
             return NOTHING;
         }
         case "pgsql": {
+            # ex.arg is of any type; the helper never raises (qore#9047)
+            string sqlstate = ex.err =~ /^DBI:PGSQL:/ ? (sqlutil_get_sql_state(ex) ?? "") : "";
             if (ex.err == "DBI:PGSQL:ERROR"
-                    && PgsqlTransactionAbortCodes{ex.arg.alterr.toString()}) {
+                    && PgsqlTransactionAbortCodes{sqlstate}) {
                 return sprintf("PostgreSQL aborted the transaction (SQLSTATE "
                     "%s); it must be restarted: %s: %s",
-                    ex.arg.alterr.toString(), ex.err, ex.desc);
+                    sqlstate, ex.err, ex.desc);
             }
             if (ex.err == "DBI:PGSQL:CONNECTION-ERROR"
                     || (ex.err == "DBI:PGSQL:ERROR"
-                        && (PgsqlRestartTransactionCodes{
-                                ex.arg.alterr.toString()}
+                        && (PgsqlRestartTransactionCodes{sqlstate}
                             || ex.desc =~ /Connection refused/
                             || ex.desc =~ /in a read-only transaction/))) {
                 return sprintf("recoverable PostgreSQL transaction error "
                     "(SQLSTATE %s): %s: %s",
-                    ex.arg.alterr.val() ? ex.arg.alterr.toString()
-                        : "not available", ex.err, ex.desc);
+                    sqlstate.val() ? sqlstate : "not available", ex.err, ex.desc);
             }
             return NOTHING;
         }
@@ -204,7 +204,8 @@ public *string sub get_restart_transaction_reason(string driver,
             # the driver reports the MySQL error number in "alterr_code";
             # the SQLSTATE alone cannot classify these, as MySQL reports
             # ER_LOCK_WAIT_TIMEOUT with the generic SQLSTATE "HY000"
-            string code = ex.arg.alterr_code.toString();
+            # ex.arg is of any type; the helper never raises (qore#9047)
+            string code = (sqlutil_get_vendor_error_code(ex) ?? "").toString();
             if (MysqlTransactionAbortCodes{code}) {
                 return sprintf("MySQL aborted the transaction (error %s); it "
                     "must be restarted: %s: %s", code, ex.err, ex.desc);

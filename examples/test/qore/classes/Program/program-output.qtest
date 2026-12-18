@@ -1,0 +1,127 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - standard streams and background thread output
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/program-output"
+%requires ProgramOutputFixture
+%requires QUnit
+%exec-class ProgramOutputTest
+
+const OutputCode = "
+%requires ProgramOutputFixture
+sub emit(string label, bool foreground = True) {
+    print(label);
+    printf(\"%s\", label);
+    vprintf(\"%s\", (label,));
+    flush();
+    ProgramOutputFixture::emit_from_module(label);
+    stdout.write(label);
+    stderr.write(label);
+    # The global FileOutputStreams belong to the main thread.
+    if (foreground) {
+        stdout_stream.write(binary(label));
+        stderr_stream.write(binary(label));
+    }
+    StdoutOutputStream out();
+    StderrOutputStream err();
+    out.write(binary(label));
+    err.write(binary(label));
+}
+int sub start(string label) {
+    return background emit(label, False);
+}
+sub attach(Program other) {
+    other.setOutput(new Queue());
+}
+";
+
+class ProgramOutputTest inherits QUnit::Test {
+    constructor() : Test("ProgramOutput", "1.0") {
+        addTestCase("isolated output including background threads", \isolation());
+        addTestCase("only the creator can choose output", \ownership());
+        addTestCase("bounded output and recovery", \limits());
+        set_return_value(main());
+    }
+
+    private Program makeProgram(Queue q) {
+        Program p(PO_NEW_STYLE, True);
+        p.setOutput(q);
+        p.parse(OutputCode, "program-output");
+        return p;
+    }
+
+    private checkOutput(Queue q, Program p, string label, bool foreground = True) {
+        list<string> streams = ("stdout", "stdout", "stdout", "stdout", "stdout", "stderr",
+                "stdout", "stderr", "stdout", "stderr");
+        if (!foreground) {
+            pop streams;
+            pop streams;
+        }
+        foreach string stream in (streams) {
+            hash<auto> msg = q.get(5s);
+            assertEq(p.getProgramId(), msg.program_id);
+            assertEq(stream, msg.stream);
+            assertEq(label, msg.text);
+        }
+    }
+
+    isolation() {
+        Queue a();
+        Queue b();
+        Program left = makeProgram(a);
+        Program right = makeProgram(b);
+        left.callFunction("emit", "left");
+        right.callFunction("emit", "right");
+        left.callFunction("start", "α");
+        right.callFunction("start", "β");
+        checkOutput(a, left, "left");
+        checkOutput(b, right, "right");
+        checkOutput(a, left, "α", False);
+        checkOutput(b, right, "β", False);
+        assertTrue(left.waitForThreads(5s));
+        assertTrue(right.waitForThreads(5s));
+        assertEq(0, a.size());
+        assertEq(0, b.size());
+    }
+
+    ownership() {
+        Program p(PO_NEW_STYLE);
+        p.parse(OutputCode, "owner");
+        Program other(PO_NEW_STYLE);
+        p.setSandboxManager(new SandboxManager());
+        assertThrows("PROGRAM-OUTPUT-ERROR", \p.callFunction(), ("attach", p));
+        assertThrows("PROGRAM-OUTPUT-ERROR", \p.callFunction(), ("attach", other));
+        assertThrows("PROGRAM-OUTPUT-ERROR", \p.setOutput(), new Queue(1));
+        Queue q();
+        p.setOutput(q);
+        assertThrows("PROGRAM-OUTPUT-ERROR", \p.setOutput(), new Queue());
+        foreach int po in (PO_NO_THREAD_CONTROL, PO_NO_EMBEDDED_LOGIC) {
+            Program restricted(PO_NEW_STYLE | po);
+            assertThrows("PARSE-EXCEPTION", \restricted.parse(),
+                ("sub f(Program p) { p.setOutput(new Queue()); }", "sandbox"));
+        }
+    }
+
+    limits() {
+        Queue q();
+        Program p(PO_NEW_STYLE);
+        p.setOutput(q);
+        p.parse("sub output(string s) { print(s); } sub invalid() { stderr.write(<ff>); }", "limits");
+        assertThrows("PROGRAM-OUTPUT-ERROR", \p.callFunction(), ("output", sprintf("%65537s", "a")));
+        for (int i = 0; i < 256; ++i) {
+            p.callFunction("output", "a");
+        }
+        assertThrows("PROGRAM-OUTPUT-ERROR", \p.callFunction(), ("output", "b"));
+        assertEq(256, q.size());
+        q.clear();
+        p.callFunction("output", "c");
+        assertEq("c", q.get(5s).text);
+        q.setError("TEST-ERROR", "owner error");
+        assertThrows("PROGRAM-OUTPUT-ERROR", \p.callFunction(), ("output", "d"));
+        q.clearError();
+        assertThrows("PROGRAM-OUTPUT-ERROR", \p.callFunction(), "invalid");
+    }
+}

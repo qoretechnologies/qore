@@ -622,6 +622,7 @@ class HttpServerConnectionSocketGuardTest inherits QUnit::Test {
         p.parse(TenantCode, "tenant");
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         if (permissive) {
             sm.setUncontrolledApiPolicy(True);
         }
@@ -654,6 +655,7 @@ class HttpServerConnectionSocketGuardTest inherits QUnit::Test {
         p.parse(TenantServerCode, "tenant-server");
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         p.setSandboxManager(sm);
         assertEq("200 tenant x", p.callFunction("run", HangGuard), "the tenant's server serves the request");
     }
@@ -665,6 +667,7 @@ class HttpServerConnectionSocketGuardTest inherits QUnit::Test {
         p.parse(TenantCode, "tenant");
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         p.setSandboxManager(sm);
 
         LeakingHandler handler(p);
@@ -697,6 +700,7 @@ class HttpServerConnectionSocketGuardTest inherits QUnit::Test {
         p.parse(TenantAcceptCode, "tenant-accept");
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         p.setSandboxManager(sm);
 
         hash<auto> conn = getConnection();
@@ -726,6 +730,7 @@ class HttpServerConnectionSocketGuardTest inherits QUnit::Test {
         p.parse(TenantAcceptCode, "tenant-accept");
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         p.setSandboxManager(sm);
 
         hash<auto> conn = getConnection();
@@ -749,6 +754,7 @@ class HttpServerConnectionSocketGuardTest inherits QUnit::Test {
         p.parse(TenantServerHandlerCode, "tenant-server-handler");
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         p.setSandboxManager(sm);
         assertEq("200 Http1HandlerSocket timeout=0", p.callFunction("run", new SocketUsingHandler(), HangGuard),
             "the handler uses the socket of its request");
@@ -784,6 +790,7 @@ class HttpServerConnectionSocketGuardTest inherits QUnit::Test {
         p.parse(TenantSseCode, "tenant-sse");
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         p.setSandboxManager(sm);
         AbstractHttpRequestHandler handler = p.callFunction("get_handler");
 

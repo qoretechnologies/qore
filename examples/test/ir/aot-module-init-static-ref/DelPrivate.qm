@@ -1,0 +1,48 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# DelPrivate.qm - test module: the module's del is a call reference to a static method that takes a call reference to
+# a private static method of its class (qore#9237)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module DelPrivate {
+    version = "1.0";
+    desc = "test module whose del takes a call reference to a private static method";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+    init = \DelPrivate::Setup::init();
+    del = \DelPrivate::Setup::del();
+}
+
+#! The public definitions of the test module
+public namespace DelPrivate {
+#! The module's initialization and deletion
+public class Setup {
+    private:internal {
+        #! what the module's initialization recorded
+        static list<string> log = ();
+    }
+
+    #! The module's initialization
+    static init() {
+        push log, "init";
+    }
+
+    #! The module's deletion
+    static del() {
+        # a call reference to a private static method of the class can only be taken in the context of the class
+        code c = \Setup::target();
+        printf("%s\n", call_function(c, "del"));
+    }
+
+    #! Returns what the module's initialization recorded
+    static list<string> getLog() {
+        return log;
+    }
+
+    private static string target(string what) {
+        return what + ": private";
+    }
+}
+}

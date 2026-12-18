@@ -7,7 +7,7 @@
 %requires VscDebugAdapter
 %requires DebugProgramControl >= 0.1.2
 
-%requires WebSocketClient
+%requires WebSocketClient >= 2.6
 %requires yaml >= 0.5
 %requires ConnectionProvider
 

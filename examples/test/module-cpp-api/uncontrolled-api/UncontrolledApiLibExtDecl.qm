@@ -1,0 +1,44 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A library module that declares the uncontrolled-API functional domain and a restriction class (EXTERNAL_PROCESS) in
+# its header and uses the builtins of the uncontrolledprobe test module (qore#7832): the declaration of the class does
+# not lift it from the uncontrolled APIs that the module's code calls for a caller that imposes it; see
+# uncontrolled-api-restriction-classes.qtest
+
+%modern
+
+%requires uncontrolledprobe
+
+module UncontrolledApiLibExtDecl {
+    version = "1.0";
+    desc = "test library module that uses uncontrolled APIs and declares a restriction class";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+    domains = "UNCONTROLLED_API,EXTERNAL_PROCESS";
+}
+
+#! returns the value of a probe that the module creates by name at run time
+public auto sub uncontrolled_lib_ext_decl_dynamic_value() {
+    object o = create_object("UncontrolledProbe::Probe");
+    return o.value();
+}
+
+#! returns the value of a probe that the module creates: the class is found when the module is parsed
+public auto sub uncontrolled_lib_ext_decl_value() {
+    return (new UncontrolledProbe::Probe()).value();
+}
+
+#! returns the value of the probe module's function, resolved at run time
+public auto sub uncontrolled_lib_ext_decl_call_function() {
+    return call_function("UncontrolledProbe::call");
+}
+
+#! returns a call reference to the uncontrolled API method of a probe that the caller lends, which the module's code
+#! creates: a call of the reference that the caller makes later is checked against the restriction classes of the
+#! code that created it (qore#7832)
+public code sub uncontrolled_lib_ext_decl_probe_ref(object o) {
+    return \o.value();
+}

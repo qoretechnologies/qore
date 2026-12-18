@@ -302,8 +302,19 @@ static bool qore_ir_is_plain_type(const QoreIRFunction* func, const QoreTypeInfo
 static const QoreTypeInfo* getExprTypeInfo(const QoreValue& val) {
     const AbstractQoreNode* node = val.getInternalNode();
     if (node) {
+        // A virtual $# can be the loop's native integer Phi itself. Its parse node has no runtime value
+        // type, so use the index type here to keep it out of stage and predicate temporary releases.
+        if (node->getType() == NT_IMPLICIT_ELEMENT) {
+            return bigIntTypeInfo;
+        }
         if (auto* var_ref = dynamic_cast<const VarRefNode*>(node)) {
             return var_ref->getTypeInfo();
+        }
+        if (auto* self_ref = dynamic_cast<const SelfVarrefNode*>(node)) {
+            return self_ref->getMemberTypeInfo();
+        }
+        if (auto* static_ref = dynamic_cast<const StaticClassVarRefNode*>(node)) {
+            return static_ref->vi.getTypeInfo();
         }
         if (auto* cast_op = dynamic_cast<const QoreCastOperatorNode*>(node)) {
             // Cast operators should return their target type, not the generic 'auto' type
@@ -2005,7 +2016,7 @@ void QoreIRLowering::emitCatchCloseForThrow(const QoreProgramLocation* loc) {
     variable, which holds the exception's information, is released only after them, with the frame's locals: the
     objects of the exception's argument are destroyed after those handlers, unlike in the AST interpreter.
 */
-static bool qore_ir_catch_block_needs_exit(const StatementBlock* block) {
+static bool qore_ir_catch_block_needs_exit(const StatementBlock* block, bool allow_throw_dismissal) {
     if (block->hasOnBlockExit()) {
         return true;
     }
@@ -2014,11 +2025,30 @@ static bool qore_ir_catch_block_needs_exit(const StatementBlock* block) {
         return true;
     }
     for (const AbstractStatement* stmt : block->getStatements()) {
-        if (stmt && !dynamic_cast<const ExpressionStatement*>(stmt) && !dynamic_cast<const ReturnStatement*>(stmt)
+        if (!stmt) {
+            continue;
+        }
+        // In debug IR where the debugger can dismiss a throw or rethrow (qore#9400), the throw/rethrow has a
+        // fallthrough continuation (throw.dismiss).  Closing the catch block inline before raising would release the
+        // catch variable while the catch body can still resume, and fallthrough would emit a duplicate CatchCleanup.
+        // Routing the throw/rethrow through a catch exit block closes the catch scope once on real unwind and leaves
+        // both the catch variable and catch scope intact on dismissal.
+        if (allow_throw_dismissal
+                && (dynamic_cast<const ThrowStatement*>(stmt) || dynamic_cast<const RethrowStatement*>(stmt))) {
+            return true;
+        }
+        if (auto* debug_stmt = dynamic_cast<const DebugStatement*>(stmt)) {
+            if (const StatementBlock* dblk = debug_stmt->getBlock()) {
+                if (qore_ir_catch_block_needs_exit(dblk, allow_throw_dismissal)) {
+                    return true;
+                }
+            }
+            continue;
+        }
+        if (!dynamic_cast<const ExpressionStatement*>(stmt) && !dynamic_cast<const ReturnStatement*>(stmt)
                 && !dynamic_cast<const ThrowStatement*>(stmt) && !dynamic_cast<const RethrowStatement*>(stmt)
                 && !dynamic_cast<const BreakStatement*>(stmt) && !dynamic_cast<const ContinueStatement*>(stmt)
-                && !dynamic_cast<const ThreadExitStatement*>(stmt) && !dynamic_cast<const AssertStatement*>(stmt)
-                && !dynamic_cast<const DebugStatement*>(stmt)) {
+                && !dynamic_cast<const ThreadExitStatement*>(stmt) && !dynamic_cast<const AssertStatement*>(stmt)) {
             return true;
         }
     }
@@ -2372,8 +2402,6 @@ bool QoreIRLowering::lowerReturnStatement(const ReturnStatement* ret_stmt, std::
     if (handed_over) {
         // the value can be one that a handler handed over (see above)
         ret->value_parse_type = nullptr;
-    } else if (auto* self_ref = dynamic_cast<const SelfVarrefNode*>(expr.getInternalNode())) {
-        ret->value_parse_type = self_ref->getMemberTypeInfo();
     } else if (!expr.hasNode()) {
         ret->value_parse_type = expr.getFullTypeInfo();
     } else {
@@ -4596,9 +4624,13 @@ bool QoreIRLowering::lowerTryStatement(const TryStatement* try_stmt, std::string
 
     // whether the catch block has an exit block (see below)
     // (a catch variable that a closure can capture has one too: the exception paths that release the catch
-    // variable of a catch block without one do so whether the catch block ran or not)
+    // variable of a catch block without one do so whether the catch block ran or not; debug IR where a debugger
+    // can dismiss throw/rethrow needs one for catch blocks containing throw/rethrow so dismissal keeps the catch
+    // scope and catch variable intact and closes them once on fallthrough or real unwind, qore#9400)
+    const bool allow_throw_dismissal = (builder.getFunction()->source_dpgm_addr
+        || builder.getFunction()->emit_debug_statements) && !builder.getFunction()->native_throw_terminates;
     const bool catch_needs_exit = try_stmt->getCatchBlock()
-        && (qore_ir_catch_block_needs_exit(try_stmt->getCatchBlock())
+        && (qore_ir_catch_block_needs_exit(try_stmt->getCatchBlock(), allow_throw_dismissal)
             || (try_stmt->getCatchVar() && try_stmt->getCatchVar()->closureUse()));
     // a catch block with an exception target (its exit block or an enclosing one) comes after the blocks of the
     // try block, which the lowering to native code processes in the order of the list (its temp scopes, the
@@ -10322,8 +10354,12 @@ QoreIRValue QoreIRLowering::lowerConstant(const QoreValue& expr, std::string& er
                 }
                 values.push_back(lowered);
             }
-            // Extract complexTypeInfo from constant hash
+            // A constant has its final type. Preserve even a homogeneous hash<auto> by
+            // requesting no narrowing when it is rebuilt, before generic specialization (#9140).
             const QoreTypeInfo* cti = qore_hash_private::get(*hash)->complexTypeInfo;
+            if (cti == autoHashTypeInfo) {
+                cti = autoNoNarrowHashTypeInfo;
+            }
             // the keys are those of a hash, which are valid
             auto* inst = builder.createMakeHash(values, nullptr, cti);
             std::vector<QoreValue> entries;
@@ -11788,15 +11824,32 @@ static bool qore_ir_is_enum_lvalue_type(const QoreTypeInfo* ti) {
     stack or a closure-bound variable), which raises an exception if the local's type refuses it.  An int or softint
     local, with or without "*", accepts every integer: its change cannot raise, and the instruction gets no exception
     edge for it, which would make the handler of an enclosing try block reachable from the operation and constrain the
-    optimization of the code around it.  An enum lvalue never takes the fused path (see qore_ir_is_enum_lvalue_type());
+    optimization of the code around it.  The change of a local that a closure captures can raise whatever its type
+    (a registered closure's captured variable refuses the write of restricted code, qore#7937).  An enum lvalue never takes the fused path (see qore_ir_is_enum_lvalue_type());
     any other type is given the handler, as an exception that it raises goes to the handler of an enclosing try block
     (qore#6197).  The or-nothing types (*int, *softint) are listed defensively: they never reach the fused path, as +=
     and -= take the lvalue path for an or-nothing lvalue (lowerPlusEquals(), lowerMinusEquals()), and the parser
     gives ++ and -- the int operators only for an int or softint lvalue (QoreIntPreIncrementOperatorNode)
 */
-static bool qore_ir_fused_int_change_may_raise(const QoreTypeInfo* ti) {
+static bool qore_ir_fused_int_change_may_raise(const QoreTypeInfo* ti, const LocalVar* lv = nullptr) {
+    // the change of a variable that a closure captures (LocalVar::closureUse()) is checked against the restrictions of
+    // a registered closure's captured variable, which refuses a write of restricted code, whatever the variable's
+    // type (qore#7937)
+    if (lv && lv->closureUse()) {
+        return true;
+    }
     return ti != bigIntTypeInfo && ti != bigIntOrNothingTypeInfo && ti != softBigIntTypeInfo
         && ti != softBigIntOrNothingTypeInfo;
+}
+
+//! returns true if a variable of type \a ti can only hold a scalar: an int, a float, a number or a bool
+/** The declared types int, softint, float, softfloat, number, softnumber, bool and softbool; or-nothing, union and
+    reference types are not included.  A += on such a variable cannot copy a shared container or string, so
+    lowerPlusEquals() does not need the lvalue path to avoid copies (qore#5578)
+*/
+static bool qore_ir_is_scalar_declared_type(const QoreTypeInfo* ti) {
+    return ti == bigIntTypeInfo || ti == softBigIntTypeInfo || ti == floatTypeInfo || ti == softFloatTypeInfo
+        || ti == numberTypeInfo || ti == softNumberTypeInfo || ti == boolTypeInfo || ti == softBoolTypeInfo;
 }
 
 // documented in QoreIRLowering.h
@@ -11878,6 +11931,29 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
         }
     }
     QoreValue right_expr(op->getRight());
+    // A function changes a top-level local through its lvalue unless the operation is an int or float addition: the
+    // function cannot prove its accesses to the local private, so the load of the load-compute-store sequence below
+    // holds a reference of its own, and a string or "auto" value was copied on every change in native code, so that a
+    // loop of N changes cost O(N^2) (qore#5578).  Such a local is on the runtime stack in any case, so the lvalue path
+    // costs it no private storage; top-level code itself is handled above and by the passes of qore#7421.  A local
+    // whose declared type is a scalar (int, float, number, bool and their soft types) holds no value that the operation
+    // could copy, whatever the right operand is, so it keeps the direct path.  The local is not shared between
+    // threads: each thread that runs the function has its own instance of a top-level local that is not closure-bound
+    // (one that a closure captures, or that a reference (\x) designates, is closure-bound, as
+    // VarRefNode::setClosureIntern() and setThreadSafeIntern() mark it, and isSharedVar() sends it to the lvalue path,
+    // which changes it under the variable's lock); the IR interpreter adds an int to an untyped one without the lvalue
+    // helper (qore_ir_add_assign_auto_local_int())
+    if (left_var && !lowering_top_level && !force_int && isLocalNonClosureVar(left_var)
+            && left_var->ref.id->isTopLevel() && !qore_ir_is_scalar_declared_type(left_var->getTypeInfo())) {
+        QoreParseAnalysis left_analysis;
+        QoreParseAnalysis right_analysis;
+        bool numeric = getAnalysis(op->getLeft(), left_analysis) && getAnalysis(right_expr, right_analysis)
+            && ((isNeverNothingInt(left_analysis) && isNeverNothingInt(right_analysis))
+                || (isNeverNothingFloat(left_analysis) && isNeverNothingFloat(right_analysis)));
+        if (!numeric) {
+            left_var = nullptr;  // Force lvalue path
+        }
+    }
 
     // Fused local int operations: emit single instruction instead of LoadLocal+op+StoreLocal.
     // Exclude reference-typed locals: they need lvalue semantics to write through to the
@@ -11902,7 +11978,7 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
             // the JIT makes with a runtime helper for a variable on the runtime stack, raises an exception if the
             // variable's type refuses it (see qore_ir_fused_int_change_may_raise()); either exception goes to the
             // handler of an enclosing try block (qore#6197)
-            if (qore_ir_fused_int_change_may_raise(left_var->getTypeInfo())) {
+            if (qore_ir_fused_int_change_may_raise(left_var->getTypeInfo(), left_var->ref.id)) {
                 inst->exception_target = getCurrentExceptionTarget();
             } else {
                 setReferenceLoadExceptionTarget(inst, right_var->ref.id->getTypeInfo());
@@ -11920,7 +11996,7 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
             // an exception raised by the change goes to the handler of an enclosing try block (see
             // QoreIRIncrementLocalIntInstruction); the change of an int or softint local cannot raise one (see
             // qore_ir_fused_int_change_may_raise())
-            if (qore_ir_fused_int_change_may_raise(left_var->getTypeInfo())) {
+            if (qore_ir_fused_int_change_may_raise(left_var->getTypeInfo(), left_var->ref.id)) {
                 inst->exception_target = getCurrentExceptionTarget();
             }
             if (parse_context) {
@@ -11928,6 +12004,54 @@ QoreIRValue QoreIRLowering::lowerPlusEquals(const QoreValue& expr, std::string& 
                     left_var->getTypeInfo());
             }
             return inst->result;
+        }
+    }
+
+    // a float local that the parse knows to be assigned, given the result of a call without arguments through a
+    // code<float()> local of this frame: += adds the result natively (AddAssignFloat) whatever it is at runtime, as
+    // AddAssignFloat converts its operand as the AST operator does (qore_plus_equals_float_operand(): a char as its
+    // one-character string), as the signature alone does not prove the result to be a float.  The result's temporary
+    // scope closes after the store, before the enclosing expression is evaluated, as the AST operator releases its
+    // operand then: the release of an owned result can run a destructor that raises an exception; see
+    // design/qore-ir-spec.md, "Native float accumulation"
+    if (float_local && !changesThroughLValue(float_local) && parse_context
+            && parse_context->isLocalDefinitelyAssigned(float_local->ref.id)
+            && builder.getExceptionTempScopeId()
+            && !QORE_ENV_IS_SET("QORE_DISABLE_IR_FLOAT_CALLBACK_ADD")) {
+        auto* callback = dynamic_cast<const CallReferenceCallNode*>(right_expr.getInternalNode());
+        const VarRefNode* callback_var = callback ? qoreIrGetDirectLocalVarRef(callback->getExp()) : nullptr;
+        auto* callback_type = callback_var
+            ? dynamic_cast<const QoreComplexCodeTypeInfo*>(callback_var->getTypeInfo()) : nullptr;
+        QoreParseAnalysis callback_lhs_analysis;
+        if (callback_type && callback_type->getReturnType() == floatTypeInfo
+                && callback_type->getParamTypes().empty() && !callback_type->hasVarArgs()
+                && !callback_type->isOrNothing() && !changesThroughLValue(callback_var)
+                && (!callback->getParseArgs() || !callback->getParseArgs()->size())
+                && (!callback->getArgs() || !callback->getArgs()->size())
+                && getAnalysis(op->getLeft(), callback_lhs_analysis)
+                && callback_lhs_analysis.hasFlag(QoreParseAnalysis::DefinitelyAssigned)) {
+            builder.createPushTempMark(nullptr);
+            QoreIRValue right = lowerExpression(right_expr, error);
+            if (!right.isValid() || blockHasTerminator(builder.getBlock())) {
+                builder.abandonTempScope();
+                return right;
+            }
+            QoreIRValue left = loadVarRef(float_local, error, "callback plus-equals", op->getLeft());
+            if (!left.isValid()) {
+                builder.abandonTempScope();
+                return QoreIRValue();
+            }
+            QoreIRValue result = lowerBinaryOpOrInvoke(QoreIROpcode::AddAssignFloat, expr, left, right, op->loc,
+                error);
+            if (!result.isValid() || !storeVarRef(float_local, result, error, "callback plus-equals", &right_expr)) {
+                builder.abandonTempScope();
+                return QoreIRValue();
+            }
+            QoreIRInstruction* keep = builder.createDiscardTempsKeep(result, op->loc);
+            if (QoreIRBasicBlock* handler = getCurrentExceptionTarget()) {
+                keep->exception_target = handler;
+            }
+            return keep->result;
         }
     }
 
@@ -12173,7 +12297,7 @@ QoreIRValue QoreIRLowering::lowerMinusEquals(const QoreValue& expr, std::string&
         // an exception raised by the change goes to the handler of an enclosing try block (see
         // QoreIRIncrementLocalIntInstruction); the change of an int or softint local cannot raise one (see
         // qore_ir_fused_int_change_may_raise())
-        if (qore_ir_fused_int_change_may_raise(left_var->getTypeInfo())) {
+        if (qore_ir_fused_int_change_may_raise(left_var->getTypeInfo(), left_var->ref.id)) {
             inst->exception_target = getCurrentExceptionTarget();
         }
         if (parse_context) {
@@ -12938,21 +13062,6 @@ static bool qore_ir_incdec_may_name_operator(const QoreTypeInfo* ti) {
         && ti != numberOrNothingTypeInfo && ti != softNumberTypeInfo && ti != softNumberOrNothingTypeInfo;
 }
 
-//! Returns the declared type of an lvalue of ++ or --, or its parse type
-/** A member that a method names without "self." and a static class variable have the declared type of the member or
-    variable, which getExprTypeInfo() does not give
-*/
-static const QoreTypeInfo* qore_ir_incdec_lvalue_type(const QoreValue& lvexp) {
-    const AbstractQoreNode* node = lvexp.getInternalNode();
-    if (auto* self_ref = dynamic_cast<const SelfVarrefNode*>(node)) {
-        return self_ref->getMemberTypeInfo();
-    }
-    if (auto* static_ref = dynamic_cast<const StaticClassVarRefNode*>(node)) {
-        return static_ref->vi.getTypeInfo();
-    }
-    return getExprTypeInfo(lvexp);
-}
-
 // documented in QoreIRLowering.h
 QoreIRValue QoreIRLowering::lowerPreIncDec(const QoreValue& expr, const QoreValue& lvexp, bool int_op, bool increment,
         bool post, const QoreProgramLocation* loc, std::string& error) {
@@ -12971,7 +13080,7 @@ QoreIRValue QoreIRLowering::lowerPreIncDec(const QoreValue& expr, const QoreValu
                 // an exception raised by the change goes to the handler of an enclosing try block (see
                 // QoreIRIncrementLocalIntInstruction); the change of an int or softint local cannot raise one (see
                 // qore_ir_fused_int_change_may_raise())
-                if (qore_ir_fused_int_change_may_raise(var->getTypeInfo())) {
+                if (qore_ir_fused_int_change_may_raise(var->getTypeInfo(), var->ref.id)) {
                     inst->exception_target = getCurrentExceptionTarget();
                 }
                 if (parse_context) {
@@ -13014,7 +13123,7 @@ QoreIRValue QoreIRLowering::lowerPreIncDec(const QoreValue& expr, const QoreValu
         // operation where the type cannot raise it
         LVUnaryOp unary_op = increment ? LVUnaryOp::PreInc : LVUnaryOp::PreDec;
         bool ref_rv = true;
-        if (post && qore_ir_incdec_may_name_operator(qore_ir_incdec_lvalue_type(lvexp))) {
+        if (post && qore_ir_incdec_may_name_operator(getExprTypeInfo(lvexp))) {
             unary_op = increment ? LVUnaryOp::PostInc : LVUnaryOp::PostDec;
             ref_rv = false;
         }
@@ -13337,15 +13446,9 @@ QoreIRValue QoreIRLowering::lowerPlus(const QoreValue& expr, std::string& error)
     QoreIROpcode op = selectNumericOpcode(plus->getLeft(), plus->getRight(),
         QoreIROpcode::AddInt, QoreIROpcode::AddFloat, QoreIROpcode::AddAny,
         QoreIROpcode::AddNumber);
-    // Use timeout-aware opcode when one operand is typed as timeout (int ms convention)
-    if (op == QoreIROpcode::AddAny) {
-        const QoreTypeInfo* lti = getExprTypeInfo(plus->getLeft());
-        const QoreTypeInfo* rti = getExprTypeInfo(plus->getRight());
-        if ((lti && (QoreTypeInfo::equal(lti, timeoutTypeInfo) || QoreTypeInfo::equal(lti, timeoutOrNothingTypeInfo)))
-                || (rti && (QoreTypeInfo::equal(rti, timeoutTypeInfo)
-                    || QoreTypeInfo::equal(rti, timeoutOrNothingTypeInfo)))) {
-            op = QoreIROpcode::AddTimeout;
-        }
+    // Use timeout-aware opcode when parse-init marked a timeout/date variant
+    if (op == QoreIROpcode::AddAny && plus->hasTimeoutVariant()) {
+        op = QoreIROpcode::AddTimeout;
     }
     return lowerBinaryOpOrInvoke(op, expr, left, right, plus->loc, error);
 }
@@ -13368,15 +13471,9 @@ QoreIRValue QoreIRLowering::lowerMinus(const QoreValue& expr, std::string& error
     QoreIROpcode op = selectNumericOpcode(minus->getLeft(), minus->getRight(),
         QoreIROpcode::SubInt, QoreIROpcode::SubFloat, QoreIROpcode::SubAny,
         QoreIROpcode::SubNumber);
-    // Use timeout-aware opcode when one operand is typed as timeout (int ms convention)
-    if (op == QoreIROpcode::SubAny) {
-        const QoreTypeInfo* lti = getExprTypeInfo(minus->getLeft());
-        const QoreTypeInfo* rti = getExprTypeInfo(minus->getRight());
-        if ((lti && (QoreTypeInfo::equal(lti, timeoutTypeInfo) || QoreTypeInfo::equal(lti, timeoutOrNothingTypeInfo)))
-                || (rti && (QoreTypeInfo::equal(rti, timeoutTypeInfo)
-                    || QoreTypeInfo::equal(rti, timeoutOrNothingTypeInfo)))) {
-            op = QoreIROpcode::SubTimeout;
-        }
+    // Use timeout-aware opcode when parse-init marked a timeout/date variant
+    if (op == QoreIROpcode::SubAny && minus->hasTimeoutVariant()) {
+        op = QoreIROpcode::SubTimeout;
     }
     return lowerBinaryOpOrInvoke(op, expr, left, right, minus->loc, error);
 }
@@ -15664,6 +15761,11 @@ QoreIRValue QoreIRLowering::lowerSplice(const QoreValue& expr, std::string& erro
         return QoreIRValue();
     }
 
+    // the temporaries of the operands live until the statement ends, after the splice, and are released in the
+    // reverse order of their creation, as the AST interpreter releases them (a destructor can see the list); a read
+    // of the list itself by an operand, such as \c l in <tt>splice l, l.size(), 0, x</tt>, is released after its last
+    // use, before the splice, by QoreIRFunction::releasePlainLocalReadsBeforeWrites(), so that the splice does not
+    // find the list shared and copy it (qore#5578)
     QoreIRValue offset = lowerExpression(op->getOffset(), error);
     if (!offset.isValid()) {
         return QoreIRValue();
@@ -15749,7 +15851,8 @@ QoreIRValue QoreIRLowering::lowerExtract(const QoreValue& expr, std::string& err
         std::vector<QoreValue> dynamic_operands;
         if (extractLValuePath(op->getLValue(), lv_path, dynamic_operands, /*allow_slice=*/false)
                 && !lv_path.empty()) {
-            // Lower the ternary operands: offset, length, replacement
+            // Lower the ternary operands: offset, length, replacement; their temporaries live until after the
+            // extraction, as for splice (see lowerSplice())
             QoreIRValue offset_val = lowerExpression(op->getOffset(), error);
             if (!offset_val.isValid()) {
                 return QoreIRValue();
@@ -16714,7 +16817,8 @@ QoreIRValue QoreIRLowering::lowerContainerLiteral(const QoreValue& expr, std::st
 
         const QoreTypeInfo* cti = qore_hash_private::get(*hash)->complexTypeInfo;
         if (cti == autoHashTypeInfo) {
-            cti = nullptr;
+            // As in lowerConstant(), keep the final type of a nested constant (#9140).
+            cti = expr.isValue() ? autoNoNarrowHashTypeInfo : nullptr;
         }
         std::vector<QoreValue> entries;
         entries.reserve(hash->size());
@@ -16829,6 +16933,11 @@ QoreIRValue QoreIRLowering::lowerParseHash(const QoreValue& expr, std::string& e
     const QoreTypeInfo* parse_ti = hash->getParseTypeInfo();
     if (parse_ti == autoHashTypeInfo) {
         parse_ti = nullptr;
+    } else if (QoreTypeInfo::getUniqueReturnComplexHash(parse_ti) == autoNoNarrowTypeInfo) {
+        // A live literal with an auto! value hint builds a plain hash, stripping complex values
+        // on insertion (QoreParseHashNode::evalCommon). Keep this distinct from rebuilding an
+        // already widened constant, including across AOT type serialization (#9140).
+        parse_ti = hashTypeInfo;
     }
 
     if (all_const_keys) {
@@ -26701,6 +26810,11 @@ QoreIRValue QoreIRLowering::lowerHashMapNative(const QoreHashMapOperatorNode* hm
             hash_result_type = qore_get_complex_hash_type(value_type);
         }
     }
+    // With no declared value type the map accumulates into hash<auto> until the common
+    // type is known. A plain hash would strip complex values during insertion (#9140).
+    if (hash_result_type == hashTypeInfo) {
+        hash_result_type = autoHashTypeInfo;
+    }
     // the AST interpreter gives the result hash the common type of its values
     // (QoreHashMapOperatorNode::evalImpl()); see QoreIROpcode::HashSetKeyValueFold
     bool track_value_type = !qore_ir_map_value_type_is_exact(
@@ -27048,6 +27162,11 @@ QoreIRValue QoreIRLowering::lowerHashMapSelectNative(const QoreHashMapSelectOper
         if (value_type && QoreTypeInfo::hasType(value_type)) {
             hash_result_type = qore_get_complex_hash_type(value_type);
         }
+    }
+    // With no declared value type the map accumulates into hash<auto> until the common
+    // type is known. A plain hash would strip complex values during insertion (#9140).
+    if (hash_result_type == hashTypeInfo) {
+        hash_result_type = autoHashTypeInfo;
     }
     // the AST interpreter gives the result hash the common type of its values
     // (QoreHashMapSelectOperatorNode::evalImpl()); see QoreIROpcode::HashSetKeyValueFold

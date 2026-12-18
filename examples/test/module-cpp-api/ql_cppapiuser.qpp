@@ -973,6 +973,35 @@ int cpp_api_set_process_limit(int limit) [dom=PROCESS] {
     return old_limit;
 }
 
+//! sets the soft limit on the number of descriptors of this process (RLIMIT_NOFILE)
+/** With a soft limit of 3, no descriptor above 2 can be created (the descriptors already open stay open), so a move of
+    a descriptor off the standard descriptor numbers fails, and the code that handles that failure can be tested.
+
+    @param limit the new soft limit; -1 means no limit
+
+    @return the previous soft limit; -1 means no limit
+
+    @throw FD-LIMIT-ERROR the argument is invalid, or getrlimit() or setrlimit() failed
+*/
+int cpp_api_set_fd_limit(int limit) [dom=PROCESS] {
+    if (limit < -1) {
+        xsink->raiseException("FD-LIMIT-ERROR", "invalid descriptor limit " QLLD, limit);
+        return QoreValue();
+    }
+    struct rlimit rl;
+    if (getrlimit(RLIMIT_NOFILE, &rl)) {
+        xsink->raiseErrnoException("FD-LIMIT-ERROR", errno, "getrlimit() failed");
+        return QoreValue();
+    }
+    int64 old_limit = rl.rlim_cur == RLIM_INFINITY ? -1 : static_cast<int64>(rl.rlim_cur);
+    rl.rlim_cur = limit == -1 ? RLIM_INFINITY : static_cast<rlim_t>(limit);
+    if (setrlimit(RLIMIT_NOFILE, &rl)) {
+        xsink->raiseErrnoException("FD-LIMIT-ERROR", errno, "setrlimit() failed");
+        return QoreValue();
+    }
+    return old_limit;
+}
+
 //! raises an exception and returns a new reference to the argument
 /** Builtin code can raise an exception and still return a value, but no caller may receive the value; see
     ExceptionResultProbe
@@ -2963,6 +2992,67 @@ hash<auto> sb_reset_restricts() {
     return rv.release();
 }
 
+//! Calls QoreNetworkSecurityManager::reset() on the network manager of a sandbox manager (qore#8854)
+/** @param sm the SandboxManager
+
+    @throw OBJECT-INCOMPATIBLE the object given is not a SandboxManager
+*/
+nothing cpp_api_sandbox_network_reset(object sm) {
+    ReferenceHolder<QoreSandboxManager> m(static_cast<QoreSandboxManager*>(
+        sm->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!m) {
+        return QoreValue();
+    }
+    try {
+        m->network().reset();
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+    }
+}
+
+//! Calls QoreNetworkSecurityManager::copyFrom() on the network managers of two sandbox managers (qore#8854)
+/** @param dst the SandboxManager whose network rules are replaced
+    @param src the SandboxManager whose network rules are copied
+
+    @throw OBJECT-INCOMPATIBLE an object given is not a SandboxManager
+*/
+nothing cpp_api_sandbox_network_copy_from(object dst, object src) {
+    ReferenceHolder<QoreSandboxManager> d(static_cast<QoreSandboxManager*>(
+        dst->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!d) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreSandboxManager> s(static_cast<QoreSandboxManager*>(
+        src->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!s) {
+        return QoreValue();
+    }
+    try {
+        d->network().copyFrom(s->network());
+    } catch (std::bad_alloc&) {
+        xsink->outOfMemory();
+    }
+}
+
+//! Calls QoreNetworkSecurityManager::checkHostname() on the network manager of a sandbox manager (qore#8854)
+/** @param sm the SandboxManager
+    @param host the host to check
+    @param port the port
+    @param proto the protocol
+
+    @return the result of QoreNetworkSecurityManager::checkHostname()
+
+    @throw OBJECT-INCOMPATIBLE the object given is not a SandboxManager
+*/
+bool cpp_api_sandbox_network_check_hostname(object sm, string host, int port, int proto) {
+    ReferenceHolder<QoreSandboxManager> m(static_cast<QoreSandboxManager*>(
+        sm->getReferencedPrivateData(CID_SANDBOXMANAGER, xsink)), xsink);
+    if (!m) {
+        return QoreValue();
+    }
+    return m->network().checkHostname(host->c_str(), (int)port, (int)proto);
+}
+
 //! Returns the restrictions of a callable value or object as a scheduler sees them (qore_callable_origin_restrictions())
 /** @param v the value
 
@@ -3072,6 +3162,37 @@ nothing sb_capture_check_read(int handle, string path) {
         policy->checkFilesystemAccess(path->c_str(), QSEC_READ, xsink);
     }
     return QoreValue();
+}
+
+//! Checks read access to a path against the policy of a capture with a sink that holds an exception already
+/** A caller's sink can hold an exception of its operation when it checks an access (ex: a DBI driver that reports a
+    lost transaction before it reconnects); the decision must not depend on it (qore#8669)
+
+    @param handle the handle of the capture
+    @param path the path to check
+
+    @return True if the access is allowed, in which case the earlier exception is discarded
+
+    @throw CPPAPIUSER-PRIOR-ERROR the earlier exception, if the access is refused, followed by the denial
+    @throw SB-CAPTURE-ERROR unknown handle
+*/
+bool sb_capture_check_read_after_error(int handle, string path) {
+    std::shared_ptr<QoreSandboxCapture> capture = sb_capture_get(handle, xsink);
+    if (!capture) {
+        return QoreValue();
+    }
+    ReferenceHolder<QoreSandboxManager> policy(capture->getPolicyManagerRef(), xsink);
+    if (!policy) {
+        return true;
+    }
+    ExceptionSink check_xsink;
+    check_xsink.raiseException("CPPAPIUSER-PRIOR-ERROR", "an exception of the operation before the check");
+    if (policy->checkFilesystemAccess(path->c_str(), QSEC_READ, &check_xsink)) {
+        check_xsink.clear();
+        return true;
+    }
+    xsink->assimilate(check_xsink);
+    return false;
 }
 
 //! Checks read access to a path with the policy that governs the current thread
@@ -3697,6 +3818,7 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
     bool write_ok = false;
     bool putback_ok = false;
     bool tell_unsupported = false;
+    bool write_seek_refused = false;
     std::string read_back;
 
     {
@@ -3720,6 +3842,13 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
         write_stdout_ebadf = true;
 #endif
         tell_unsupported = (ofs.tellp() == std::ostream::pos_type(-1));
+        // a write stream refuses every seek (qore#8639), whatever the open mode asked for
+        write_seek_refused = (ofs.rdbuf()->pubseekoff(0, std::ios_base::beg, std::ios_base::in)
+                == std::streambuf::pos_type(-1))
+            && (ofs.rdbuf()->pubseekoff(0, std::ios_base::cur, std::ios_base::out)
+                == std::streambuf::pos_type(-1))
+            && (ofs.rdbuf()->pubseekpos(0, std::ios_base::in | std::ios_base::out)
+                == std::streambuf::pos_type(-1));
         // write via formatted insertion (tests overflow + xsputn for > 8 KiB payloads)
         ofs << content->c_str();
         ofs.close();
@@ -3757,6 +3886,122 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
         tell_unsupported = tell_unsupported && read_seek_ok;
         ifs.close();
     }
+
+    // seek and tell with a partly consumed get area (qore#8639): the file is read ahead into the buffer, so the logical
+    // position is the descriptor position minus the unread bytes, and a successful seek must discard the buffer
+    ReferenceHolder<QoreHashNode> seek_checks(new QoreHashNode(autoTypeInfo), xsink);
+    {
+        typedef std::istream::traits_type Traits;
+        const std::string cs(content->c_str(), content->size());
+        const size_t n = cs.size();
+        QoreFdIStream sfs(path->c_str());
+        if (!sfs.is_open()) {
+            xsink->raiseErrnoException("FD-STREAMBUF-OPEN-ERROR", sfs.getErrno(),
+                "cannot open '%s' for reading", path->c_str());
+            return QoreValue();
+        }
+        const bool large = (n >= 32);
+        seek_checks->setKeyValue("content_large_enough", large, xsink);
+        if (large) {
+            auto at = [&](size_t i) { return Traits::to_int_type(cs[i]); };
+            bool ok = true;
+            for (size_t i = 0; i < 5; ++i) {
+                ok = ok && (sfs.get() == at(i));
+            }
+            seek_checks->setKeyValue("read_five", ok, xsink);
+            // 5 bytes consumed of the buffered read-ahead: tellg() must not report the descriptor position
+            seek_checks->setKeyValue("tellg_partial", sfs.tellg() == std::istream::pos_type(5), xsink);
+            // tellg() must not discard the buffered bytes
+            seek_checks->setKeyValue("tellg_keeps_buffer", sfs.get() == at(5)
+                && sfs.tellg() == std::istream::pos_type(6), xsink);
+            // relative seeks count from the logical position
+            sfs.seekg(2, std::ios::cur);
+            seek_checks->setKeyValue("seek_cur_forward", static_cast<bool>(sfs)
+                && sfs.tellg() == std::istream::pos_type(8) && sfs.get() == at(8), xsink);
+            sfs.seekg(-4, std::ios::cur);
+            seek_checks->setKeyValue("seek_cur_back", static_cast<bool>(sfs)
+                && sfs.tellg() == std::istream::pos_type(5) && sfs.get() == at(5), xsink);
+            // an absolute seek back to the start must not return the stale buffered bytes
+            sfs.seekg(0, std::ios::beg);
+            seek_checks->setKeyValue("seek_beg_zero", static_cast<bool>(sfs) && sfs.get() == at(0), xsink);
+            sfs.seekg(static_cast<std::streamoff>(n / 2), std::ios::beg);
+            seek_checks->setKeyValue("seek_beg_middle", static_cast<bool>(sfs)
+                && sfs.tellg() == std::istream::pos_type(n / 2) && sfs.get() == at(n / 2), xsink);
+            sfs.seekg(-3, std::ios::end);
+            seek_checks->setKeyValue("seek_end", static_cast<bool>(sfs)
+                && sfs.tellg() == std::istream::pos_type(n - 3) && sfs.get() == at(n - 3), xsink);
+            sfs.seekg(std::istream::pos_type(7));
+            seek_checks->setKeyValue("seekpos", static_cast<bool>(sfs) && sfs.get() == at(7), xsink);
+            // a failed seek leaves the position and the buffered bytes alone and records errno
+            sfs.seekg(12, std::ios::beg);
+            ok = static_cast<bool>(sfs) && sfs.get() == at(12);
+            sfs.seekg(-1, std::ios::beg);
+            seek_checks->setKeyValue("failed_seek_sets_failbit", ok && !sfs, xsink);
+            seek_checks->setKeyValue("failed_seek_errno", sfs.getErrno() == EINVAL, xsink);
+            sfs.clear();
+            seek_checks->setKeyValue("failed_seek_keeps_position", sfs.tellg() == std::istream::pos_type(13)
+                && sfs.get() == at(13), xsink);
+            // a seek that asks for the output area is refused on a read stream and moves nothing
+            std::streambuf* sb = sfs.rdbuf();
+            seek_checks->setKeyValue("out_seek_refused",
+                sb->pubseekoff(0, std::ios_base::beg, std::ios_base::out) == std::streambuf::pos_type(-1)
+                && sb->pubseekoff(0, std::ios_base::cur, std::ios_base::out) == std::streambuf::pos_type(-1)
+                && sb->pubseekpos(0, std::ios_base::out) == std::streambuf::pos_type(-1)
+                && sfs.tellg() == std::istream::pos_type(14) && sfs.get() == at(14), xsink);
+        }
+    }
+
+#ifndef _WIN32
+    // a FIFO cannot seek: tellg() and seekg() fail with ESPIPE and the next byte is still read correctly
+    {
+        const std::string fifo = std::string(path->c_str()) + ".fifo.8639";
+        struct FifoGuard {
+            std::string path;
+            int wfd = -1;
+            FifoGuard(const std::string& p) : path(p) {
+            }
+            ~FifoGuard() {
+                if (wfd >= 0) {
+                    ::close(wfd);
+                }
+                ::unlink(path.c_str());
+            }
+        } guard(fifo);
+        ::unlink(fifo.c_str());
+        bool made = (::mkfifo(fifo.c_str(), 0600) == 0);
+        seek_checks->setKeyValue("fifo_created", made, xsink);
+        if (made) {
+            // keep a write end open (moved above descriptor 2) so that the read open does not block and the data
+            // is available without any other thread
+            int tmp = ::open(fifo.c_str(), O_RDWR | O_NONBLOCK | O_CLOEXEC);
+            if (tmp >= 0) {
+                guard.wfd = ::fcntl(tmp, F_DUPFD_CLOEXEC, 3);
+                ::close(tmp);
+            }
+            seek_checks->setKeyValue("fifo_writer", guard.wfd >= 3
+                && ::write(guard.wfd, "ABCDEFGH", 8) == 8, xsink);
+            QoreFdIStream ffs(fifo.c_str());
+            seek_checks->setKeyValue("fifo_open", ffs.is_open(), xsink);
+            if (ffs.is_open()) {
+                seek_checks->setKeyValue("fifo_tellg_unsupported", ffs.tellg() == std::istream::pos_type(-1)
+                    && ffs.getErrno() == ESPIPE, xsink);
+                seek_checks->setKeyValue("fifo_first_byte", ffs.get() == std::istream::traits_type::to_int_type('A'), xsink);
+                ffs.seekg(0, std::ios::beg);
+                bool beg_fails = !ffs && ffs.getErrno() == ESPIPE;
+                ffs.clear();
+                ffs.seekg(1, std::ios::cur);
+                bool cur_fails = !ffs && ffs.getErrno() == ESPIPE;
+                ffs.clear();
+                ffs.seekg(0, std::ios::end);
+                bool end_fails = !ffs && ffs.getErrno() == ESPIPE;
+                ffs.clear();
+                seek_checks->setKeyValue("fifo_seek_fails", beg_fails && cur_fails && end_fails, xsink);
+                seek_checks->setKeyValue("fifo_next_byte", ffs.get() == std::istream::traits_type::to_int_type('B')
+                    && ffs.get() == std::istream::traits_type::to_int_type('C'), xsink);
+            }
+        }
+    }
+#endif
 
     // verify all non-O_WRONLY access modes are rejected with EINVAL without creating or truncating files (qore#8639)
     const int bad_ostream_flags[] = {
@@ -3818,6 +4063,8 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
     rv->setKeyValue("read_cloexec", read_cloexec, xsink);
     rv->setKeyValue("write_stdout_ebadf", write_stdout_ebadf, xsink);
     rv->setKeyValue("tell_unsupported", tell_unsupported, xsink);
+    rv->setKeyValue("write_seek_refused", write_seek_refused, xsink);
+    rv->setKeyValue("seek_checks", seek_checks.release(), xsink);
     rv->setKeyValue("write_ok", write_ok, xsink);
     rv->setKeyValue("putback_ok", putback_ok, xsink);
     rv->setKeyValue("content", new QoreStringNode(read_back), xsink);
@@ -3826,6 +4073,159 @@ hash<auto> cpp_api_fd_streambuf_test(string path, string content) {
     rv->setKeyValue("bad_flags_content_unchanged", bad_flags_content_unchanged, xsink);
     rv->setKeyValue("missing_open", missing_open, xsink);
     rv->setKeyValue("missing_errno", static_cast<int64>(missing_errno), xsink);
+    return rv.release();
+}
+
+//! converts a string with TempEncodingHelper, whose code is inline in the public headers and so compiled into this module (qore#8722)
+/** @param str the string to convert
+    @param encoding the encoding that the helper is to give
+    @param next if set, a second string that the same helper is then set to with TempEncodingHelper::set()
+
+    @return a hash with the keys:
+    - \c ptr: the result of the helper made with the pointer constructor (a hash, see below)
+    - \c ref: the result of the helper made with the reference constructor (a hash, see below)
+    - \c next: the result of TempEncodingHelper::set() with \a next on the helper of \c ptr, if \a next is set; its
+      hash also has the key \c set_rv, the return value of TempEncodingHelper::set()
+    - \c needs: QoreString::needsEncodingConversion() of \a str and the encoding (only with headers that have the
+      feature macro \c _QORE_HAS_STRING_NEEDS_ENCODING_CONVERSION)
+
+    Each result hash has the keys \c temp (TempEncodingHelper::is_temp()), \c same (the helper gives the string
+    passed itself), \c encoding (the name of the encoding of the string it gives) and \c bytes (the bytes of the string
+    it gives)
+
+    @throw ENCODING-CONVERSION-ERROR the conversion failed, as with QoreString::convertEncoding()
+*/
+hash<auto> cpp_api_temp_encoding_helper(string str, string encoding, *string next) {
+    const QoreEncoding* enc = QEM.findCreate(encoding);
+    // describes the string that the helper gives
+    auto describe = [](const TempEncodingHelper& h, const QoreString* src, ExceptionSink* xsink) -> QoreHashNode* {
+        const QoreString* s = *const_cast<TempEncodingHelper&>(h);
+        assert(s);
+        ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+        rv->setKeyValue("temp", h.is_temp(), xsink);
+        rv->setKeyValue("same", s == src, xsink);
+        rv->setKeyValue("encoding", new QoreStringNode(s->getEncoding()->getCode()), xsink);
+        SimpleRefHolder<BinaryNode> b(new BinaryNode);
+        b->append(s->c_str(), s->size());
+        rv->setKeyValue("bytes", b.release(), xsink);
+        return rv.release();
+    };
+
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    {
+        TempEncodingHelper h(str, enc, xsink);
+        if (*xsink) {
+            assert(!h);
+            return QoreValue();
+        }
+        rv->setKeyValue("ptr", describe(h, str, xsink), xsink);
+        if (next) {
+            int set_rv = h.set(next, enc, xsink);
+            if (*xsink) {
+                assert(!set_rv);
+                return QoreValue();
+            }
+            assert(set_rv == 1);
+            ReferenceHolder<QoreHashNode> n(describe(h, next, xsink), xsink);
+            n->setKeyValue("set_rv", static_cast<int64>(set_rv), xsink);
+            rv->setKeyValue("next", n.release(), xsink);
+        }
+    }
+    {
+        TempEncodingHelper h(*str, enc, xsink);
+        if (*xsink) {
+            assert(!h);
+            return QoreValue();
+        }
+        rv->setKeyValue("ref", describe(h, str, xsink), xsink);
+    }
+#ifdef _QORE_HAS_STRING_NEEDS_ENCODING_CONVERSION
+    rv->setKeyValue("needs", str->needsEncodingConversion(enc), xsink);
+#endif
+    return rv.release();
+}
+
+//! returns the byte size of a string that TempEncodingHelper gives in UTF-8 or in the encoding given (qore#8722)
+/** A light driver of the inline helper for tests and Release callgrind measurements of its cost in a binary module
+
+    @param str the string
+    @param encoding the encoding that the helper is to give, found at runtime; if missing, the helper is given the
+    constant \c QCS_UTF8
+
+    @return the size in bytes of the string that the helper gives
+
+    @throw ENCODING-CONVERSION-ERROR the conversion failed, as with QoreString::convertEncoding()
+*/
+int cpp_api_temp_encoding_helper_size(string str, *string encoding) [flags=RET_VALUE_ONLY] {
+    if (!encoding) {
+        TempEncodingHelper h(str, QCS_UTF8, xsink);
+        return h ? QoreValue(static_cast<int64>(h->size())) : QoreValue();
+    }
+    TempEncodingHelper h(str, QEM.findCreate(encoding), xsink);
+    return h ? QoreValue(static_cast<int64>(h->size())) : QoreValue();
+}
+
+//! appends converted text to a copy of a string with the C++ API, as a binary module does (qore#8722)
+/** The appended text is converted to the effective encoding of the target first; a target in a generic Unicode
+    encoding (\c "UTF-16", \c "UTF-32") that is empty before the append starts with the converted text, whose first
+    character can be a literal U+FEFF or U+FFFE
+
+    @param target the string appended to (a copy of it is changed)
+    @param src the string to append (not used by the \c "unicode" operations)
+    @param op the operation:
+    - \c "size": QoreString::concat(const QoreString*, size_t, ExceptionSink*) with \a a characters
+    - \c "pos": QoreString::concat(const QoreString&, qore_offset_t, ExceptionSink*) from character \a a
+    - \c "pos-len": QoreString::concat(const QoreString&, qore_offset_t, qore_offset_t, ExceptionSink*) of \a b
+      characters from character \a a
+    - \c "unicode": QoreString::concatUnicode(unsigned, ExceptionSink*) of the code point \a a
+    - \c "unicode-nox": QoreString::concatUnicode(unsigned) of the code point \a a
+    @param a see \a op
+    @param b see \a op
+
+    @return the changed copy of \a target
+*/
+string cpp_api_string_concat_converted(string target, string src, string op, int a, int b) {
+    SimpleRefHolder<QoreStringNode> rv(target->copy());
+    std::string o = op->c_str();
+    if (o == "size") {
+        rv->concat(src, static_cast<size_t>(a), xsink);
+    } else if (o == "pos") {
+        rv->concat(*src, static_cast<qore_offset_t>(a), xsink);
+    } else if (o == "pos-len") {
+        rv->concat(*src, static_cast<qore_offset_t>(a), static_cast<qore_offset_t>(b), xsink);
+    } else if (o == "unicode") {
+        rv->concatUnicode(static_cast<unsigned>(a), xsink);
+    } else if (o == "unicode-nox") {
+        if (rv->concatUnicode(static_cast<unsigned>(a))) {
+            return xsink->raiseException("STRING-CONCAT-ERROR", "concatUnicode(%u) failed", static_cast<unsigned>(a));
+        }
+    } else {
+        return xsink->raiseException("STRING-CONCAT-ERROR", "unknown operation '%s'", o.c_str());
+    }
+    return *xsink ? QoreValue() : QoreValue(rv.release());
+}
+
+//! checks a string made without an encoding, which is in US-ASCII (qore#8722)
+/** @param encoding the encoding to check against
+
+    @return a hash with the keys \c encoding (the name of the encoding of the string), \c needs
+    (QoreString::needsEncodingConversion() with the encoding) and \c temp (TempEncodingHelper::is_temp() of a helper
+    with the encoding)
+*/
+hash<auto> cpp_api_null_encoding_string(string encoding) {
+    const QoreEncoding* enc = QEM.findCreate(encoding);
+    QoreString s(static_cast<const QoreEncoding*>(nullptr));
+    s.concat("abc");
+    ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+    rv->setKeyValue("encoding", new QoreStringNode(s.getEncoding()->getCode()), xsink);
+#ifdef _QORE_HAS_STRING_NEEDS_ENCODING_CONVERSION
+    rv->setKeyValue("needs", s.needsEncodingConversion(enc), xsink);
+#endif
+    TempEncodingHelper h(s, enc, xsink);
+    if (*xsink) {
+        return QoreValue();
+    }
+    rv->setKeyValue("temp", h.is_temp(), xsink);
     return rv.release();
 }
 

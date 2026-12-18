@@ -112,8 +112,7 @@ class DbcsByteStructureTest inherits QUnit::Test {
     #! returns True if the system iconv converts the string to UTF-8
     private bool converts(string str) {
         try {
-            convert_encoding(str, "UTF-8");
-            return True;
+            return exists convert_encoding(str, "UTF-8");
         } catch (hash<ExceptionInfo> ex) {
             return False;
         }

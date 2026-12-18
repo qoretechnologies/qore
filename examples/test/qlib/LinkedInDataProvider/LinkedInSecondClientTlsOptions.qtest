@@ -1,0 +1,202 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with CA files, trust stores and pinned certificates of the second REST clients of the LinkedIn data providers on a shared connection manager
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The LinkedIn and LinkedIn Organizations data providers create second REST clients on the connection manager of
+    their own client: the client of the generic "make-api-call" action (for the provider's origin) and the client of
+    the media upload host.  They were created without the TLS options of the provider's client, so that their own
+    TLS options (which the clients that they create and their credential exchanges take) lacked its CA certificates
+    and trust store (qore#9124).  They now take the TLS options of the provider's client for their URL
+    (RestClientIo::getTlsOptionsForUrl()): its trust, and its pin for its own origin only.  A verification opt-out of
+    the provider's client applies to its own origin only too: an upload client of another origin gets a copy of the
+    shared connection manager without the opt-out and without the pin, with which the upload server is verified with
+    the trust of the provider's client.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires Mime
+%requires RestClientIo
+%requires LinkedInRestClient
+%requires LinkedInDataProvider
+%requires LinkedInOrganizationsDataProvider
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class LinkedInSecondClientTlsOptionsTest
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! Exposes the generic-call client of the LinkedIn data provider
+class TestGenericCallProvider inherits LinkedInDataProvider::LinkedInGetCurrentUserDataProvider {
+    constructor(LinkedInRestClient::LinkedInRestClientIo rest) : LinkedInGetCurrentUserDataProvider(rest) {}
+
+    *object genericCallClient() {
+        return getRestClientForGenericCallImpl();
+    }
+}
+
+#! Exposes the media upload client of the LinkedIn data provider
+class TestUploadProvider inherits LinkedInDataProvider::LinkedInUploadImageDataProvider {
+    constructor(LinkedInRestClient::LinkedInRestClientIo rest) : LinkedInUploadImageDataProvider(rest) {}
+
+    RestClientIo::RestClientIo uploadClient(string origin) {
+        return getUploadClient(origin);
+    }
+}
+
+#! Exposes the generic-call client of the LinkedIn Organizations data provider
+class TestOrgGenericCallProvider inherits LinkedInOrganizationsDataProvider::LinkedInOrganizationsDataProvider {
+    constructor(LinkedInRestClient::LinkedInRestClientIo rest) : LinkedInOrganizationsDataProvider(rest) {}
+
+    *object genericCallClient() {
+        return getRestClientForGenericCallImpl();
+    }
+}
+
+class LinkedInSecondClientTlsOptionsTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+        #! an upload server of another origin, with a certificate of another CA
+        *TlsClientOptionsServer upload;
+    }
+
+    constructor() : QUnit::Test("LinkedIn second client TLS options", "1.0") {
+        addTestCase("generic-call clients", \genericCallClients());
+        addTestCase("upload client", \uploadClient());
+        addTestCase("an opt-out does not reach an upload server of another origin", \uploadOptOut());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            s = new TlsClientOptionsServer(new OkHandler(), MimeTypeJson);
+            upload = new TlsClientOptionsServer(new OkHandler(), MimeTypeJson);
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+        delete upload;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    #! the TLS options of the provider's client: trust (a CA file, a trust store) and a pin
+    private list<hash<auto>> parentOptions() {
+        return (
+            {"ssl_ca_file": s.pki.ca_file},
+            {"ssl_trust_store": s.pki.trustStore()},
+            {"ssl_pinned_cert": s.pki.localhost_cert},
+            {"ssl_ca_file": s.pki.ca_file, "ssl_pinned_cert": s.pki.localhost_cert},
+        );
+    }
+
+    private LinkedInRestClient::LinkedInRestClientIo parent(hash<auto> opts) {
+        return new LinkedInRestClient::LinkedInRestClientIo({"url": s.url, "token": "test-token"} + opts);
+    }
+
+    #! checks the TLS options of a second client for a URL against those of the provider's client
+    private checkTls(RestClientIo::RestClientIo client, string url, hash<auto> opts, bool same_origin, string what) {
+        hash<auto> tls = client.getTlsOptionsForUrl(url);
+        if (opts.ssl_ca_file) {
+            assertEq(opts.ssl_ca_file, tls.ssl_ca_file, what + ": the CA file is kept");
+        }
+        if (opts.ssl_trust_store) {
+            assertEq(opts.ssl_trust_store.getId(), tls.ssl_trust_store.getId(), what + ": the trust store is kept");
+        }
+        # the pin of the provider's client is its connection manager's, which the second client shares, and which
+        # checks every connection of the manager
+        if (opts.ssl_pinned_cert && same_origin) {
+            assertEq(new SSLCertificate(opts.ssl_pinned_cert).getDER(), tls.ssl_pinned_cert.getDER(),
+                what + ": the pin is kept for the provider's origin");
+        }
+        # a credential exchange of the second client is verified with the trust of the provider's client
+        *hash<auto> cred = client.getCredentialTlsOptions();
+        if (opts.ssl_ca_file) {
+            assertEq(opts.ssl_ca_file, cred.ssl_ca_file, what + ": the credential exchange takes the CA file");
+        }
+    }
+
+    genericCallClients() {
+        checkPki();
+        foreach hash<auto> opts in (parentOptions()) {
+            string what = sprintf("%y", keys opts);
+            LinkedInRestClient::LinkedInRestClientIo rest = parent(opts);
+            foreach object p in (new TestGenericCallProvider(rest), new TestOrgGenericCallProvider(rest)) {
+                string label = sprintf("%s: %s", p.className(), what);
+                RestClientIo::RestClientIo client = p.genericCallClient();
+                assertTrue(client != rest, label + ": a second client");
+                # the request reaches the server through the shared connection manager
+                assertEq(True, client.restGet("/v2/me").body.ok, label);
+                checkTls(client, s.url, opts, True, label);
+            }
+        }
+    }
+
+    uploadClient() {
+        checkPki();
+        foreach hash<auto> opts in (parentOptions()) {
+            string what = sprintf("%y", keys opts);
+            TestUploadProvider p(parent(opts));
+            # the provider's own origin
+            RestClientIo::RestClientIo client = p.uploadClient(s.url);
+            assertEq(True, client.restGet("/upload").body.ok, what);
+            checkTls(client, s.url, opts, True, what + ": own origin");
+            # another origin: the trust (the client is not used)
+            checkTls(p.uploadClient("https://upload.invalid"), "https://upload.invalid", opts, False,
+                what + ": other origin");
+            # which is what the provider's client gives a client of another origin: no pin
+            assertFalse(exists p.getRestClient().getTlsOptionsForUrl("https://upload.invalid").ssl_pinned_cert,
+                what + ": no pin of the provider's client for another origin");
+        }
+    }
+
+    uploadOptOut() {
+        checkPki();
+        foreach hash<auto> optout in ({"accept_all_certs": True}, {"ssl_verify_cert": False},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            string what = sprintf("%y", optout);
+            # without trust for the upload server, it is refused: the opt-out is the API's
+            {
+                TestUploadProvider p(parent(optout));
+                assertEq(True, p.uploadClient(s.url).restGet("/upload").body.ok, what + ": own origin");
+                RestClientIo::RestClientIo client = p.uploadClient(upload.url);
+                assertTrue(client.getConnectionManager() != p.getRestClient().getConnectionManager(),
+                    what + ": a copy of the manager");
+                bool reached = False;
+                try {
+                    client.restGet("/upload");
+                    reached = True;
+                } catch (hash<ExceptionInfo> ex) {
+                    assertRegex("(?i)certificate|verif", ex.desc, what + ": the upload server is verified");
+                }
+                assertFalse(reached, what + ": the upload server is reached without verification");
+            }
+            # with the CA of the upload server, it is verified and reached
+            TestUploadProvider p(parent(optout + {"ssl_ca_file": upload.pki.ca_file}));
+            assertEq(True, p.uploadClient(s.url).restGet("/upload").body.ok, what + ": own origin with a CA file");
+            assertEq(True, p.uploadClient(upload.url).restGet("/upload").body.ok, what + ": the upload server");
+        }
+        # a pinned provider's upload server of another origin is verified with its trust, without the pin
+        TestUploadProvider p(parent({"ssl_pinned_cert": s.pki.localhost_cert, "ssl_ca_file": upload.pki.ca_file}));
+        assertEq(True, p.uploadClient(upload.url).restGet("/upload").body.ok, "pinned: the upload server");
+        # without an opt-out or a pin, the upload client shares the manager
+        TestUploadProvider shared(parent({"ssl_ca_file": s.pki.ca_file}));
+        assertTrue(shared.uploadClient(upload.url).getConnectionManager()
+            == shared.getRestClient().getConnectionManager(), "the shared manager");
+    }
+}

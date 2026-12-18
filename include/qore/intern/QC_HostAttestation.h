@@ -55,7 +55,7 @@ static constexpr unsigned QORE_MAX_HOST_ATTESTATIONS = 64;
 //! The private data of a HostAttestation object (qore#8257)
 /** Immutable once created: the owner Program and the allowed set are given by ID, which is never reused
 */
-class QoreHostAttestation : public AbstractPrivateData {
+class DLLLOCAL QoreHostAttestation : public AbstractPrivateData {
 public:
     //! creates the attestation with the given index; the IDs of the owner and of the allowed Programs
     DLLLOCAL QoreHostAttestation(unsigned index, qore_program_id_t owner_id, std::vector<qore_program_id_t>&& allowed)
@@ -90,7 +90,7 @@ private:
 };
 
 //! The private data of a HostAttestationSnapshot object: the origin captured, bound to its attestation (qore#8257)
-class QoreHostAttestationSnapshot : public AbstractPrivateData {
+class DLLLOCAL QoreHostAttestationSnapshot : public AbstractPrivateData {
 public:
     //! takes a new reference to \a att
     DLLLOCAL QoreHostAttestationSnapshot(QoreHostAttestation* att, const QoreChainOrigin& origin)

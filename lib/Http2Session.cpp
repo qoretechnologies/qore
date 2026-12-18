@@ -50,6 +50,7 @@
 #include "qore/intern/SocketSyncPoll.h"
 #include "qore/intern/qore_socket_private.h"
 #include "qore/intern/QoreAsyncIoLogger.h"
+#include "qore/intern/qore_url_authority.h"
 
 #include <algorithm>
 #include <atomic>
@@ -740,7 +741,7 @@ static void buildRegularHeaders(std::vector<nghttp2_nv>& nva,
             continue;
         }
         std::transform(lname.begin(), lname.end(), lname.begin(), [](unsigned char c) {
-            return static_cast<char>(qore_tolower(c));
+            return static_cast<char>(qore_ascii_tolower(c));
         });
         if (lname[0] == ':') {
             continue;
@@ -782,12 +783,16 @@ int32_t Http2Session::submitRequestImpl(const char* method, const char* path,
         const void* body, size_t body_len, ExceptionSink* xsink,
         bool streaming) {
     // Build headers outside the lock - no session state access needed here
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, true, xsink)) {
+        return -1;
+    }
     std::vector<nghttp2_nv> nva;
     nva.reserve(headers.size() + 5);
 
     // Extract pseudo-headers and special headers from the input
     std::string method_str(method);
-    std::string path_str(path);
+    std::string path_str(path ? path : "");
     std::string scheme_str;
     std::string authority;
     std::string protocol;
@@ -799,7 +804,7 @@ int32_t Http2Session::submitRequestImpl(const char* method, const char* path,
             authority = h.second;
         } else if (h.first == ":protocol") {
             protocol = h.second;
-        } else if (!strcasecmp(h.first.c_str(), "host") && authority.empty()) {
+        } else if (!qore_ascii_strcasecmp(h.first.c_str(), "host") && authority.empty()) {
             authority = h.second;
         }
     }
@@ -810,27 +815,39 @@ int32_t Http2Session::submitRequestImpl(const char* method, const char* path,
         return -1;
     }
 
+    // a CONNECT request that is not an extended CONNECT has only the ":method" and ":authority" pseudo-headers, with
+    // the target in ":authority" (RFC 9113 section 8.5); the request built here would have the pseudo-headers of
+    // another request, which a server rejects as malformed, so it is refused before it is sent (qore#9089; support
+    // for it is qore#9133)
+    if (protocol.empty() && method_str == "CONNECT") {
+        xsink->raiseException("HTTP2-CONNECT-UNSUPPORTED", "a CONNECT request without a \":protocol\" "
+            "pseudo-header (that is not an extended CONNECT request) cannot be sent on an HTTP/2 connection; the "
+            "request was not sent");
+        return -1;
+    }
+
     if (scheme_str.empty()) {
         scheme_str = scheme;
     }
 
-    // Defensive path normalization: RFC 9113 §8.3.1 requires ":path" to
-    // contain a "path-absolute" production (leading "/") for normal methods.
-    // Only CONNECT omits :path, and "OPTIONS *" uses the asterisk-form.
-    // nghttp2 enforces the rule client-side and strict H2 servers reject
-    // requests whose :path does not start with "/", closing the stream
-    // before the handler runs.  Silently prepend the slash here and log a
-    // warning so the caller can find and fix the root cause instead of
-    // chasing a mysterious PROTOCOL_ERROR or stream-reset.
-    if (!path_str.empty() && path_str[0] != '/' && method_str != "CONNECT"
-            && !(method_str == "OPTIONS" && path_str == "*")) {
-        qore_async_io_log(QORE_LOG_LEVEL_WARN,
-            "Http2Session::submitRequestImpl: caller passed non-absolute "
-            ":path %s for method %s — auto-prepending leading '/' to avoid "
-            "H2 PROTOCOL_ERROR rejection; fix the caller to pass an "
-            "absolute path",
-            path_str.c_str(), method_str.c_str());
-        path_str.insert(path_str.begin(), '/');
+    // the request target, by the rule for every HTTP client request (qore#9089): ":path" is in origin-form (RFC 9113
+    // section 8.3.1), with a leading '/' prefixed if missing, except "*" for OPTIONS; a CONNECT request here is an
+    // extended CONNECT request (see above)
+    {
+        std::string target_buf;
+        QoreHttpTargetForm target_form;
+        const char* target = qore_http_request_target(method_str.c_str(), path_str.c_str(), target_buf,
+            target_form, !protocol.empty());
+        if (target != path_str.c_str()) {
+            path_str = target;
+        }
+    }
+    // the method and target sent may come from the caller's ":method" and ":path" pseudo-headers, so the values that
+    // are sent are checked here, for every HTTP/2 client request (qore#9089); a refused request was not sent, and it
+    // is not an error of the connection
+    if (q_check_http_request_line_parts(method_str.c_str(), method_str.size(), path_str.c_str(), path_str.size(),
+            "HTTP2-REQUEST-ERROR", xsink)) {
+        return -1;
     }
 
     // Add :method pseudo-header
@@ -993,6 +1010,10 @@ int Http2Session::submitResponseImpl(int32_t stream_id, int status_code,
     if (h2_check_final_status(status_code, "HTTP2-ERROR", xsink)) {
         return -1;
     }
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, false, xsink)) {
+        return -1;
+    }
     // is_server is set once at construction and never changes — safe to read without lock
     if (!is_server) {
         xsink->raiseException("HTTP2-ERROR", "cannot submit response on client session");
@@ -1081,6 +1102,10 @@ int Http2Session::submitResponseStreaming(int32_t stream_id, int status_code,
     if (h2_check_final_status(status_code, "HTTP2-ERROR", xsink)) {
         return -1;
     }
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, false, xsink)) {
+        return -1;
+    }
     // is_server is set once at construction and never changes — safe to read without lock
     if (!is_server) {
         xsink->raiseException("HTTP2-ERROR", "cannot submit response on client session");
@@ -1158,6 +1183,10 @@ int Http2Session::submitResponseStreaming(int32_t stream_id, int status_code,
 
 int32_t Http2Session::submitPushPromise(int32_t stream_id, const char* path,
         const qore_http_header_pairs_t& headers, ExceptionSink* xsink) {
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, false, xsink)) {
+        return -1;
+    }
     std::lock_guard<std::recursive_mutex> lg(m);
     if (!is_server) {
         xsink->raiseException("HTTP2-ERROR", "cannot submit push promise on client session");
@@ -1170,7 +1199,7 @@ int32_t Http2Session::submitPushPromise(int32_t stream_id, const char* path,
 
     // Add pseudo-headers
     std::string method_str("GET");
-    std::string path_str(path);
+    std::string path_str(path ? path : "");
     std::string scheme_str(scheme);  // Use stored scheme for h2c support
 
     nghttp2_nv nv_method = {
@@ -1644,6 +1673,7 @@ int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
         }
         ~ResponseSendWatchUpdater() {
             h2.updateResponseSendWatches();
+            h2.updateClientSendProgress();
             // the bounded bodies whose END_STREAM frame has been written are done (qore#7653)
             h2.updateBoundBodiesWritten();
             // a body whose source has no data ready, and whose data that its client held back has been sent now,
@@ -1707,6 +1737,16 @@ int Http2Session::sendPendingData(int timeout_ms, ExceptionSink* xsink) {
             }
             send_buffer.insert(send_buffer.end(), data, data + len);
             total_collected += len;
+            if (!client_frames_serialized.empty()) {
+                uint64_t frame_end_pos = send_buffer_base + send_buffer.size();
+                for (auto& csf : client_frames_serialized) {
+                    csf.end_pos = frame_end_pos;
+                    auto& prog = client_send_progress[csf.stream_id];
+                    prog.has_send_progress = true;
+                    prog.pending_frames.push_back(csf);
+                }
+                client_frames_serialized.clear();
+            }
         }
 
         // nghttp2 reports a frame as sent while returning its data, so each END_STREAM frame of a watched response
@@ -2516,6 +2556,7 @@ void Http2Session::cleanupStream(int32_t stream_id) {
                 stream_id);
             fflush(stderr);
         }
+        saveClientRecvProgressLocked(*it->second);
         streams.erase(it);
     }
     // the handler is done with the stream, so it sends nothing more on it: the record of a reset by the peer is not
@@ -2872,6 +2913,17 @@ int Http2Session::onFrameSendCallback(nghttp2_session* session,
     } else if (frame->hd.type == NGHTTP2_HEADERS) {
         bool end_stream = (frame->hd.flags & NGHTTP2_FLAG_END_STREAM) != 0;
         bool end_headers = (frame->hd.flags & NGHTTP2_FLAG_END_HEADERS) != 0;
+        if (h2 && !h2->is_server && h2->track_client_send_progress && frame->hd.stream_id > 0) {
+            Http2StreamInfo* s = h2->getStream(frame->hd.stream_id);
+            if (s && !s->send_progress_consumed) {
+                ClientSendFrame csf{frame->hd.stream_id, 0, true, end_stream, 0};
+                try {
+                    h2->client_frames_serialized.push_back(csf);
+                } catch (const std::bad_alloc&) {
+                    return NGHTTP2_ERR_CALLBACK_FAILURE;
+                }
+            }
+        }
         if (http2DebugEnabled()) {
             fprintf(stderr, "HTTP2 DEBUG: send HEADERS stream=%d END_STREAM=%d END_HEADERS=%d\n",
                 frame->hd.stream_id, end_stream ? 1 : 0, end_headers ? 1 : 0);
@@ -2879,6 +2931,19 @@ int Http2Session::onFrameSendCallback(nghttp2_session* session,
         }
     } else if (frame->hd.type == NGHTTP2_DATA) {
         bool end_stream = (frame->hd.flags & NGHTTP2_FLAG_END_STREAM) != 0;
+        if (h2 && !h2->is_server && h2->track_client_send_progress && frame->hd.stream_id > 0) {
+            Http2StreamInfo* s = h2->getStream(frame->hd.stream_id);
+            if (s && !s->is_connect && !s->send_progress_consumed) {
+                int64_t payload = static_cast<int64_t>(frame->hd.length > frame->data.padlen
+                    ? (frame->hd.length - frame->data.padlen) : 0);
+                ClientSendFrame csf{frame->hd.stream_id, payload, false, end_stream, 0};
+                try {
+                    h2->client_frames_serialized.push_back(csf);
+                } catch (const std::bad_alloc&) {
+                    return NGHTTP2_ERR_CALLBACK_FAILURE;
+                }
+            }
+        }
         if (http2DebugEnabled()) {
             fprintf(stderr, "HTTP2 DEBUG: send DATA stream=%d len=%d END_STREAM=%d\n",
                 frame->hd.stream_id, (int)frame->hd.length, end_stream ? 1 : 0);
@@ -2937,6 +3002,64 @@ void Http2Session::updateResponseSendWatches() {
             ++i;
         }
     }
+}
+
+void Http2Session::updateClientSendProgress() {
+    if (client_send_progress.empty()) {
+        return;
+    }
+    uint64_t written = send_buffer_base + send_offset;
+    int64_t now_us = 0;
+    for (auto& [sid, prog] : client_send_progress) {
+        while (!prog.pending_frames.empty() && written >= prog.pending_frames.front().end_pos) {
+            const ClientSendFrame& f = prog.pending_frames.front();
+            if (f.is_headers) {
+                prog.headers_sent = true;
+            } else {
+                prog.body_bytes_sent += f.payload_bytes;
+            }
+            if (f.end_stream && !prog.end_stream_sent) {
+                if (!now_us) {
+                    now_us = q_get_monotonic_us();
+                }
+                prog.end_stream_sent = true;
+                prog.end_stream_us = now_us;
+            }
+            prog.pending_frames.pop_front();
+        }
+    }
+}
+
+bool Http2Session::getClientStreamSendProgress(int32_t stream_id, bool& headers_sent_out,
+        int64_t& body_bytes_sent_out, bool& end_stream_sent_out, int64_t& end_stream_us_out,
+        bool erase, int64_t* rx_bytes_out) {
+    std::lock_guard<std::recursive_mutex> lg(m);
+    Http2StreamInfo* s = getStream(stream_id);
+    int64_t live_rx = s ? s->getClientRecvBytes() : 0;
+    if (erase && s) {
+        s->send_progress_consumed = true;
+    }
+    auto it = client_send_progress.find(stream_id);
+    if (rx_bytes_out) {
+        int64_t snap_rx = (it != client_send_progress.end()) ? it->second.rx_bytes : 0;
+        *rx_bytes_out = snap_rx > live_rx ? snap_rx : live_rx;
+    }
+    if (it == client_send_progress.end()) {
+        headers_sent_out = false;
+        body_bytes_sent_out = 0;
+        end_stream_sent_out = false;
+        end_stream_us_out = 0;
+        return false;
+    }
+    bool has_send = it->second.has_send_progress;
+    headers_sent_out = it->second.headers_sent;
+    body_bytes_sent_out = it->second.body_bytes_sent;
+    end_stream_sent_out = it->second.end_stream_sent;
+    end_stream_us_out = it->second.end_stream_us;
+    if (erase) {
+        client_send_progress.erase(it);
+    }
+    return has_send;
 }
 
 void Http2Session::failResponseSendWatch(int32_t stream_id) {
@@ -3036,6 +3159,10 @@ int Http2Session::onFrameRecvCallback(nghttp2_session* session,
                     if (frame->headers.cat == NGHTTP2_HCAT_HEADERS) {
                         // Trailer HEADERS frame (after initial headers + body data)
                         stream->receiving_trailers = false;
+                        if (!h2->is_server) {
+                            stream->client_recv_header_bytes +=
+                                HttpClientEventSink::estimateHttpHeaderMapBytes(stream->trailers);
+                        }
                         if (http2DebugEnabled()) {
                             fprintf(stderr,
                                 "HTTP2 DEBUG: trailer headers complete stream=%d "
@@ -3053,6 +3180,10 @@ int Http2Session::onFrameRecvCallback(nghttp2_session* session,
                     } else {
                         // Initial HEADERS (request or response)
                         stream->headers_complete = true;
+                        if (!h2->is_server && stream->status_code >= 200) {
+                            stream->client_recv_header_bytes =
+                                HttpClientEventSink::estimateHttpHeaderMapBytes(stream->headers);
+                        }
                         // record the response header for the event sink of the client that issued the
                         // request: the stream is erased from the session as soon as its response
                         // completes, which can happen before the caller's poll operation runs again
@@ -3272,6 +3403,9 @@ int Http2Session::onDataChunkRecvCallback(nghttp2_session* session, uint8_t flag
         printd(5, "onDataChunkRecvCallback: discarding %zu bytes of oversized body on stream %d\n", len, stream_id);
     } else if (stream) {
         stream->body.insert(stream->body.end(), data, data + len);
+        if (!h2->is_server && !stream->is_connect) {
+            stream->client_recv_body_bytes += static_cast<int64_t>(len);
+        }
         printd(5, "onDataChunkRecvCallback stream body_size now=%zu\n", stream->body.size());
         // a client response body that is returned whole is limited by the client's maximum response body size;
         // one delivered incrementally to a streaming consumer and a CONNECT tunnel are not
@@ -3461,6 +3595,7 @@ int Http2Session::onStreamCloseCallback(nghttp2_session* session, int32_t stream
                 if (info.is_connect
                         ? (h2->is_server && (!info.dispatched || (info.tunnel_released && info.body.empty())))
                         : (!info.dispatched || (info.handler_done && !info.body_consumer))) {
+                    h2->saveClientRecvProgressLocked(info);
                     h2->streams.erase(it);
                 }
             }
@@ -4225,6 +4360,15 @@ int Http2Session::submitTrailers(int32_t stream_id,
     }
     printd(5, "submitTrailers() stream_id=%d trailer_count=%zu\n", stream_id, trailers.size());
 
+    // a trailer section with a field that cannot be in one is refused before anything is sent: an intermediary that
+    // writes it to an HTTP/1.1 message would write a CR or LF in a value, or a name that is not a token, as given
+    for (const auto& t : trailers) {
+        if (q_check_http_trailer_field(t.first.c_str(), t.first.size(), t.second.c_str(), t.second.size(),
+                "HTTP-HEADER-ERROR", xsink)) {
+            return -1;
+        }
+    }
+
     // Validate that the stream exists — the stream may have been moved to completed_streams
     // after markStreamComplete(), but the data provider should still be active for response
     // streaming.  Check both streams and pending_data_providers (same pattern as sendStreamData).
@@ -4260,7 +4404,7 @@ int Http2Session::submitTrailers(int32_t stream_id,
                 continue;
             }
             std::transform(lname.begin(), lname.end(), lname.begin(), [](unsigned char c) {
-                return static_cast<char>(qore_tolower(c));
+                return static_cast<char>(qore_ascii_tolower(c));
             });
             if (lname[0] != ':') {
                 dp_it->second->pending_trailers.emplace_back(std::move(lname), t.second);
@@ -4304,7 +4448,7 @@ int Http2Session::submitTrailers(int32_t stream_id,
                 continue;
             }
             std::transform(lname.begin(), lname.end(), lname.begin(), [](unsigned char c) {
-                return static_cast<char>(qore_tolower(c));
+                return static_cast<char>(qore_ascii_tolower(c));
             });
             if (lname[0] == ':') {
                 continue;
@@ -4341,6 +4485,10 @@ void Http2Session::setStreamType(int32_t stream_id, Http2StreamType type) {
 int Http2Session::submitConnectResponse(int32_t stream_id, int status_code,
         const qore_http_header_pairs_t& headers, ExceptionSink* xsink) {
     if (h2_check_final_status(status_code, "HTTP2-ERROR", xsink)) {
+        return -1;
+    }
+    // a CR or LF in a field would end it and start another one where an intermediary writes the message to HTTP/1.1
+    if (q_check_http_fields(headers, false, xsink)) {
         return -1;
     }
     std::lock_guard<std::recursive_mutex> lg(m);
@@ -4396,7 +4544,7 @@ int Http2Session::submitConnectResponse(int32_t stream_id, int status_code,
         // RFC 7540 Section 8.1.2.2: Skip connection-specific headers (forbidden in HTTP/2)
         std::string lname = h.first;
         std::transform(lname.begin(), lname.end(), lname.begin(),
-            [](unsigned char c) { return qore_tolower(c); });
+            [](unsigned char c) { return qore_ascii_tolower(c); });
         if (isForbiddenResponseHeader(lname)) {
             continue;
         }
@@ -4458,6 +4606,10 @@ int Http2Session::submitConnectResponse(int32_t stream_id, int status_code,
 void Http2Session::setStreamInputStream(int32_t stream_id, InputStream* is, ExceptionSink* xsink,
         int64_t content_length) {
     std::lock_guard<std::recursive_mutex> lg(m);
+    if (isSessionClosed()) {
+        xsink->raiseException("HTTP2-ERROR", "HTTP/2 session is closed");
+        return;
+    }
     if (!is->isIoThreadSafe()) {
         xsink->raiseException("HTTP2-ERROR", "InputStream is not I/O thread safe");
         return;
@@ -4822,7 +4974,16 @@ void Http2Session::processStreamInputStream(int32_t stream_id, StreamInputStream
 }
 
 void Http2Session::processStreamInputStreams(ExceptionSink* xsink) {
-    std::lock_guard<std::recursive_mutex> lg(m);
+    if (isSessionClosed()) {
+        cleanupStreamInputStreams();
+        return;
+    }
+    std::unique_lock<std::recursive_mutex> lg(m);
+    if (isSessionClosed()) {
+        lg.unlock();
+        cleanupStreamInputStreams();
+        return;
+    }
     // the bounds of the bodies are checked first, so that a body that ends is cleaned up in this pass (qore#7280)
     checkInputStreamSendBound(xsink);
     if (*xsink) {
@@ -4876,23 +5037,41 @@ void Http2Session::processStreamInputStreams(ExceptionSink* xsink) {
 }
 
 void Http2Session::cleanupStreamInputStreams() {
-    // Called only from ~Http2Session() when shared_ptr refcount has reached 0; no I/O thread
-    // can access this session concurrently, and unassignThreadOf() is a lock-free atomic CAS
-    // that safely releases each stream's thread assignment from any thread (qore#8547).
-    for (auto& [stream_id, info] : stream_input_streams_) {
-        if (info.claim_tid >= 0) {
-            ExceptionSink tmp;
-            info.input_stream->unassignThreadOf(info.claim_tid, &tmp);
-            assert(!tmp);
-            info.claim_tid = -1;
-            if (tmp) {
-                tmp.clear();
+    // Thread-safe and idempotent: called on session close/abort while another thread may still
+    // hold a shared_ptr<Http2Session> (e.g. a deferred poll-operation release, an in-flight
+    // io_uring completion, or a transient lookup), and as a backstop from ~Http2Session()
+    // (qore#8547, qore#9115).  Swap the map out AND execute every lock-free atomic
+    // unassignThreadOf() CAS under m so any concurrent caller of cleanupStreamInputStreams()
+    // that acquires m and observes an empty map is strictly serialized AFTER every stream's
+    // recorded TID has been released.  Keep potentially reentrant stream reference destruction
+    // outside m (when streams_to_release leaves scope below).
+    std::unordered_map<int32_t, StreamInputStreamInfo> streams_to_release;
+    {
+        std::lock_guard<std::recursive_mutex> lg(m);
+        streams_to_release.swap(stream_input_streams_);
+        bound_bodies.clear();
+        rate_ended_bodies.clear();
+        has_active_input_streams_.store(false, std::memory_order_release);
+#ifdef DEBUG
+        if (!streams_to_release.empty()) {
+            if (qore_dbg_stream_cleanup_hold_hook_t hook =
+                    qore_dbg_stream_cleanup_hold_hook.load(std::memory_order_acquire)) {
+                hook("h2");
+            }
+        }
+#endif
+        for (auto& [stream_id, info] : streams_to_release) {
+            if (info.claim_tid >= 0) {
+                ExceptionSink tmp;
+                info.input_stream->unassignThreadOf(info.claim_tid, &tmp);
+                assert(!tmp);
+                info.claim_tid = -1;
+                if (tmp) {
+                    tmp.clear();
+                }
             }
         }
     }
-    stream_input_streams_.clear();
-    bound_bodies.clear();
-    has_active_input_streams_.store(false, std::memory_order_release);
 }
 
 void Http2Session::setInputStreamSendBound(int64_t min_rate, int64_t window_ms, int64_t stall_ms) {

@@ -4,7 +4,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -74,6 +74,7 @@ protected:
         if (!obj->isValid()) {
             return QoreValue();
         }
+        qore_mark_weak_object_borrow(obj);
         return obj;
     }
 

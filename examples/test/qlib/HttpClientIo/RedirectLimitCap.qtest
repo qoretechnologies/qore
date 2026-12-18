@@ -1,0 +1,268 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# The max_redirects option of a connection manager bounds every request made with it: a request that asks for more
+# redirects (the max_redirects option of the request, of a poll operation, or the request_max_redirects option of a
+# RestClientIo client on the manager) follows at most as many as the manager allows; a manager that allows none, as
+# the own manager of the client of a token request, never repeats a request at the target of a redirect
+# (qoretechnologies/qore#9035)
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Mime
+%requires json
+%requires Logger
+%requires HttpServer
+%requires HttpClientIo
+%requires HttpClientStreamingIo
+%requires RestClientIo
+%requires DataProvider
+
+%modern
+%no-child-restrictions
+
+%exec-class RedirectLimitCapTest
+
+#! An HTTP endpoint that answers every request with the status code and Location of the current probe row, or counts
+#! the requests that reach it
+class ProbeEndpoint inherits AbstractHttpRequestHandler {
+    public {
+        string url;
+    }
+
+    private {
+        HttpServer server;
+        Mutex m();
+        int hits = 0;
+        *int code;
+        *string location;
+    }
+
+    constructor(string node) {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("cap", LoggerLevel::getLevelInfo())});
+        server.setDefaultHandler("all", self);
+        try {
+            url = sprintf("http://%s:%d", node, server.addListener(<HttpListenerOptionInfo>{
+                "node": node,
+                "service": 0,
+            }).port);
+        } catch (hash<ExceptionInfo> ex) {
+            # the destructor is not run when the constructor fails: the server is stopped here, or its threads would
+            # keep the process running
+            delete server;
+            rethrow;
+        }
+    }
+
+    destructor() {
+        delete server;
+    }
+
+    setRedirect(*int code, *string location) {
+        AutoLock al(m);
+        self.code = code;
+        self.location = location;
+    }
+
+    hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        AutoLock al(m);
+        ++hits;
+        if (code) {
+            return makeResponse(code, "", {"Location": location});
+        }
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": MimeTypeJson});
+    }
+
+    int getHits() {
+        AutoLock al(m);
+        return hits;
+    }
+}
+
+#! Reports the close event of an SSE observable
+class SseCloseObserver inherits DataProvider::Observer {
+    private {
+        Queue closed;
+    }
+
+    constructor(Queue closed) {
+        self.closed = closed;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id == HttpClientStreamingIo::EVENT_SSE_CLOSED) {
+            closed.push(data_);
+        }
+    }
+}
+
+#! A poll operation whose subclass raises its redirect limit after the operation was created
+class RaisedLimitPollOperation inherits HttpClientRequestPollOperation {
+    constructor(HttpClientConnectionManager mgr, string url, *data body)
+            : HttpClientRequestPollOperation(mgr, url, "POST", NOTHING, body) {
+        opts.max_redirects = 5;
+    }
+}
+
+class RedirectLimitCapTest inherits QUnit::Test {
+    private {
+        #! the redirecting endpoint
+        *ProbeEndpoint redirector;
+        #! the target on another port of the same host
+        *ProbeEndpoint other_port;
+        #! the target on another host (127.0.0.2, a loopback address that Linux routes without configuration; macOS
+        #! does not by default, so the other-host rows are skipped only there)
+        *ProbeEndpoint other_host;
+    }
+
+    constructor() : Test("RedirectLimitCapTest", "1.0", \ARGV) {
+        addTestCase("the manager's limit bounds every request path", \capTest());
+        addTestCase("a request without its own limit follows as the manager allows", \controlTest());
+        addTestCase("a negative request limit is refused on every path", \negativeTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        redirector = new ProbeEndpoint("127.0.0.1");
+        other_port = new ProbeEndpoint("127.0.0.1");
+        try {
+            other_host = new ProbeEndpoint("127.0.0.2");
+        } catch (hash<ExceptionInfo> ex) {
+            # only macOS lacks the address by default; anywhere else a failure to listen there fails the test, so
+            # that the other-host rows are never dropped silently
+            if (Platform.OS != "Darwin") {
+                rethrow;
+            }
+            printf("no listener on 127.0.0.2 on macOS (%s); the other-host rows are skipped\n", ex.err);
+        }
+    }
+
+    globalTearDown() {
+        delete redirector;
+        delete other_port;
+        delete other_host;
+    }
+
+    #! the request paths that take a request limit: each sends a POST with a body to the redirector, asking for 5
+    #! redirects, on the manager given
+    list<hash<auto>> paths(HttpClientConnectionManager mgr) {
+        string u = redirector.url;
+        return (
+            {"name": "request()", "run": sub () {
+                mgr.request(u, "POST", "/token", NOTHING, "secret=1", NOTHING, True,
+                    <HttpClientRequestOptions>{"max_redirects": 5});
+            }},
+            {"name": "requestAsync()", "run": sub () {
+                mgr.requestAsync(u, "POST", "/token", NOTHING, "secret=1", True,
+                    <HttpClientRequestOptions>{"max_redirects": 5}).get();
+            }},
+            {"name": "HttpClientRequestPollOperation startAsync()", "run": sub () {
+                (new HttpClientRequestPollOperation(mgr, u + "/token", "POST", NOTHING, "secret=1",
+                    <HttpClientRequestPollOptions>{"max_redirects": 5})).startAsync().get();
+            }},
+            {"name": "HttpClientRequestPollOperation continuePoll()", "run": sub () {
+                HttpClientRequestPollOperation op(mgr, u + "/token", "POST", NOTHING, "secret=1",
+                    <HttpClientRequestPollOptions>{"max_redirects": 5});
+                while (*hash<SocketPollInfo> info = op.continuePoll()) {
+                    Socket::poll((info,), 30s);
+                }
+                op.getOutput();
+            }},
+            {"name": "HttpClientRequestPollOperation subclass raising its limit", "run": sub () {
+                (new RaisedLimitPollOperation(mgr, u + "/token", "secret=1")).startAsync().get();
+            }},
+            {"name": "RestClientIo restDoRawRequest()", "run": sub () {
+                RestClientIo rc({"url": u, "request_max_redirects": 5}, mgr);
+                rc.restDoRawRequest("POST", "/token", binary("secret=1"));
+            }},
+            {"name": "RestClientIo restSseReader()", "run": sub () {
+                RestClientIo rc({"url": u, "request_max_redirects": 5}, mgr);
+                rc.restSseReader("POST", "/token", NOTHING, binary("secret=1")).readEvent(5s);
+            }},
+            {"name": "RestClientIo asynchronous request", "run": sub () {
+                RestClientIo rc({"url": u, "request_max_redirects": 5}, mgr);
+                rc.doRequestRawAsyncWithNotifier("POST", "/token", NOTHING, binary("secret=1"), new EventNotifier())
+                    .future.get();
+            }},
+            {"name": "RestClientIo restObserveSse()", "run": sub () {
+                RestClientIo rc({"url": u, "request_max_redirects": 5}, mgr);
+                HttpClientStreamingIo::SseObservable obs = rc.restObserveSse("POST", "/token", binary("secret=1"));
+                Queue closed();
+                obs.registerObserver(new SseCloseObserver(closed));
+                obs.observersReady();
+                on_exit obs.stopEvents();
+                hash<auto> evt = closed.get(60s);
+                if (evt.error) {
+                    throw evt.error.err, evt.error.desc;
+                }
+            }},
+        );
+    }
+
+    #! Runs each path for each redirect code and target and checks that the target is not reached
+    private probe(HttpClientConnectionManager mgr, string label) {
+        list<hash<auto>> targets = ({"name": "another port", "ep": other_port},);
+        if (other_host) {
+            targets += {"name": "another host", "ep": other_host};
+        }
+        foreach hash<auto> p in (paths(mgr)) {
+            foreach int code in ((301, 302, 303, 307, 308)) {
+                foreach hash<auto> t in (targets) {
+                    redirector.setRedirect(code, t.ep.url + "/landing");
+                    int before = redirector.getHits();
+                    int target_before = t.ep.getHits();
+                    try {
+                        p.run();
+                    } catch (hash<ExceptionInfo> ex) {
+                        # the redirect is refused (or, with passthru, returned)
+                    }
+                    string row = sprintf("%s, %s, %d, %s", label, p.name, code, t.name);
+                    assertEq(before + 1, redirector.getHits(), row + ": the endpoint is reached once");
+                    assertEq(target_before, t.ep.getHits(), row + ": the target is not reached");
+                }
+            }
+        }
+    }
+
+    capTest() {
+        # a manager that allows no redirects: every path asks for 5 and follows none
+        HttpClientConnectionManager none(<HttpClientConnectionManagerOptions>{"max_redirects": 0});
+        on_exit none.closeAll();
+        probe(none, "manager limit 0");
+        assertEq(0, none.getRequestMaxRedirects(5));
+    }
+
+    controlTest() {
+        # the same paths on a manager that allows redirects, without a limit of their own, follow one redirect to the
+        # target: the probe would see a path that follows
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_redirects": 5});
+        on_exit mgr.closeAll();
+        redirector.setRedirect(307, other_port.url + "/landing");
+        int before = other_port.getHits();
+        mgr.request(redirector.url, "POST", "/token", NOTHING, "x=1");
+        (new HttpClientRequestPollOperation(mgr, redirector.url + "/token", "POST", NOTHING, "x=1")).startAsync().get();
+        (new HttpClientRequestPollOperation(mgr, redirector.url + "/token", "POST", NOTHING, "x=1",
+            <HttpClientRequestPollOptions>{"max_redirects": 2})).startAsync().get();
+        assertEq(before + 3, other_port.getHits(), "requests within the manager's limit follow the redirect");
+    }
+
+    negativeTest() {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_redirects": 5});
+        on_exit mgr.closeAll();
+        int before = redirector.getHits();
+        assertThrows("HTTPCLIENT-OPTION-ERROR", sub () {
+            new HttpClientRequestPollOperation(mgr, redirector.url + "/token", "POST", NOTHING, "x=1",
+                <HttpClientRequestPollOptions>{"max_redirects": -1});
+        });
+        assertThrows("HTTPCLIENT-OPTION-ERROR", sub () {
+            mgr.request(redirector.url, "POST", "/token", NOTHING, "x=1", NOTHING, True,
+                <HttpClientRequestOptions>{"max_redirects": -1});
+        });
+        assertThrows("HTTPCLIENT-OPTION-ERROR", sub () {
+            mgr.requestAsync(redirector.url, "POST", "/token", NOTHING, "x=1", True,
+                <HttpClientRequestOptions>{"max_redirects": -1});
+        });
+        assertEq(before, redirector.getHits(), "no request with a negative limit");
+    }
+}

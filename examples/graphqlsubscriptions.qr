@@ -20,6 +20,7 @@
 %requires GraphQLHandler
 %requires HttpServer
 %requires WebSocketClient
+%requires json
 
 # the schema: a single "ticks" subscription emitting integers
 const SDL = "

@@ -42,6 +42,9 @@ public namespace MllpUtil {
             *auto key;
             # the TLS verification setting; NOTHING = the process-wide TLS verification mode applies (qore#8721)
             *bool ssl_verify_cert;
+            # the trust store of the CA certificates that verify the server; NOTHING = the system's CA certificates
+            # (qore#8969)
+            *SSLTrustStore ca_trust_store;
         }
 
         #! Creates a client from an options hash
@@ -54,7 +57,16 @@ public namespace MllpUtil {
             - \c key: optional client private key
             - \c ssl_verify_cert: @ref True "True": verify the certificate chain and the host name of the server in
               TLS connections; @ref False "False": do not verify the server; if not given, the process-wide TLS
-              verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default
+              verification mode applies (see set_global_tls_verify_mode()), which verifies the server by default, and
+              the CA certificates of \c ssl_ca_file or \c ssl_ca_cert_data turn the verification on
+            - \c ssl_ca_cert_data: (string or binary) CA certificates in PEM format, or one in DER format, that the
+              server is verified against instead of the CA certificates of the system; an empty value counts as not
+              set (see @ref ConnectionProvider::AbstractConnection::getCaTrustStore()
+              "AbstractConnection::getCaTrustStore()")
+            - \c ssl_ca_file: a location of a file with CA certificates in PEM format, read when the client is
+              created, that the server is verified against instead of the CA certificates of the system; an empty
+              value counts as not set; with \c ssl_ca_cert_data, the server is verified against the certificates of
+              both
             - \c connect_timeout: connect timeout; default 30 seconds
             - \c timeout: read/write timeout; default 30 seconds
             - \c max_frame_size: maximum inbound frame size in bytes
@@ -214,8 +226,10 @@ public namespace MllpUtil {
                 } else if (protocol == "mllp") {
                     tls = False;
                 } else {
+                    # the scheme is given only if it is one: it can hold the password of a URL without one
+                    # (qore#8912)
                     throw "MLLP-URL-ERROR", sprintf("invalid MLLP URL protocol %y; expected \"mllp\" or \"mllps\"",
-                        url_info.protocol);
+                        get_masked_url_scheme(url_info.protocol));
                 }
             }
 
@@ -271,7 +285,18 @@ public namespace MllpUtil {
                         opts.ssl_verify_cert.type());
                 }
                 ssl_verify_cert = opts.ssl_verify_cert;
+            }
+            # the CA certificates that verify the server, the only trust of the client (qore#8969); a trust store
+            # turns the verification on unless ssl_verify_cert is False, as for the HTTP clients
+            ca_trust_store = ConnectionProvider::AbstractConnection::getCaTrustStore(opts, "MLLP-OPTION-ERROR");
+            if (ca_trust_store && !exists ssl_verify_cert) {
+                ssl_verify_cert = True;
+            }
+            if (exists ssl_verify_cert) {
                 sock.setSslVerifyMode(ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
+            }
+            if (ca_trust_store) {
+                sock.setSslTrustStore(ca_trust_store);
             }
             validateHost(host);
         }

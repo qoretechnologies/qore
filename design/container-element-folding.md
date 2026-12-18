@@ -92,14 +92,16 @@ and an argument the parser accepted was then refused by `runtimeFindVariant()` w
 `RUNTIME-OVERLOAD-ERROR` before binding could convert it.
 
 The fold verdict answers "would this value be accepted", not "does this value have this type".
-`QoreTypeInfo::runtimeAcceptsValue()` answers the second question and does not report a fold: a
-`list<list<string>>` is not an instance of `list<list<int>>`, which is what the parser concludes for
-`instanceof` too, and the JIT fast paths that skip `acceptInput()` for a value that already has a
-slot's type must not take a value that still has to be folded for one.  When one function answered
-both, `instanceof` returned `True` at runtime where the parser warned that it always returns
-`False`.  The fold loops, runtime variant selection, a soft list that wraps a single container, and
-`qore_type_is_assignable_from()` (`Type::isAssignableFrom()` in the reflection module, and plugin
-operator matching) ask `runtimeAcceptsValueOrFold()`.
+For hard container types (`list<T>` and `hash<string, T>`), `QoreTypeInfo::runtimeAcceptsValue()`
+answers the second question and does not report a fold: a `list<list<string>>` is not an instance
+of `list<list<int>>`, which is what the parser concludes for `instanceof` too, and the JIT fast
+paths that skip `acceptInput()` for a value that already has a slot's type must not take a value
+that still has to be folded for one.  For soft list types (`softlist<T>` and `*softlist<T>`),
+`runtimeAcceptsValue()` checks whether the soft type accepts the value — including inspecting the
+elements of non-empty untyped lists and foldable typed lists (`qore#9140`) — while rejecting
+incompatible typed lists.  The fold loops, runtime variant selection, a soft list that wraps a
+single container, and `qore_type_is_assignable_from()` (`Type::isAssignableFrom()` in the
+reflection module, and plugin operator matching) ask `runtimeAcceptsValueOrFold()`.
 
 A fold is reported as `QTI_AMBIGUOUS`, which is weaker than any match that needs no conversion, so
 a variant that accepts an argument as it stands still outranks one that has to fold it and existing
@@ -107,7 +109,7 @@ calls keep the variant they had. Among candidates that can only be reached by fo
 scoring rules decide, as they do for any other ambiguous match.
 
 What is *not* a container fold is unchanged, and is refused by parse time and runtime alike: a
-scalar element type (`list<int>` from `list<string>`), a hashdecl source for a different hashdecl,
+scalar element type (`list<int>` from `list<string>`), a declared element type `hash<A>` for an unrelated `hash<B>`,
 and a plain hash assigned directly to a hashdecl lvalue (`hash<Leaf> l = some_plain_hash;`), which
 is an lvalue assignment rather than the conversion of a container's elements.
 
@@ -115,8 +117,8 @@ is an lvalue assignment rather than the conversion of a container's elements.
 
 A list or hash built at runtime without a declared element type -- `list<auto>`, `hash<auto>`, a
 plain `list` or `hash`, and every container a language binding builds from a Python, Java or
-JavaScript value -- has no element type for the eligibility rule above to examine, so
-`runtimeAcceptsValue()` matches it against a typed container type only when it is empty (issue
+JavaScript value -- has no element type for the eligibility rule above to examine, so for hard container types
+(`list<T>`, `hash<string, T>`) `runtimeAcceptsValue()` matches it only when it is empty (issue
 #2647).  The fold accepts such a value whenever its elements fit, so runtime variant selection would
 refuse an argument that binding converts (issue #5541).
 
@@ -130,24 +132,35 @@ themselves untyped containers, and stops at the first element that does not matc
 | every element matches | `QTI_AMBIGUOUS`; binding converts the argument as an assignment does |
 | an element does not match | `QTI_NOT_EQUAL`, so another variant can be selected |
 
-`runtimeAcceptsValue()` is not where the elements are checked: a first fix of issue #5541
-(577cc3cec6) matched the elements there, which made a `list<auto>` of integers an instance of
-`list<int>` and gave the AOT method dispatch cache, keyed by argument types, a selection that depends
-on the elements; the call matching below replaced it.
+For hard container types (`list<T>`, `hash<string, T>`), `runtimeAcceptsValue()` is not where the
+elements are checked: a first fix of issue #5541 (577cc3cec6) matched the elements there, which made
+a `list<auto>` of integers an instance of `list<int>` and gave the AOT method dispatch cache, keyed
+by argument types, a selection that depends on the elements; the call matching below replaced it.
+For soft list types (`softlist<T>`, `*softlist<T>`), `runtimeAcceptsValue()` does inspect the
+elements of non-empty untyped and foldable lists (so `u instanceof softlist<int>` agrees with
+assignment), while `runtimeAcceptsCallArg()` always runs its own element check and sets
+`content_dependent = true` whenever the element type is not statically accepted (`qore#9140`).
+
+An untyped list may contain a declared hash. For example, when `list<auto>` holds a
+`hash<B>` with an integer field `a`, a `softlist<hash<A>>` parameter can take it if `A`
+declares that field as an integer. The softlist value check looks up the supplied keys
+(including inherited members) and checks their value types. Binding constructs the new
+hash, evaluates defaults and reports conversion errors. Generic hash elements still
+defer key validation to binding. A typed `list<hash<B>>` keeps the nominal rule above.
 
 `QTI_AMBIGUOUS` ranks the conversion below a variant that takes the value unchanged (`list`,
 `list<auto>`, `softlist<auto>`, `hash<auto>`) and above `auto` and `any`, as for a scalar that needs
-a conversion.  `runtimeAcceptsValue()` does not accept such a value: `instanceof` and the JIT fast
-paths that skip `acceptInput()` for a value that already has the slot's type ask it whether a value
-has a type, and a `list<auto>` does not have the type `list<int>`.
+a conversion.  For hard container types (`list<T>`, `hash<string, T>`), `runtimeAcceptsValue()` does not accept
+such a value: `instanceof` and the JIT fast paths that skip `acceptInput()` for a value that already
+has the slot's type ask it whether a value has a type, and a `list<auto>` does not have the type
+`list<int>`.
 
 Variants with equal scores are ranked by match quality before the number of parameters: the worst
 element match of an element-checked container, `QTI_AMBIGUOUS` for a typed container whose element
 type is not the parameter's element type (the type match scores a `list<int>` the same for
 `list<float>` as for `list<int>`), otherwise the result itself, so `list<int>` is
 called rather than `list<number>` for a list of integers in either order of declaration, while all
-other ties are decided as before.  The softlist conversion entry, which accepts any list, does not
-decide for an untyped list: a `softlist<string>` variant is not selected for a list of integers.
+other ties are decided as before.
 
 A typed container is matched by its type, except where that verdict depends on its elements, which
 are then checked the same way before the type's result is returned:
@@ -156,7 +169,6 @@ are then checked the same way before the type's result is returned:
 |---|---|
 | a nested container accepted by the fold rule (`list<list<string>>` for `list<list<softint>>`) | the fold accepts it by its shape |
 | a nested element type that `parseAccepts()` accepts with `may_not_match` (`list<list<auto>>` for `list<list<int>>`, an exact match by type) | the elements may not match |
-| any list for a `softlist<T>` type, through its conversion entry | the conversion accepts any list |
 
 A container whose element type is the parameter's element type is not checked, so exact typed
 matches pay nothing.  The result and quality stay those of the type, so a call that binding accepts

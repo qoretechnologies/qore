@@ -1,0 +1,64 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires reflection
+%requires dataframe
+
+%exec-class DataFrameFromQueryFlagsTest
+
+#! Verifies DataFrame::fromQuery() does not carry RET_VALUE_ONLY while keeping dom=DATABASE (qore#9044)
+class DataFrameFromQueryFlagsTest inherits QUnit::Test {
+    constructor() : Test("DataFrameFromQueryFlagsTest", "1.0") {
+        addTestCase("DataFrame::fromQuery emits no RETURN-VALUE-IGNORED warning", \fromQueryNoWarningTest());
+        addTestCase("side-effect-free DataFrame static control still warns", \positiveControlTest());
+        addTestCase("DataFrame::fromQuery reflection flags and DATABASE domain", \reflectionAndDomainTest());
+
+        set_return_value(main());
+    }
+
+    fromQueryNoWarningTest() {
+        Program p(PO_NEW_STYLE);
+        *hash<ExceptionInfo> w = p.parse("%enable-all-warnings\n"
+            "%requires dataframe\n"
+            "sub f(object ds) {\n"
+            "    DataFrame::fromQuery(ds, 'select 1');\n"
+            "}\n", "fromQuery-no-warn", WARN_ALL);
+        assertNothing(w, "DataFrame::fromQuery discarded call raises no parse warning");
+    }
+
+    positiveControlTest() {
+        Program p(PO_NEW_STYLE);
+        *hash<ExceptionInfo> w = p.parse("%enable-all-warnings\n"
+            "%requires dataframe\n"
+            "sub f() {\n"
+            "    DataFrame::getArrowMemoryBackends();\n"
+            "}\n", "dataframe-control-warn", WARN_ALL);
+        assertTrue(exists w, "DataFrame::getArrowMemoryBackends raises warning");
+        assertEq("RETURN-VALUE-IGNORED", w.err, "warning code");
+        assertNothing(w.next, "single warning");
+    }
+
+    reflectionAndDomainTest() {
+        Reflection::Class cls = Reflection::Class::forName("Qore::DataFrame::DataFrame");
+        Reflection::StaticMethod m = cls.getStaticMethod("fromQuery");
+        list<Reflection::StaticMethodVariant> variants = m.getVariants();
+        assertEq(1, variants.size(), "DataFrame::fromQuery has 1 variant");
+        list<string> flags = variants[0].getCodeFlagList();
+        assertFalse(inlist("RET_VALUE_ONLY", flags), "DataFrame::fromQuery has no RET_VALUE_ONLY");
+        assertFalse(inlist("CONSTANT", flags), "DataFrame::fromQuery has no CONSTANT");
+
+        # Verify [dom=DATABASE] was preserved
+        Program p(PO_NEW_STYLE | PO_NO_DATABASE);
+        assertThrows("PARSE-EXCEPTION", "DATABASE", \p.parse(), (
+            "%requires dataframe\n"
+            "sub f(object ds) {\n"
+            "    auto df = DataFrame::fromQuery(ds, 'select 1');\n"
+            "}\n", "fromQuery-no-db"));
+    }
+}

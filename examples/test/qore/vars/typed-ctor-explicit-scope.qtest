@@ -1,0 +1,576 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+
+%exec-class TypedCtorExplicitScopeTest
+
+class TypedCtorExplicitScopeTest inherits QUnit::Test {
+    private {
+        const ClassDef = "class Foo { public { int v; } constructor(int i) { v = i; } }\n";
+        const HashDeclDef = "hashdecl H { int a = 1; }\n";
+    }
+
+    constructor() : QUnit::Test("typed constructor explicit scope", "1.0") {
+        addTestCase("my-list explicit scope checks on typed constructor declarations", \myListExplicitScopeTest());
+        addTestCase("our and thread_local list explicit scope checks", \globalAndThreadLocalListExplicitScopeTest());
+        addTestCase("discarded @debug and @assert release/debug parity for typed constructor lists",
+            \discardedDebugReleaseParityTest());
+        addTestCase("module public our (thread_local Foo x(1)) rejected", \modulePublicThreadLocalCtorTest());
+        addTestCase("parameter list explicit scope checks on typed constructor declarations",
+            \parameterListExplicitScopeTest());
+        addTestCase("foreach and catch contexts with typed constructor declarations", \foreachAndCatchContextsTest());
+        addTestCase("chained call on typed constructor declaration refused", \chainedCallRefusedTest());
+        addTestCase("standalone thread_local typed constructor preserves thread isolation",
+            \standaloneThreadLocalCtorTest());
+        set_return_value(main());
+    }
+
+    private list<hash<auto>> getErrorChain(*hash<ExceptionInfo> ex) {
+        list<hash<auto>> rv = ();
+        while (ex) {
+            rv += {
+                "err": ex.err,
+                "desc": ex.desc,
+                "line": ex.line,
+                "endline": ex.endline,
+            };
+            ex = ex.next;
+        }
+        return rv;
+    }
+
+    private list<hash<auto>> expectParseErrors(string src, int po, string label) {
+        Program p(po);
+        try {
+            p.parse(src, label);
+        } catch (hash<ExceptionInfo> ex) {
+            return getErrorChain(ex);
+        }
+        fail(sprintf("%s: expected PARSE-EXCEPTION, but parse succeeded", label));
+        return ();
+    }
+
+    private assertErrorChainHasExact(list<hash<auto>> chain, string expected_err, string exact_desc, string label) {
+        bool matched = False;
+        foreach hash<auto> e in (chain) {
+            if (e.err == expected_err && e.desc == exact_desc) {
+                matched = True;
+                break;
+            }
+        }
+        assertTrue(matched, sprintf("%s: expected err=%y with exact desc=%y; got %y",
+            label, expected_err, exact_desc, chain));
+    }
+
+    private assertErrorChainHas(list<hash<auto>> chain, string expected_err, string desc_substr, string label) {
+        bool matched = False;
+        foreach hash<auto> e in (chain) {
+            if (e.err == expected_err && e.desc.find(desc_substr) != -1) {
+                matched = True;
+                break;
+            }
+        }
+        assertTrue(matched, sprintf("%s: expected err=%y with desc containing %y; got %y",
+            label, expected_err, desc_substr, chain));
+    }
+
+    myListExplicitScopeTest() {
+        # Positive control: untagged typed constructor inside my (...) works and constructs local Foo(42)
+        {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parse(ClassDef + "int sub f() { my (Foo x(42), int y); y = 1; return x.v + y; }\n", "pos-my-list");
+            assertEq(43, p.callFunction("f"), "untagged typed constructor in my (...) constructs local");
+        }
+
+        # Premise control: non-constructor explicit scope declarations in my (...) are rejected
+        foreach hash<auto> c in ((
+            {"src": ClassDef + "sub f() { my (our Foo x, int y); }\n",
+             "desc": "illegal use of 'our x' in local variable declaration list"},
+            {"src": ClassDef + "sub f() { my (my Foo x, int y); }\n",
+             "desc": "illegal use of 'my x' in local variable declaration list"},
+        )) {
+            list<hash<auto>> chain = expectParseErrors(c.src, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, c.desc);
+            assertErrorChainHas(chain, "PARSE-EXCEPTION", c.desc, "premise " + c.desc);
+        }
+
+        # Typed constructor declarations with explicit scope in my (...) (class, scoped global, hashdecl, complex, old-style)
+        foreach hash<auto> c in ((
+            {"label": "my (our Foo x(1), int y)",
+             "src": ClassDef + "sub f() { my (our Foo x(1), int y); }\n",
+             "po": PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'our x' in local variable declaration list"},
+            {"label": "my (int y, our Foo x(1))",
+             "src": ClassDef + "sub f() { my (int y, our Foo x(1)); }\n",
+             "po": PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'our x' in local variable declaration list"},
+            {"label": "my (our Foo NS::x(1), int y)",
+             "src": "namespace NS {}\n" + ClassDef + "sub f() { my (our Foo NS::x(1), int y); }\n",
+             "po": PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'our NS::x' in local variable declaration list"},
+            {"label": "my (my Foo x(1), int y)",
+             "src": ClassDef + "sub f() { my (my Foo x(1), int y); }\n",
+             "po": PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'my x' in local variable declaration list"},
+            {"label": "my (our hash<H> h(), int y)",
+             "src": HashDeclDef + "sub f() { my (our hash<H> h(), int y); }\n",
+             "po": PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'our h' in local variable declaration list"},
+            {"label": "my (our hash<string, int> h(), int y)",
+             "src": "sub f() { my (our hash<string, int> h(), int y); }\n",
+             "po": PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'our h' in local variable declaration list"},
+            {"label": "my (our list<int> l(1), int y)",
+             "src": "sub f() { my (our list<int> l(1), int y); }\n",
+             "po": PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'our l' in local variable declaration list"},
+            {"label": "old-style my (our Foo $x(1), int $y)",
+             "src": "class Foo { constructor(int $i) {} }\nsub f() { my (our Foo $x(1), int $y); }\n",
+             "po": PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'our x' in local variable declaration list"},
+            {"label": "old-style my (my Foo $x(1), int $y)",
+             "src": "class Foo { constructor(int $i) {} }\nsub f() { my (my Foo $x(1), int $y); }\n",
+             "po": PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'my x' in local variable declaration list"},
+        )) {
+            list<hash<auto>> chain = expectParseErrors(c.src, c.po, c.label);
+            assertErrorChainHas(chain, "PARSE-EXCEPTION", c.desc, c.label);
+        }
+
+        # Existing explicit-scope semantics: thread_local in my (...) is not converted via makeLocal();
+        # verify it actually remains a thread_local variable (visible to another function on this thread,
+        # NOT visible in a child thread — non-vacuous in Release builds where assert() is compiled out)
+        {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parse(ClassDef + "
+                sub init() { my (thread_local Foo tx(11), int y); y = 2; }
+                *int sub read_tx() { return exists tx ? tx.v : NOTHING; }
+                hash<auto> sub run() {
+                    init();
+                    *int same_thread = read_tx();
+                    Queue q();
+                    Counter done(1);
+                    background sub () {
+                        on_exit done.dec();
+                        q.push(read_tx());
+                    }();
+                    *int other_thread = q.get();
+                    done.waitForZero();
+                    return {\"same\": same_thread, \"other\": other_thread};
+                }
+            ", "my-list-thread-local-ctor");
+            assertEq({"same": 11, "other": NOTHING}, p.callFunction("run"),
+                "thread_local typed ctor in my (...) stays thread_local across functions/threads");
+        }
+    }
+
+    globalAndThreadLocalListExplicitScopeTest() {
+        # Premise control: non-constructor explicit scope in our (...) / thread_local (...) is rejected
+        foreach hash<auto> c in ((
+            {"src": ClassDef + "sub f() { our (our Foo x, int y); }\n",
+             "desc": "illegal use of 'our x' in global variable declaration list"},
+            {"src": ClassDef + "sub f() { our (my Foo x, int y); }\n",
+             "desc": "illegal use of 'my x' in global variable declaration list"},
+            {"src": ClassDef + "sub f() { thread_local (our Foo x, int y); }\n",
+             "desc": "illegal use of 'our x' in thread_local variable declaration list"},
+            {"src": ClassDef + "sub f() { thread_local (my Foo x, int y); }\n",
+             "desc": "illegal use of 'my x' in thread_local variable declaration list"},
+        )) {
+            list<hash<auto>> chain = expectParseErrors(c.src, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, c.desc);
+            assertErrorChainHas(chain, "PARSE-EXCEPTION", c.desc, "premise " + c.desc);
+        }
+
+        # Typed constructor declarations with explicit scope in our (...) and thread_local (...)
+        foreach hash<auto> c in ((
+            {"label": "our (our Foo x(1), int y)",
+             "src": ClassDef + "sub f() { our (our Foo x(1), int y); }\n",
+             "po": PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'our x' in global variable declaration list"},
+            {"label": "our (our Foo NS::x(1), int y)",
+             "src": "namespace NS {}\n" + ClassDef + "sub f() { our (our Foo NS::x(1), int y); }\n",
+             "po": PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'our NS::x' in global variable declaration list"},
+            {"label": "our (my Foo x(1), int y)",
+             "src": ClassDef + "sub f() { our (my Foo x(1), int y); }\n",
+             "po": PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'my x' in global variable declaration list"},
+            {"label": "thread_local (our Foo x(1), int y)",
+             "src": ClassDef + "sub f() { thread_local (our Foo x(1), int y); }\n",
+             "po": PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'our x' in thread_local variable declaration list"},
+            {"label": "thread_local (my Foo x(1), int y)",
+             "src": ClassDef + "sub f() { thread_local (my Foo x(1), int y); }\n",
+             "po": PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'my x' in thread_local variable declaration list"},
+            {"label": "old-style our (our Foo $x(1), int $y)",
+             "src": "class Foo { constructor(int $i) {} }\nsub f() { our (our Foo $x(1), int $y); }\n",
+             "po": PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'our x' in global variable declaration list"},
+            {"label": "old-style our (my Foo $x(1), int $y)",
+             "src": "class Foo { constructor(int $i) {} }\nsub f() { our (my Foo $x(1), int $y); }\n",
+             "po": PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'my x' in global variable declaration list"},
+            {"label": "namespace our (our Foo x(1), int y)",
+             "src": ClassDef + "namespace N { our (our Foo x(1), int y); }\n",
+             "po": PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'our x' in global variable declaration list"},
+            {"label": "namespace our (my Foo x(1), int y)",
+             "src": ClassDef + "namespace N { our (my Foo x(1), int y); }\n",
+             "po": PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+             "desc": "illegal use of 'my x' in global variable declaration list"},
+        )) {
+            list<hash<auto>> chain = expectParseErrors(c.src, c.po, c.label);
+            assertErrorChainHas(chain, "PARSE-EXCEPTION", c.desc, c.label);
+        }
+
+        # Existing explicit-scope semantics: thread_local inside our (...) / thread_local (...) stays thread_local
+        # (not overwritten to VT_GLOBAL by makeGlobal(VT_GLOBAL) in Release builds)
+        {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parse(ClassDef + "
+                sub init() {
+                    our (thread_local Foo ta(20), int tb);
+                    thread_local (thread_local Foo tc(3), int td);
+                    tb = 1;
+                    td = 2;
+                }
+                hash<auto> sub read_state() {
+                    return {\"ta\": exists ta ? ta.v : NOTHING, \"tb\": tb, \"tc\": exists tc ? tc.v : NOTHING, \"td\": td};
+                }
+                hash<auto> sub run() {
+                    init();
+                    hash<auto> main_s = read_state();
+                    Queue q();
+                    Counter done(1);
+                    background sub () {
+                        on_exit done.dec();
+                        q.push(read_state());
+                    }();
+                    hash<auto> child_s = q.get();
+                    done.waitForZero();
+                    return {\"main\": main_s, \"child\": child_s};
+                }
+            ", "our-tl-list-thread-local-ctor");
+            assertEq({
+                "main": {"ta": 20, "tb": 1, "tc": 3, "td": 2},
+                "child": {"ta": NOTHING, "tb": 1, "tc": NOTHING, "td": NOTHING},
+            }, p.callFunction("run"), "thread_local typed ctor in our/thread_local list stays thread_local");
+        }
+    }
+
+    discardedDebugReleaseParityTest() {
+        # Premise control: @debug executes only when PO_ENABLE_DEBUG is set
+        {
+            string premise = "bool sub ran() { bool r = False; @debug { r = True; } return r; }\n";
+            Program p_rel(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p_rel.parse(premise, "premise-rel");
+            assertEq(False, p_rel.callFunction("ran"), "release mode skips @debug block");
+
+            Program p_dbg(PO_NEW_STYLE | PO_ENABLE_DEBUG | PO_NO_CHILD_PO_RESTRICTIONS);
+            p_dbg.parse(premise, "premise-dbg");
+            assertEq(True, p_dbg.callFunction("ran"), "debug mode executes @debug block");
+        }
+
+        foreach hash<auto> c in ((
+            {"label": "@debug(my (our Foo x(1), int y))",
+             "src": ClassDef + "sub f() { @debug(my (our Foo x(1), int y)); }\n",
+             "desc": "illegal use of 'our x' in local variable declaration list"},
+            {"label": "@assert(my (our Foo x(1), int y))",
+             "src": ClassDef + "sub f() { @assert(my (our Foo x(1), int y)); }\n",
+             "desc": "illegal use of 'our x' in local variable declaration list"},
+            {"label": "@assert(our (our Foo x(1), int y))",
+             "src": ClassDef + "sub f() { @assert(our (our Foo x(1), int y)); }\n",
+             "desc": "illegal use of 'our x' in global variable declaration list"},
+            {"label": "@debug { my (our Foo x(1), int y); }",
+             "src": ClassDef + "sub f() { @debug { my (our Foo x(1), int y); } }\n",
+             "desc": "illegal use of 'our x' in local variable declaration list"},
+            {"label": "@debug { my (my Foo x(1), int y); }",
+             "src": ClassDef + "sub f() { @debug { my (my Foo x(1), int y); } }\n",
+             "desc": "illegal use of 'my x' in local variable declaration list"},
+            {"label": "@debug { our (our Foo x(1), int y); }",
+             "src": ClassDef + "sub f() { @debug { our (our Foo x(1), int y); } }\n",
+             "desc": "illegal use of 'our x' in global variable declaration list"},
+            {"label": "@debug { our (my Foo x(1), int y); }",
+             "src": ClassDef + "sub f() { @debug { our (my Foo x(1), int y); } }\n",
+             "desc": "illegal use of 'my x' in global variable declaration list"},
+            {"label": "@debug { thread_local (our Foo x(1), int y); }",
+             "src": ClassDef + "sub f() { @debug { thread_local (our Foo x(1), int y); } }\n",
+             "desc": "illegal use of 'our x' in thread_local variable declaration list"},
+            {"label": "@debug { thread_local (my Foo x(1), int y); }",
+             "src": ClassDef + "sub f() { @debug { thread_local (my Foo x(1), int y); } }\n",
+             "desc": "illegal use of 'my x' in thread_local variable declaration list"},
+        )) {
+            list<hash<auto>> rel = expectParseErrors(c.src, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+                c.label + " (release)");
+            list<hash<auto>> dbg = expectParseErrors(c.src, PO_NEW_STYLE | PO_ENABLE_DEBUG | PO_NO_CHILD_PO_RESTRICTIONS,
+                c.label + " (debug)");
+            assertEq(dbg, rel, c.label + ": identical error chain in debug and release modes");
+            assertErrorChainHas(rel, "PARSE-EXCEPTION", c.desc, c.label);
+        }
+
+        # Discarded @debug { my (thread_local Foo x(1), int y); } parses cleanly in both modes without abort
+        foreach bool enable_debug in ((False, True)) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (enable_debug ? PO_ENABLE_DEBUG : 0));
+            p.parse(ClassDef + "int sub f() { @debug { my (thread_local Foo x(1), int y); y = 1; } return 7; }\n",
+                "debug-my-tl");
+            assertEq(7, p.callFunction("f"), sprintf("@debug my (thread_local Foo) clean in %s mode",
+                enable_debug ? "debug" : "release"));
+        }
+    }
+
+    modulePublicThreadLocalCtorTest() {
+        # Preserving VT_THREAD_LOCAL on VarRefNewObjectNode ensures public our (thread_local Foo x(1), int y)
+        # in a module is rejected with MODULE-PUBLIC-THREAD-LOCAL in both active and discarded @debug code
+        TmpDir td("qore-9263-pubtl-");
+        int idx = 0;
+        foreach string stmt in (
+            "public our (thread_local Foo x(1), int y);",
+            "@debug { public our (thread_local Foo x(1), int y); }",
+        ) {
+            foreach bool enable_debug in ((False, True)) {
+                string mode = enable_debug ? "debug" : "release";
+                string modname = sprintf("Mod9263PubTl%d%s", ++idx, enable_debug ? "D" : "R");
+                string modpath = sprintf("%s/%s.qm", td.path, modname);
+                File f();
+                f.open2(modpath, O_CREAT | O_WRONLY | O_TRUNC);
+                f.write(sprintf("%%new-style\n%%allow-bare-refs\nmodule %s {\n    version = \"1.0\";\n"
+                    "    desc = \"test\";\n    author = \"test\";\n    url = \"https://qore.org\";\n"
+                    "    license = \"MIT\";\n}\npublic namespace N {\n    public class Foo { constructor(int i) {} }\n"
+                    "    public sub f() { %s }\n}\n", modname, stmt));
+                f.close();
+
+                list<hash<auto>> chain = expectParseErrors(sprintf("%%requires %s\n", modpath),
+                    PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | (enable_debug ? PO_ENABLE_DEBUG : 0),
+                    sprintf("%s (%s)", stmt, mode));
+                assertErrorChainHas(chain, "MODULE-PUBLIC-THREAD-LOCAL", "thread_local",
+                    sprintf("%s (%s)", stmt, mode));
+            }
+        }
+    }
+
+    parameterListExplicitScopeTest() {
+        # Premise control: untagged Foo x(1) in parameter list raises ONLY the implicit-constructor error
+        {
+            list<hash<auto>> chain = expectParseErrors(ClassDef + "sub f(Foo x(1)) {}\n",
+                PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, "sub f(Foo x(1))");
+            assertErrorChainHas(chain, "PARSE-EXCEPTION", "implicit constructor syntax", "untagged param ctor");
+            foreach hash<auto> e in (chain) {
+                assertEq(-1, e.desc.find("invalid global variable declaration"), "no global error for untagged param");
+                assertEq(-1, e.desc.find("invalid local variable declaration"), "no local error for untagged param");
+            }
+        }
+
+        # Explicit scope on typed constructor parameter raises BOTH implicit-constructor and explicit-scope errors
+        foreach hash<auto> c in ((
+            {"label": "sub f(our Foo x(1))",
+             "src": ClassDef + "sub f(our Foo x(1)) {}\n",
+             "scope_desc": "invalid global variable declaration in argument list"},
+            {"label": "sub f(my Foo x(1))",
+             "src": ClassDef + "sub f(my Foo x(1)) {}\n",
+             "scope_desc": "invalid local variable declaration in argument list"},
+        )) {
+            list<hash<auto>> chain = expectParseErrors(c.src, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, c.label);
+            assertErrorChainHas(chain, "PARSE-EXCEPTION", "implicit constructor syntax", c.label);
+            assertErrorChainHas(chain, "PARSE-EXCEPTION", c.scope_desc, c.label);
+        }
+
+        # Closure with explicit-scope typed constructor parameter inside @debug (debug + release parity)
+        foreach hash<auto> c in ((
+            {"label": "@debug closure our Foo x(1)",
+             "src": ClassDef + "sub f() { @debug { code g = sub (our Foo x(1)) {}; } }\n",
+             "scope_desc": "invalid global variable declaration in argument list"},
+            {"label": "@debug closure my Foo x(1)",
+             "src": ClassDef + "sub f() { @debug { code g = sub (my Foo x(1)) {}; } }\n",
+             "scope_desc": "invalid local variable declaration in argument list"},
+        )) {
+            list<hash<auto>> rel = expectParseErrors(c.src, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, c.label + " rel");
+            list<hash<auto>> dbg = expectParseErrors(c.src, PO_NEW_STYLE | PO_ENABLE_DEBUG | PO_NO_CHILD_PO_RESTRICTIONS,
+                c.label + " dbg");
+            assertErrorChainHas(rel, "PARSE-EXCEPTION", "implicit constructor syntax", c.label + " rel");
+            assertErrorChainHas(rel, "PARSE-EXCEPTION", c.scope_desc, c.label + " rel");
+            assertErrorChainHas(dbg, "PARSE-EXCEPTION", "implicit constructor syntax", c.label + " dbg");
+            assertErrorChainHas(dbg, "PARSE-EXCEPTION", c.scope_desc, c.label + " dbg");
+            assertEq(dbg.size(), rel.size(), c.label + ": same error count in debug and release");
+        }
+    }
+
+    foreachAndCatchContextsTest() {
+        # Positive control: non-constructor our / my variable in foreach works
+        {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parse(ClassDef + "int sub f() { int sum = 0; foreach our Foo a in ((new Foo(4),)) { sum += a.v; } "
+                "foreach my Foo b in ((new Foo(5),)) { sum += b.v; } return sum; }\n", "pos-foreach");
+            assertEq(9, p.callFunction("f"), "non-constructor our/my variables work in foreach");
+        }
+
+        # Typed constructor declarations in foreach are rejected cleanly
+        foreach string decl in ("our Foo x(1)", "my Foo x(1)", "thread_local Foo x(1)", "Foo x(1)") {
+            string src = sprintf("%ssub f() { foreach %s in ((new Foo(1),)) {} }\n", ClassDef, decl);
+            list<hash<auto>> chain = expectParseErrors(src, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+                "foreach " + decl);
+            assertErrorChainHas(chain, "PARSE-EXCEPTION", "implies an assignment", "foreach " + decl);
+        }
+
+        # my-list with our typed ctor inside foreach is rejected with illegal use of 'our'
+        {
+            list<hash<auto>> chain = expectParseErrors(
+                ClassDef + "sub f() { foreach my (our Foo x(1), int y) in ((1,)) {} }\n",
+                PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, "foreach my (our Foo x(1), int y)");
+            assertErrorChainHas(chain, "PARSE-EXCEPTION", "illegal use of 'our x' in local variable declaration list",
+                "foreach my-list our ctor");
+        }
+
+        # catch context: incompatible class fails cleanly; compatible ExceptionInfo hashdecl preserves existing behavior
+        {
+            list<hash<auto>> chain = expectParseErrors(
+                ClassDef + "sub f() { try {} catch (our Foo e(1)) {} }\n",
+                PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, "catch our Foo e(1)");
+            assertErrorChainHas(chain, "PARSE-EXCEPTION", "not compatible with exception hashdecl",
+                "catch incompatible typed ctor");
+        }
+        {
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS);
+            *hash<ExceptionInfo> warn = p.parse("string sub f() { try { throw \"E\"; } catch (our hash<ExceptionInfo> e(1)) { return e.err; } return \"\"; }\n",
+                "catch-exc-info", WARN_ALL);
+            list<string> werrs = warn ? (map $1.err, getErrorChain(warn)) : ();
+            assertEq(False, inlist("INVALID-CATCH", werrs), "no INVALID-CATCH on typed catch hash<ExceptionInfo>");
+            assertEq("E", p.callFunction("f"), "catch with typed hash<ExceptionInfo> executes");
+        }
+    }
+
+    chainedCallRefusedTest() {
+        # A typed constructor declaration cannot be turned into a second constructor call via chained (...)
+        # (previously silently discarded the first argument list on locals, or aborted/corrupted ref.var on globals)
+        list<hash<auto>> typed_cases = (
+            {"decl": "thread_local Foo x(1)(2)",
+             "desc": "thread_local variable 'x' declared as a function reference call"},
+            {"decl": "our Foo x(1)(2)",
+             "desc": "global variable 'x' declared as a function reference call"},
+            {"decl": "my Foo x(1)(2)",
+             "desc": "local variable 'x' declared as a function reference call"},
+            {"decl": "Foo x(1)(2)",
+             "desc": "local variable 'x' declared as a function reference call"},
+        );
+        foreach hash<auto> c in (typed_cases) {
+            # Function-level
+            string src = sprintf("%ssub f() { %s; }\n", ClassDef, c.decl);
+            list<hash<auto>> chain = expectParseErrors(src, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, "func " + c.decl);
+            assertErrorChainHasExact(chain, "INVALID-CODE-REFERENCE-CALL", c.desc, "func " + c.decl);
+
+            # Top-level
+            string tsrc = sprintf("%s%s;\n", ClassDef, c.decl);
+            list<hash<auto>> tchain = expectParseErrors(tsrc, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+                "top " + c.decl);
+            assertErrorChainHasExact(tchain, "INVALID-CODE-REFERENCE-CALL", c.desc, "top " + c.decl);
+
+            # @debug release/debug parity
+            string dsrc = sprintf("%ssub f() { @debug { %s; } }\n", ClassDef, c.decl);
+            list<hash<auto>> rel = expectParseErrors(dsrc, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+                "@debug " + c.decl + " (release)");
+            list<hash<auto>> dbg = expectParseErrors(dsrc, PO_NEW_STYLE | PO_ENABLE_DEBUG | PO_NO_CHILD_PO_RESTRICTIONS,
+                "@debug " + c.decl + " (debug)");
+            assertEq(dbg, rel, "@debug " + c.decl + ": identical error chain in debug and release");
+            assertErrorChainHasExact(rel, "INVALID-CODE-REFERENCE-CALL", c.desc, "@debug " + c.decl);
+        }
+
+        # Namespace declaration list containing an explicit thread_local chained call
+        {
+            string nsrc = ClassDef + "namespace N { our (thread_local Foo x(1)(2), int y); }\n";
+            list<hash<auto>> nchain = expectParseErrors(nsrc, PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS,
+                "ns our (thread_local Foo x(1)(2))");
+            assertErrorChainHasExact(nchain, "INVALID-CODE-REFERENCE-CALL",
+                "thread_local variable 'x' declared as a function reference call",
+                "ns our (thread_local Foo x(1)(2))");
+        }
+
+        # Untyped variable declarations followed by call arguments report exact storage kind (function & top-level)
+        foreach hash<auto> c in ((
+            {"decl": "thread_local tu(1)",
+             "desc": "thread_local variable 'tu' declared as a function reference call"},
+            {"decl": "our gu(1)",
+             "desc": "global variable 'gu' declared as a function reference call"},
+            {"decl": "my lu(1)",
+             "desc": "local variable 'lu' declared as a function reference call"},
+        )) {
+            string src = sprintf("sub f() { %s; }\n", c.decl);
+            list<hash<auto>> chain = expectParseErrors(src, PO_ALLOW_BARE_REFS | PO_ASSUME_LOCAL | PO_NO_CHILD_PO_RESTRICTIONS,
+                "func untyped " + c.decl);
+            assertErrorChainHasExact(chain, "INVALID-CODE-REFERENCE-CALL", c.desc, "func untyped " + c.decl);
+
+            string tsrc = sprintf("%s;\n", c.decl);
+            list<hash<auto>> tchain = expectParseErrors(tsrc, PO_ALLOW_BARE_REFS | PO_ASSUME_LOCAL | PO_NO_CHILD_PO_RESTRICTIONS,
+                "top untyped " + c.decl);
+            assertErrorChainHasExact(tchain, "INVALID-CODE-REFERENCE-CALL", c.desc, "top untyped " + c.decl);
+
+            string dsrc = sprintf("sub f() { @debug { %s; } }\n", c.decl);
+            list<hash<auto>> rel = expectParseErrors(dsrc, PO_ALLOW_BARE_REFS | PO_ASSUME_LOCAL | PO_NO_CHILD_PO_RESTRICTIONS,
+                "@debug untyped " + c.decl + " (release)");
+            list<hash<auto>> dbg = expectParseErrors(dsrc,
+                PO_ALLOW_BARE_REFS | PO_ASSUME_LOCAL | PO_ENABLE_DEBUG | PO_NO_CHILD_PO_RESTRICTIONS,
+                "@debug untyped " + c.decl + " (debug)");
+            assertEq(dbg, rel, "@debug untyped " + c.decl + ": identical error chain in debug and release");
+            assertErrorChainHasExact(rel, "INVALID-CODE-REFERENCE-CALL", c.desc, "@debug untyped " + c.decl);
+        }
+
+        # Positive controls: existing GVarListDecl semantics (function & namespace) and standalone typed ctors preserved
+        {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.parse(ClassDef + "
+                namespace N {
+                    our (thread_local int nta, int ntb);
+                    thread_local (thread_local int ntc, int ntd);
+                }
+                int sub f() {
+                    our (thread_local int ta, int tb);
+                    thread_local (thread_local int tc, int td);
+                    Foo x(1);
+                    my Foo y(2);
+                    our Foo z(3);
+                    thread_local Foo w(4);
+                    return x.v + y.v + z.v + w.v;
+                }
+            ", "preserve-decl-semantics");
+            assertEq(10, p.callFunction("f"), "existing GVarListDecl (func & ns) and standalone typed ctor semantics preserved");
+        }
+    }
+
+    standaloneThreadLocalCtorTest() {
+        # Positive control: the SAME thread_local Foo tl(v) declaration constructs isolated per-thread instances
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(ClassDef + "
+            sub init_tl(int val) {
+                thread_local Foo tl(val);
+            }
+            *int sub read_tl() {
+                return exists tl ? tl.v : NOTHING;
+            }
+            hash<auto> sub run() {
+                init_tl(10);
+                *int main_before = read_tl();
+                Queue q();
+                Counter done(1);
+                background sub () {
+                    on_exit done.dec();
+                    *int before_init = read_tl();
+                    init_tl(99);
+                    *int after_init = read_tl();
+                    q.push({\"before\": before_init, \"after\": after_init});
+                }();
+                hash<auto> child = q.get();
+                done.waitForZero();
+                return {\"main_before\": main_before, \"child\": child, \"main_after\": read_tl()};
+            }
+        ", "standalone-tl-ctor");
+        assertEq({
+            "main_before": 10,
+            "child": {"before": NOTHING, "after": 99},
+            "main_after": 10,
+        }, p.callFunction("run"), "same thread_local typed constructor variable is isolated per thread");
+    }
+}

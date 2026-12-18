@@ -13,3 +13,9 @@ Program trusted(PO_NEW_STYLE);
 trusted.loadModule("DiagnosticRecipient");
 trusted.parse("bool sub report() { return DiagnosticRecipient::report(); }", "later-trusted");
 printf("%y\n", trusted.callFunction("report"));
+if (ENV.QORE_TEST_EXEC_MODE_FILE.val()) {
+    File f();
+    f.open2(ENV.QORE_TEST_EXEC_MODE_FILE, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+    f.write(string(int((new Program(get_parse_options())).getExecMode())));
+    f.close();
+}

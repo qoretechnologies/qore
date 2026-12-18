@@ -773,7 +773,12 @@ bool qore_value_ops::isEqualHardInternImpl(QoreValue* b, const QoreValue& other,
     // TAG_ENUM hard comparison: enums are only === to the same enum member
     if (b->isEnum() || other.isEnum()) {
         if (b->isEnum() && other.isEnum()) {
-            return b->getEnumMember() == other.getEnumMember();
+            // the same member has identical bits, which returned above, so the members differ here
+            const QoreEnumMember* ma = b->getEnumMember();
+            const QoreEnumMember* mb = other.getEnumMember();
+            // the identity of a member is the same in every copy of its declaration and differs between members
+            // and between declarations of different sources: no declaration is read (qore#8633)
+            return ma->getIdentity() == mb->getIdentity();
         }
         // enum !== non-enum (strict type safety)
         return false;

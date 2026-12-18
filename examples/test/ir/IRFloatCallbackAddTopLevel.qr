@@ -1,0 +1,17 @@
+#!/usr/bin/env qore
+# Copyright 2026 Qore Technologies, s.r.o. -- SPDX-License-Identifier: MIT
+# top-level code, whose IR qore --ir-dump prints: two += of a code<float()> local's call result on an assigned float
+# local, which are lowered as AddAssignFloat, and one on a *float local, which keeps the lvalue path
+%modern
+float sub quarter() { return 0.25; }
+auto sub charValue() { return c'A'; }
+code<float()> fn = \quarter();
+code<float()> chr = \charValue();
+float sum = 1.5;
+for (int i = 0; i < 3; ++i) {
+    sum += fn();
+}
+float result = (sum += chr()) + sum;
+*float optional = 1.5;
+optional += fn();
+printf("TOPLEVEL %y %y %y\n", sum, result, optional);

@@ -14,7 +14,10 @@
 %requires QUnit
 %requires Util
 %requires Mime
+%requires Logger
+%requires AsyncSocketIo
 %requires HttpServerUtil
+%requires HttpServerAsyncIo
 %requires HttpServer
 %requires ../../TestCertificates.qm
 
@@ -51,7 +54,7 @@ class HoldingHandler inherits AbstractHttpRequestHandler {
         Counter held(1);
         Counter release(1);
         #! set when the handler returns
-        bool returned;
+        bool returned = False;
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -59,6 +62,44 @@ class HoldingHandler inherits AbstractHttpRequestHandler {
         release.waitForZero();
         returned = True;
         return <HttpResponseInfo>{"code": 200, "body": "held"};
+    }
+}
+
+#! read-only controller wrapper for inspecting listener registration, stop-accepting state, and accept count
+class InspectingController inherits HttpAsyncSocketIoController {
+    constructor(AsyncSocketIoController ctrl, *LoggerInterface logger) : HttpAsyncSocketIoController(ctrl, logger) {
+    }
+
+    bool hasListener(string owner) {
+        AutoReadLock al(m);
+        return listeners.hasKey(owner);
+    }
+
+    bool isStoppingAccepting(string owner) {
+        return stopsAccepting(owner);
+    }
+
+    int getAcceptCount(string owner) {
+        AutoReadLock al(m);
+        return accept_counts{owner} ?? 0;
+    }
+}
+
+#! read-only server wrapper exposing listener socket and controller state without probing freed ports
+class InspectingHttpServer inherits HttpServer {
+    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = new InspectingController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger);
+        asyncIo.start();
+    }
+
+    HttpListener getListenerObject(int id) {
+        AutoGate ag(lm);
+        return listeners{id};
+    }
+
+    InspectingController getController() {
+        return cast<InspectingController>(asyncIo);
     }
 }
 
@@ -80,6 +121,14 @@ class HttpServerDedicatedListenerTest inherits QUnit::Test {
         addTestCase("a listener's stop that raises an exception waits for the requests in progress",
             \stopExceptionInProgressTest());
         set_return_value(main());
+    }
+
+    #! returns an inspecting server with a global handler and a global default handler, which can answer inline
+    private InspectingHttpServer getInspectingServer() {
+        InspectingHttpServer server(<HttpServerOptionInfo>{});
+        server.setHandler("global", "", NOTHING, new NamedHandler("GLOBAL", True));
+        server.setDefaultHandler("global-default", new NamedHandler("GLOBAL-DEFAULT", True));
+        return server;
     }
 
     #! returns a server with a global handler and a global default handler, which can answer inline
@@ -234,7 +283,7 @@ class HttpServerDedicatedListenerTest inherits QUnit::Test {
     }
 
     removeLastHandlerTest() {
-        HttpServer server = getServer();
+        InspectingHttpServer server = getInspectingServer();
         on_exit server.stop();
         hash<auto> li = server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
@@ -242,12 +291,21 @@ class HttpServerDedicatedListenerTest inherits QUnit::Test {
             "own_handlers_only": True,
         });
         server.waitForAsyncIo();
+        HttpListener l = server.getListenerObject(li.id);
+        InspectingController ctl = server.getController();
+        assertTrue(l.isOpen(), "the listening socket is open before removing the last handler");
+        assertFalse(l.isStopped(), "the listener is running before removing the last handler");
+        assertTrue(ctl.hasListener(l.uniqueHash()), "the listener is registered with the controller");
+        assertGt(0, ctl.getAcceptCount(l.uniqueHash()), "the controller has active accept operations");
         server.addHandlerToListenerID(li.id, "added", <HttpHandlerConfigInfo>{"path": "", "handler": new NamedHandler("ADDED")});
         assertEq((200, "ADDED"), get(new HTTPClient({"url": "http://127.0.0.1:" + li.port})), "the added handler");
         assertTrue(server.removeHandlerFromListenerID(li.id, "added"), "the listener is stopped");
         assertFalse(exists server.getListeners(){li.id}, "the listener is removed");
-        Socket c();
-        assertThrows("SOCKET-CONNECT-ERROR", \c.connect(), ("127.0.0.1:" + li.port, 5s));
+        assertFalse(l.isOpen(), "the listening socket is closed");
+        assertThrows("SOCKET-NOT-OPEN", \l.getSocketInfo());
+        assertTrue(l.isStopped(), "the listener is stopped");
+        assertFalse(ctl.hasListener(l.uniqueHash()), "the listener is removed from the controller");
+        assertEq(0, ctl.getAcceptCount(l.uniqueHash()), "no accept operations remain for the listener");
     }
 
     ownHandlersTest() {
@@ -275,7 +333,7 @@ class HttpServerDedicatedListenerTest inherits QUnit::Test {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("needs a debug build of the library for HttpListener::dbgSetStoppingHook()");
         }
-        HttpServer server(<HttpServerOptionInfo>{});
+        InspectingHttpServer server(<HttpServerOptionInfo>{});
         on_exit server.stop();
         HoldingHandler h();
         # the request held is released also when the test fails, so that the server's stop above does not wait for
@@ -290,6 +348,13 @@ class HttpServerDedicatedListenerTest inherits QUnit::Test {
             "handler_info": {"hold": <HttpHandlerConfigInfo>{"path": "", "handler": h}},
         });
         server.waitForAsyncIo();
+        HttpListener l = server.getListenerObject(li.id);
+        InspectingController ctl = server.getController();
+        assertTrue(l.isOpen(), "the listening socket is open before stop");
+        assertFalse(l.isStopped(), "the listener is running before stop");
+        assertTrue(ctl.hasListener(l.uniqueHash()), "the listener is registered with the controller before stop");
+        assertFalse(ctl.isStoppingAccepting(l.uniqueHash()), "the controller accepts connections before stop");
+        assertGt(0, ctl.getAcceptCount(l.uniqueHash()), "the controller has active accept operations before stop");
         # a request in progress, which the stop waits for
         Counter held_done(1);
         background sub () {
@@ -305,9 +370,13 @@ class HttpServerDedicatedListenerTest inherits QUnit::Test {
         # the stop is held after it has stopped accepting and before it waits for the request in progress
         Counter in_hook(1);
         Counter checked(1);
+        # release the hook even if an assertion fails so server.stop() does not wait for stopListenerID() forever
+        on_exit if (checked.getCount()) {
+            checked.dec();
+        }
         bool hook_ran;
-        call_static_method("HttpServer::HttpListener", "dbgSetStoppingHook", sub (HttpListener l) {
-            if (l.getID() == li.id) {
+        call_static_method("HttpServer::HttpListener", "dbgSetStoppingHook", sub (HttpListener hl) {
+            if (hl.getID() == li.id) {
                 hook_ran = True;
                 in_hook.dec();
                 checked.waitForZero();
@@ -330,18 +399,22 @@ class HttpServerDedicatedListenerTest inherits QUnit::Test {
         }();
         in_hook.waitForZero();
         assertTrue(hook_ran, "the stop is held in the hook");
-        # a new connection is refused while the stop drains
-        Socket c();
-        assertThrows("SOCKET-CONNECT-ERROR", \c.connect(), ("127.0.0.1:" + li.port, 5s));
-        # a connection that was accepted (without the fix) is closed, so that the stop does not wait for it
-        if (c.isOpen()) {
-            c.close();
-        }
+        # the listening socket is closed and the controller stopped accepting before the stop waits for h
+        assertFalse(h.returned, "the request in progress is still held while the listening socket is closed");
+        assertFalse(l.isOpen(), "the listening socket is closed before the stop waits");
+        assertThrows("SOCKET-NOT-OPEN", \l.getSocketInfo());
+        assertTrue(ctl.isStoppingAccepting(l.uniqueHash()),
+            "the controller stopped accepting before the stop waits");
         checked.dec();
         h.release.dec();
         held_done.waitForZero();
         stop_done.waitForZero();
         assertNothing(stop_ex, "the stop raised no exception");
+        assertTrue(h.returned, "the request in progress completed");
+        assertTrue(l.isStopped(), "the listener is stopped");
+        assertFalse(exists server.getListeners(){li.id}, "the listener is removed");
+        assertFalse(ctl.hasListener(l.uniqueHash()), "the listener is removed from the controller");
+        assertEq(0, ctl.getAcceptCount(l.uniqueHash()), "no accept operations remain for the listener");
     }
 
     stopExceptionTest() {

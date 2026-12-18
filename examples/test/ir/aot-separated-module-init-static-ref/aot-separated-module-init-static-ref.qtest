@@ -1,0 +1,424 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in children that set their own execution modes
+# test-platform: macos - AOT code generation, linking and module loading
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../ExecModeHarness.qm
+%requires ../../TestInterpreter.qm
+
+%exec-class AotSeparatedModuleInitStaticRefTest
+
+#! Regression test for qcc -m on separated modules whose module-block init/del name static methods
+#! of classes defined in .qc files, plus overloaded private/optional and generic-base static init
+#! handlers (qore#9265).
+class AotSeparatedModuleInitStaticRefTest inherits QUnit::Test {
+    public {
+        const Modes = ("ast", "ir", "jit", "tiered");
+        const OptLevels = ("-O0", "-O3");
+        const CompileEnv = "QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1";
+    }
+
+    private {
+        string qore_bin;
+        string lib_env;
+        string module_path;
+    }
+
+    constructor() : QUnit::Test("AotSeparatedModuleInitStaticRefTest", "1.0", \ARGV) {
+        qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        lib_env = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s", libqore_dir, libqore_dir);
+        module_path = ENV.QORE_MODULE_DIR ?? "";
+
+        addTestCase("separated module static init/del in .qc (dir, main .qm, and per-file --from-objects)",
+            \separatedModuleStaticInitDelTest());
+        addTestCase("symlinked separated module main .qm preserves requested parent siblings",
+            \symlinkedSeparatedMainTest());
+        addTestCase("private init() next to public init(*string)", \privateOverloadInitTest());
+        addTestCase("generic base init(T) through Spec inherits G<*string>", \genericBaseInitTest());
+        set_return_value(main());
+    }
+
+    private string modulePath(string dir) {
+        return module_path ? dir + ":" + module_path : dir;
+    }
+
+    private writeText(string path, string content) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0644);
+        f.write(content);
+    }
+
+    private runAcrossModes(string label_prefix, hash<string, string> dirs, string script, string expected) {
+        foreach hash<auto> i in (dirs.pairIterator()) {
+            string env = sprintf("%s QORE_MODULE_DIR=%s", lib_env, modulePath(i.value));
+            foreach string mode in (Modes) {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s %s %s -b "
+                    "--enable-debug --exec-mode=%s %s", env, CompileEnv, qore_bin, mode, script));
+                string label = sprintf("%s %s, %s", label_prefix, i.key, mode);
+                assertEq(0, r.rc, sprintf("%s: exit status (output: %y)", label, r.out));
+                assertEq(expected, r.stdout, label);
+            }
+        }
+    }
+
+    separatedModuleStaticInitDelTest() {
+        TmpDir dir("qore-aot-sep-mod-init-");
+        string src_root = join_paths(dir.path, "src");
+        string mod_dir = join_paths(src_root, "SepStaticInit");
+        mkdir(src_root);
+        mkdir(mod_dir);
+
+        writeText(join_paths(mod_dir, "SepStaticInit.qm"), "%modern
+
+module SepStaticInit {
+    version = \"1.0\";
+    desc = \"separated module static init/del test\";
+    author = \"Qore\";
+    init = \\SepStaticInit::Helper::init();
+    del = \\SepStaticInit::Helper::del();
+}
+
+public namespace SepStaticInit {
+}
+");
+
+        writeText(join_paths(mod_dir, "Helper.qc"), "public namespace SepStaticInit {
+    public class Helper {
+        private static string privMsg() {
+            return \"private\";
+        }
+
+        private:internal static string internalMsg() {
+            return \"private:internal\";
+        }
+
+        static init() {
+            code c = \\Helper::privMsg();
+            printf(\"init: %s\\n\", c());
+        }
+
+        static del() {
+            code c = \\Helper::internalMsg();
+            printf(\"del: %s\\n\", c());
+        }
+    }
+}
+");
+
+        string script = join_paths(dir.path, "use-SepStaticInit.qr");
+        writeText(script, "%modern
+%requires SepStaticInit
+printf(\"end\\n\");
+");
+
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        hash<string, string> dirs = {"source": src_root};
+
+        # Compile via main .qm file path (qore#9265) and via directory path at -O0 and -O3
+        foreach string opt in (OptLevels) {
+            string aot_qm_dir = join_paths(dir.path, "aot-qm" + opt);
+            mkdir(aot_qm_dir);
+            int rc;
+            string out_qm = backquote(sprintf("%s QORE_MODULE_DIR=%s %s %s --module -o %s %s 2>&1",
+                lib_env, modulePath(src_root), qcc_bin, opt,
+                join_paths(aot_qm_dir, "SepStaticInit.qmod"),
+                join_paths(mod_dir, "SepStaticInit.qm")), \rc);
+            assertEq(0, rc, sprintf("qcc %s main .qm: exit status (output: %s)", opt, out_qm.substr(-2000)));
+            dirs{"qmod-qm " + opt} = aot_qm_dir;
+
+            string aot_dir = join_paths(dir.path, "aot-dir" + opt);
+            mkdir(aot_dir);
+            string out_dir = backquote(sprintf("%s QORE_MODULE_DIR=%s %s %s --module -o %s %s 2>&1",
+                lib_env, modulePath(src_root), qcc_bin, opt,
+                join_paths(aot_dir, "SepStaticInit.qmod"), mod_dir), \rc);
+            assertEq(0, rc, sprintf("qcc %s dir: exit status (output: %s)", opt, out_dir.substr(-2000)));
+            dirs{"qmod-dir " + opt} = aot_dir;
+        }
+
+        # Compile per-file (-c --context) + --from-objects link
+        string obj_dir = join_paths(dir.path, "aot-obj");
+        mkdir(obj_dir);
+        int rc;
+        string qm_qo = join_paths(obj_dir, "SepStaticInit.qm.qo");
+        string qc_qo = join_paths(obj_dir, "Helper.qc.qo");
+        string o1 = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -O3 -c --context=%s -o %s %s 2>&1",
+            lib_env, modulePath(src_root), qcc_bin, mod_dir, qm_qo,
+            join_paths(mod_dir, "SepStaticInit.qm")), \rc);
+        assertEq(0, rc, sprintf("qcc -c .qm: %s", o1.substr(-2000)));
+        string o2 = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -O3 -c --context=%s -o %s %s 2>&1",
+            lib_env, modulePath(src_root), qcc_bin, mod_dir, qc_qo,
+            join_paths(mod_dir, "Helper.qc")), \rc);
+        assertEq(0, rc, sprintf("qcc -c .qc: %s", o2.substr(-2000)));
+        string o3 = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -O3 --module --from-objects --context=%s -o %s %s %s 2>&1",
+            lib_env, modulePath(src_root), qcc_bin, mod_dir,
+            join_paths(obj_dir, "SepStaticInit.qmod"), qm_qo, qc_qo), \rc);
+        assertEq(0, rc, sprintf("qcc --from-objects: %s", o3.substr(-2000)));
+        dirs{"qmod-objects"} = obj_dir;
+
+        runAcrossModes("SepStaticInit", dirs, script, "init: private\nend\ndel: private:internal\n");
+    }
+
+    privateOverloadInitTest() {
+        TmpDir dir("qore-aot-priv-overload-init-");
+        string src_dir = join_paths(dir.path, "src");
+        mkdir(src_dir);
+
+        writeText(join_paths(src_dir, "PrivOverloadInit.qm"), "%modern
+
+module PrivOverloadInit {
+    version = \"1.0\";
+    desc = \"private init() next to public init(*string)\";
+    author = \"Qore\";
+    init = \\PrivOverloadInit::C::init();
+}
+
+public namespace PrivOverloadInit {
+    public class C {
+        private static string secret() {
+            return \"ok\";
+        }
+
+        private static init() {
+            printf(\"private init()\\n\");
+        }
+
+        public static init(*string s) {
+            code c = \\C::secret();
+            printf(\"public init(*string): %s %y\\n\", c(), s);
+        }
+    }
+}
+");
+
+        string script = join_paths(dir.path, "use-PrivOverloadInit.qr");
+        writeText(script, "%modern
+%requires PrivOverloadInit
+printf(\"end\\n\");
+");
+
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        hash<string, string> dirs = {"source": src_dir};
+        foreach string opt in (OptLevels) {
+            string aot_dir = join_paths(dir.path, "aot" + opt);
+            mkdir(aot_dir);
+            int rc;
+            string out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s %s --module -o %s %s 2>&1",
+                lib_env, modulePath(src_dir), qcc_bin, opt,
+                join_paths(aot_dir, "PrivOverloadInit.qmod"),
+                join_paths(src_dir, "PrivOverloadInit.qm")), \rc);
+            assertEq(0, rc, sprintf("qcc %s PrivOverloadInit: exit status (output: %s)", opt, out.substr(-2000)));
+            dirs{"qmod " + opt} = aot_dir;
+        }
+
+        runAcrossModes("PrivOverloadInit", dirs, script, "public init(*string): ok null\nend\n");
+    }
+
+    genericBaseInitTest() {
+        TmpDir dir("qore-aot-gen-base-init-");
+        string src_dir = join_paths(dir.path, "src");
+        mkdir(src_dir);
+
+        writeText(join_paths(src_dir, "GenBaseInit.qm"), "%modern
+
+module GenBaseInit {
+    version = \"1.0\";
+    desc = \"generic base init(T) through Spec inherits G<*string>\";
+    author = \"Qore\";
+    init = \\GenBaseInit::Spec::init();
+}
+
+public namespace GenBaseInit {
+    public class G<T> {
+        private static string secret() {
+            return \"generic\";
+        }
+
+        static init(T x) {
+            code c = \\G::secret();
+            printf(\"G::init(T): %s %y\\n\", c(), x);
+        }
+    }
+
+    public class Spec inherits G<*string> {
+    }
+}
+");
+
+        string script = join_paths(dir.path, "use-GenBaseInit.qr");
+        writeText(script, "%modern
+%requires GenBaseInit
+printf(\"end\\n\");
+");
+
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        hash<string, string> dirs = {"source": src_dir};
+        foreach string opt in (OptLevels) {
+            string aot_dir = join_paths(dir.path, "aot" + opt);
+            mkdir(aot_dir);
+            int rc;
+            string out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s %s --module -o %s %s 2>&1",
+                lib_env, modulePath(src_dir), qcc_bin, opt,
+                join_paths(aot_dir, "GenBaseInit.qmod"),
+                join_paths(src_dir, "GenBaseInit.qm")), \rc);
+            assertEq(0, rc, sprintf("qcc %s GenBaseInit: exit status (output: %s)", opt, out.substr(-2000)));
+            dirs{"qmod " + opt} = aot_dir;
+        }
+
+        runAcrossModes("GenBaseInit", dirs, script, "G::init(T): generic null\nend\n");
+    }
+
+    #! Verifies that qcc -m on a symlinked main .qm preserves the requested parent directory
+    #! for separated-module detection (matching explicit source %requires), covering:
+    #! 1) main .qm symlinked to a standalone file outside the module dir (sibling .qc beside link);
+    #! 2) main .qm symlinked to another separated module's main .qm with distinct sibling .qc files
+    #!    (must compile the requested parent's sibling, never the target's sibling);
+    #! 3) an ordinary alias symlink outside a module directory still resolves to its target module.
+    private symlinkedSeparatedMainTest() {
+        TmpDir dir("qore-aot-sep-symlink-");
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+
+        string qm_src = "%modern
+module SymPair {
+    version = \"1.0\";
+    desc = \"symlinked separated module main test\";
+    author = \"Qore\";
+    init = \\SymPair::Handlers::onInit();
+    del = \\SymPair::Handlers::onDel();
+}
+";
+        # Case 1: link/SymPair/SymPair.qm -> ../../shared.qm with Handlers.qc beside the link
+        string shared_qm = join_paths(dir.path, "shared.qm");
+        writeText(shared_qm, qm_src);
+        string link_root = join_paths(dir.path, "link");
+        string link_mod = join_paths(link_root, "SymPair");
+        mkdir(link_root);
+        mkdir(link_mod);
+        writeText(join_paths(link_mod, "Handlers.qc"), "public namespace SymPair {
+    public class Handlers {
+        static onInit() { printf(\"init:link\\n\"); }
+        static onDel() { printf(\"del:link\\n\"); }
+    }
+}
+");
+        symlink("../../shared.qm", join_paths(link_mod, "SymPair.qm"));
+
+        string use_script = join_paths(dir.path, "use-SymPair.qr");
+        writeText(use_script, "%modern
+%requires SymPair
+printf(\"body\\n\");
+");
+        string explicit_link = join_paths(dir.path, "explicit-link.qr");
+        writeText(explicit_link, sprintf("%%modern
+%%requires %s
+printf(\"body\\n\");
+", join_paths(link_mod, "SymPair.qm")));
+
+        # Explicit source load must match directory and main-.qm qcc -m compilations
+        string exp_link = "init:link\nbody\ndel:link\n";
+        {
+            hash<auto> r = ExecModeHarness::run_command(sprintf("%s %s QORE_MODULE_DIR=%s %s --exec-mode=ir %s",
+                lib_env, CompileEnv, modulePath(link_root), qore_bin, explicit_link));
+            assertEq(0, r.rc, sprintf("explicit source link/SymPair/SymPair.qm: stderr=%y", r.stderr));
+            assertEq(exp_link, r.stdout, "explicit source link/SymPair/SymPair.qm stdout");
+        }
+        foreach string kind in ("dir", "main", "dot") {
+            foreach string opt in (OptLevels) {
+                string aot_dir = join_paths(dir.path, "aot-link-" + kind + opt);
+                mkdir(aot_dir);
+                string input_path = (kind == "dir") ? link_mod
+                    : (kind == "main") ? join_paths(link_mod, "SymPair.qm")
+                    : link_mod + "/./SymPair.qm";
+                int rc;
+                string out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s %s --module -o %s %s 2>&1",
+                    lib_env, modulePath(link_root), qcc_bin, opt,
+                    join_paths(aot_dir, "SymPair.qmod"), input_path), \rc);
+                assertEq(0, rc, sprintf("qcc %s link %s: exit status (output: %s)", opt, kind, out.substr(-2000)));
+                hash<auto> r = ExecModeHarness::run_command(sprintf("%s %s QORE_MODULE_DIR=%s %s --exec-mode=ir %s",
+                    lib_env, CompileEnv, modulePath(aot_dir), qore_bin, use_script));
+                assertEq(0, r.rc, sprintf("run link %s %s: stderr=%y", kind, opt, r.stderr));
+                assertEq(exp_link, r.stdout, sprintf("run link %s %s stdout", kind, opt));
+            }
+        }
+
+        # Case 2: chosen/SymPair/SymPair.qm -> ../../origin/SymPair/SymPair.qm with distinct Handlers.qc
+        string origin_root = join_paths(dir.path, "origin");
+        string origin_mod = join_paths(origin_root, "SymPair");
+        string chosen_root = join_paths(dir.path, "chosen");
+        string chosen_mod = join_paths(chosen_root, "SymPair");
+        mkdir(origin_root);
+        mkdir(origin_mod);
+        mkdir(chosen_root);
+        mkdir(chosen_mod);
+        writeText(join_paths(origin_mod, "SymPair.qm"), qm_src);
+        writeText(join_paths(origin_mod, "Handlers.qc"), "public namespace SymPair {
+    public class Handlers {
+        static onInit() { printf(\"init:origin\\n\"); }
+        static onDel() { printf(\"del:origin\\n\"); }
+    }
+}
+");
+        writeText(join_paths(chosen_mod, "Handlers.qc"), "public namespace SymPair {
+    public class Handlers {
+        static onInit() { printf(\"init:chosen\\n\"); }
+        static onDel() { printf(\"del:chosen\\n\"); }
+    }
+}
+");
+        symlink("../../origin/SymPair/SymPair.qm", join_paths(chosen_mod, "SymPair.qm"));
+
+        string explicit_chosen = join_paths(dir.path, "explicit-chosen.qr");
+        writeText(explicit_chosen, sprintf("%%modern
+%%requires %s
+printf(\"body\\n\");
+", join_paths(chosen_mod, "SymPair.qm")));
+        string exp_chosen = "init:chosen\nbody\ndel:chosen\n";
+        {
+            hash<auto> r = ExecModeHarness::run_command(sprintf("%s %s QORE_MODULE_DIR=%s %s --exec-mode=ir %s",
+                lib_env, CompileEnv, modulePath(chosen_root), qore_bin, explicit_chosen));
+            assertEq(0, r.rc, sprintf("explicit source chosen/SymPair/SymPair.qm: stderr=%y", r.stderr));
+            assertEq(exp_chosen, r.stdout, "explicit source chosen/SymPair/SymPair.qm stdout");
+        }
+        foreach string kind in ("dir", "main", "dot") {
+            foreach string opt in (OptLevels) {
+                string aot_dir = join_paths(dir.path, "aot-chosen-" + kind + opt);
+                mkdir(aot_dir);
+                string input_path = (kind == "dir") ? chosen_mod
+                    : (kind == "main") ? join_paths(chosen_mod, "SymPair.qm")
+                    : chosen_mod + "/./SymPair.qm";
+                int rc;
+                string out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s %s --module -o %s %s 2>&1",
+                    lib_env, modulePath(chosen_root), qcc_bin, opt,
+                    join_paths(aot_dir, "SymPair.qmod"), input_path), \rc);
+                assertEq(0, rc, sprintf("qcc %s chosen %s: exit status (output: %s)", opt, kind, out.substr(-2000)));
+                hash<auto> r = ExecModeHarness::run_command(sprintf("%s %s QORE_MODULE_DIR=%s %s --exec-mode=ir %s",
+                    lib_env, CompileEnv, modulePath(aot_dir), qore_bin, use_script));
+                assertEq(0, r.rc, sprintf("run chosen %s %s: stderr=%y", kind, opt, r.stderr));
+                assertEq(exp_chosen, r.stdout,
+                    sprintf("run chosen %s %s stdout (must not use origin sibling)", kind, opt));
+            }
+        }
+
+        # Case 3: ordinary alias symlink outside a matching parent dir still compiles the target module
+        string alias_qm = join_paths(dir.path, "alias.qm");
+        symlink("origin/SymPair/SymPair.qm", alias_qm);
+        string aot_alias = join_paths(dir.path, "aot-alias");
+        mkdir(aot_alias);
+        int rc;
+        string out = backquote(sprintf("%s QORE_MODULE_DIR=%s %s -O0 --module -o %s %s 2>&1",
+            lib_env, modulePath(origin_root), qcc_bin,
+            join_paths(aot_alias, "SymPair.qmod"), alias_qm), \rc);
+        assertEq(0, rc, sprintf("qcc -O0 alias.qm: exit status (output: %s)", out.substr(-2000)));
+        hash<auto> r = ExecModeHarness::run_command(sprintf("%s %s QORE_MODULE_DIR=%s %s --exec-mode=ir %s",
+            lib_env, CompileEnv, modulePath(aot_alias), qore_bin, use_script));
+        assertEq(0, r.rc, sprintf("run alias.qm: stderr=%y", r.stderr));
+        assertEq("init:origin\nbody\ndel:origin\n", r.stdout, "run alias.qm stdout");
+    }
+}

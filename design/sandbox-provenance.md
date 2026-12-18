@@ -65,8 +65,47 @@ that created it no privileges in the Program. A manager that code a sandbox gove
 (`qore_program_private::own_manager_additive`): the walk visits it and goes on to the callers, as for the kept sandbox,
 because a Program's own manager otherwise governs its code alone and a laxer manager would govern the calling code's own
 calls into the Program; the host's own calls are governed by that manager alone, as before. A manager that trusted code
-that no sandbox governs sets, and one set with the C++ API, governs alone. The kept managers of a Program are released
-with its own manager when the Program is cleared, or when it is destroyed without being cleared. The Program constructor
+that no sandbox governs sets, and one set with the C++ API, governs alone, except for the restriction of the code: the
+uncontrolled-API walk (`qore_thread_sandbox_allows_uncontrolled_apis()`, `past_trusting`) goes on past an own manager
+that allows uncontrolled APIs, so code that a trusted manager governs and that runs for restricted code is restricted
+(qore#8947), and the owner checks (`qore_sandbox_current_code_created()`) then compare the restricting managers of the
+callers in place of the trusted ones. Only callers count: the thread's frames are put in the order in which they were
+entered (`qore_get_program_switches()`, with the provenance frames applied while each Program's code ran), the trusted
+code is entered at the outermost frame of the trusted managers of the innermost trusted frame, and only the restricting
+managers of the frames below that entry are kept (`qore_sandbox_owner_keep_trusted_callers()`). A provenance frame that
+the trusted code applied itself (the receiver of a method of another tenant's object that it calls, such as
+`serializeToData()`, or a method of such an object that calls its code back) restricts it but gives it none of that
+tenant's objects. If a restricting manager that is not also a caller's governs a frame between the innermost trusted
+frame and the entry (code that the trusted code called and that called it back, such as another tenant's method that
+runs a closure or call reference of the trusted code with an argument of its choice), the code acts for no restricted
+code there (`acting` is cleared): that code would otherwise use the trusted code with the callers' authority. The code
+of another Program that runs in the current one, whose place is not tracked, is never a caller, and a restricting
+manager of it that is not also a caller's counts as one of such a frame; a broken nesting keeps no manager. A context
+that such code captures (for a thread that it starts, or for a closure, call reference or object that it creates)
+records only the trusted manager, as its walk found it, with `QoreSandboxContext::restricted` set; the uncontrolled-API
+walk also refuses when a context or provenance frame that it reaches has the flag
+(`qore_thread_reached_context_restricted()`), so the work that the code continues for restricted code is restricted
+whenever it runs: also when the host runs it later, and in a policy barrier, which ends the walk of the callers but not
+the provenance frames. A policy lookup counts a context only if the policy lookup of the capturing
+code refused it uncontrolled APIs (`QoreSandboxContext::policy_restricted`): `restricted` is decided through a policy
+barrier and a system-policy capability, but the policy lookup of code that runs in one finds no manager of the callers
+outside, so a context that such code captures (an object that the host's code creates in a barrier for a sandboxed
+request) does not restrict the work that continues it for a policy lookup, which would otherwise refuse it with no
+policy manager (the record of a datasource's option setter, `qore_ds_option_setter`, requires one). A helper that a service creates lazily on a tenant's first request therefore
+stays restricted for every later caller (such helpers are created beforehand). In such a thread, the owner checks find
+no restricting manager and fail closed (the code owns only its own objects). `restricted` is decided by
+`qore_caller_has_restricted_code()`, the classification of the code that captures or marks (also the restricted marks
+of the Programs and classes that the code creates, and the restriction of a parse or module load in another Program,
+`QoreCallerSandboxHelper`): it fails closed as `qore_caller_is_restricted()` does, except for a sandboxed Program whose
+sandboxes are gone (it was deleted) and all trusted its code when they were released
+(`qore_program_restricted_state()` gives `QORE_PROGRAM_RESTRICTED_RELEASED_TRUSTED`), which is not restricted code: the
+walk goes on past it as while it existed, so the host's call of a method of a Program object that such a Program's code
+created (which runs with the deleted Program as its call context) does not restrict what the call captures (qore#9373).
+Every other caller of `qore_program_restricted_state()` still counts that state as restricted. The trust is recorded by
+`releaseSandboxManagers()` (`qore_program_private::released_sandbox_trust`) from the own, creator's and creator's policy
+managers before they leave their slots, under `sm_lock` and before `any_sandbox_manager` is cleared, so a lookup that
+finds them gone finds it; a manager that did not trust the code makes it restricted for good. The kept managers of a
+Program are released with its own manager when the Program is cleared, or when it is destroyed without being cleared. The Program constructor
 throws `std::bad_alloc` if the creator's sandbox cannot be resolved (no Program is created); the parse entry points
 raise an out-of-memory exception and do not parse.
 
@@ -330,10 +369,15 @@ was created from, while restricted code that created the provider gets it: the p
 (`SandboxManager::getCallerProgramId()` in a transient member initializer, which also runs at deserialization: the
 code that deserializes it owns it; a copy keeps it; a GCS or SendCloud child gets it, a Mailgun child, whose key comes
 from a client that can be lent, has none), and each getter calls
-`AbstractConnection::checkCallerMayReceiveConnection()` (returns False for unrestricted code; refuses non-owners that
-only parse options restrict, which `checkSecretAccess()` lets through) and, if it returns True,
-`SandboxManager::checkSecretAccess()` itself (code that a sandbox restricts; a helper in between would make the check
-see library code as the caller).  User-facing text: `sandbox_lent_ownership`.
+`AbstractConnection::checkCallerMayReceiveConnection()` (returns False for unrestricted code; refuses non-owners
+where `isRestricted()` is false -- code restricted by parse options including `PO_NO_EXTERNAL_INFO`, `NETWORK`,
+`FILESYSTEM`, or `DATABASE`, and code governed by a trusting sandbox -- itself before `checkSecretAccess()` is
+reached) and, if it returns True, `SandboxManager::checkSecretAccess()` itself (refuses non-owners when
+`qore_caller_may_receive_host_secrets()` is false -- sandboxed callers, tenants, or `PO_NO_EXTERNAL_INFO`; a helper in
+between would make the check see library code as the caller).  `AbstractConnection::isRestrictedBorrower()` applies
+the same host-secrets boundary alongside `DOM_NETWORK` so that both `get()` (`RestConnection::getImpl()`) and
+`getAsync()` (`checkLentAsyncTarget()` + creator proof) bind clients created for those non-owner borrowers to the
+connection's creator and target.  User-facing text: `sandbox_lent_ownership`.
 
 The state of a lent object is withheld as for sandboxed code (qore#7983): `QoreSerializationCaller::restricts()`, the
 one rule of formatting (`QoreObject::getAsString()`) and of serialization and deserialization (qore#7146), also takes

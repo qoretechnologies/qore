@@ -73,6 +73,12 @@ ALLOC_FUNCTIONS = {"malloc", "calloc", "realloc", "reallocarray", "aligned_alloc
                    "__libc_valloc", "__libc_pvalloc"}
 
 
+# At -O0 Callgrind can see the standard placement forms as calls. They return the supplied storage.
+# Match the entire demangled name so that allocating overloads with extra arguments still count.
+PLACEMENT_NEW = {f"{op}({size}, void*)" for op in ("operator new", "operator new[]")
+                 for size in ("unsigned long", "unsigned int", "unsigned long long")}
+
+
 def qore_binary():
     """Returns the qore to test, or None"""
     binary = os.environ.get("QORE_BINARY")
@@ -222,7 +228,7 @@ def parse_alloc_calls(path):
                 name(line[3:].rstrip("\n"))
             elif line.startswith("calls=") and callee is not None:
                 n = int(line[6:].split()[0])
-                if callee.startswith("operator new"):
+                if callee.startswith("operator new") and callee not in PLACEMENT_NEW:
                     counts["operator new"] += n
                 elif callee in ALLOC_FUNCTIONS:
                     counts["malloc"] += n
@@ -398,6 +404,31 @@ class ParseAllocCallsTest(unittest.TestCase):
                        "cfn=(5) free\ncalls=7 0\n0 10\n"
                        "cfn=(3)\ncalls=1 0\n0 10\n")
         self.assertEqual({"malloc": 7, "operator new": 3}, dict(parse_alloc_calls(out)))
+
+    def test_nonallocating_placement_new(self):
+        # A name can first occur as a caller or as a callee. Both share the same compression table.
+        with tempfile.TemporaryDirectory(prefix="qore-call-alloc-parse-") as directory:
+            out = Path(directory) / "cg.out"
+            for size in ("unsigned long", "unsigned int", "unsigned long long"):
+                with self.subTest(size=size):
+                    out.write_text(f"fn=(1) operator new({size}, void*)\n"
+                                   "fn=(2) main\ncfn=(1)\ncalls=11 0\n0 10\n"
+                                   f"cfn=(3) operator new[]({size}, void*)\ncalls=7 0\n0 10\n"
+                                   "cfn=(3)\ncalls=5 0\n0 10\n")
+                    self.assertEqual({}, dict(parse_alloc_calls(out)))
+
+    def test_allocating_new_overloads(self):
+        with tempfile.TemporaryDirectory(prefix="qore-call-alloc-parse-") as directory:
+            out = Path(directory) / "cg.out"
+            for op in ("operator new", "operator new[]"):
+                for args in ("unsigned long", "unsigned long, std::align_val_t",
+                             "unsigned long, std::nothrow_t const&",
+                             "unsigned long, std::align_val_t, std::nothrow_t const&",
+                             "unsigned long, void*, Arena&", "unsigned long, void const*"):
+                    with self.subTest(op=op, args=args):
+                        out.write_text(f"fn=(2) {op}({args})\nfn=(1) main\ncfn=(2)\ncalls=2 0\n0 10\n"
+                                       "cfn=(2)\ncalls=3 0\n0 10\n")
+                        self.assertEqual({"operator new": 5}, dict(parse_alloc_calls(out)))
 
 
 if __name__ == "__main__":

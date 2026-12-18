@@ -117,10 +117,22 @@ public class InvalidConnection inherits AbstractConnection {
         }
     }
 
+    #! returns the safe URL of the connection: \c "<masked>" for a URL that parse_url() refuses
+    /** A URL that @ref Qore::parse_url() "parse_url()" refuses is not given in any form, as the credentials in it
+        cannot be found reliably (qore#8959)
+    */
+    private string getSafeUrl(hash<auto> urlh) {
+        # parseUrl() gives a hash without a host and a path only for a URL that parse_url() refuses
+        if (!urlh.host && !urlh.path) {
+            return "<masked>";
+        }
+        return AbstractConnection::getSafeUrl(urlh);
+    }
+
     #! throws an exception because the object is invalid
     private object getImpl(bool connect = True, *hash<auto> rtopts) {
         throw "INVALID-CONNECTION", sprintf("connection %y (type %y url %y) is invalid and therefore could not "
-            "be loaded: %s", name, urlh.protocol, safe_url, error);
+            "be loaded: %s", name, get_masked_url_scheme(urlh.protocol), safe_url, error);
     }
 
     #! returns \c "invalid"

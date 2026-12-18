@@ -416,13 +416,13 @@ static int parse_init_complex_buffer_factory(const QoreProgramLocation* loc, con
 /** Outlined from AbstractMethodCallNode::exec(), whose frame is on the stack at every level of a recursion of a
     method (issue #5852)
 */
-static QORE_INTERN_NOINLINE void raise_method_call_deleted_object(ExceptionSink* xsink, const QoreClass* qc,
-        const QoreMethod* method, const AbstractQoreFunctionVariant* variant) {
+static QORE_INTERN_NOINLINE void raise_method_call_deleted_object(ExceptionSink* xsink, const QoreObject* obj,
+        const QoreClass* qc, const QoreMethod* method, const AbstractQoreFunctionVariant* variant) {
     if (variant) {
-        qore_raise_deleted_object(xsink, "cannot call %s::%s(%s) on an object that has already been deleted",
+        qore_raise_deleted_object_for(xsink, obj, "cannot call %s::%s(%s) on an object that has already been deleted",
             qc->getName(), method->getName(), variant->getSignature()->getSignatureText());
     } else {
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been deleted",
+        qore_raise_deleted_object_for(xsink, obj, "cannot call %s::%s() on an object that has already been deleted",
             qc->getName(), method->getName());
     }
 }
@@ -499,7 +499,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue AbstractMethodCallNode::execImpl(LexicalSema
         //    method->getClassName(), method->getName(), qc->getName(), o->getClass()->getName(), variant);
         assert(method);
         if (!o->isValid()) {
-            raise_method_call_deleted_object(xsink, qc, method, variant);
+            raise_method_call_deleted_object(xsink, o, qc, method, variant);
             return QoreValue();
         }
 
@@ -631,7 +631,7 @@ __attribute__((noinline, cold)) QoreValue AbstractMethodCallNode::execNamed(Lexi
     assert(runtime_arg_names);
     assert(!variant);
     if (!o->isValid()) {
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has already been deleted",
+        qore_raise_deleted_object_for(xsink, o, "cannot call %s::%s() on an object that has already been deleted",
             o->getClassName(), c_str);
         return QoreValue();
     }
@@ -739,11 +739,13 @@ const QoreTypeInfo* AbstractMethodCallNode::getTypeInfo() const {
 }
 
 static void invalid_access(const QoreProgramLocation* loc, QoreFunction* func, const QoreParseOptions& denied,
-        bool user) {
+        bool user, int64 dom = QDOM_DEFAULT) {
     const char* class_name = func->className();
-    parse_error(*loc, "parse options do not allow access to %s%s '%s%s%s()'; functional domain: %s",
+    // the restriction classes of an uncontrolled API whose runtime does not enforce them (qore#7832)
+    parse_error(*loc, "parse options do not allow access to %s%s '%s%s%s()'; functional domain: %s%s",
         user ? "" : "builtin ", class_name ? "method" : "function", class_name ? class_name : "",
-        class_name ? "::" : "", func->getName(), qore_describe_source_domains(denied.getLo()).c_str());
+        class_name ? "::" : "", func->getName(), qore_describe_source_domains(denied.getLo()).c_str(),
+        qore_uncontrolled_api_denial_note(denied.getLo() & ~dom).c_str());
 }
 
 static void warn_retval_ignored(const QoreProgramLocation* loc, QoreFunction* func, bool is_bg_call = false) {
@@ -1050,6 +1052,23 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
     //printd(5, "FunctionCallBase::parseArgsVariant() this: %p args: %p '%s' func: %p\n", this, args,
     //    args ? get_full_type_name(args) : "n/a", func);
 
+    // a call of a user function or method in an expression that may not use user code is recorded (qore#9207)
+    if (func && parse_context.user_code && parse_context.user_code->empty() && func->parseHasUserVariant()) {
+        if (const QoreClass* uqc = func->getClass()) {
+            std::string mpath = uqc->getName();
+            mpath += "::";
+            mpath += func->getName();
+            parse_context.recordUserCode("calls user method", mpath.c_str(), "()");
+        } else {
+            parse_context.recordUserCode("calls user function", func->getName(), "()");
+        }
+        // the value of a member of an enum is refused (qore_enum_decl_private::parseInitMember()); the code of the
+        // function is not initialized for it, as it would be while the members of the enum are initialized
+        if (parse_context.enum_ctx) {
+            return -1;
+        }
+    }
+
     // resolves pending signatures unconditionally
     if (func) {
         func->resolvePendingSignatures(func->getClass() ? nullptr : ns);
@@ -1206,8 +1225,9 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
                 //    variant, dflags, func->parseGetUniqueFunctionality());
                 if (dflags) {
                     if (QoreParseOptions denied = qore_program_private::parseDeniedDomains(parse_context.pgm, dflags,
-                            variant->isUser() ? variant->getUserVariantBase()->getDeclaredDomain() : QDOM_DEFAULT)) {
-                        invalid_access(loc, func, denied, variant->isUser());
+                            variant->isUser() ? variant->getUserVariantBase()->getDeclaredDomain() : QDOM_DEFAULT,
+                            qore_variant_uncontrolled_api_implied_domain(variant))) {
+                        invalid_access(loc, func, denied, variant->isUser(), dflags);
                         if (!err) {
                             err = -1;
                         }
@@ -1235,8 +1255,8 @@ int FunctionCallBase::parseFindCallVariant(const QoreProgramLocation* loc, QoreP
             int64 dflags = func->parseGetUniqueFunctionality();
             if (dflags) {
                 if (QoreParseOptions denied = qore_program_private::parseDeniedDomains(parse_context.pgm, dflags,
-                        func->parseGetUniqueDeclaredDomain())) {
-                    invalid_access(loc, func, denied, !func->hasBuiltin());
+                        func->parseGetUniqueDeclaredDomain(), func->parseGetUniqueImpliedDomain())) {
+                    invalid_access(loc, func, denied, !func->hasBuiltin(), dflags);
                     if (!err) {
                         err = -1;
                     }
@@ -1440,7 +1460,7 @@ bool SelfFunctionCallNode::tryEvalTmpArgs(QoreListNode* call_args, QoreValue& rv
     if (qc && method && (self->getClass() == qc || self->getClass() == method->getClass() || method->isStatic()
             || (call_method = get_same_class_copy_method(self, qc, method)))) {
         if (!self->isValid()) {
-            raise_method_call_deleted_object(xsink, qc, method, variant);
+            raise_method_call_deleted_object(xsink, self, qc, method, variant);
             rv = QoreValue();
             return true;
         }
@@ -1607,6 +1627,8 @@ static const qore_class_private* self_call_lookup_class(const qore_class_private
 
 int SelfFunctionCallNode::parseInitCall(QoreValue& val, QoreParseContext& parse_context) {
     assert(!parse_context.typeInfo);
+    // a call of a method of the object needs an object (qore#8987)
+    QoreParseObjectUseRecorder::parseUse();
     // issue #5769: the receiver of an implicit call to a method of a generic base class
     if (!receiver_type_info) {
         receiver_type_info = implicit_self_call_receiver(method, class_ctx);
@@ -2426,12 +2448,16 @@ int ScopedObjectCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
             qore_class_private::get(*oc)->parseCheckDeprecated(loc);
             // check if parse options allow access to this class
             int64 cflags = oc->getDomain();
-            QoreParseOptions denied = cflags ? qore_program_private::parseAddDomain(parse_context.pgm, cflags)
+            QoreParseOptions denied = cflags ? qore_program_private::parseAddDomain(parse_context.pgm, cflags,
+                    qore_class_private::get(*oc)->getUncontrolledApiImpliedDomain())
                 : QoreParseOptions();
             if (denied) {
-                // the domains that the parse options deny, and the options that deny them (qore#152)
+                // the domains that the parse options deny, and the options that deny them (qore#152), with the
+                // restriction classes of an uncontrolled API whose runtime does not enforce them (qore#7832)
                 parseException(*loc, "ILLEGAL-CLASS-INSTANTIATION", "parse options do not allow access to the '%s' "
-                    "class; functional domain: %s", oc->getName(), qore_describe_source_domains(denied.getLo()).c_str());
+                    "class; functional domain: %s%s", oc->getName(),
+                    qore_describe_source_domains(denied.getLo()).c_str(),
+                    qore_uncontrolled_api_denial_note(denied.getLo() & ~cflags).c_str());
                 err = -1;
             }
         } else if (qore_aot_source_parse_active()) {
@@ -2458,6 +2484,16 @@ int ScopedObjectCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
 #ifdef DEBUG
     else assert(oc);
 #endif
+
+    // the instantiation of a user class, which runs the code of the class (its member initializers and its
+    // constructor), in an expression that may not use user code is recorded (qore#9207)
+    if (oc && !oc->isSystem() && parse_context.user_code) {
+        parse_context.recordUserCode("instantiates user class", oc->getName());
+        // the value of a member of an enum is refused (qore_enum_decl_private::parseInitMember())
+        if (parse_context.enum_ctx) {
+            return -1;
+        }
+    }
 
     const QoreMethod* constructor = oc ? qore_class_private::get(*oc)->parseGetConstructor() : nullptr;
     setReceiverTypeInfo(object_type_info);
@@ -2614,15 +2650,15 @@ void qore_raise_deleted_method_call(ExceptionSink* xsink, const QoreObject* o, c
     // the dynamic dispatch of qore_class_private::evalMethod()
     if (qc && method && (o->getClass() == qc || o->getClass() == method->getClass() || method->isStatic())) {
         if (variant) {
-            qore_raise_deleted_object(xsink, "cannot call %s::%s(%s) on an object that has " \
+            qore_raise_deleted_object_for(xsink, o, "cannot call %s::%s(%s) on an object that has " \
                 "already been deleted", qc->getName(), method->getName(),
                 variant->getSignature()->getSignatureText());
         } else {
-            qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has " \
+            qore_raise_deleted_object_for(xsink, o, "cannot call %s::%s() on an object that has " \
                 "already been deleted", qc->getName(), method->getName());
         }
     } else {
-        qore_raise_deleted_object(xsink, "cannot call %s::%s() on an object that has " \
+        qore_raise_deleted_object_for(xsink, o, "cannot call %s::%s() on an object that has " \
             "already been deleted", o->getClassName(), name);
     }
 }
@@ -2967,6 +3003,13 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
                                     scope->getIdentifier(), class_ctx);
                         }
                     }
+                    // a call of a normal method of a class of the object that is declared in another source is a
+                    // call with the object as when the class is not deferred; a method that is not found yet counts
+                    // as one (qore#8987)
+                    if (parse_context.oflag && defer_source_static_receiver
+                            && (!import_method || !import_method->isStatic())) {
+                        QoreParseObjectUseRecorder::parseUse();
+                    }
                     if (defer_source_static_receiver && deferred_source_receiver_path != source_receiver_path) {
                         std::string method_path = deferred_source_receiver_path;
                         method_path += "::";
@@ -3004,10 +3047,15 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
             qore_class_private::get(*qc)->parseCheckDeprecated(loc);
         }
 
-        // check class capabilities against parse options
-        if (qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain())) {
-            parseException(*loc, "INVALID-METHOD", "class '%s' implements capabilities that are not allowed by " \
-                "current parse options", qc->getName());
+        // check class capabilities against parse options; the error names the domains that the parse options deny,
+        // and the options that deny them (qore#152), with the restriction classes of an uncontrolled API whose runtime
+        // does not enforce them (qore#7832)
+        if (QoreParseOptions denied = qore_program_private::parseAddDomain(parse_context.pgm, qc->getDomain(),
+                qore_class_private::get(*qc)->getUncontrolledApiImpliedDomain())) {
+            parseException(*loc, "INVALID-METHOD", "class '%s' implements capabilities that are not allowed by "
+                "current parse options; functional domain: %s%s", qc->getName(),
+                qore_describe_source_domains(denied.getLo()).c_str(),
+                qore_uncontrolled_api_denial_note(denied.getLo() & ~qc->getDomain()).c_str());
             return -1;
         }
 
@@ -3029,10 +3077,14 @@ int StaticMethodCallNode::parseInitImpl(QoreValue& val, QoreParseContext& parse_
         scope = nullptr;
     } else {
         assert(!scope);
-        // check class capabilities against parse options
-        if (qore_program_private::parseAddDomain(parse_context.pgm, method->getClass()->getDomain())) {
-            parseException(*loc, "INVALID-METHOD", "class '%s' implements capabilities that are not allowed by " \
-                "current parse options", method->getClass()->getName());
+        // check class capabilities against parse options, as above (qore#152, qore#7832)
+        if (QoreParseOptions denied = qore_program_private::parseAddDomain(parse_context.pgm,
+                method->getClass()->getDomain(),
+                qore_class_private::get(*method->getClass())->getUncontrolledApiImpliedDomain())) {
+            parseException(*loc, "INVALID-METHOD", "class '%s' implements capabilities that are not allowed by "
+                "current parse options; functional domain: %s%s", method->getClass()->getName(),
+                qore_describe_source_domains(denied.getLo()).c_str(),
+                qore_uncontrolled_api_denial_note(denied.getLo() & ~method->getClass()->getDomain()).c_str());
             err = -1;
         }
     }

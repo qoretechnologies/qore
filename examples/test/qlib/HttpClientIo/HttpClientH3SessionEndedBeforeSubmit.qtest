@@ -1,0 +1,390 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - an HTTP/3 connection whose QUIC session the server closes after the stream of a request was reserved and before the request is submitted
+
+/*  HttpClientH3SessionEndedBeforeSubmit.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qoretechnologies/qore#9137: a server can close the QUIC session of an HTTP/3 connection after the stream of a
+    request was reserved and before the request is submitted (an mTLS server that refuses a client without a
+    certificate closes it right after the handshake).  The connection's I/O thread finds the close before it records
+    the session's error and marks the connection closed, so the submit raised an internal error of the ended session
+    (QUIC-ERROR "no active QUIC session") while the connection was still ready, or HTTPCLIENT-STATE-ERROR ("connection
+    not ready") once it was closed, which the connection manager sent again, so that the server's error was never
+    given.  The connection is now closed, which waits for its I/O thread, and the request raises the session's own
+    error (HTTPCLIENT-CONNECT-ERROR with HTTP3-PEER-CLOSE), also after its retries.
+
+    The order is fixed without sleeps: the request calls a test hook right before it submits its request on its ready
+    connection; the hook stops the server, which closes the session, and waits until the connection's I/O thread has
+    found that the session ended and holds, with no lock held, before it records the error and marks the connection
+    closed ("h3-session-ended", for the poll operation of the request's connection), or until the connection is marked
+    closed ("connection-closed").  The held I/O thread is released by a second test hook, which the request calls
+    once it has found the connection and its operation ready, right before it submits the request to the QUIC session:
+    the I/O thread ends its read pass (it records the session's error and marks the connection closed) before it runs
+    the submit, which needs the session.  A streaming request, which submits its request with a Channel for its
+    response, arms the hold, stops the server and releases the I/O thread in the second hook alone.  The manager
+    records the close in the recent closes of its stats.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class HttpClientH3SessionEndedBeforeSubmitTest
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, "ok");
+    }
+}
+
+#! Releases the held I/O thread when the connection is closed because its session ended before the submit: the close
+#! waits for the I/O thread
+class SubmitCloseLatch inherits LoggerAppenderWithLayout {
+    private {
+        Counter io_release;
+        int closes = 0;
+    }
+
+    constructor(Counter io_release) : LoggerAppenderWithLayout("latch", new LoggerLayoutPattern("%m")) {
+        self.io_release = io_release;
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        # the connection's own log, not the manager's record of the close, which can give the same reason
+        if (type == EVENT_LOG && params =~ /\]: closing the connection: its QUIC session ended before a request/) {
+            ++closes;
+            HttpClientH3SessionEndedBeforeSubmitTest::release(io_release);
+        }
+    }
+
+    int closes() {
+        return closes;
+    }
+}
+
+class HttpClientH3SessionEndedBeforeSubmitTest inherits QUnit::Test {
+    private {
+        *ServiceTlsPki pki;
+        *TmpDir tmp;
+    }
+
+    constructor() : QUnit::Test("HttpClientH3SessionEndedBeforeSubmit", "1.0") {
+        addTestCase("session ended, connection ready", \ready());
+        addTestCase("session ended, connection closed", \closed());
+        addTestCase("session ended, streaming request", \streaming());
+        addTestCase("refused by an mTLS server, with retries", \retried());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (Option::HAVE_LIBRARY_DEBUGGING && !ServiceTlsPki::unavailable()) {
+            tmp = new TmpDir("h3-session-ended-submit-");
+            pki = new ServiceTlsPki(tmp.path);
+        }
+    }
+
+    globalTearDown() {
+        delete pki;
+        delete tmp;
+    }
+
+    static release(Counter c) {
+        if (c.getCount()) {
+            c.dec();
+        }
+    }
+
+    private check() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hold points and the test hooks need a debug build of the library");
+        }
+        if (*string why = ServiceTlsPki::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    private HttpServer startServer(reference<int> port, bool mtls = False) {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("h3-session-ended-submit", LoggerLevel::getLevelError()),
+        });
+        server.setDefaultHandler("ok", new OkHandler());
+        hash<HttpListenerOptionInfo> lo = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0, "cert": new SSLCertificate(pki.localhost_cert),
+            "key": new SSLPrivateKey(pki.localhost_key),
+        };
+        if (mtls) {
+            lo += {
+                "get_remote_certs": True,
+                "ssl_verify_flags": SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
+            };
+        }
+        port = server.addListener(lo).port;
+        return server;
+    }
+
+    private HttpClientConnectionManager getManager(Logger logger, int retries) {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "ssl_verify_mode": SSL_VERIFY_PEER,
+            "ssl_ca_file": pki.ca_file,
+            "logger": logger,
+            "max_request_retries": retries,
+        });
+    }
+
+    #! runs the request and returns its error
+    private hash<ExceptionInfo> runRequest(HttpClientConnectionManager mgr, int port) {
+        try {
+            mgr.request(sprintf("https://127.0.0.1:%d", port), "GET", "/", NOTHING, NOTHING, 20s);
+            fail("the request succeeded on a connection whose server closed it");
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    private checkPeerClose(hash<ExceptionInfo> ex) {
+        assertEq("HTTPCLIENT-CONNECT-ERROR", ex.err, sprintf("%s: %s (%s:%d)", ex.err, ex.desc, ex.file, ex.line));
+        assertRegex("HTTP3-PEER-CLOSE", ex.desc);
+    }
+
+    #! the manager recorded the close of the request's only connection in the recent closes of its stats
+    private checkRecordedClose(HttpClientConnectionManager mgr) {
+        list<hash<auto>> closes = mgr.getStats().recent_closes;
+        assertEq(1, closes.size(), sprintf("one close was recorded: %y", closes));
+        assertEq("h3", closes[0].protocol);
+    }
+
+    #! The session ends while the connection is ready: the I/O thread holds after it found that the session ended,
+    #! before it records the session's error, with no lock held
+    ready() {
+        check();
+        int port;
+        HttpServer server = startServer(\port);
+        on_exit server.stop();
+
+        Counter io_reached(1);
+        Counter io_release(1);
+        on_exit release(io_release);
+        on_exit call_function("dbg_http_hold_clear");
+        # the I/O thread is released when the request's attempt has failed (if nothing closed the connection)
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAttemptFailedHook",
+            sub (hash<ExceptionInfo> ex, *int deadline) {
+                release(io_release);
+            });
+        on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAttemptFailedHook");
+
+        bool held;
+        bool ready_at_submit;
+        call_static_method("HttpClientIo::HttpClientStreamHandle", "dbgSetBeforeSubmitHook",
+            sub (HttpClientConnection conn) {
+                if (held) {
+                    return;
+                }
+                held = True;
+                call_function("dbg_http_hold_at", "h3-session-ended", io_reached, io_release, conn.getPollOperation());
+                background server.stopImmediate();
+                io_reached.waitForZero(30s);
+                ready_at_submit = conn.isReady();
+            });
+        on_exit call_static_method("HttpClientIo::HttpClientStreamHandle", "dbgSetBeforeSubmitHook");
+        # the request passed the checks of the connection and of its operation, which found them ready: the I/O
+        # thread is released, and it ends its read pass (it records the session's error and marks the connection
+        # closed) before it runs the submit of the request, which needs the session
+        bool released_at_quic_submit;
+        call_static_method("HttpClientIo::Http3ClientPollOperation", "dbgSetBeforeQuicSubmitHook",
+            sub (Http3ClientPollOperation op) {
+                if (held && !released_at_quic_submit) {
+                    released_at_quic_submit = True;
+                    release(io_release);
+                }
+            });
+        on_exit call_static_method("HttpClientIo::Http3ClientPollOperation", "dbgSetBeforeQuicSubmitHook");
+
+        SubmitCloseLatch latch(io_release);
+        Logger logger(LoggerLevel::getLevelDebug());
+        logger.addAppender(latch);
+        HttpClientConnectionManager mgr = getManager(logger, 0);
+        on_exit mgr.closeAll();
+
+        hash<ExceptionInfo> ex = runRequest(mgr, port);
+        release(io_release);
+        assertTrue(held, "the hook ran");
+        assertTrue(released_at_quic_submit, "the request reached its QUIC submit with the connection ready");
+        assertEq(0, io_reached.getCount(), "the I/O thread found the server's close before the submit");
+        assertTrue(ready_at_submit, "the connection was ready when the request was submitted");
+        checkPeerClose(ex);
+        assertEq(1, latch.closes(), "the connection whose session ended was closed");
+        checkRecordedClose(mgr);
+    }
+
+    #! A streaming request (HttpClientConnectionManager::openStream()), which submits its request with a Channel for
+    #! its response: the session ends while the connection is ready, as in ready(); the I/O thread is held, armed for
+    #! the operation of the request's connection, and released, right before the request is submitted to the session
+    streaming() {
+        check();
+        int port;
+        HttpServer server = startServer(\port);
+        on_exit server.stop();
+
+        Counter io_reached(1);
+        Counter io_release(1);
+        on_exit release(io_release);
+        on_exit call_function("dbg_http_hold_clear");
+        # the I/O thread is released when the request's attempt has failed (if nothing released it before)
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAttemptFailedHook",
+            sub (hash<ExceptionInfo> ex, *int deadline) {
+                release(io_release);
+            });
+        on_exit call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAttemptFailedHook");
+
+        bool held;
+        bool open_at_submit;
+        call_static_method("HttpClientIo::Http3ClientPollOperation", "dbgSetBeforeQuicSubmitHook",
+            sub (Http3ClientPollOperation op) {
+                if (held) {
+                    return;
+                }
+                held = True;
+                call_function("dbg_http_hold_at", "h3-session-ended", io_reached, io_release, op);
+                background server.stopImmediate();
+                io_reached.waitForZero(30s);
+                open_at_submit = !op.isClosed();
+                # the I/O thread ends its read pass (it records the session's error and marks the connection closed)
+                # before it runs the submit, which needs the session
+                release(io_release);
+            });
+        on_exit call_static_method("HttpClientIo::Http3ClientPollOperation", "dbgSetBeforeQuicSubmitHook");
+
+        Counter no_release(0);
+        SubmitCloseLatch latch(no_release);
+        Logger logger(LoggerLevel::getLevelDebug());
+        logger.addAppender(latch);
+        HttpClientConnectionManager mgr = getManager(logger, 0);
+        on_exit mgr.closeAll();
+
+        hash<ExceptionInfo> ex;
+        try {
+            mgr.openStream(sprintf("https://127.0.0.1:%d/", port), NOTHING,
+                <HttpClientOpenStreamOptions>{"timeout": 20s});
+            fail("the streaming request succeeded on a connection whose server closed it");
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        release(io_release);
+        assertTrue(held, "the request reached its QUIC submit");
+        assertEq(0, io_reached.getCount(), "the I/O thread found the server's close before the submit");
+        assertTrue(open_at_submit, "the operation was not closed when the request was submitted");
+        checkPeerClose(ex);
+        assertEq(1, latch.closes(), "the connection whose session ended was closed");
+        checkRecordedClose(mgr);
+    }
+
+    #! The session ends and the connection is marked closed before the submit
+    closed() {
+        check();
+        int port;
+        HttpServer server = startServer(\port);
+        on_exit server.stop();
+
+        on_exit call_function("dbg_http_hold_clear");
+        bool held;
+        bool closed_at_submit;
+        call_static_method("HttpClientIo::HttpClientStreamHandle", "dbgSetBeforeSubmitHook",
+            sub (HttpClientConnection conn) {
+                if (held) {
+                    return;
+                }
+                held = True;
+                Counter closed_reached(1);
+                call_function("dbg_http_hold_at", "connection-closed", closed_reached, new Counter(0));
+                background server.stopImmediate();
+                closed_reached.waitForZero(30s);
+                closed_at_submit = conn.isClosed();
+            });
+        on_exit call_static_method("HttpClientIo::HttpClientStreamHandle", "dbgSetBeforeSubmitHook");
+
+        Counter io_release(0);
+        SubmitCloseLatch latch(io_release);
+        Logger logger(LoggerLevel::getLevelDebug());
+        logger.addAppender(latch);
+        HttpClientConnectionManager mgr = getManager(logger, 0);
+        on_exit mgr.closeAll();
+
+        hash<ExceptionInfo> ex = runRequest(mgr, port);
+        assertTrue(held, "the hook ran");
+        assertTrue(closed_at_submit, "the connection was closed when the request was submitted");
+        checkPeerClose(ex);
+        assertEq(1, latch.closes(), "the closed connection was closed for the submit");
+        checkRecordedClose(mgr);
+    }
+
+    #! An mTLS server refuses each attempt, whose connection is closed before its request is submitted: the retries
+    #! give the server's error
+    retried() {
+        check();
+        int port;
+        HttpServer server = startServer(\port, True);
+        on_exit server.stop();
+
+        on_exit call_function("dbg_http_hold_clear");
+        int attempts;
+        int closed_at_submit;
+        call_static_method("HttpClientIo::HttpClientStreamHandle", "dbgSetBeforeSubmitHook",
+            sub (HttpClientConnection conn) {
+                ++attempts;
+                Counter closed_reached(1);
+                call_function("dbg_http_hold_at", "connection-closed", closed_reached, new Counter(0));
+                if (!conn.isClosed()) {
+                    closed_reached.waitForZero(30s);
+                }
+                call_function("dbg_http_hold_clear");
+                if (conn.isClosed()) {
+                    ++closed_at_submit;
+                }
+            });
+        on_exit call_static_method("HttpClientIo::HttpClientStreamHandle", "dbgSetBeforeSubmitHook");
+
+        Counter io_release(0);
+        SubmitCloseLatch latch(io_release);
+        Logger logger(LoggerLevel::getLevelDebug());
+        logger.addAppender(latch);
+        HttpClientConnectionManager mgr = getManager(logger, 2);
+        on_exit mgr.closeAll();
+
+        hash<ExceptionInfo> ex = runRequest(mgr, port);
+        # every attempt reached its submit with its connection closed by the server's refusal (an attempt can also
+        # fail before its submit, when the refusal arrives before its connection is ready)
+        assertEq(attempts, closed_at_submit, "every connection was closed when its request was submitted");
+        checkPeerClose(ex);
+    }
+}

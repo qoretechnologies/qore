@@ -210,7 +210,11 @@ class OfflineDatasource inherits Datasource {
 
     auto selectRow(string sql, ...) {
         # the default schema of SQL Server
-        return {"schema": "dbo"};
+        if (sql == "select schema_name() as \"schema\"") {
+            return {"schema": "dbo"};
+        }
+        # no other object exists, as in an empty database: Oracle's lookup of the interim table of an interrupted
+        # timestamp alignment, for example, finds none
     }
 
     auto selectRows(string sql, ...) {

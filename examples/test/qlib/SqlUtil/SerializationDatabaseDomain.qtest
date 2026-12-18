@@ -1,0 +1,221 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+
+%try-module sqlite3
+%define NoSqlite3
+%endtry
+
+%exec-class SerializationDatabaseDomainTest
+
+#! the DATABASE domain check of every way that SqlUtil gives a datasource to the code that restores serialized data
+/** A restored SqlUtil object holds a datasource that its data names, which the host's registrations give: a named
+    connection, the credential resolver, the registered deserializer, or the configuration of data of an earlier
+    version.  Code that is restricted from the \c DATABASE domain (PO_NO_DATABASE) uses only the datasources that its
+    host gives it, so each of these ways refuses it, and none of the host's registrations is called for it; code that
+    may use databases gets the datasource.
+*/
+class SerializationDatabaseDomainTest inherits QUnit::Test {
+    public {
+        #! the source of the restricted program
+        const RestrictedSource = '
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+
+#! returns the error code of the restore, or "restored" with the name of the table
+string sub restore(binary data) {
+    try {
+        AbstractTable t = cast<AbstractTable>(Serializable::deserialize(data));
+        return "restored " + t.getName();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+#! reads the rows of the restored table (what a leak of the host connection allows)
+string sub restore_select(binary data) {
+    try {
+        AbstractTable t = cast<AbstractTable>(Serializable::deserialize(data));
+        return sprintf("selected %d", t.selectRows().size());
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+';
+    }
+
+    private {
+        TmpDir dir;
+    }
+
+    constructor() : QUnit::Test("SqlUtil serialization DATABASE domain", "1.0", \ARGV) {
+        dir = new TmpDir("sqlutil-serialization-database-domain-");
+        addTestCase("a registered deserializer is not called for restricted code", \deserializerTest());
+        addTestCase("the credential resolver is not called for restricted code", \resolverTest());
+        addTestCase("a named connection is not looked up for restricted code", \connectionTest());
+        addTestCase("data of an earlier version is not restored for restricted code", \legacyTest());
+        addTestCase("code that may use databases gets the datasource of every way", \trustedTest());
+        addTestCase("code that may use databases gets the datasource of a named connection", \trustedConnectionTest());
+        set_return_value(main());
+    }
+
+    private Program restricted() {
+        Program p(PO_NEW_STYLE | PO_NO_DATABASE);
+        p.parse(RestrictedSource, "restricted");
+        return p;
+    }
+
+    private string dbPath(string name) {
+        return dir.path + "/" + name + ".db";
+    }
+
+    private Datasource datasource(string name) {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%endif
+        Datasource ds({"type": "sqlite3", "db": dbPath(name)});
+        ds.open();
+        return ds;
+    }
+
+    #! serialized data of a table whose datasource is the one given
+    private binary serialized(AbstractDatasource ds) {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%endif
+        Sqlite3Table t(ds, "t9065");
+        t.setupTable({"columns": {"id": {"qore_type": "integer", "notnull": True}}});
+        # the table has a row, which restricted code that gets the host's connection could read
+        if (!t.checkExistence()) {
+            t.create();
+            t.insert({"id": 1});
+            ds.commit();
+        }
+        return t.serialize();
+    }
+
+    #! data in the form of an earlier version of the default serializer: the configuration with its credentials
+    private binary legacyData(AbstractDatasource ds) {
+        sqlutil_register_ds_serializer(hash<auto> sub (AbstractDatasource source) {
+            return {
+                "ds_type": "Datasource",
+                "ds": source.getConfigString(),
+                "ds_config": source.getConfigHash(),
+            };
+        });
+        on_exit sqlutil_register_ds_serializer();
+        return serialized(ds);
+    }
+
+    deserializerTest() {
+        Datasource ds = datasource("de");
+        on_exit ds.close();
+        binary data = serialized(ds);
+        int calls = 0;
+        # a deserializer that gives every caller the host's shared connection
+        sqlutil_register_ds_deserializer(AbstractDatasource sub (string type, string ds_string) {
+            ++calls;
+            return ds;
+        });
+        on_exit sqlutil_register_ds_deserializer();
+        Program p = restricted();
+        assertEq("PERMISSION-DENIED", p.callFunction("restore_select", data), "no rows of the host's connection");
+        assertEq("PERMISSION-DENIED", p.callFunction("restore", data), "restore");
+        assertEq(0, calls, "the deserializer is not called for restricted code");
+        # the legacy shape reaches the deserializer too
+        binary legacy = legacyData(ds);
+        assertEq("PERMISSION-DENIED", p.callFunction("restore", legacy), "legacy data");
+        assertEq(0, calls, "the deserializer is not called for restricted code: legacy data");
+    }
+
+    resolverTest() {
+        Datasource ds = datasource("re");
+        on_exit ds.close();
+        binary data = serialized(ds);
+        int calls = 0;
+        sqlutil_register_ds_credential_resolver(hash<auto> sub (string type, hash<auto> masked) {
+            ++calls;
+            return {"type": "sqlite3", "db": dbPath("re")};
+        });
+        on_exit sqlutil_register_ds_credential_resolver();
+        Program p = restricted();
+        assertEq("PERMISSION-DENIED", p.callFunction("restore", data), "restore");
+        assertEq(0, calls, "the resolver is not called for restricted code");
+    }
+
+    connectionTest() {
+        Datasource ds = datasource("co");
+        on_exit ds.close();
+        ds.setConnectionName("conn9065");
+        binary data = serialized(ds);
+        Program p = restricted();
+        assertEq("PERMISSION-DENIED", p.callFunction("restore", data), "restore");
+    }
+
+    legacyTest() {
+        Datasource ds = datasource("le");
+        on_exit ds.close();
+        binary data = legacyData(ds);
+        Program p = restricted();
+        assertEq("PERMISSION-DENIED", p.callFunction("restore", data), "restore");
+    }
+
+    trustedTest() {
+        Datasource ds = datasource("tr");
+        on_exit ds.close();
+        # the deserializer
+        binary data = serialized(ds);
+        int calls = 0;
+        sqlutil_register_ds_deserializer(AbstractDatasource sub (string type, string ds_string) {
+            ++calls;
+            return ds;
+        });
+        {
+            on_exit sqlutil_register_ds_deserializer();
+            AbstractTable t = cast<AbstractTable>(Serializable::deserialize(data));
+            assertEq("t9065", t.getName(), "the deserializer");
+            assertEq(1, calls, "the deserializer was called");
+            assertEq(1, t.getDatasource().selectRow("select 1 as value").value, "the datasource works");
+        }
+        # the configuration of data of an earlier version
+        {
+            AbstractTable t = cast<AbstractTable>(Serializable::deserialize(legacyData(ds)));
+            assertEq("t9065", t.getName(), "the legacy configuration");
+            cast<Datasource>(t.getDatasource()).close();
+        }
+        # the credential resolver
+        sqlutil_register_ds_credential_resolver(hash<auto> sub (string type, hash<auto> masked) {
+            return {"type": "sqlite3", "db": dbPath("tr")};
+        });
+        {
+            on_exit sqlutil_register_ds_credential_resolver();
+            AbstractTable t = cast<AbstractTable>(Serializable::deserialize(data));
+            assertEq("t9065", t.getName(), "the resolver");
+            cast<Datasource>(t.getDatasource()).close();
+        }
+    }
+
+    #! the named connection is restored in a process of its own, with the connection provider of the SqlUtil
+    #! serialization test in its environment, which the connection registry reads
+    trustedConnectionTest() {
+%ifdef NoSqlite3
+        testSkip("the sqlite3 module is not available");
+%endif
+        string err_file = dbPath("connection") + ".err";
+        string cmd = sprintf("QORE_CONNECTION_PROVIDERS=%s SQLUTIL_7016_DB=%s %s %s 2>%s",
+            get_script_dir() + "/SerializationCredentialsProvider.qm", dbPath("conn"),
+            TestInterpreter::qore_interpreter(), get_script_dir() + "/SerializationCredentialsConnection.q", err_file);
+        string out = backquote(cmd);
+        string err = is_file(err_file) ? ReadOnlyFile::readTextFile(err_file) : "";
+        assertEq(True, out =~ /^restored: t7016 conn7016 1$/m, "the restore by the connection name: " + out + err);
+    }
+}
