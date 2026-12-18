@@ -6,6 +6,11 @@
 # gets the same outcome whether or not the host's object has already read its description from the database: the
 # description is read by the code of the driver's SqlUtil module the first time that it is needed, and the outcome
 # must not depend on whether an earlier call cached it (qore#6954, qore#8774).
+#
+# Run it with the repository's qlib directory in QORE_MODULE_DIR (run_tests.sh sets it): the restricted code reaches the
+# database only through the DATABASE functional domain of the driver modules, which counts for a module that is loaded
+# as library code, and %prepend-module-path alone does not make the modules library modules; without it the restricted
+# calls are refused and the pinned values below fail.
 
 %modern
 %no-child-restrictions
@@ -158,6 +163,18 @@ class SqlUtilLentTableCacheParityTest inherits QUnit::Test {
             # the outcome of every call in one assertion, so that each call whose outcome differs is shown
             hash<auto> o = outcomes(prog.program, db);
             assertEq(o.cached, o.uncached, sprintf("%s, %s", db.driver, prog.label));
+            # both outcomes are also the values that the lent objects hold, so that a Program that is refused cached and
+            # uncached (and so agrees with itself) fails: the three rows of the table, that it exists, and that the
+            # database lists it
+            hash<string, string> expected = {
+                "select_ids": sprintf("value: %y", (1, 2, 3)),
+                "exists_table": sprintf("value: %y", True),
+                "has_table": sprintf("value: %y", True),
+            };
+            foreach string call in (expected.keys()) {
+                assertEq(expected{call}, o.cached{call}, sprintf("%s, %s: %s, cached", db.driver, prog.label, call));
+                assertEq(expected{call}, o.uncached{call}, sprintf("%s, %s: %s, uncached", db.driver, prog.label, call));
+            }
         }
     }
 
