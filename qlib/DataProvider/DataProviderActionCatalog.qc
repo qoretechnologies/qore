@@ -7650,7 +7650,7 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
         @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the initializers
         @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for this thread
 
-        @since %DataProvider 3.14
+        @since %DataProvider 3.21
     */
     static bool runStaticInitOnWorker() {
         if (DataProviderActionCatalog::isLazyWorker() || DataProviderActionCatalog::mayPublishBuiltValue()) {

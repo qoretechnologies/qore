@@ -1995,6 +1995,30 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       @ref DataProvider::DataProviderIndexedActionSummaryInfo "DataProviderIndexedActionSummaryInfo") so actions whose
       purpose is executing caller-supplied SQL text can be excluded for sandbox-governed callers
       (<a href="https://github.com/qoretechnologies/qore/issues/8935">issue 8935</a>)
+    - code whose creations record restrictions (of any functional domain, ex:
+      @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" or @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"),
+      also code that a restricted @ref Qore::Program "Program" calls, such as a closure of the host's code
+      (@ref Qore::SandboxManager::recordsCreationProvenance() "SandboxManager::recordsCreationProvenance()"), no longer
+      runs the deferred registrations, output types and dynamic options that other code registered, nor publishes what
+      they build in the action catalog: the catalog worker does, as for code that a sandbox governs;
+      such code that is loading a module is therefore refused with \c DATA-PROVIDER-LAZY-INIT-ERROR when it needs
+      them; the failure of a \c get_dynamic_options callback is retained for such code as for an output type;
+      without a catalog worker, the failure of a callback that runs when its action is registered is retained and
+      reported as that of a deferred callback, also to such code, instead of being retried by the next reader
+      (see @ref dataprovider_deferred_output_types)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8804">issue 8804</a>)
+    - the static initializers (@ref DataProvider::DataProvider::checkStaticInit() "DataProvider::checkStaticInit()")
+      no longer run on the thread of a first caller that may not publish what it builds (a caller that a sandbox
+      governs, or that is restricted with \c PO_NO_UNCONTROLLED_APIS): the catalog worker runs them; added
+      @ref DataProvider::DataProviderActionCatalog::runStaticInitOnWorker() "runStaticInitOnWorker()"; code that a
+      sandbox governs cannot deregister a shutdown handler; loading a module that checks static initialization into a
+      container that a sandbox governs, while initializers are pending, now raises \c DATA-PROVIDER-LAZY-INIT-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8831">issue 8831</a>)
+    - fixed @ref DataProvider::DataProviderActionCatalog::registerAction() "registerAction()" to ignore a
+      registration of an action that its \c get_output_type or \c get_dynamic_options callback already completed, as
+      for any other duplicate registration, instead of raising \c ACTION-ERROR, as when a module that registers the
+      action is loaded into another Program
+      (<a href="https://github.com/qoretechnologies/qore/issues/8861">issue 8861</a>)
 
     @section dataprovider_v3_20 DataProvider v3.20
     - the record-level @ref DataProvider::QoreMovingAverageProcessor "QoreMovingAverageProcessor" and
@@ -2149,30 +2173,6 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       \c HashDataType and the file type name an unsupported field of a value that is not valid in its encoding the same
       way
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
-    - code whose creations record restrictions (of any functional domain, ex:
-      @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS" or @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"),
-      also code that a restricted @ref Qore::Program "Program" calls, such as a closure of the host's code
-      (@ref Qore::SandboxManager::recordsCreationProvenance() "SandboxManager::recordsCreationProvenance()"), no longer
-      runs the deferred registrations, output types and dynamic options that other code registered, nor publishes what
-      they build in the action catalog: the catalog worker does, as for code that a sandbox governs;
-      such code that is loading a module is therefore refused with \c DATA-PROVIDER-LAZY-INIT-ERROR when it needs
-      them; the failure of a \c get_dynamic_options callback is retained for such code as for an output type;
-      without a catalog worker, the failure of a callback that runs when its action is registered is retained and
-      reported as that of a deferred callback, also to such code, instead of being retried by the next reader
-      (see @ref dataprovider_deferred_output_types)
-      (<a href="https://github.com/qoretechnologies/qore/issues/8804">issue 8804</a>)
-    - the static initializers (@ref DataProvider::DataProvider::checkStaticInit() "DataProvider::checkStaticInit()")
-      no longer run on the thread of a first caller that may not publish what it builds (a caller that a sandbox
-      governs, or that is restricted with \c PO_NO_UNCONTROLLED_APIS): the catalog worker runs them; added
-      @ref DataProvider::DataProviderActionCatalog::runStaticInitOnWorker() "runStaticInitOnWorker()"; code that a
-      sandbox governs cannot deregister a shutdown handler; loading a module that checks static initialization into a
-      container that a sandbox governs, while initializers are pending, now raises \c DATA-PROVIDER-LAZY-INIT-ERROR
-      (<a href="https://github.com/qoretechnologies/qore/issues/8831">issue 8831</a>)
-    - fixed @ref DataProvider::DataProviderActionCatalog::registerAction() "registerAction()" to ignore a
-      registration of an action that its \c get_output_type or \c get_dynamic_options callback already completed, as
-      for any other duplicate registration, instead of raising \c ACTION-ERROR, as when a module that registers the
-      action is loaded into another Program
-      (<a href="https://github.com/qoretechnologies/qore/issues/8861">issue 8861</a>)
 
     @section dataprovider_v3_13 DataProvider v3.13
     - @ref DataProvider::AbstractDataProvider::doRequestObserved() "doRequestObserved()" reports the effective
