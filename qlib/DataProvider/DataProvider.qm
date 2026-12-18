@@ -1989,6 +1989,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_20 DataProvider v3.20
+    - added @ref DataProvider::DataProviderActionBaseInfo::raw_sql DataProviderActionBaseInfo::raw_sql (inherited by
+      @ref DataProvider::DataProviderActionInfo DataProviderActionInfo,
+      @ref DataProvider::DataProviderIndexedActionInfo DataProviderIndexedActionInfo, and
+      @ref DataProvider::DataProviderIndexedActionSummaryInfo DataProviderIndexedActionSummaryInfo) so actions whose
+      caller supplies SQL text can be excluded for sandbox-governed callers
+      (<a href=https://github.com/qoretechnologies/qore/issues/8935>issue 8935</a>)
     - the record-level @ref DataProvider::QoreMovingAverageProcessor "QoreMovingAverageProcessor" and
       @ref DataProvider::QoreRateOfChangeProcessor "QoreRateOfChangeProcessor" compute each event at a constant cost
       per record from the exact sum of their sliding window (@ref DataProvider::AnalyticsWindowStats

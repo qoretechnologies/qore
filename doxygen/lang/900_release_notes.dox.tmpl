@@ -3397,6 +3397,10 @@
         @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
+      - actions whose caller supplies SQL text declare
+        @ref DataProvider::DataProviderActionBaseInfo::raw_sql "DataProviderActionBaseInfo::raw_sql"
+        (including \c DbDataProvider \c select-sql and \c exec-sql) so sandbox-governed callers are not offered them
+        (<a href="https://github.com/qoretechnologies/qore/issues/8935">issue 8935</a>)
       - @ref DataProvider::dp_get_all_expression_info() "dp_get_all_expression_info()" accepts a locale for
         expression and argument labels and descriptions from the Qore app catalog
       - delivery actions can publish @ref DataProvider::DataProviderMessageFormat "message formats" and validate
