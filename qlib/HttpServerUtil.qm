@@ -32,7 +32,8 @@
 %requires json
 
 # decides whether a handler's class overrides its request authentication (see
-# AbstractHttpRequestHandler::overridesRequestAuthentication()); without it every handler is taken to
+# AbstractHttpRequestHandler::overridesRequestAuthentication()); without it every handler is taken to override it
+# (fail closed: no handler is answered inline)
 %try-module reflection
 %define NO_REFLECTION
 %endtry
@@ -9458,7 +9459,7 @@ public class AbstractHttpRequestHandler {
         }
     }
 
-    #! Preproecsses a request before authentication
+    #! Preprocesses a request before authentication
     /** @note A handler whose class overrides this method is never answered inline (see canHandleInline()): the inline
         path does not call it
 

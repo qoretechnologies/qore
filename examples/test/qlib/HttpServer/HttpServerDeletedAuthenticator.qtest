@@ -229,6 +229,71 @@ class BasePreprocess inherits InlineBase {
 class DeepOverride inherits BaseOverride {
 }
 
+#! counts the calls of canHandleInline(), which is the handler's code
+class AskedInline inherits CountingInline {
+    public {
+        int asked = 0;
+    }
+
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        ++asked;
+        return True;
+    }
+}
+
+#! authenticates in its own authenticateRequest() and counts the calls of canHandleInline()
+class AskedOverride inherits AskedInline {
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        ++authenticated;
+        return refuse_without_credentials(hdr);
+    }
+}
+
+#! authenticates in its own preprocessRequest() and counts the calls of canHandleInline()
+class AskedPreprocess inherits AskedInline {
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        ++authenticated;
+        return refuse_without_credentials(hdr);
+    }
+}
+
+#! a class of the name of the base class in another namespace, which authenticates in its own authenticateRequest()
+namespace Other {
+    class AbstractHttpRequestHandler inherits HttpServer::AbstractHttpRequestHandler {
+        public {
+            int inlined = 0;
+            int served = 0;
+            int authenticated = 0;
+        }
+
+        bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+            return True;
+        }
+
+        *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+                reference<hash<auto>> cx) {
+            ++authenticated;
+            return refuse_without_credentials(hdr);
+        }
+
+        hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+            ++inlined;
+            return <HttpResponseInfo>{"code": 200, "body": "inline"};
+        }
+
+        hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+            ++served;
+            return <HttpResponseInfo>{"code": 200, "body": "full"};
+        }
+    }
+
+    #! a subclass that adds nothing
+    class Handler inherits Other::AbstractHttpRequestHandler {
+    }
+}
+
 #! removes its authenticator while it serves a request
 class ClearingHandler inherits AbstractHttpRequestHandler {
     constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {
@@ -377,6 +442,10 @@ hash<string, int> sub get_calls() {
         addTestCase("a handler registered on a path is decided the same way", \inlinePathTest());
         addTestCase("a handler whose class overrides its request authentication is not answered inline",
             \inlineOverrideTest());
+        addTestCase("a handler whose class overrides its request authentication is not asked about inline handling",
+            \inlineOverrideOrderTest());
+        addTestCase("a class of the name of the base class in another namespace is not mistaken for it",
+            \inlineSameNameTest());
         addTestCase("a handler of restricted code that opts in to inline handling is authenticated",
             \restrictedInlineTest());
         addTestCase("a handler of restricted code that overrides authenticateRequest() is not answered inline",
@@ -672,6 +741,48 @@ object sub claim() { return AbstractHttpRequestHandler::claimServerDispatch(); }
             assertEq(2, h.authenticated, what + ": the override ran for the second request");
             assertEq(0, h.inlined, what + ": still not answered inline");
             assertEq(1, h.served, what + ": served once");
+        }
+    }
+
+    inlineOverrideOrderTest() {
+        # the control: a class that opts in is asked, and answers inline
+        AskedInline base();
+        assertEq("inline", send(base)[1], "the control: answered inline");
+        assertEq(1, base.asked, "the control: asked once");
+        # a class that authenticates in an overridden method is not asked: canHandleInline() is the handler's code,
+        # which does not run for a request that the inline path cannot answer (qore#9066)
+        hash<string, AskedInline> handlers = {
+            "authenticateRequest()": new AskedOverride(),
+            "preprocessRequest()": new AskedPreprocess(),
+        };
+        foreach hash<auto> i in (handlers.pairIterator()) {
+            AskedInline h = i.value;
+            list<auto> r = send(h);
+            assertEq(401, r[0], i.key + ": no credentials");
+            assertEq(0, h.asked, i.key + ": not asked about inline handling");
+            assertEq(0, h.inlined, i.key + ": not answered inline");
+            assertEq(1, h.authenticated, i.key + ": the override ran");
+        }
+    }
+
+    inlineSameNameTest() {
+        # the class that defines the method decides, not its name: a class of the name of the base class in another
+        # namespace, and a subclass of it, override the authentication
+        hash<string, Other::AbstractHttpRequestHandler> handlers = {
+            "the class": new Other::AbstractHttpRequestHandler(),
+            "a subclass": new Other::Handler(),
+        };
+        foreach hash<auto> i in (handlers.pairIterator()) {
+            Other::AbstractHttpRequestHandler h = i.value;
+            list<auto> r = send(h);
+            assertEq(401, r[0], i.key + ": no credentials");
+            assertEq("refused", r[1], i.key + ": refused by the override");
+            assertEq(1, h.authenticated, i.key + ": the override ran");
+            assertEq(0, h.inlined, i.key + ": not answered inline");
+            r = send(h, GoodCredentials);
+            assertEq(200, r[0], i.key + ": credentials");
+            assertEq("full", r[1], i.key + ": served by the full path");
+            assertEq(0, h.inlined, i.key + ": still not answered inline");
         }
     }
 
