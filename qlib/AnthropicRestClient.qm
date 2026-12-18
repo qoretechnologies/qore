@@ -41,7 +41,7 @@
 %requires QoreLlmTypes
 
 module AnthropicRestClient {
-    version = "1.1";
+    version = "1.1.1";
     desc = "user module for calling Anthropic Claude REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -1272,8 +1272,10 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         come out of the \c max_tokens of the call.
 
         Evidence:
+        - https://platform.claude.com/docs/en/build-with-claude/thinking ("Configuring thinking"):
+          Fable 5.2 and Mythos 5.2 support only adaptive thinking
         - https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting: "Models marked Always on
-          cannot turn thinking off": Claude Fable 5 and 5.1, Claude Mythos 5 and 5.1, Claude Mythos Preview and Claude
+          cannot turn thinking off": Claude Fable and Mythos (5, 5.1 and 5.2), Claude Mythos Preview and Claude
           Opus 5.5 reject \c thinking \c {"type": "disabled"}
         - https://platform.claude.com/docs/en/build-with-claude/effort: on Claude Opus 5.5, "Adaptive thinking is
           always on and can't be turned off", and "At lower effort levels, Claude still thinks on sufficiently
@@ -1285,7 +1287,7 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
 
         @param model the model ID; a snapshot date suffix is ignored
 
-        @return @ref True for Claude Fable 5 and 5.1, Claude Mythos 5, 5.1 and Preview, Claude Opus 5.5 and Claude
+        @return @ref True for Claude Fable and Mythos (5, 5.1 and 5.2), Mythos Preview, Claude Opus 5.5 and Claude
         Sonnet 5.5; @ref False for other models, including models that have not been verified
 
         @par Example
@@ -1304,17 +1306,15 @@ bool always_on = AnthropicLlmProvider::reasoningAlwaysOn("claude-opus-5-5"); # T
         models.
 
         Evidence:
-        - https://platform.claude.com/docs/en/build-with-claude/thinking ("Response prefill and forced tool use"):
-          &ldquo;The exceptions are Claude Opus 5.5, Claude Sonnet 5.5, Claude Fable 5.1, and Claude Mythos 5.1, which reject
-          forced tool use on every request with a 400 error. On those models, use <tt>tool_choice: {&quot;type&quot;: &quot;auto&quot;}</tt> with
-          strict tool use or structured outputs instead.&rdquo;
+        - https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools ("Forcing tool use"):
+          Opus 5.5, Sonnet 5.5 and both the 5.1 and 5.2 versions of Fable and Mythos reject both forced types
         - measured on Bedrock on 2026-10-13: Claude Opus 5.5 and Claude Sonnet 5.5 answer a forced tool choice with
           HTTP 400 ("tool_choice: type "tool" and "any" are not supported for this model"), and Claude Opus 5 answers
           it with the tool call; Claude Fable 5.1 and Claude Mythos 5.1 were not available to measure
 
         @param model the model ID; a snapshot date suffix is ignored
 
-        @return @ref True for Claude Opus 5.5, Claude Sonnet 5.5, Claude Fable 5.1 and Claude Mythos 5.1
+        @return @ref True for Claude Opus 5.5, Claude Sonnet 5.5, and Claude Fable and Mythos (5.1 and 5.2)
 
         @par Example
         @code{.py}
@@ -1324,13 +1324,13 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
         @since AnthropicRestClient 1.0
     */
     public static bool rejectsForcedToolChoice(string model) {
-        return model.lwr() =~ /^claude-(opus-5-5|sonnet-5-5|fable-5-1|mythos-5-1)(-[0-9]{8})?$/;
+        return model.lwr() =~ /^claude-(opus-5-5|sonnet-5-5|(fable|mythos)-5-[12])(-[0-9]{8})?$/;
     }
 
     #! True for the Claude models whose thinking is always on, whatever the request says
     private static bool thinkingIsAlwaysOn(string model) {
         string id = model.lwr();
-        return id =~ /^claude-(fable|mythos)-5(-1)?(-[0-9]{8})?$/
+        return id =~ /^claude-(fable|mythos)-5(-[12])?(-[0-9]{8})?$/
             || id =~ /^claude-mythos-preview(-[0-9]{8})?$/
             || id =~ /^claude-opus-5-5(-[0-9]{8})?$/;
     }

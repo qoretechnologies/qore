@@ -728,6 +728,12 @@ public class BedrockTest inherits QUnit::Test {
                 opts);
             assertFalse(exists handler.last_body.additionalModelRequestFields, model);
         }
+        foreach string model in (("anthropic.claude-fable-5-2", "us.anthropic.claude-mythos-5-2-20261201-v1:0",
+                "arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-mythos-5-2")) {
+            assertEq({"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}},
+                BedrockRestClient::BedrockLlmProvider::getClaudeReasoningOffFields(model), model);
+            assertTrue(BedrockRestClient::BedrockLlmProvider::rejectsTemperature(model), model);
+        }
         # an effort Claude refuses is mapped to the nearest it takes
         newProvider("eu.anthropic.claude-opus-5-5").chat((<QoreLlmUtils::ChatMessage>{"role": "user",
             "content": "ping"},), NOTHING, <QoreLlmUtils::LlmRequestOptions>{"reasoning_effort": "minimal"});
