@@ -141,6 +141,28 @@ string sub socket_clear_warning_queue(string key) {
     return run(sub () { object o = host_registry_get(key); o.clearWarningQueue(); return 'cleared'; });
 }
 
+auto sub make_arg(auto a) {
+    if (a === '<code>') {
+        return sub () {};
+    }
+    if (a === '<queue>') {
+        return new Queue();
+    }
+    if (a === '<box>') {
+        return new TBox();
+    }
+    return a;
+}
+
+string sub call_m(string key, string m, *list<auto> a) {
+    return run(sub () {
+        object o = host_registry_get(key);
+        *list<auto> args = a ? (map make_arg($1), a) : NOTHING;
+        call_object_method_args(o, m, args);
+        return 'done';
+    });
+}
+
 string sub program_set_global_own(string key) {
     return run(sub () { Program p = host_registry_get(key); p.setGlobalVarValue('g', new TBox()); return 'set'; });
 }
@@ -157,6 +179,8 @@ string sub program_set_global_own(string key) {
         addTestCase("the mutation observer and event queue of a registered Datasource and DatasourcePool",
             \datasourceTest());
         addTestCase("the warning queue of a registered Socket and HTTPClient", \warningQueueTest());
+        addTestCase("the other setters of registered builtin objects", \setterCoverageTest());
+        addTestCase("data setters of registered builtin objects under an isolation domain", \isolatedDataTest());
         addTestCase("host code stores a closure of a tenant in a registered object", \hostStoresTenantCodeTest());
         addTestCase("a Future registered while its Promise stores a value", \promiseRegisteredMeanwhileTest());
         set_return_value(main());
@@ -168,7 +192,7 @@ string sub program_set_global_own(string key) {
         }
     }
 
-    private Program tenant() {
+    private Program tenant(*string isolation_domain) {
         Program p(PO_NEW_STYLE);
         p.importFunction("host_registry_get");
         p.importFunction("host_promise");
@@ -177,6 +201,9 @@ string sub program_set_global_own(string key) {
         sm.setNetworkDefaultPolicy(True);
         # trusted (governed): it may use the objects that its host lends it
         sm.setUncontrolledApiPolicy(True);
+        if (isolation_domain) {
+            sm.setIsolationDomain(isolation_domain);
+        }
         p.setSandboxManager(sm);
         p.parse(TenantSource, "tenant");
         return p;
@@ -297,6 +324,72 @@ string sub program_set_global_own(string key) {
         Counter c(1);
         tp.submit(sub () { c.dec(); });
         c.waitForZero();
+    }
+
+    #! each setter is refused the tenant's own queue, code or object, and each removal is refused (qore#6948)
+    setterCoverageTest() {
+        Program p = tenant();
+        FtpClient ftp();
+        ftp.setEventQueue(new Queue());
+        ftp.setDataEventQueue(new Queue());
+        ftp.setControlEventQueue(new Queue());
+        Socket s();
+        Program hp(PO_NEW_STYLE);
+        hp.parse("our auto g;", "host-program");
+        ThreadPool tp(1);
+        on_exit tp.stopWait();
+        hash<string, list<list<auto>>> cases = {
+            register("ftp", ftp): (
+                ("setEventQueue", ("<queue>", NOTHING)),
+                ("setDataEventQueue", ("<queue>", NOTHING)),
+                ("setControlEventQueue", ("<queue>", NOTHING)),
+                ("setEventQueue", ()),
+                ("setDataEventQueue", ()),
+                ("setControlEventQueue", ()),
+            ),
+            register("socket-routes", s): (
+                ("setHttpFastRoutes", ()),
+            ),
+            register("program-setters", hp): (
+                ("setThreadInit", ("<code>",)),
+                ("setThreadEntryHandler", ("<code>", "<code>")),
+                ("saveObject", ("<box>",)),
+                ("define", ("TENANT_DEFINE", "<code>")),
+            ),
+            register("pool-error", tp): (
+                ("setTaskErrorCallback", ("<code>",)),
+            ),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            foreach list<auto> c in (i.value) {
+                string what = sprintf("%s(%y)", c[0], c[1]);
+                assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("call_m", i.key, c[0], c[1]), what);
+            }
+        }
+        # nothing was changed
+        assertEq(0, hp.objectCacheSize());
+        assertFalse(hp.isDefined("TENANT_DEFINE"));
+    }
+
+    #! code under an isolation domain changes nothing of a registered object, also with plain data (qore#6948)
+    isolatedDataTest() {
+        Program p = tenant("q6948fu9-setters");
+        Socket s();
+        string k = register("socket-isolated", s);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("call_m", k, "setCertificate",
+            (ReadOnlyFile::readTextFile(get_script_dir() + "../../qlib/ConnectionProvider/mycert.pem"),)),
+            "setCertificate(string)");
+        Datasource ds;
+        try {
+            ds = new Datasource("dbitest:u/p@db");
+        } catch (hash<ExceptionInfo> ex) {
+            testSkip("dbitest driver not available: " + ex.err + ": " + ex.desc);
+        }
+        k = register("ds-isolated", ds);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("call_m", k, "pushMutationDeclaration",
+            (<SqlMutationInfo>{"op_id": "o", "path_id": "p"},)), "pushMutationDeclaration()");
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("call_m", k, "setOption", ("x", 1)),
+            "setOption()");
     }
 
     programTest() {
