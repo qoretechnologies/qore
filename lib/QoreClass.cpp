@@ -1062,14 +1062,7 @@ bool qore_class_private::lookupNamespaceOwnerLocked(qore_ns_private*& n, QorePro
     return true;
 }
 
-qore_ns_private* qore_class_private::enterNamespaceSlow(QoreNamespaceEntry& h, qore_ns_private* n0) const {
-    // the state read after the namespace n0 is that of n0 or of a later namespace (see enterNamespace())
-    if (ns_pgm.load(std::memory_order_acquire)
-            && ns_pgm_module_lifetime.load(std::memory_order_acquire) && qore_module_lifetime_active()
-            && decl_ns.load(std::memory_order_acquire) == n0) {
-        // a module's Program stays allocated, with its namespaces, while any code can run (module lifetime)
-        return n0;
-    }
+qore_ns_private* qore_class_private::enterNamespaceSlow(QoreNamespaceEntry& h) const {
     // a thread unknown to Qore can neither be in the Program nor take the runtime namespace lock
     if (!is_valid_qore_thread()) {
         QoreProgram* p;
@@ -7862,6 +7855,9 @@ const QoreMethod* QoreClass::findStaticMethod(const char* nme) const {
     if (!n && priv->ownerDeleted()) {
         return nullptr;
     }
+#ifdef DEBUG
+    qore_class_ns_test_hook(this, 8);
+#endif
     ns_pgm_helper.lockRootOf(n);
     ClassAccess access;
     return priv->runtimeFindCommittedStaticMethod(nme, access, class_ctx);
@@ -7879,6 +7875,9 @@ const QoreMethod* QoreClass::findStaticMethod(const char* nme, ClassAccess& acce
     if (!n && priv->ownerDeleted()) {
         return nullptr;
     }
+#ifdef DEBUG
+    qore_class_ns_test_hook(this, 8);
+#endif
     ns_pgm_helper.lockRootOf(n);
     return priv->runtimeFindCommittedStaticMethod(nme, access, class_ctx);
 }
@@ -10414,7 +10413,8 @@ DLLLOCAL void qore_class_ns_test_hook(const QoreClass* cls, int point) {
 //! they use it (qore#8155): 1 in QoreClass::getProgram(), 2 in QoreClass::getNamespace(), 3 in
 //! QoreClass::getNamespacePath(), all three with the class read; 4 when a reader in a thread outside the Program that
 //! owns the namespace has taken the read lock of its root namespace's runtime namespace
-//! (qore_class_private::enterNamespace()), 7 before it takes it, and 5 in a call of a method of the class by name
+//! (qore_class_private::enterNamespace()), 7 before it takes it, 8 in QoreClass::findStaticMethod() after
+//! enterNamespace() and before lockRootOf(), and 5 in a call of a method of the class by name
 //! (qore_class_private::getMethodForEval()) after the deleted owner is tested and before the namespace is read again,
 //! all with the class that declared it (qore_class_private::cls); debug builds only, looked up by test modules with
 //! dlsym()
