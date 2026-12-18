@@ -90,10 +90,11 @@ printf("%Y\n", ans.body);
     @ref MistralRestClient::MistralRestClientBase::getModelReasoningEfforts() "MistralRestClientBase::getModelReasoningEfforts()" returns the reasoning efforts of the known models, for
     example for application policies.
     @ref MistralRestClient::MistralLlmProviderFactory::getModelInfo() "MistralLlmProviderFactory::getModelInfo()"
-    reports which models cannot turn hidden reasoning off (\c reasoning_always_on): the dated Magistral models. A
+    reports which models cannot turn hidden reasoning off (\c reasoning_always_on): Large 4 and dated Magistral models. A
     reasoning token budget of zero or @ref QoreLlmUtils::LlmRequestOptions::disable_reasoning "disable_reasoning"
-    turns reasoning off with the reasoning effort \c none on the reasoning models that accept it; requests for
-    models whose reasoning controls have not been verified are sent as given.
+    selects the model's lowest effort: \c none where the model accepts it, and \c low on Large 4, which always
+    reasons (\c low still returns a thinking chunk and spends reasoning tokens). Requests for models whose
+    reasoning controls have not been verified are sent as given.
 
     Mistral connections belong to the Mistral AI app and offer the supported API versions; the connection ping
     verifies the API key with the model listing.
@@ -116,6 +117,10 @@ printf("%Y\n", ans.body);
     @section MistralRestClientRelnotes Release Notes
 
     @subsection MistralRestClientv1_3 MistralRestClient v1.3
+    - Mistral Large 4 (\c mistral-large-4, \c mistral-large-4-0) has the reasoning efforts \c low, \c medium and
+      \c high and always reasons: turning reasoning off selects \c low instead of \c none, and
+      @ref MistralRestClient::MistralLlmProviderFactory::getModelInfo() "getModelInfo()" reports it with
+      \c reasoning_always_on
     - the connection uses the host, port and scheme of its URL (a gateway or a local server); only a placeholder
       URL of its scheme selects the service's own endpoint, so a credential is not sent to the public endpoint
       when the URL names another host, and the update callbacks of the connection keep that URL (<a
@@ -148,19 +153,24 @@ public class MistralRestClientBase {
     /** @param model exact API model ID, including the aliases listed by Mistral
         @return ordered efforts, an empty list for known non-reasoning models,
             or @ref nothing for an unknown model
-        @note Verified against the model catalogue and reasoning API on 2026-10-07.
+        @note Large 4 (\c mistral-large-4, \c mistral-large-4-0) accepts \c low, \c medium and \c high and uses
+            \c high when no reasoning effort is given; https://docs.mistral.ai/inference/conversations/reasoning
+            (checked on 2026-12-17): "Mistral Large 4 does not accept none, minimal, xhigh, or max; these are not
+            aliases for its supported levels" and "If you omit reasoning_effort, Mistral Large 4 uses high".  The
+            efforts of the other models were verified against the model catalogue and reasoning API on 2026-10-07.
             Aliases can change; unknown models must retain their own API semantics.
             This metadata does not change explicit requests made to the provider.
         @par Example
         @code{.py}
 list<string> efforts = MistralRestClientBase::getModelReasoningEfforts("mistral-large-4");
-# A design assistant can escalate from "none" to "high", but not to "xhigh".
+# Large 4 accepts low, medium and high, but not none: it always reasons.
         @endcode
     */
     public static *list<string> getModelReasoningEfforts(string model) {
         switch (model) {
             case "mistral-large-4":
             case "mistral-large-4-0":
+                return ("low", "medium", "high");
             case "mistral-medium-3-5":
             case "mistral-medium-3.5":
             case "mistral-medium-3":
@@ -474,12 +484,15 @@ public class MistralLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider {
         return body;
     }
     #! Returns the reasoning effort that turns reasoning off for a model, or the model's lowest effort
-    /** The reasoning models of @ref MistralRestClientBase::getModelReasoningEfforts() accept the reasoning effort
-        \c "none" (verified against the reasoning API on 2026-10-07; https://docs.mistral.ai/capabilities/reasoning/:
-        "The model thinks minimally and the thinking chunk is omitted from the response").  The dated Magistral
-        models always reason and have no reasoning control ("Native reasoning models always generate thinking traces
-        without any extra parameters", https://docs.mistral.ai/resources/deprecated/native-reasoning), and other
-        models have not been verified.
+    /** The first effort of @ref MistralRestClientBase::getModelReasoningEfforts() is the model's lowest setting.
+        The reasoning models other than Large 4 accept the reasoning effort \c "none" (verified against the
+        reasoning API on 2026-10-07; https://docs.mistral.ai/capabilities/reasoning/: "The model thinks minimally
+        and the thinking chunk is omitted from the response").  Large 4 always reasons and starts at \c "low"
+        (https://docs.mistral.ai/inference/conversations/reasoning, checked on 2026-12-17: "Mistral Large 4 always
+        reasons, so no level matches none"; with \c low "It still returns a thinking chunk and uses reasoning
+        tokens").  The dated Magistral models always reason and have no reasoning control ("Native reasoning models
+        always generate thinking traces without any extra parameters",
+        https://docs.mistral.ai/resources/deprecated/native-reasoning), and other models have not been verified.
 
         @param model the model ID
 
@@ -488,7 +501,7 @@ public class MistralLlmProvider inherits OpenAiRestClient::OpenAiLlmProvider {
     */
     private *string getModelOffReasoningEffort(string model) {
         *list<string> efforts = MistralRestClientBase::getModelReasoningEfforts(model);
-        return efforts && inlist("none", efforts) ? "none" : NOTHING;
+        return efforts ? efforts[0] : NOTHING;
     }
 }
 
@@ -528,14 +541,17 @@ public class MistralLlmProviderFactory inherits QoreLlmUtils::AbstractLlmProvide
         };
     }
     #! Returns the provider's information for a model
-    /** The Magistral models that reason natively cannot turn reasoning off (@ref
+    /** Large 4 and the native Magistral models cannot turn reasoning off (@ref
         QoreLlmUtils::LlmProviderInfo::reasoning_always_on "LlmProviderInfo::reasoning_always_on").
 
         Evidence:
+        - https://docs.mistral.ai/inference/conversations/reasoning (checked on 2026-12-17): "Mistral Large 4
+          always reasons, so no level matches none"; \c mistral-large-4 and \c mistral-large-4-0 accept only
+          \c low, \c medium and \c high
         - https://docs.mistral.ai/resources/deprecated/native-reasoning: "Native reasoning models always generate
           thinking traces without any extra parameters"; these are the dated Magistral models, such as
           \c magistral-medium-2509 and \c magistral-small-2509
-        - the reasoning models of
+        - apart from Large 4, the reasoning models of
           @ref MistralRestClient::MistralRestClientBase::getModelReasoningEfforts() "MistralRestClientBase::getModelReasoningEfforts()", including the \c magistral-medium-latest and
           \c magistral-small-latest aliases, accept the reasoning effort \c "none" (verified against the reasoning API
           on 2026-10-07); https://docs.mistral.ai/capabilities/reasoning/ describes it as "The model thinks minimally
@@ -548,7 +564,9 @@ public class MistralLlmProviderFactory inherits QoreLlmUtils::AbstractLlmProvide
     */
     hash<QoreLlmUtils::LlmProviderInfo> getModelInfo(string model) {
         hash<QoreLlmUtils::LlmProviderInfo> info = getInfo();
-        info.reasoning_always_on = model =~ /^magistral-(small|medium)-[0-9]{4}$/;
+        *list<string> efforts = MistralRestClientBase::getModelReasoningEfforts(model);
+        info.reasoning_always_on = model =~ /^magistral-(small|medium)-[0-9]{4}$/
+            || (efforts && !inlist("none", efforts));
         return info;
     }
 }
