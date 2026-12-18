@@ -46,7 +46,7 @@
 module RestClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.5.0";
+    version = "2.6.0";
     desc = "user module providing a data provider API for REST servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -313,6 +313,15 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
     See @ref dataprovider_debugging "Debugging Data Providers" in the DataProvider module for more information.
 
     @section restclientdataprovider_relnotes Release Notes
+
+    @subsection restclientdataprovider_v2_6 RestClientDataProvider v2.6
+    - the module registers the generic API call child and action builders of the \c DataProvider module in its
+      initialization only when the setters accept them (see
+      @ref Qore::SandboxManager::isProcessWideRegistrationAllowedFor()
+      "SandboxManager::isProcessWideRegistrationAllowedFor()"),
+      also for a copy of the module that code with restricting parse options and no sandbox loads by path, where they
+      were skipped only for code that a sandbox governs
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @subsection restclientdataprovider_v2_5 RestClientDataProvider v2.5
     - the arguments of the \c REST-RESPONSE-ERROR and \c REST-STATUS-ERROR exceptions of generic API calls have the

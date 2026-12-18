@@ -34,7 +34,7 @@
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.2";
+    version = "1.3";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -286,6 +286,18 @@ if (laq.isFull()) {
 /** @page loggerreleasenotes Logger Module Release Notes
 
     @tableofcontents
+
+    @section logger_v1_3 v1.3
+    - the appenders that write to files and streams refuse restricted code (\c SHARED-OBJECT-ERROR) and code of an
+      isolation domain (\c SANDBOX-REGISTRATION-ERROR) for an appender that is shared, such as an appender of a
+      published logger (see @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"): such code
+      cannot process an event of the appender itself, rotate, reopen or archive its file, nor get its file or stream
+      writer (\c LoggerAppenderFile::getFile() and \c LoggerAppenderStream::getStreamWriter()); the appender's own
+      processing of the events that restricted code logs runs in an update scope for the appender; the changes of a
+      @ref Qore::Logger::Logger "Logger" (its level, additivity, appenders and parent) and the processing of the
+      events of an appender queue refuse restricted code also for an object that only
+      @ref Qore::SandboxManager::shareObject() "SandboxManager::shareObject()" shared
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @section logger_v1_2 v1.2
     - @ref Logger::LoggerUtil::getArgSummary() "LoggerUtil::getArgSummary()" now bounds nested container traversal

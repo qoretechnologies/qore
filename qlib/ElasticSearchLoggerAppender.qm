@@ -44,7 +44,7 @@
 %requires json
 
 module ElasticSearchLoggerAppender {
-    version = "1.2";
+    version = "1.3";
     desc = "ElasticSearch Logger Appender Module";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -204,6 +204,14 @@ module ElasticSearchLoggerAppender {
     \c exception and \c host), so that a constant field can never replace event data.
 
     @section elasticsearchloggerappenderrelnotes Release Notes
+
+    @subsection elasticsearchloggerappenderv13 v1.3
+    - the REST client of an appender that is shared, such as an appender of a published logger (see
+      @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"), is not given to restricted code
+      (\c SHARED-OBJECT-ERROR) nor to code of an isolation domain (\c SANDBOX-REGISTRATION-ERROR), and such code
+      cannot process an event of the appender itself outside of the appender's own processing of the events that it
+      accepted
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @subsection elasticsearchloggerappenderv12 v1.2
     - the host name is added to a log event only for code that may read external information

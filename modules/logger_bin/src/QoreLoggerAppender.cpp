@@ -574,7 +574,11 @@ QoreValue process_event(void* arg, ExceptionSink* xsink) {
 }
 
 bool qore_logger_caller_may_change(const QoreObject* obj) {
-    // as a shared object (restricted code) and as a registered one (code of an isolation domain, qore#8245)
+    // as a shared object (restricted code) and as a registered one (code of an isolation domain, qore#8245); a caller
+    // that may change the object (trusted code, or code of a Program whose restrictions do not cover the object, such
+    // as code with restricting parse options and no sandbox) needs no update scope: the object's code changes its
+    // members with the caller's own rights, as it did before the object was shared, and an update scope, which runs
+    // the code as the object's Program, would give it no right that it does not have
     ExceptionSink check_xsink;
     if (!qore_check_shared_object_change(obj, "process an event of", &check_xsink)
             && !qore_check_registered_object_change(obj, QRCK_DATA, nullptr, 0, "process an event of",
@@ -597,7 +601,17 @@ QoreValue qore_logger_eval_for(QoreObject* obj, q_logger_eval_t f, void* arg, Ex
             xsink->assimilate(scope_xsink);
             return rv.release();
         }
-        // the scope was not opened: the reason is not an error of the code
+        // the scope was not opened (no update ran): the scope is refused with SHARED-OBJECT-ERROR (the object is
+        // not shared but only registered, which code of an isolation domain cannot change (qore#8934); the object's
+        // Program is restricted, or the object has none and the calling code cannot share objects; or the calling
+        // code is code that restricted code called in another update scope, as when restricted code logs again from
+        // code that the logging of an event ran), the object's Program is being deleted, or there was no memory for
+        // it.  The refusal is not an error of the logging code, so it is not raised: the code runs without the scope,
+        // as it did before the object was shared or registered, with the checks of the calling code, which refuse a
+        // change of the object (the appenders that check their caller refuse the event with SHARED-OBJECT-ERROR, or
+        // with SANDBOX-REGISTRATION-ERROR for code of an isolation domain, see dispatchEvent()); it fails closed
+        printd(5, "qore_logger_eval_for() obj: %p (%s): no update scope, running with the caller's checks\n", obj,
+            obj->getClassName());
         scope_xsink.clear();
     }
     return f(arg, xsink);

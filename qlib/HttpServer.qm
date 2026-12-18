@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.8";
+    version = "1.9";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -530,6 +530,15 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
+
+    @section http1_9 HttpServer 1.9
+    - a logger that the server sets on the process-wide async I/O controller is published (frozen) there (see
+      @ref Qore::AsyncIoController::setLogger() "AsyncIoController::setLogger()"), and a logger that cannot be
+      published is used only by the server, and the server cannot be created (\c SANDBOX-REGISTRATION-BUSY) while
+      another thread holds the lock of an object that the logger reaches; restricted code cannot process an event of
+      the server's callback appender itself (\c SHARED-OBJECT-ERROR, or \c SANDBOX-REGISTRATION-ERROR for code of an
+      isolation domain)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @section http1_8 HttpServer 1.8
     - the server enters no frame around a handler's code for a handler whose class hierarchy declares neither
