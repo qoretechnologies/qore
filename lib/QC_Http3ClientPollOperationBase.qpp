@@ -2230,6 +2230,8 @@ int Http3ClientPollOperationPriv::waitForMigration(int64_t id, int64_t timeout_m
     int rv = 0;
     if (!req.err.empty()) {
         xsink->raiseExceptionArg(req.err.c_str(), req.arg.refSelf(), "%s", req.desc.c_str());
+        // the paths of the host in the text of trusted code are scrubbed for restricted code (qore#9181)
+        qore_set_last_exception_host_origin(*xsink, req.host_origin);
         rv = -1;
     }
     migration_requests.erase(i);
@@ -2238,7 +2240,9 @@ int Http3ClientPollOperationPriv::waitForMigration(int64_t id, int64_t timeout_m
 
 void Http3ClientPollOperationPriv::MigrationRequest::takeError(ExceptionSink& xs) {
     ExceptionSink dxsink;
-    ReferenceHolder<QoreHashNode> ex(xs.getExceptionInfo(), &dxsink);
+    // the text is kept as it was raised and scrubbed for the requester that gets it (qore#9181)
+    host_origin = qore_exception_host_origin(xs);
+    ReferenceHolder<QoreHashNode> ex(qore_exception_take_raw_info(xs), &dxsink);
     xs.clear();
     if (!ex) {
         return;

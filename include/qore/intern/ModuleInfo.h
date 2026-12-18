@@ -1518,6 +1518,7 @@ private:
         // (qore#7232); valid iff state == MLS_FAILED
         bool err_sandboxed = false;
         qore_program_id_t err_pgm_id = 0;       // the ID of the sandboxed Program of the failure, or 0
+        bool err_host_origin = false;           // trusted code raised the failure (qore#9181)
         unsigned waiters = 0;                   // cross-thread waiters currently parked on this entry
 
         DLLLOCAL ModuleLoadEntry(int tid) : owner_tid(tid) {}

@@ -530,6 +530,8 @@ private:
         std::string desc;
         //! the argument of the error of a failed migration
         QoreValue arg;
+        //! true if trusted code raised the error: it is raised again with that origin (qore#9181)
+        bool host_origin = false;
 
         DLLLOCAL ~MigrationRequest() {
             ExceptionSink xsink;

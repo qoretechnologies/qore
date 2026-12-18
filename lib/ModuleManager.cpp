@@ -4149,6 +4149,7 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
             std::string desc = e.desc;
             const bool err_sandboxed = e.err_sandboxed;
             const qore_program_id_t err_pgm_id = e.err_pgm_id;
+            const bool err_host_origin = e.err_host_origin;
             if (e.waiters == 0) {
                 module_load_map.erase(i);       // last observer GCs the terminal entry
             }
@@ -4158,6 +4159,8 @@ QoreAbstractModule* QoreModuleManager::loadModuleIntern(ExceptionSink& xsink, Ex
             if (err_sandboxed) {
                 qore_mark_last_exception_sandboxed(xsink, err_pgm_id);
             }
+            // the paths of the host in the text of trusted code are scrubbed for restricted code (qore#9181)
+            qore_set_last_exception_host_origin(xsink, err_host_origin);
             return nullptr;
         }
         // MLS_LOADED: the module is registered; GC the terminal entry if we are the last observer and
@@ -10261,6 +10264,7 @@ ModuleLoadMapHelper::~ModuleLoadMapHelper() {
             i->second.desc = edesc.c_str();
         }
         i->second.err_sandboxed = qore_exception_sandboxed_origin(xsink, i->second.err_pgm_id);
+        i->second.err_host_origin = qore_exception_host_origin(xsink);
     } else {
         i->second.state = QoreModuleManager::MLS_LOADED;
     }

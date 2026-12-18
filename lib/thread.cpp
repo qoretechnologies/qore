@@ -18683,10 +18683,8 @@ static bool qore_program_code_is_trusted(const QoreProgram* pgm) {
 }
 
 bool qore_running_code_is_trusted() {
-    // no Program has had the restriction: no code can receive an exception as restricted code
-    if (!qore_no_external_info_used.load(std::memory_order_relaxed)) {
-        return false;
-    }
+    // decided also before a Program has had the restriction: an error that a Future, a Queue or another store keeps can
+    // reach restricted code that is created later
     ThreadData* td = thread_data.get();
     // no thread data: library code outside of any Program (fails closed)
     if (!td) {

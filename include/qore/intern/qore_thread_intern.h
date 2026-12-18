@@ -2628,8 +2628,8 @@ DLLLOCAL bool runtime_no_external_info();
     file names only (see QoreException::makeExceptionObject()).  False for the code of a restricted Program and the
     builtins that it calls itself, whose errors name the paths that it gave.
 
-    Costs one relaxed load until a Program restricted from external information exists, and is then false for every
-    exception raised before (none can reach restricted code)
+    Decided also before a Program restricted from external information exists, as an error that a store keeps (a
+    Future, a Queue) can reach restricted code that is created later
 */
 DLLLOCAL bool qore_running_code_is_trusted();
 
@@ -3979,6 +3979,19 @@ DLLLOCAL bool qore_exception_sandboxed_mark(const ExceptionSink& xsink, QoreStri
 //! Marks the last exception in \a xsink as raised for the sandboxed Program \a pgm_id (0 if not known): one whose
 //! text sandboxed code stored earlier, such as the error of a Queue (qore#7139)
 DLLLOCAL void qore_mark_last_exception_sandboxed(ExceptionSink& xsink, qore_program_id_t pgm_id);
+
+//! Returns true if the first exception in \a xsink was raised by trusted code (QoreException::host_origin), whose
+//! paths of the host restricted code gets by their file names: a store that raises the exception again in another
+//! thread keeps it with qore_set_last_exception_host_origin() (qore#9181)
+DLLLOCAL bool qore_exception_host_origin(const ExceptionSink& xsink);
+
+//! Sets the origin of the last exception in \a xsink: one raised again from the stored text of an exception or of an
+//! error that \a host_origin code chose (see qore_exception_host_origin(); qore#9181)
+DLLLOCAL void qore_set_last_exception_host_origin(ExceptionSink& xsink, bool host_origin);
+
+//! Takes the first exception from \a xsink as ExceptionSink::getExceptionInfo() does, with its text as it was raised:
+//! a store that raises it again in another thread scrubs it there, for the code that receives it (qore#9181)
+DLLLOCAL QoreHashNode* qore_exception_take_raw_info(ExceptionSink& xsink);
 
 //! Returns true and sets \a pgm_id if an exception in \a xsink was raised by code that is sandboxed or acts for
 //! sandboxed code: the ID of the sandboxed Program of the first such exception, or 0 (qore#7139)

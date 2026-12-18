@@ -557,6 +557,16 @@ std::string qore_fold_path_lexically(const char* path, size_t len) {
 //! replaced with no value (fails closed; qore#9181)
 static constexpr unsigned QORE_HOST_PATH_SCRUB_MAX_DEPTH = 32;
 
+//! true if \a c is an ASCII letter (not decided by the locale; qore#9181)
+static constexpr bool host_path_ascii_alpha(unsigned char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
+}
+
+//! true if \a c is an ASCII letter or digit (not decided by the locale; qore#9181)
+static constexpr bool host_path_ascii_alnum(unsigned char c) {
+    return host_path_ascii_alpha(c) || (c >= '0' && c <= '9');
+}
+
 //! true if a path can begin at offset \a i of the text (\a i > 0)
 /** It fails closed: a path begins after every character but those that continue a word (an ASCII letter or digit,
     \c "_", \c ".", \c "~"), so that a path after punctuation or spaces of any kind is found; every byte that is not
@@ -564,16 +574,26 @@ static constexpr unsigned QORE_HOST_PATH_SCRUB_MAX_DEPTH = 32;
 */
 static bool host_path_boundary(const char* p, size_t i) {
     unsigned char c = static_cast<unsigned char>(p[i - 1]);
-    return c >= 0x80 || !(isalnum(c) || c == '_' || c == '.' || c == '~');
+    return !(host_path_ascii_alnum(c) || c == '_' || c == '.' || c == '~');
+}
+
+//! returns the offset of the \c "/" after \c "~" and a user name (none for \c "~/") at offset \a i, or 0
+static size_t host_path_home_sep(const char* p, size_t n, size_t i) {
+    size_t j = i + 1;
+    while (j < n && (host_path_ascii_alnum(static_cast<unsigned char>(p[j])) || p[j] == '_' || p[j] == '.'
+            || p[j] == '-')) {
+        ++j;
+    }
+    return (j < n && p[j] == '/') ? j : 0;
 }
 
 //! true if a word that begins at offset \a i begins a path (see QoreHostPathScrub::scrubIntern())
 static bool host_path_word_is_path(const char* p, size_t n, size_t i) {
     char c = p[i];
-    if (c == '/' || (c == '\\' && i + 1 < n && p[i + 1] == '\\') || (c == '~' && i + 1 < n && p[i + 1] == '/')) {
+    if (c == '/' || (c == '\\' && i + 1 < n && p[i + 1] == '\\') || (c == '~' && host_path_home_sep(p, n, i))) {
         return true;
     }
-    return isalpha(static_cast<unsigned char>(c)) && i + 2 < n && p[i + 1] == ':'
+    return host_path_ascii_alpha(static_cast<unsigned char>(c)) && i + 2 < n && p[i + 1] == ':'
         && (p[i + 2] == '\\' || p[i + 2] == '/');
 }
 
@@ -590,7 +610,7 @@ static bool host_path_terminator(char c) {
 
 //! true if the character can be part of the scheme of a URL
 static bool host_path_scheme_char(char c) {
-    return isalnum(static_cast<unsigned char>(c)) || c == '+' || c == '.' || c == '-';
+    return host_path_ascii_alnum(static_cast<unsigned char>(c)) || c == '+' || c == '.' || c == '-';
 }
 
 //! the end of the token that begins at \a i: the first terminator
@@ -599,6 +619,36 @@ static size_t host_path_token_end(const char* p, size_t n, size_t i) {
         ++i;
     }
     return i;
+}
+
+//! returns the value of a hex digit, or -1
+static int host_path_hex(char c) {
+    if (c >= '0' && c <= '9') {
+        return c - '0';
+    }
+    if (c >= 'a' && c <= 'f') {
+        return c - 'a' + 10;
+    }
+    if (c >= 'A' && c <= 'F') {
+        return c - 'A' + 10;
+    }
+    return -1;
+}
+
+//! returns the text with its percent-encoded bytes decoded (\c "%2F" gives \c "/"), as in the path of a URL
+static std::string host_path_percent_decode(const char* p, size_t n) {
+    std::string rv;
+    rv.reserve(n);
+    for (size_t i = 0; i < n; ++i) {
+        int h, l;
+        if (p[i] == '%' && i + 2 < n && (h = host_path_hex(p[i + 1])) >= 0 && (l = host_path_hex(p[i + 2])) >= 0) {
+            rv += static_cast<char>((h << 4) | l);
+            i += 2;
+        } else {
+            rv += p[i];
+        }
+    }
+    return rv;
 }
 
 //! true if \a path is equal to or below \a prefix (whole components); both folded
@@ -700,6 +750,30 @@ private:
         return sm && QoreSandboxComposition::ownsPathLexically(**sm, folded);
     }
 
+    //! scrubs the path of a UNIX socket in the authority of a URL (\c "socket=" and the percent-encoded path)
+    /** @param p the text
+        @param a the offset of the path in the authority, after \c "socket="
+        @param token_end the end of the URL
+        @param out the output, with the text before \a copied
+        @param copied the offset of the text that is not yet in \a out
+        @param changed set to true if the path is scrubbed
+    */
+    DLLLOCAL void scrubSocketAuthority(const char* p, size_t a, size_t token_end, std::string& out, size_t& copied,
+            bool& changed) {
+        size_t auth_end = a;
+        while (auth_end < token_end && p[auth_end] != '/') {
+            ++auth_end;
+        }
+        std::string sock = host_path_percent_decode(p + a, auth_end - a);
+        if (sock.size() < 2 || sock[0] != '/' || isOwn(qore_fold_path_lexically(sock.c_str(), sock.size()))) {
+            return;
+        }
+        out.append(p + copied, a - copied);
+        out += qore_path_file_name(sock.c_str());
+        copied = auth_end;
+        changed = true;
+    }
+
     //! scrubs the text, which is in an ASCII-compatible encoding
     /** The tokens that are paths begin at the start of the text or after a boundary character
         (host_path_boundary()) and end before a terminator (host_path_terminator()), without a \c "." or \c ":" at
@@ -726,6 +800,8 @@ private:
             }
             size_t path = i;
             bool posix = false;
+            // a path of a URL, which is percent-decoded
+            bool url = false;
             char c = p[i];
             if (c == '/') {
                 if (i && p[i - 1] == ':' && i + 1 < n && p[i + 1] == '/') {
@@ -734,10 +810,17 @@ private:
                     while (k && host_path_scheme_char(p[k - 1])) {
                         --k;
                     }
-                    if ((i - 1 - k) != 4 || strncasecmp(p + k, "file", 4)) {
-                        i = host_path_token_end(p, n, i);
+                    // the path of a file: URL, and of a URL with no authority (\c "sqlite:///srv/x.db"), names a
+                    // file; the authority of a UNIX socket URL (\c "http://socket=%2Fsrv%2Fh.sock/x") is its path
+                    if (((i - 1 - k) != 4 || strncasecmp(p + k, "file", 4)) && (i + 2 >= n || p[i + 2] != '/')) {
+                        size_t token_end = host_path_token_end(p, n, i);
+                        if (i + 9 <= token_end && !strncasecmp(p + i + 2, "socket=", 7)) {
+                            scrubSocketAuthority(p, i + 9, token_end, out, copied, changed);
+                        }
+                        i = token_end;
                         continue;
                     }
+                    url = true;
                     path = i + 2;
                     if (path >= n || host_path_terminator(p[path])) {
                         i = path;
@@ -752,11 +835,13 @@ private:
                     posix = true;
                 }
             } else if (c == '~') {
-                if (i + 2 >= n || p[i + 1] != '/' || host_path_terminator(p[i + 2])) {
+                // a path in a home directory: \c "~/x" or \c "~user/x"
+                size_t sep = host_path_home_sep(p, n, i);
+                if (!sep || sep + 1 >= n || host_path_terminator(p[sep + 1])) {
                     ++i;
                     continue;
                 }
-            } else if (isalpha(static_cast<unsigned char>(c))) {
+            } else if (host_path_ascii_alpha(static_cast<unsigned char>(c))) {
                 if (i + 3 >= n || p[i + 1] != ':' || (p[i + 2] != '\\' && p[i + 2] != '/')
                         || host_path_terminator(p[i + 3])) {
                     ++i;
@@ -772,22 +857,26 @@ private:
                 continue;
             }
             size_t end = host_path_token_end(p, n, path);
-            // a path with spaces (ex: "Application Support"): the path goes on over a space to a word with a separator
-            // that does not begin a path of its own
-            while (end + 1 < n && p[end] == ' ' && !host_path_terminator(p[end + 1])
-                    && !host_path_word_is_path(p, n, end + 1)) {
-                size_t word_end = host_path_token_end(p, n, end + 1);
-                bool sep = false;
-                for (size_t k = end + 1; k < word_end; ++k) {
-                    if (p[k] == '/' || p[k] == '\\') {
-                        sep = true;
-                        break;
+            // a path with spaces (ex: "Application Support", "My Secret Dir"): the path goes on over the words that
+            // follow it, each after one space, to the last of them that has a separator, if none begins a path of its
+            // own; each word is read once, as no path begins in the words that are passed over
+            {
+                size_t next = end;
+                while (next + 1 < n && p[next] == ' ' && !host_path_terminator(p[next + 1])
+                        && !host_path_word_is_path(p, n, next + 1)) {
+                    size_t word_end = host_path_token_end(p, n, next + 1);
+                    bool sep = false;
+                    for (size_t k = next + 1; k < word_end; ++k) {
+                        if (p[k] == '/' || p[k] == '\\') {
+                            sep = true;
+                            break;
+                        }
+                    }
+                    next = word_end;
+                    if (sep) {
+                        end = word_end;
                     }
                 }
-                if (!sep) {
-                    break;
-                }
-                end = word_end;
             }
             while (end > path && (p[end - 1] == '.' || p[end - 1] == ':')) {
                 --end;
@@ -796,7 +885,11 @@ private:
                 i = end > i ? end : i + 1;
                 continue;
             }
-            std::string token(p + path, end - path);
+            std::string token = url ? host_path_percent_decode(p + path, end - path) : std::string(p + path, end - path);
+            if (url && !token.empty() && token[0] == '/') {
+                // a percent-encoded separator can begin the path of a URL
+                posix = true;
+            }
             if (posix && isOwn(qore_fold_path_lexically(token.c_str(), token.size()))) {
                 i = end;
                 continue;

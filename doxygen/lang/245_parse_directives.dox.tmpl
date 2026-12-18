@@ -1978,7 +1978,36 @@ ArrayList l();
       is one, while the paths of other URLs are kept.  The exceptions that the code raises itself, also in the builtins
       that it calls (ex: the denial of its own access to a path that it gives), keep their text, as do the errors of a
       module that the code loads from its own files, which is its code; trusted module code that runs for this code gets
-      every exception with its full text in its own catch blocks
+      every exception with its full text in its own catch blocks.  An exception keeps its origin when it is raised
+      again: by \c Future::get() for an asynchronous call or a \c Promise that trusted code rejected, by the parallel
+      functions (ex:
+      @ref Qore::parallel_map() "parallel_map()"), by @ref Qore::Thread::Queue "Queue" methods for an error that trusted
+      code set, for the failed load of a module in another thread and for the error of an HTTP/3 connection migration;
+      an error that a \c Promise or a \c Queue stores before restricted code exists keeps its origin too, while the
+      errors that the C++ code of the library gives to a \c Promise (ex: of asynchronous I/O) are its own text.  A
+      \c rethrow with fewer than three values keeps
+      the origin of the exception that it rethrows also for the values that it gives, so restricted code that rethrows
+      the error of trusted code with a description of its own gets that description with its paths of the host by
+      their file names as well
+    - the process's current directory that a @ref Qore::Dir "Dir" object starts in (since %Qore 3.0): the paths that
+      derive from it (@ref Qore::Dir::path() "Dir::path()", the names of files opened with
+      @ref Qore::Dir::openFile() "Dir::openFile()", the errors of the object's operations and the denials of a
+      @ref sandbox_filesystem "sandbox file-system policy" for them) and the results of @ref Qore::realpath() "realpath()"
+      for relative paths, and for absolute paths whose canonical form shares more leading directories with it than
+      the path given does (ex: \c "/proc/self/cwd"), are given relative to it; see @ref sandbox_fs_dir_cwd
+    - the values of the process-information variables \c Qore::ARGV, \c Qore::QORE_ARGV and \c Qore::ENV, which are
+      empty in the %Program and are read empty from other %Programs that are not restricted from external information
+      (see @ref sandbox_program_process_information)
+    - the connections of the host and their credentials (since %Qore 3.0): the
+      @ref connectionprovider_caller_scoped "ConnectionProvider functions" that look connections up by name or list
+      them give code with this option only the connections of modules that resolve names for the calling code
+    .
+    This option, or a sandbox, is the boundary for the host's secrets: code restricted only from other functional
+    domains (ex: @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM" or @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK") gets
+    the host's connections with their credentials.
+
+    @par Known Limitation:
+    The following still give paths of the host to code with this option:
     - the errors that the builtin methods of a lent object raise, of a builtin class or inherited from one (ex: a @ref
       Qore::Dir "Dir" object that the host created for a directory of its own), which are raised as the errors of the
       builtins that the code calls itself; such an object gives its paths through its methods as well (ex: @ref

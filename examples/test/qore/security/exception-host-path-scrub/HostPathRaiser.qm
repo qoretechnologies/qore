@@ -43,6 +43,45 @@ public sub raise_chain(string path1, string path2) {
     throw "HOST-CHAIN-ERROR", sprintf("first: %s", path1);
 }
 
+#! returns an object that the library's own code creates
+public Holder sub make_holder(string path) {
+    return new Holder(path);
+}
+
+#! returns a future that the library's own code rejects with an error naming a path
+public Future sub rejected_future(string path) {
+    Promise p();
+    p.setError("HOST-PROMISE-ERROR", sprintf("cannot open %s", path), path);
+    return p.getFuture();
+}
+
+#! returns a queue on which the library's own code set an error naming a path
+public Queue sub failed_queue(string path) {
+    Queue q();
+    q.setError("HOST-QUEUE-ERROR", sprintf("cannot open %s", path));
+    return q;
+}
+
+#! catches the error of a future in the library's own code: a library receiver gets the full text (qore#9181)
+public hash<ExceptionInfo> sub catch_future(Future f) {
+    try {
+        f.get();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw "NO-ERROR";
+}
+
+#! catches the error of a queue in the library's own code: a library receiver gets the full text (qore#9181)
+public hash<ExceptionInfo> sub catch_queue(Queue q) {
+    try {
+        q.get();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw "NO-ERROR";
+}
+
 #! raises an error with the given code, as a library that builds its error code from a path does
 public sub raise_err(string err) {
     throw err, "error";

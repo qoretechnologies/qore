@@ -47,6 +47,7 @@ class ExceptionHostPathScrubTest inherits QUnit::Test {
         #! the code of the borrowers
         const BorrowerSource = "%modern
 %requires HostPathRaiser
+%requires Util
 
 #! an object of the borrower whose destructor raises an error naming a path
 class OwnThrower {
@@ -254,6 +255,86 @@ hash<ExceptionInfo> sub catch_rethrow_all(string path) {
     throw \"NO-ERROR\";
 }
 
+#! the error of a library module that is AOT-compiled where the build has its qmod
+hash<ExceptionInfo> sub catch_util(string s) {
+    try {
+        Util::parse_memory_size(s);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the error of code that an asynchronous call runs, raised again by Future::get() in the borrower's thread
+hash<ExceptionInfo> sub catch_async(code c) {
+    try {
+        call_async(c).get();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the error of code that parallel_map() runs, raised again in the borrower's thread
+hash<ExceptionInfo> sub catch_parallel_map(code c) {
+    try {
+        parallel_map(c, (1,));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the error of code that parallel_foreach() runs, raised again in the borrower's thread
+hash<ExceptionInfo> sub catch_parallel_foreach(code c) {
+    try {
+        parallel_foreach(c, (1,));
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the error of a future that other code rejected, raised by Future::get() in the borrower's thread
+hash<ExceptionInfo> sub catch_future(Future f) {
+    try {
+        f.get();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the error that other code set on a queue, raised by Queue::get() in the borrower's thread
+hash<ExceptionInfo> sub catch_queue(Queue q) {
+    try {
+        q.get();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
+#! the error of a future that the library's own code catches for the borrower: the library gets the full text
+hash<ExceptionInfo> sub catch_library_future(Future f) {
+    return HostPathRaiser::catch_future(f);
+}
+
+#! the error of a queue that the library's own code catches for the borrower: the library gets the full text
+hash<ExceptionInfo> sub catch_library_queue(Queue q) {
+    return HostPathRaiser::catch_queue(q);
+}
+
+#! the borrower's own error in an asynchronous call keeps its text
+hash<ExceptionInfo> sub catch_own_async(string path) {
+    try {
+        call_async(sub () { throw \"OWN-ASYNC-ERROR\", \"own: \" + path, path; }).get();
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
 #! an error of the library that the borrower does not catch: it reaches the host that called it
 sub escape(string path) {
     HostPathRaiser::raise_text(\"cannot open \" + path, path);
@@ -304,6 +385,9 @@ sub escape(string path) {
         addTestCase("callbacks of thread pools", \poolCallbackTest());
         addTestCase("closures of the host", \closureTest());
         addTestCase("rethrown errors", \rethrowTest());
+        addTestCase("errors raised again in another thread", \reraiseTest());
+        addTestCase("errors stored before restricted code exists", \earlyStoreTest());
+        addTestCase("AOT-compiled library modules", \aotModuleTest());
         addTestCase("a sandbox root of /", \rootSlashTest());
         addTestCase("modules that restricted code loads from its own files", \ownModuleTest());
         addTestCase("functions of the host", \hostFunctionTest());
@@ -355,6 +439,16 @@ sub escape(string path) {
             ("cannot open " + d + "/Application Support/Corp/s.dat: denied", "cannot open s.dat: denied"),
             # two paths separated by a space
             ("copy " + h + " " + d + "/o.dat", "copy secret.dat o.dat"),
+            # a path with words without a separator in it, up to the last word with one
+            ("cannot open " + d + "/My Secret Dir/f.dat: denied", "cannot open f.dat: denied"),
+            ("cannot open " + d + "/My Secret Dir/f.dat now", "cannot open f.dat now"),
+            # a home directory with a user name
+            ("home ~alice/" + host_name + "/y.txt", "home y.txt"),
+            # URLs that name a file: no authority, a UNIX socket, percent-encoded separators
+            ("db sqlite://" + h, "db sqlite://secret.dat"),
+            ("sock unix://" + h, "sock unix://secret.dat"),
+            ("api http://socket=" + replace(h, "/", "%2F") + "/v1/x", "api http://socket=secret.dat/v1/x"),
+            ("url file://" + replace(h, "/", "%2F"), "url file://secret.dat"),
         );
         # text that has no host path is unchanged
         list<string> unchanged = (
@@ -425,6 +519,16 @@ sub escape(string path) {
                 (root + "//sub/./c.txt", root + "//sub/./c.txt"),
                 # a sibling directory whose name begins with the root's
                 (root + "-other/w.txt", "w.txt"),
+                # URLs of the receiver's own files
+                ("sqlite://" + root + "/d.db", "sqlite://" + root + "/d.db"),
+                ("http://socket=" + replace(root, "/", "%2F") + "%2Fh.sock/x",
+                    "http://socket=" + replace(root, "/", "%2F") + "%2Fh.sock/x"),
+                # and one whose name begins with the temporary directory's
+                (tmp + "-other/x.txt", "x.txt"),
+                # a "." or ":" that ends the path is punctuation of the text: the path is the receiver's own
+                (root + ":", root + ":"),
+                (root + ".", root + "."),
+                (tmp + "/t.txt:", tmp + "/t.txt:"),
             );
             foreach list<string> c in (cases) {
                 hash<ExceptionInfo> ex = p.callFunction("catch_text", "cannot open " + c[0]);
@@ -527,6 +631,108 @@ sub escape(string path) {
             hash<ExceptionInfo> ex = p.callFunction("catch_closure", c);
             assertEq("cannot open secret.dat", ex.desc, m.key);
             assertEq("secret.dat", ex.arg, m.key);
+        }
+    }
+
+    #! the code of a library module that runs AOT-compiled from its qmod is trusted as the module's source is
+    aotModuleTest() {
+        *string file = get_module_hash(){"Util"}.filename;
+        if (!file || file !~ /\.qmod$/) {
+            testSkip(sprintf("the Util module is not loaded from its qmod: %y", file));
+        }
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            hash<ExceptionInfo> ex = p.callFunction("catch_util", host_file);
+            assertEq("MEMORY-SIZE-ERROR", ex.err, m.key);
+            assertEq("cannot parse input string \"secret.dat\" as a memory size", ex.desc, m.key);
+        }
+    }
+
+    #! the errors of trusted code that a Future, the parallel API or a Queue stores and raises again in the thread of
+    #! the borrower keep their origin (qore#9181)
+    reraiseTest() {
+        HostPathRaiser::Holder host_holder(host_file);
+        HostPathRaiser::Holder module_holder = HostPathRaiser::make_holder(host_file);
+        hash<string, code> calls = {
+            "host object": \host_holder.fail(),
+            "module object": \module_holder.fail(),
+            "host closure": sub () { throw "HOST-CLOSURE-ERROR", "cannot read " + host_file + ": denied",
+                {"path": host_file}; },
+        };
+        hash<string, code> item_calls = {
+            "host object": sub (auto x) { host_holder.fail(); },
+            "module object": sub (auto x) { module_holder.fail(); },
+            "host closure": sub (auto x) { throw "HOST-CLOSURE-ERROR", "cannot read " + host_file + ": denied",
+                {"path": host_file}; },
+        };
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            foreach hash<auto> c in (calls.pairIterator()) {
+                string label = m.key + " " + c.key;
+                hash<ExceptionInfo> ex = p.callFunction("catch_async", c.value);
+                assertEq("cannot read secret.dat: denied", ex.desc, label + " call_async");
+                assertEq({"path": "secret.dat"}, ex.arg, label + " call_async");
+                ex = p.callFunction("catch_parallel_map", item_calls{c.key});
+                assertEq("cannot read secret.dat: denied", ex.desc, label + " parallel_map");
+                assertEq({"path": "secret.dat"}, ex.arg, label + " parallel_map");
+                ex = p.callFunction("catch_parallel_foreach", item_calls{c.key});
+                assertEq("cannot read secret.dat: denied", ex.desc, label + " parallel_foreach");
+                assertEq({"path": "secret.dat"}, ex.arg, label + " parallel_foreach");
+            }
+            hash<ExceptionInfo> ex = p.callFunction("catch_future", HostPathRaiser::rejected_future(host_file));
+            assertEq("HOST-PROMISE-ERROR", ex.err, m.key);
+            assertEq("cannot open secret.dat", ex.desc, m.key + " promise");
+            assertEq("secret.dat", ex.arg, m.key + " promise");
+            ex = p.callFunction("catch_queue", HostPathRaiser::failed_queue(host_file));
+            assertEq("HOST-QUEUE-ERROR", ex.err, m.key);
+            assertEq("cannot open secret.dat", ex.desc, m.key + " queue");
+            # library code that catches the error for the borrower gets the full text
+            ex = p.callFunction("catch_library_future", HostPathRaiser::rejected_future(host_file));
+            assertEq("cannot open " + host_file, ex.desc, m.key + " library promise");
+            assertEq(host_file, ex.arg, m.key + " library promise");
+            ex = p.callFunction("catch_library_queue", HostPathRaiser::failed_queue(host_file));
+            assertEq("cannot open " + host_file, ex.desc, m.key + " library queue");
+            # the borrower's own error raised again keeps its text
+            ex = p.callFunction("catch_own_async", host_file);
+            assertEq("own: " + host_file, ex.desc, m.key + " own");
+            assertEq(host_file, ex.arg, m.key + " own");
+        }
+        # the host gets the full text
+        assertThrows("HOLDER-ERROR", "cannot read " + host_file + ": denied", sub () {
+            call_async(\host_holder.fail()).get();
+        });
+        assertThrows("HOST-PROMISE-ERROR", "cannot open " + host_file, sub () {
+            Future f = HostPathRaiser::rejected_future(host_file);
+            f.get();
+        });
+        assertThrows("HOST-QUEUE-ERROR", "cannot open " + host_file, sub () {
+            Queue q = HostPathRaiser::failed_queue(host_file);
+            q.get();
+        });
+        assertThrows("HOLDER-ERROR", "cannot read " + host_file + ": denied", sub () {
+            parallel_map(sub (auto x) { host_holder.fail(); }, (1,));
+        });
+        assertThrows("HOLDER-ERROR", "cannot read " + host_file + ": denied", sub () {
+            parallel_foreach(sub (auto x) { host_holder.fail(); }, (1,));
+        });
+    }
+
+    #! an error that the host stores before any Program is restricted from external information keeps its origin: a
+    #! child, as this process has restricted Programs already
+    earlyStoreTest() {
+        string dir = get_script_dir() + "exception-host-path-scrub";
+        string out = backquote(sprintf("QORE_MODULE_DIR='%s' '%s' '%s' '%s' '%s'", (dir, ENV.QORE_MODULE_DIR)
+            .join(PathSep), TestInterpreter::qore_interpreter(), dir + DirSep + "EarlyChild.q", root, host_file));
+        list<string> lines = (map $1, out.split("\n"), $1);
+        assertEq(Modes.size(), lines.size(), out);
+        foreach string line in (lines) {
+            list<string> f = line.split("\t");
+            assertEq("EARLY-QUEUE-ERROR", f[1], line);
+            assertEq("cannot open secret.dat", f[2], line);
+            assertEq("EARLY-PROMISE-ERROR", f[3], line);
+            assertEq("cannot open secret.dat", f[4], line);
+            assertEq("secret.dat", f[5], line);
+            assertEq(False, line.find(host_name) >= 0, line);
         }
     }
 

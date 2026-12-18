@@ -652,6 +652,49 @@ bool qore_exception_sandboxed_origin(const ExceptionSink& xsink, qore_program_id
     return false;
 }
 
+bool qore_exception_host_origin(const ExceptionSink& xsink) {
+    const QoreException* e = qore_exception_sink_ops(const_cast<ExceptionSink&>(xsink)).getException();
+    return e && e->host_origin;
+}
+
+void qore_set_last_exception_host_origin(ExceptionSink& xsink, bool host_origin) {
+    QoreException* e = qore_exception_sink_ops(xsink).getException();
+    if (!e) {
+        return;
+    }
+    while (e->next) {
+        e = e->next;
+    }
+    e->host_origin = host_origin;
+}
+
+QoreHashNode* qore_exception_take_raw_info(ExceptionSink& xsink) {
+    QoreException* except = qore_exception_sink_ops(xsink).catchException();
+    if (!except) {
+        return nullptr;
+    }
+    // the errors of the destructors that deleting the exception runs are not reported: it is given on as a hash
+    ExceptionSink xsink2;
+    QoreHashNode* rv;
+    {
+        // the exception is deleted also when making the hash fails (std::bad_alloc)
+        class ExceptionDeleter {
+        public:
+            ExceptionDeleter(QoreException* e, ExceptionSink& xs) : e(e), xs(xs) {
+            }
+            ~ExceptionDeleter() {
+                e->del(&xs);
+                xs.clear();
+            }
+        private:
+            QoreException* e;
+            ExceptionSink& xs;
+        } deleter(except, xsink2);
+        rv = except->makeExceptionObjectFor(false);
+    }
+    return rv;
+}
+
 bool qore_exception_sandboxed_mark(const ExceptionSink& xsink, QoreString& mark) {
     return qore_exception_chain_mark(qore_exception_sink_ops(const_cast<ExceptionSink&>(xsink)).getException(), mark);
 }
