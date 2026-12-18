@@ -9,7 +9,8 @@
 # code restricted from database access, restricted code, tenants and code of a sandbox of tenant isolation get no
 # datasource of the host, nor its password, through a callback of their own.  A resolver that trusted code registers
 # still gets the datasource of every query that reaches it, also for the host's tables that restricted code was lent
-# and on datasources that a sandboxed Program owns (qore#9385).
+# and on datasources that a sandboxed Program owns (qore#9385).  The datasource that the host's deserializer gives
+# holds the host's credentials: data is restored with it only for code that may receive the host's secrets.
 
 %modern
 
@@ -164,13 +165,42 @@ AbstractDatasource sub open_ds(string connstr) {
 AbstractTable sub own_table(AbstractDatasource ds, string name) {
     return (new Table(ds, name)).getTable();
 }
+
+# the password of the datasource of the table that a name resolves to through the given table, or the error
+string sub resolved_password(AbstractTable t, string name) {
+    try {
+        return t.getSubtableFromString(name).getDatasource().getPassword() ?? "";
+    } catch (hash<ExceptionInfo> ex) {
+        return "error: " + ex.err;
+    }
+}
+
+# restores a table from serialized data with a call that the host gives: "restored", or the error
+string sub restore_with(code restore, binary data) {
+    try {
+        AbstractTable t = restore(data);
+        return t ? "restored" : "nothing";
+    } catch (hash<ExceptionInfo> ex) {
+        return "error: " + ex.err;
+    }
+}
+
+# restores a table from serialized data: the password of the datasource of the table, or the error
+string sub restore(binary data) {
+    try {
+        AbstractTable t = Serializable::deserialize(data);
+        return t.getDatasource().getPassword() ?? "";
+    } catch (hash<ExceptionInfo> ex) {
+        return "error: " + ex.err;
+    }
+}
 ';
 
         #! the registries of the callbacks that the library calls with connections
         const Sites = ("table_resolver", "serializer", "deserializer", "table_lookup", "credential_resolver",
             "datasource_lookup");
 
-        #! the registries whose callback can be removed (all of them, since DbDataProvider 2.6)
+        #! the registries whose callback can be removed (all of them, since DbDataProvider 2.7)
         const RemovableSites = Sites;
 
         #! the (fake) password of the host's SQLite datasource; the sqlite3 driver does not use it
@@ -203,6 +233,10 @@ AbstractTable sub own_table(AbstractDatasource ds, string name) {
             \restrictedDatasourceLookupCodeTest());
         addTestCase("a host-registered callback of a Program restricted only by parse options (a known limit)",
             \parseOptionOnlyLimitTest());
+        addTestCase("the datasource of the host's deserializer is given only to code that may receive the host's "
+            "secrets", \hostDeserializerCallerTest());
+        addTestCase("a table that the library's resolver creates for a borrower belongs to the lent table's owner",
+            \resolverCreatedTableOwnerTest());
         set_return_value(main());
     }
 
@@ -311,10 +345,26 @@ AbstractTable sub own_table(AbstractDatasource ds, string name) {
             }
             # no callback of the code is registered
             assertNothing(sqlutil_get_table_resolver(), i.key + ": no resolver");
+            # the host's calls use no callback of the code, for every registry, as with no callback registered
+            *binary masked_data;
+            if (backends.sqlite) {
+                AbstractDatasource ds = backends.sqlite;
+                masked_data = (new Table(ds, "pub_t")).getTable().serialize();
+                assertThrows("DATASOURCE-DESERIALIZATION-ERROR", \Serializable::deserialize(), masked_data,
+                    i.key + ": no deserializer or credential resolver");
+                assertTrue(DbDataProviderBase::getTable(ds, "secret_t").usesDatasource(ds),
+                    i.key + ": no table lookup");
+                assertThrows("DATASOURCE-PARSE-ERROR", \DbDataProviderBase::getDatasource(), "host-ds",
+                    i.key + ": no datasource lookup");
+            }
             assertEq({}, p.callFunction("get_seen"), i.key + ": nothing given to the code");
             # the host's callbacks are neither removed nor handed to the code
+            int host_serialized = 0;
             sqlutil_register_table_resolver(HostResolver::cb);
-            sqlutil_register_ds_serializer(hash<auto> sub (AbstractDatasource ds) { return {}; });
+            sqlutil_register_ds_serializer(hash<auto> sub (AbstractDatasource ds) {
+                ++host_serialized;
+                return {"ds_type": ds.className(), "ds": "host"};
+            });
             sqlutil_register_ds_deserializer(AbstractDatasource sub (string t, string c) { throw "HOST"; });
             sqlutil_register_ds_credential_resolver(auto sub (string t, hash<auto> m) { throw "HOST"; });
             DbDataProviderBase::setTableLookup(AbstractTable sub (auto d, string n) { throw "HOST"; });
@@ -325,6 +375,19 @@ AbstractTable sub own_table(AbstractDatasource ds, string name) {
             }
             assertFalse(p.callFunction("has_resolver"), i.key + ": the host's resolver is not handed to the code");
             assertTrue(HostResolver::cb == sqlutil_get_table_resolver(), i.key + ": the host's resolver stays");
+            if (backends.sqlite) {
+                AbstractDatasource ds = backends.sqlite;
+                binary host_data = (new Table(ds, "pub_t")).getTable().serialize();
+                assertEq(1, host_serialized, i.key + ": the host's serializer stays");
+                assertThrows("HOST", \Serializable::deserialize(), host_data,
+                    i.key + ": the host's deserializer stays");
+                assertThrows("HOST", \Serializable::deserialize(), masked_data,
+                    i.key + ": the host's credential resolver stays");
+                assertThrows("HOST", \DbDataProviderBase::getTable(), (ds, "secret_t"),
+                    i.key + ": the host's table lookup stays");
+                assertThrows("HOST", \DbDataProviderBase::getDatasource(), "host-ds",
+                    i.key + ": the host's datasource lookup stays");
+            }
             clear();
         }
     }
@@ -636,4 +699,85 @@ AbstractTable sub own_table(AbstractDatasource ds, string name) {
             clear();
         }
     }
+
+    #! the datasource that a host deserializer gives holds the host's credentials: data is restored with it only for
+    #! code that may receive the host's secrets, as with the credentials of a credential resolver (qore#9385)
+    hostDeserializerCallerTest() {
+        if (!backends.sqlite) {
+            testSkip("the sqlite3 module is not available");
+        }
+        on_exit clear();
+        AbstractDatasource ds = backends.sqlite;
+        # data of a host serializer, restored by the host's deserializer, which gives the host's datasource
+        sqlutil_register_ds_serializer(hash<auto> sub (AbstractDatasource sds) {
+            return {"ds_type": sds.className(), "ds": "host"};
+        });
+        binary data = (new Table(ds, "pub_t")).getTable().serialize();
+        list<string> configs = ();
+        sqlutil_register_ds_deserializer(AbstractDatasource sub (string type, string config) {
+            push configs, config;
+            return ds;
+        });
+
+        # code that may not receive the host's secrets gets no datasource of the deserializer, which is not called; a
+        # restricting sandbox refuses the restored class before (trusted classes with non-public members)
+        hash<string, string> expected = {
+            "PO_NO_EXTERNAL_INFO": "error: PERMISSION-DENIED",
+            "PO_NO_DATABASE": "error: PERMISSION-DENIED",
+            "restricting sandbox": "error: DESERIALIZATION-ERROR",
+            "trusted sandbox at tenant isolation": "error: PERMISSION-DENIED",
+            "tenant": "error: PERMISSION-DENIED",
+            "PO_NO_EXTERNAL_INFO at code safety": "error: PERMISSION-DENIED",
+        };
+        foreach hash<auto> i in (restrictedGuests().pairIterator()) {
+            assertEq(expected{i.key}, i.value.callFunction("restore", data), i.key);
+        }
+        # trusted code that a sandbox at the level of code safety governs may take the connection of an object that it
+        # does not own, but it may not receive the host's secrets: the rule of the credential resolver applies
+        Program cs = sandboxed(manager(True, QSEL_CODE_SAFETY), "deser-code-safety");
+        assertEq("error: PERMISSION-DENIED", cs.callFunction("restore", data), "trusted sandbox at code safety");
+        assertEq((), configs, "the host's deserializer was not called for restricted code");
+
+        # the host grants it with a system-policy capability: only the host's frames inside it count
+        code cap = SandboxManager::createSystemPolicyCall(AbstractTable sub (binary d) {
+            return Serializable::deserialize(d);
+        });
+        assertEq("restored", cs.callFunction("restore_with", cap, data), "a capability of the host");
+        assertEq(("host",), configs, "the host's deserializer: called in the host's capability");
+        configs = ();
+
+        # code that may receive the host's secrets restores the data as before: trusted code with no sandbox, also
+        # restricted only from other domains, and the host
+        foreach hash<auto> i in ({
+                "unrestricted": unsandboxed(0, "deser-unrestricted"),
+                "PO_NO_NETWORK": unsandboxed(PO_NO_NETWORK, "deser-no-network"),
+            }.pairIterator()) {
+            assertEq(HostPassword, i.value.callFunction("restore", data), i.key);
+        }
+        AbstractTable restored = Serializable::deserialize(data);
+        assertTrue(restored.usesDatasource(ds), "the host: the deserializer's datasource");
+        assertEq(("host", "host", "host"), configs, "the host's deserializer: called for each caller that may");
+    }
+
+    #! a table that a resolver of the library (sqlutil_get_cached_table()) creates on the connection of a lent table
+    #! while it serves code that may not take the connection (code restricted from external information) belongs to
+    #! the lent table's owner, so that code gets no datasource from it; the host, which owns the lent table, does
+    resolverCreatedTableOwnerTest() {
+        if (!backends.sqlite) {
+            testSkip("the sqlite3 module is not available");
+        }
+        on_exit clear();
+        AbstractDatasource ds = backends.sqlite;
+        AbstractTable pub = (new Table(ds, "pub_t")).getTable();
+        # the borrower's call creates the table: nothing of the connection is cached before
+        sqlutil_clear_table_cache(ds);
+        on_exit sqlutil_clear_table_cache(ds);
+        sqlutil_register_table_resolver(\sqlutil_get_cached_table());
+        Program borrower = unsandboxed(PO_NO_EXTERNAL_INFO, "owner-pass-borrower");
+        assertEq("error: PERMISSION-DENIED", borrower.callFunction("resolved_password", pub, "secret_t"),
+            "the borrower gets no datasource of the table created for it");
+        assertEq(HostPassword, pub.getSubtableFromString("secret_t").getDatasource().getPassword(),
+            "the host gets the datasource of the same table");
+    }
+
 }
