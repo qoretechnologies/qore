@@ -237,7 +237,7 @@ public namespace BedrockRestClient {
 #! The model id prefixes of the models that get native structured output (Converse \c outputConfig.textFormat)
 /** A model id matches when it starts with one of these prefixes, also after a cross-region or global inference
     profile prefix (any \c "<region group>.", such as \c "eu.", \c "us.", \c "apac." or \c "global."), and at the
-    end of an inference profile ARN; see
+    end of a foundation model or inference profile ARN; see
     @ref BedrockRestClient::BedrockLlmProvider::supportsNativeStructuredOutput() "BedrockLlmProvider::supportsNativeStructuredOutput()"
 */
 public const NativeStructuredOutputModelPrefixes = ("anthropic.claude-",);
@@ -953,7 +953,7 @@ class BedrockAsyncStreamObserver inherits DataProvider::Observer {
       that @ref supportsNativeStructuredOutput(): its id starts with one of
       @ref BedrockRestClient::NativeStructuredOutputModelPrefixes "NativeStructuredOutputModelPrefixes" (the Claude
       models, \c "anthropic.claude-"), also after any cross-region or global inference profile prefix (\c "eu.",
-      \c "us.", \c "apac.", \c "global.", ...) and at the end of an inference profile ARN; and only for a schema
+      \c "us.", \c "apac.", \c "global.", ...) and at the end of a foundation model or inference profile ARN; and only for a schema
       that Bedrock takes as it is: one that
       @ref AnthropicRestClient::AnthropicLlmProvider::structuredOutputSchema() "AnthropicLlmProvider::structuredOutputSchema()"
       leaves unchanged, without \c minLength, \c maxLength or an external \c $ref, and with at most 12 optional
@@ -2002,12 +2002,10 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
     #! Returns True if a model gets Bedrock's native structured output
     /** The model id starts with one of @ref BedrockRestClient::NativeStructuredOutputModelPrefixes
         "NativeStructuredOutputModelPrefixes", as it is or after a cross-region or global inference profile prefix:
-        a leading region group of lowercase letters and a dot (\c "eu.", \c "us.", \c "apac.", \c "global.", or any
-        other), so that new region groups and new Claude models need no change; the profile id at the end of an
-        inference profile ARN (\c "arn:aws:bedrock:<region>:<account>:inference-profile/<profile id>") is matched the
-        same way.
+        a region group of letters and hyphens followed by a dot (such as \c "us-gov." or \c "global.").
+        Matching ignores case and uses the model or profile ID from a Bedrock foundation model or inference profile ARN.
 
-        @param model_id the Bedrock model id, inference profile id or inference profile ARN
+        @param model_id the model ID, inference profile ID or corresponding Bedrock ARN
 
         @par Example
         @code{.py}
@@ -2015,13 +2013,8 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
         @endcode
     */
     static bool supportsNativeStructuredOutput(string model_id) {
-        # an inference profile ARN ends with the profile id
-        int slash = model_id.rfind("/");
-        if (slash >= 0) {
-            model_id = model_id.substr(slash + 1);
-        }
-        # a cross-region or global inference profile id: <region group>.<model id>
-        *string unprefixed = (model_id =~ x/^[a-z]+\.(.+)$/)[0];
+        model_id = capabilityModelId(model_id);
+        *string unprefixed = (model_id =~ x/^[a-z-]+\.(.+)$/)[0];
         foreach string prefix in (NativeStructuredOutputModelPrefixes) {
             if (model_id.equalPartial(prefix) || (unprefixed && unprefixed.equalPartial(prefix))) {
                 return True;
