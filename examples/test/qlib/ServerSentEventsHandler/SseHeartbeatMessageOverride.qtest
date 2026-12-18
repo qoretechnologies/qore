@@ -36,6 +36,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires Mime
 %requires Logger
 %requires HttpServerUtil
@@ -558,6 +559,11 @@ class OpenStream {
 
 class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
     private {
+        # Only this test's requests can register with the counted handlers after port reuse.
+        static string route = "/" + TestConnectionCount::makeToken();
+    }
+
+    private {
         HttpServer server;
         #! the number of the next handler path
         int path_count = 0;
@@ -659,7 +665,7 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
 
     #! each connection gets the message that the override gives for it
     h1ConnectionsTest() {
-        string path = "/two";
+        string path = route + "/two";
         HeartbeatSseHandler h("ok");
         server.setHandler("two", path, NOTHING, h);
         on_exit server.removeHandler("two");
@@ -742,15 +748,15 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
         assertThrows("SERVERSENTEVENTHANDLER-OPTION-ERROR", "heartbeat_msg.*comment lines",
             \new_handler(), {"heartbeat_msg": "data: {}\n\n"});
         PlainSseHandler h({"heartbeat": 1, "heartbeat_msg": ":custom\n\n", "data": "none"});
-        server.setHandler("plain", "/plain", NOTHING, h);
+        server.setHandler("plain", route + "/plain", NOTHING, h);
         on_exit server.removeHandler("plain");
-        Socket c = h1Request("/plain");
+        Socket c = h1Request(route + "/plain");
         on_exit c.close();
         ServerSentEventHandler::ServerSentEventConnection conn = h.registered.get(StepTimeout);
         on_exit conn.getAsyncSseConnection().close();
         string text = readH1Pings(c, 2);
         assertTrue(text.contains(":custom\n\n:custom\n\n"), text);
-        text = multiplexedHeartbeats("h2", h2_port, "/plain", h.registered, HeartbeatCount);
+        text = multiplexedHeartbeats("h2", h2_port, route + "/plain", h.registered, HeartbeatCount);
         assertTrue(text.contains(":custom\n\n"), text);
     }
 
@@ -789,7 +795,7 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
         int port = listener.getSocketInfo().port;
         Socket client();
         client.connect(sprintf("127.0.0.1:%d", port), StepTimeout);
-        Socket accepted = listener.accept(StepTimeout);
+        Socket accepted = TestConnectionCount::acceptMatching(listener, client, StepTimeout);
         on_exit client.close();
         HeartbeatCounter counter();
         DueHeartbeatH1Op op(accepted);
@@ -832,7 +838,7 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
         int port = listener.getSocketInfo().port;
         Socket client();
         client.connect(sprintf("127.0.0.1:%d", port), StepTimeout);
-        Socket accepted = listener.accept(StepTimeout);
+        Socket accepted = TestConnectionCount::acceptMatching(listener, client, StepTimeout);
         on_exit client.close();
         HeartbeatCounter counter();
         DueHeartbeatH1Op op(accepted);
@@ -863,7 +869,7 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
         int port = listener.getSocketInfo().port;
         Socket client();
         client.connect(sprintf("127.0.0.1:%d", port), StepTimeout);
-        Socket accepted = listener.accept(StepTimeout);
+        Socket accepted = TestConnectionCount::acceptMatching(listener, client, StepTimeout);
         on_exit client.close();
         list<string> warnings = ();
         DueHeartbeatH1Op op(accepted);
@@ -897,7 +903,7 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
         foreach string proto in ("h1", "h2", "h3") {
             foreach string mode in ("ok", "throw") {
                 HeartbeatSseHandler h(mode);
-                string path = "/dc" + proto + mode;
+                string path = route + "/dc" + proto + mode;
                 server.setHandler(path, path, NOTHING, h);
                 on_exit server.removeHandler(path);
                 OpenStream os(proto, getPort(proto, server_ports()), path);
@@ -932,7 +938,7 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
     releaseTest() {
         foreach string proto in ("h1", "h2", "h3") {
             HeartbeatSseHandler h("track");
-            string path = "/rel" + proto;
+            string path = route + "/rel" + proto;
             server.setHandler(path, path, NOTHING, h);
             on_exit server.removeHandler(path);
             OpenStream os(proto, getPort(proto, server_ports()), path);
@@ -947,7 +953,7 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
     handlerStopTest() {
         foreach string proto in ("h1", "h2", "h3") {
             HeartbeatSseHandler h("ok");
-            string path = "/hs" + proto;
+            string path = route + "/hs" + proto;
             server.setHandler(path, path, NOTHING, h);
             on_exit server.removeHandler(path);
             OpenStream os(proto, getPort(proto, server_ports()), path);
@@ -979,7 +985,7 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
                 {"proto": "h3", "point": "end-callback"}) {
             string label = i.proto + " " + i.point;
             StopPointSseHandler h(i.point);
-            string path = "/ss" + i.proto + i.point;
+            string path = route + "/ss" + i.proto + i.point;
             server.setHandler(path, path, NOTHING, h);
             on_exit server.removeHandler(path);
             OpenStream os(i.proto, getPort(i.proto, server_ports()), path);
@@ -1004,7 +1010,7 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
             foreach string proto in ("h2", "h3") {
                 string label = proto + " " + point;
                 StopPointSseHandler h(point, True);
-                string path = "/sf" + proto + point;
+                string path = route + "/sf" + proto + point;
                 server.setHandler(path, path, NOTHING, h);
                 on_exit server.removeHandler(path);
                 OpenStream os(proto, getPort(proto, server_ports()), path);
@@ -1046,7 +1052,8 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
             Socket client();
             client.connect(sprintf("127.0.0.1:%d", listener.getSocketInfo().port), StepTimeout);
             on_exit client.close();
-            HttpServerAsyncIo::HttpSseStreamPollOperation op(listener.accept(StepTimeout));
+            HttpServerAsyncIo::HttpSseStreamPollOperation op(
+                TestConnectionCount::acceptMatching(listener, client, StepTimeout));
             op.setHeartbeatMessageCallback(make_tracked_callback(destroyed));
             assertEq(0, destroyed.size(), "h1 before the end");
             op.abort();
@@ -1109,9 +1116,9 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
         foreach string proto in ("h1", "h2", "h3") {
             HttpServer srv(<HttpServerOptionInfo>{"debug": True});
             HeartbeatSseHandler h("ok");
-            srv.setDefaultHandler("sse", h);
+            srv.setHandler("sse", route, NOTHING, h);
             hash<auto> ports = configureHeartbeatServer(srv);
-            OpenStream os(proto, getPort(proto, ports), "/");
+            OpenStream os(proto, getPort(proto, ports), route);
             on_exit os.disconnect();
             ServerSentEventHandler::ServerSentEventConnection conn = h.registered.get(StepTimeout);
             string cid = conn.cid;
@@ -1129,7 +1136,7 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
     stopReleaseTest() {
         foreach string proto in ("h1", "h2", "h3") {
             HeartbeatSseHandler h("track");
-            string path = "/sr" + proto;
+            string path = route + "/sr" + proto;
             server.setHandler(path, path, NOTHING, h);
             on_exit server.removeHandler(path);
             OpenStream os(proto, getPort(proto, server_ports()), path);
@@ -1148,9 +1155,9 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
         foreach string proto in ("h1", "h2", "h3") {
             HttpServer srv(<HttpServerOptionInfo>{"debug": True});
             HeartbeatSseHandler h("track");
-            srv.setDefaultHandler("sse", h);
+            srv.setHandler("sse", route, NOTHING, h);
             hash<auto> ports = configureHeartbeatServer(srv);
-            OpenStream os(proto, getPort(proto, ports), "/");
+            OpenStream os(proto, getPort(proto, ports), route);
             on_exit os.disconnect();
             string cid = h.registered.get(StepTimeout);
             srv.stop();
@@ -1170,7 +1177,7 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
     deregisterReleaseTest() {
         foreach string proto in ("h1", "h2", "h3") {
             HeartbeatSseHandler h("track");
-            string path = "/dr" + proto;
+            string path = route + "/dr" + proto;
             server.setHandler(path, path, NOTHING, h);
             on_exit server.removeHandler(path);
             OpenStream os(proto, getPort(proto, server_ports()), path);
@@ -1186,9 +1193,9 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
     #! deregistered and the error is raised to the sender
     overflowTest() {
         HeartbeatSseHandler h("ok", False, {"sse_max_buffer_size": 4096});
-        server.setHandler("overflow", "/overflow", NOTHING, h);
+        server.setHandler("overflow", route + "/overflow", NOTHING, h);
         on_exit server.removeHandler("overflow");
-        OpenStream os("h1", h1_port, "/overflow");
+        OpenStream os("h1", h1_port, route + "/overflow");
         on_exit os.disconnect();
         ServerSentEventHandler::ServerSentEventConnection conn = h.registered.get(StepTimeout);
         string cid = conn.cid;
@@ -1216,10 +1223,10 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
     */
     droppedStreamTimerTest() {
         FailedSetupSseHandler h();
-        server.setHandler("failsetup", "/failsetup", NOTHING, h);
+        server.setHandler("failsetup", route + "/failsetup", NOTHING, h);
         on_exit server.removeHandler("failsetup");
         foreach string proto in ("h2", "h3") {
-            OpenStream os(proto, getPort(proto, server_ports()), "/failsetup");
+            OpenStream os(proto, getPort(proto, server_ports()), route + "/failsetup");
             on_exit os.disconnect();
             assertTrue(h.failed.get(StepTimeout), proto);
         }
@@ -1273,7 +1280,7 @@ class SseHeartbeatMessageOverrideTest inherits QUnit::Test {
     #! with removeHandler() by the caller
     private HeartbeatSseHandler addHandler(string mode, bool view, reference<string> path) {
         HeartbeatSseHandler h(mode, view);
-        path = sprintf("/hb%d", ++path_count);
+        path = route + sprintf("/hb%d", ++path_count);
         server.setHandler(path, path, NOTHING, h);
         return h;
     }

@@ -26,6 +26,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires Logger
 %requires FsUtil
 
@@ -89,7 +90,7 @@ public class DpqlWebSocketTest inherits QUnit::Test {
         };
         server = new HttpServer(http_opts);
         server.setHandler("dpql", "/ws/dpql", NOTHING, ws_handler);
-        port = server.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         on_exit server.stop();
 
         set_return_value(main());
@@ -185,14 +186,14 @@ public class DpqlWebSocketTest inherits QUnit::Test {
 
     testSessionConnection() {
         checkModule();
-        hash<auto> cx = connectClient("ws://localhost:" + port + "/ws/dpql");
+        hash<auto> cx = connectClient("ws://127.0.0.1:" + port + "/ws/dpql");
         WebSocketClient client = cx.client;
         client.disconnect();
     }
 
     testContextResponse() {
         checkModule();
-        hash<auto> cx = connectClient("ws://localhost:" + port + "/ws/dpql");
+        hash<auto> cx = connectClient("ws://127.0.0.1:" + port + "/ws/dpql");
         Queue msgs = cx.messages;
         WebSocketClient client = cx.client;
 
@@ -213,7 +214,7 @@ public class DpqlWebSocketTest inherits QUnit::Test {
 
     testTokenize() {
         checkModule();
-        hash<auto> cx = connectClient("ws://localhost:" + port + "/ws/dpql");
+        hash<auto> cx = connectClient("ws://127.0.0.1:" + port + "/ws/dpql");
         Queue msgs = cx.messages;
         WebSocketClient client = cx.client;
 
@@ -229,7 +230,7 @@ public class DpqlWebSocketTest inherits QUnit::Test {
 
     testParse() {
         checkModule();
-        hash<auto> cx = connectClient("ws://localhost:" + port + "/ws/dpql");
+        hash<auto> cx = connectClient("ws://127.0.0.1:" + port + "/ws/dpql");
         Queue msgs = cx.messages;
         WebSocketClient client = cx.client;
 
@@ -245,7 +246,7 @@ public class DpqlWebSocketTest inherits QUnit::Test {
 
     testValidate() {
         checkModule();
-        hash<auto> cx = connectClient("ws://localhost:" + port + "/ws/dpql");
+        hash<auto> cx = connectClient("ws://127.0.0.1:" + port + "/ws/dpql");
         Queue msgs = cx.messages;
         WebSocketClient client = cx.client;
 
@@ -261,7 +262,7 @@ public class DpqlWebSocketTest inherits QUnit::Test {
 
     testComplete() {
         checkModule();
-        hash<auto> cx = connectClient("ws://localhost:" + port + "/ws/dpql");
+        hash<auto> cx = connectClient("ws://127.0.0.1:" + port + "/ws/dpql");
         Queue msgs = cx.messages;
         WebSocketClient client = cx.client;
 
@@ -284,7 +285,7 @@ public class DpqlWebSocketTest inherits QUnit::Test {
 
     testSerialize() {
         checkModule();
-        hash<auto> cx = connectClient("ws://localhost:" + port + "/ws/dpql");
+        hash<auto> cx = connectClient("ws://127.0.0.1:" + port + "/ws/dpql");
         Queue msgs = cx.messages;
         WebSocketClient client = cx.client;
 
@@ -309,7 +310,7 @@ public class DpqlWebSocketTest inherits QUnit::Test {
 
     testNoContextCompletion() {
         checkModule();
-        hash<auto> cx = connectClient("ws://localhost:" + port + "/ws/dpql");
+        hash<auto> cx = connectClient("ws://127.0.0.1:" + port + "/ws/dpql");
         Queue msgs = cx.messages;
         WebSocketClient client = cx.client;
 
@@ -323,7 +324,7 @@ public class DpqlWebSocketTest inherits QUnit::Test {
 
     testInvalidJson() {
         checkModule();
-        hash<auto> cx = connectClient("ws://localhost:" + port + "/ws/dpql");
+        hash<auto> cx = connectClient("ws://127.0.0.1:" + port + "/ws/dpql");
         Queue msgs = cx.messages;
         WebSocketClient client = cx.client;
 
@@ -336,7 +337,7 @@ public class DpqlWebSocketTest inherits QUnit::Test {
 
     testUnknownMessage() {
         checkModule();
-        hash<auto> cx = connectClient("ws://localhost:" + port + "/ws/dpql");
+        hash<auto> cx = connectClient("ws://127.0.0.1:" + port + "/ws/dpql");
         Queue msgs = cx.messages;
         WebSocketClient client = cx.client;
 
@@ -357,14 +358,14 @@ public class DpqlWebSocketTest inherits QUnit::Test {
             },
         });
 
-        hash<HttpListenerOptionInfo> linfo = <HttpListenerOptionInfo>{"node": "localhost", "service": 0};
+        hash<HttpListenerOptionInfo> linfo = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
         int auth_port = server.addListener(linfo).port;
         server.setHandler("dpql-auth", "/ws/auth-dpql", NOTHING, auth_handler);
 
         bool connected = False;
         try {
             WebSocketClient bad_client(sub (*data msg) {}, {
-                "url": "ws://localhost:" + auth_port + "/ws/auth-dpql",
+                "url": "ws://127.0.0.1:" + auth_port + "/ws/auth-dpql",
                 "logger": logger,
             });
             bad_client.connect();
@@ -379,7 +380,7 @@ public class DpqlWebSocketTest inherits QUnit::Test {
 
         Queue msgs();
         WebSocketClient good_client(sub (*data msg) { msgs.push(msg); }, {
-            "url": "ws://localhost:" + auth_port + "/ws/auth-dpql",
+            "url": "ws://127.0.0.1:" + auth_port + "/ws/auth-dpql",
             "logger": logger,
         });
         good_client.connect({"hdr": {"X-API-Key": "secret123"}});
@@ -396,13 +397,15 @@ public class DpqlWebSocketTest inherits QUnit::Test {
             "max_connections": 1,
         });
 
-        hash<HttpListenerOptionInfo> linfo = <HttpListenerOptionInfo>{"node": "localhost", "service": 0};
+        hash<HttpListenerOptionInfo> linfo = <HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0};
         int limit_port = server.addListener(linfo).port;
-        server.setHandler("dpql-limit", "/ws/limit-dpql", NOTHING, limit_handler);
+        # A foreign connection must not consume the handler's only slot.
+        string limit_path = "/ws/limit-dpql-" + TestConnectionCount::makeToken();
+        server.setHandler("dpql-limit", limit_path, NOTHING, limit_handler);
 
         Queue msgs1();
         WebSocketClient client1(sub (*data msg) { msgs1.push(msg); }, {
-            "url": "ws://localhost:" + limit_port + "/ws/limit-dpql",
+            "url": "ws://127.0.0.1:" + limit_port + limit_path,
             "logger": logger,
         });
         client1.connect();
@@ -412,7 +415,7 @@ public class DpqlWebSocketTest inherits QUnit::Test {
         bool connected = False;
         try {
             WebSocketClient client2(sub (*data msg) {}, {
-                "url": "ws://localhost:" + limit_port + "/ws/limit-dpql",
+                "url": "ws://127.0.0.1:" + limit_port + limit_path,
                 "logger": logger,
             });
             client2.connect();
@@ -437,7 +440,7 @@ public class DpqlWebSocketTest inherits QUnit::Test {
 
         Queue msgs3();
         WebSocketClient client3(sub (*data msg) { msgs3.push(msg); }, {
-            "url": "ws://localhost:" + limit_port + "/ws/limit-dpql",
+            "url": "ws://127.0.0.1:" + limit_port + limit_path,
             "logger": logger,
         });
         client3.connect();

@@ -9,6 +9,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires Logger
 %requires Mime
 %requires HttpServerUtil
@@ -160,13 +161,15 @@ class SsePerfTest inherits QUnit::Test {
             "debug": True,
         };
         HttpServer http(opts);
-        http.setHandler("sse-handler", "", NOTHING, sse);
-        http.setDefaultHandler("sse-handler", sse);
-        int port = http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        # Only this server's clients reach the counted handler, even after port reuse.
+        string route = "/" + TestConnectionCount::makeToken();
+        http.setHandler("sse-handler", route, NOTHING, sse);
+        int port = http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         return {
             "http": http,
             "sse": sse,
             "port": port,
+            "route": route,
         };
     }
 
@@ -277,7 +280,7 @@ class SsePerfTest inherits QUnit::Test {
         on_exit stopServer(srv);
 
         PerfObserver observer();
-        ServerSentEventClient client({"url": "sse://localhost:" + srv.port});
+        ServerSentEventClient client({"url": "sse://127.0.0.1:" + srv.port + srv.route});
         on_exit disconnectClient(client, srv.sse);
         client.registerObserver(observer);
         client.observersReady();
@@ -336,7 +339,7 @@ class SsePerfTest inherits QUnit::Test {
         # Connect clients sequentially
         for (int i = 0; i < num_clients; ++i) {
             PerfObserver obs();
-            ServerSentEventClient client({"url": "sse://localhost:" + srv.port});
+            ServerSentEventClient client({"url": "sse://127.0.0.1:" + srv.port + srv.route});
             client.registerObserver(obs);
             client.observersReady();
             clients += client;
@@ -416,7 +419,7 @@ class SsePerfTest inherits QUnit::Test {
         foreach int size in (sizes) {
             string ctx = sprintf("%d byte payload", size);
             PerfObserver observer();
-            ServerSentEventClient client({"url": "sse://localhost:" + srv.port});
+            ServerSentEventClient client({"url": "sse://127.0.0.1:" + srv.port + srv.route});
             on_exit disconnectClient(client, srv.sse, 0, ctx);
             client.registerObserver(observer);
             client.observersReady();
@@ -467,7 +470,7 @@ class SsePerfTest inherits QUnit::Test {
         on_exit stopServer(srv);
 
         PerfObserver observer();
-        ServerSentEventClient client({"url": "sse://localhost:" + srv.port});
+        ServerSentEventClient client({"url": "sse://127.0.0.1:" + srv.port + srv.route});
         on_exit disconnectClient(client, srv.sse);
         client.registerObserver(observer);
         client.observersReady();
@@ -547,7 +550,7 @@ class SsePerfTest inherits QUnit::Test {
         list<ServerSentEventClient> stable_clients();
         for (int i = 0; i < 2; ++i) {
             PerfObserver obs();
-            ServerSentEventClient client({"url": "sse://localhost:" + srv.port});
+            ServerSentEventClient client({"url": "sse://127.0.0.1:" + srv.port + srv.route});
             client.registerObserver(obs);
             client.observersReady();
             stable_clients += client;
@@ -571,7 +574,7 @@ class SsePerfTest inherits QUnit::Test {
             while (!stop_churn) {
                 try {
                     PerfObserver obs();
-                    ServerSentEventClient client({"url": "sse://localhost:" + srv.port});
+                    ServerSentEventClient client({"url": "sse://127.0.0.1:" + srv.port + srv.route});
                     on_exit {
                         try {
                             client.disconnect();
@@ -671,7 +674,7 @@ class SsePerfTest inherits QUnit::Test {
 
         for (int i = 0; i < num_clients; ++i) {
             PerfObserver obs();
-            ServerSentEventClient client({"url": "sse://localhost:" + srv.port});
+            ServerSentEventClient client({"url": "sse://127.0.0.1:" + srv.port + srv.route});
             client.registerObserver(obs);
             client.observersReady();
             clients += client;
