@@ -3986,9 +3986,10 @@ DLLLOCAL QoreSandboxLimitCaps qore_sandbox_limit_caps();
 //! Caps the limits of a SandboxManager that the calling code creates at those of the sandboxes that govern it
 /** Called by the SandboxManager constructors that %Qore code calls (constructor, copy() and the presets), so that code
     that is not trusted cannot create a sandbox that reports looser limits than its own (qore#9420); each limit of \a sm
-    that is unlimited or looser than its cap (qore_sandbox_limit_caps()) is set to the cap.  May throw std::bad_alloc
+    that is unlimited or looser than its cap in \a caps is set to the cap.  The caller reads \a caps with
+    qore_sandbox_limit_caps() before it creates \a sm, so that nothing is left to release if that throws; does not throw
 */
-DLLLOCAL void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm);
+DLLLOCAL void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm, const QoreSandboxLimitCaps& caps);
 
 //! Checks a resource limit that the calling code sets on a sandbox against the limit of the sandboxes that govern it
 /** Code that is not trusted cannot set a limit looser than its cap (qore_sandbox_limit_caps()): a value above the cap,
