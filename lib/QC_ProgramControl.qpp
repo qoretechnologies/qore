@@ -621,6 +621,8 @@ hash<auto> ProgramControl::getGlobalVars() [flags=CONSTANT] {
     @throw SANDBOX-ACCESS-ERROR the calling code is restricted from external information and the variable is a
     process-information variable (\c Qore::ARGV, \c Qore::QORE_ARGV, \c Qore::ENV) of a %Program that is not (since
     %Qore 3.0; see @ref sandbox_program_process_information)
+    @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot change a
+        Program that no sandbox governs through ProgramControl (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing ProgramControl::setGlobalVarValue(string variable_name, auto value) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -642,6 +644,8 @@ nothing ProgramControl::setGlobalVarValue(string variable_name, auto value) [fla
 
 //! Assign @ref Breakpoint instance to @ref Qore::Program "Program". If breakpoint has been assigned to an program then is unassigned in the first step.
 /** @param breakpoint the breakpoint to assign to this program
+    @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot change a
+        Program that no sandbox governs through ProgramControl (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing ProgramControl::assignBreakpoint(Breakpoint[QoreBreakpoint] breakpoint) [flags=NAMED_ARGS] {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
@@ -659,6 +663,8 @@ nothing ProgramControl::assignBreakpoint(Breakpoint[QoreBreakpoint] breakpoint) 
 
 //! delete all breakpoints from instance
 /**
+    @throw SANDBOX-ACCESS-ERROR code that a sandbox governs or that may not read external information cannot change a
+        Program that no sandbox governs through ProgramControl (since %Qore 3.0; see @ref sandbox_registered_objects)
  */
 nothing ProgramControl::deleteAllBreakpoints() {
     // another tenant's Program is not used in a trusted build that a tenant called: its code and its state (qore#6536)
