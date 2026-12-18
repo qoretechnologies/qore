@@ -121,7 +121,7 @@ class DbRecordMutationTest inherits QUnit::Test {
     }
 
     private list<int> getIteratorIds(AbstractDataProviderRecordIterator<hash<auto>> i) {
-        list<int> ids;
+        list<int> ids = ();
         while (i.next()) {
             ids += i.getValue().id;
         }
@@ -580,6 +580,10 @@ class DbRecordMutationTest inherits QUnit::Test {
             "orderby": "id",
             "allow_client_side_filter": True,
         })));
+        assertFalse(ds.currentThreadInTransaction());
+
+        # An empty iterator must yield an empty ID list, even when the first next() returns False.
+        assertEq((), getIteratorIds(metadata_provider.searchRecords('@id < 0')));
         assertFalse(ds.currentThreadInTransaction());
 
         # The native id predicate is pushed down, while paging and projection occur after the residual regex.
