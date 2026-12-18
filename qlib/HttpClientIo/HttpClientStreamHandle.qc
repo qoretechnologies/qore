@@ -991,8 +991,9 @@ public class HttpClientStreamHandle {
         }
         if (!conn.isReady()) {
             timeout ready_wait = getReadyWait();
+            int wait_start = clock_get_monotonic_us();
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
-                throwConnectWaitExpired(ready_wait);
+                throwConnectWaitExpired(ready_wait, wait_start);
             }
         }
         AutoLock al(lock);
