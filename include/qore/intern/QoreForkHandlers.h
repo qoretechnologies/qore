@@ -107,6 +107,9 @@ enum QoreForkLockRank : int {
     //! the lock of the entries of threads into the quiescent waits of type retirement (debug builds only; see
     //! QoreTypeQuiescentWaitHelper): its holders count an entry, or read the counts of threads in the thread list
     QFLR_TYPE_WAIT_ENTRY = 470,
+    //! the exit admission gate (qore#8294): a thread that exit() does not count allocates its TID with it held, which
+    //! takes the thread list
+    QFLR_EXIT_ADMISSION = 480,
     //! the thread list (thread_list.lck): taken when threads start and exit; takes the condition waker lock and the
     //! stack lock
     QFLR_THREAD_LIST = 500,

@@ -1097,6 +1097,8 @@ pipeline.append(new QoreFilterRecordsProcessor({
     DPQL is translated to native server-side queries whenever possible to ensure maximum performance.
     - \c == - equals
     - \c != - not equals
+    - \c === - strictly equals: equal in type and value (since DataProvider 3.20)
+    - \c !== - strictly not equals (since DataProvider 3.20)
     - \c < - less than
     - \c <= - less than or equal
     - \c > - greater than
@@ -1633,6 +1635,7 @@ foreach hash<DpqlTokenInfo> tok in (tokens) {
     - \c DPQL_TOK_LIST (21) - list literals
     - \c DPQL_TOK_HASH (22) - hash literals
     - \c DPQL_TOK_OP_EQ (10) through \c DPQL_TOK_OP_REGEX (19) - operators
+    - \c DPQL_TOK_OP_STRICT_EQ (43) and \c DPQL_TOK_OP_STRICT_NE (44) - the strict comparison operators
     - \c DPQL_TOK_REGEX (20) - regex patterns
 
     @section dpql_completions Auto-Completion
@@ -1997,6 +2000,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       value next to large values that cancel is kept; a subclass of either processor gets the history list in
       \c analyzeRecord() as before unless it overrides \c usesWindowStats()
       (<a href="https://github.com/qoretechnologies/qore/issues/9458">issue 9458</a>)
+    - DPQL reads the strict comparison operators \c === and \c !==, which the serializer already wrote, so that an
+      expression with \c "===" or \c "!==" serialized by @ref DataProvider::serializeDpqlExpression()
+      "serializeDpqlExpression()" is read back unchanged
+      (<a href="https://github.com/qoretechnologies/qore/issues/9467">issue 9467</a>)
     - @ref DataProvider::dp_get_all_expression_info() "dp_get_all_expression_info()" accepts a locale for
       expression and argument labels and descriptions from the Qore app catalog
       (<a href="https://github.com/qoretechnologies/qore/issues/9393">issue 9393</a>)

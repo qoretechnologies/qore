@@ -1,0 +1,76 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class DpqlLiteralsTest
+
+#! Tests that the strict comparison operators and the list literals of DPQL round-trip through the serializer and the parser
+class DpqlLiteralsTest inherits QUnit::Test {
+    constructor() : Test("DpqlLiteralsTest", "1.0") {
+        addTestCase("strict comparisons are read and round-trip", \strictComparisons());
+        set_return_value(main());
+    }
+
+    #! Parses DPQL text
+    static hash<DataProviderExpression> parse(string text) {
+        return DataProvider::parseDpqlExpression(text);
+    }
+
+    #! Serializes an expression
+    static string ser(hash<DataProviderExpression> exp) {
+        return DataProvider::serializeDpqlExpression(exp);
+    }
+
+    #! The expression read from the text of an expression is that expression
+    private assertRoundTrip(hash<DataProviderExpression> exp, string label) {
+        string text = DpqlLiteralsTest::ser(exp);
+        assertEq(exp, DpqlLiteralsTest::parse(text), label + ": " + text);
+        assertEq(text, DpqlLiteralsTest::ser(DpqlLiteralsTest::parse(text)), label + ": the text is stable");
+    }
+
+    private strictComparisons() {
+        hash<DataProviderFieldReference> x = <DataProviderFieldReference>{"field": "x"};
+
+        # the symbols are read as the strict operators
+        hash<DataProviderExpression> exp = DpqlLiteralsTest::parse('@x === "a"');
+        assertEq(DP_OP_ABSOLUTE_EQ, exp.exp);
+        assertEq((x, "a"), exp.args);
+        exp = DpqlLiteralsTest::parse('@x !== "a"');
+        assertEq(DP_OP_ABSOLUTE_NE, exp.exp);
+        assertEq((x, "a"), exp.args);
+
+        # the loose operators are not changed
+        assertEq(DP_SEARCH_OP_EQ, DpqlLiteralsTest::parse('@x == "a"').exp);
+        assertEq(DP_SEARCH_OP_NE, DpqlLiteralsTest::parse('@x != "a"').exp);
+
+        # built through the API: the serialized text is read back to the same expression, for each operator and
+        # value type, so that "1 === 1" and "1 === \"1\"" keep their different meanings
+        foreach string op in (DP_OP_ABSOLUTE_EQ, DP_OP_ABSOLUTE_NE) {
+            foreach auto v in ("a", 1, 1.5, True, False, 2026-01-02T03:04:05Z, ("a", "b"), 1e20) {
+                assertRoundTrip(<DataProviderExpression>{"exp": op, "args": (x, v)}, op + " " + v.fullType());
+            }
+            assertRoundTrip(<DataProviderExpression>{"exp": op, "args": (1, "1")}, op + " literals");
+        }
+        assertEq("@x === \"a\"", DpqlLiteralsTest::ser(<DataProviderExpression>{"exp": DP_OP_ABSOLUTE_EQ,
+            "args": (x, "a")}));
+
+        # in a larger expression, with the other operators at their precedence
+        assertRoundTrip(<DataProviderExpression>{"exp": "&&", "args": (
+            <DataProviderExpression>{"exp": DP_OP_ABSOLUTE_EQ, "args": (x, 1)},
+            <DataProviderExpression>{"exp": DP_OP_ABSOLUTE_NE, "args": (x, "1")})}, "conjunction");
+        assertRoundTrip(<DataProviderExpression>{"exp": "!", "args": (
+            <DataProviderExpression>{"exp": DP_OP_ABSOLUTE_EQ, "args": (x, 1)},)}, "negation");
+        assertEq(DP_OP_ABSOLUTE_EQ, DpqlLiteralsTest::parse('@x+1 === 3').exp);
+
+        # a fourth "=" is not an operator
+        assertThrows("DPQL-PARSE-ERROR", \DpqlLiteralsTest::parse(), '@x ==== 1');
+        assertThrows("DPQL-PARSE-ERROR", \DpqlLiteralsTest::parse(), '@x !=== 1');
+    }
+}

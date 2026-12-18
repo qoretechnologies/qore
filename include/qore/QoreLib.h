@@ -1314,7 +1314,12 @@ DLLEXPORT bool q_libqore_initalized();
 DLLEXPORT bool q_libqore_shutdown();
 
 //! returns true if the Qore library is exiting without a shutdown
-/** @since %Qore 0.9.5
+/** A thread of another runtime that has registered with q_register_foreign_thread() can rely on this check only as a
+    hint: exit() sets the flag when it begins, with the same lock that refuses registrations until it has decided how
+    to end the process, and it counts a thread that registered before then, in which case it ends the process with
+    \c _Exit(), runs no static destructors, and accepts registrations again; otherwise they stay refused (qore#8294)
+
+    @since %Qore 0.9.5
  */
 DLLEXPORT bool q_libqore_exiting();
 
