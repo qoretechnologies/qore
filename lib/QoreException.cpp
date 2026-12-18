@@ -700,7 +700,9 @@ public:
     DLLLOCAL QoreValue scrubValue(const QoreValue v, unsigned depth, bool& changed) {
         switch (v.getType()) {
             case NT_STRING: {
-                QoreStringNode* str = scrub(*v.get<const QoreStringNode>());
+                // a short string can be held inline in the value, with no QoreStringNode behind it (#7038)
+                QoreStringValueHelper in(v);
+                QoreStringNode* str = scrub(**in);
                 if (str) {
                     changed = true;
                 }

@@ -377,6 +377,7 @@ sub escape(string path) {
 
         addTestCase("descriptions", \descriptionTest());
         addTestCase("arguments and codes", \argumentTest());
+        addTestCase("inline short strings", \shortStringTest());
         addTestCase("the receiver's own paths", \ownPathTest());
         addTestCase("refusals of builtins called by library code", \builtinRefusalTest());
         addTestCase("lent objects", \lentObjectTest());
@@ -496,6 +497,36 @@ sub escape(string path) {
             ex = p.callFunction("catch_err", "ERR:" + h);
             assertEq("ERR:secret.dat", ex.err, m.key);
             checkNoHostName(ex, m.key + " err");
+        }
+    }
+
+    #! strings that a value holds inline (with no QoreStringNode, qore#7038) are read in arguments and error codes
+    /** A short string can be held in the value itself; reading it as a QoreStringNode after checking only its type
+        dereferenced a null pointer
+    */
+    shortStringTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_make_short_string() exists only in a debug build");
+        }
+        # by name: a release build has no such function (debug-builtin guard: HAVE_LIBRARY_DEBUGGING above)
+        string s = call_function("dbg_make_short_string", "ab");
+        string e = call_function("dbg_make_short_string", "E1");
+        string d = call_function("dbg_make_short_string", "d1");
+        # the values are inline here; the fail-first run of #9181 showed that they reach the scrub inline
+        assertTrue(call_function("dbg_is_short_string", s));
+        assertTrue(call_function("dbg_is_short_string", e));
+        assertTrue(call_function("dbg_is_short_string", d));
+        foreach hash<auto> m in (Modes.pairIterator()) {
+            Program p = borrower(m.value);
+            hash<ExceptionInfo> ex = p.callFunction("catch_text", "x", s);
+            assertEq("ab", ex.arg, m.key);
+            ex = p.callFunction("catch_text", d, s);
+            assertEq("d1", ex.desc, m.key);
+            assertEq("ab", ex.arg, m.key);
+            ex = p.callFunction("catch_text", "x", (s, host_file, {"k": s}));
+            assertEq(("ab", "secret.dat", {"k": "ab"}), ex.arg, m.key);
+            ex = p.callFunction("catch_err", e);
+            assertEq("E1", ex.err, m.key);
         }
     }
 
