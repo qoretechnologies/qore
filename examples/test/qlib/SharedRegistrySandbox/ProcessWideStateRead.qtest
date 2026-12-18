@@ -58,6 +58,7 @@ class ProcessWideStateReadTest inherits QUnit::Test {
             \ARGV) {
         addTestCase("tenants do not get the process-wide state of the host", \readTest());
         addTestCase("tenants cannot set the post-processing code of connections", \postProcessingSetTest());
+        addTestCase("the deprecated post-processing member was removed", \postProcessingMemberTest());
         addTestCase("the module code that serves a tenant still uses the host's state", \libraryReadTest());
         addTestCase("a tenant shares Voyage clients only with its own code", \voyageClientTest());
         addTestCase("a type object of a module passes no data between tenants", \moduleObjectTest());
@@ -129,6 +130,58 @@ class ProcessWideStateReadTest inherits QUnit::Test {
             assertEq("SANDBOX-REGISTRATION-ERROR", tenant.callFunction("t_set"), name);
         }
         assertEq(host_pp, AbstractConnection::getPostProcessing());
+    }
+
+    postProcessingMemberTest() {
+        # the deprecated public static member, which any code could write, also code that a sandbox governs, and which
+        # was called for the objects that every connection created for every caller, was removed (qore#9491): code that
+        # names it does not parse, in a tenant or in trusted code
+        # nor does code that names the holder of the code that setPostProcessing() sets, which only the methods of
+        # AbstractConnection reach: not code outside the module, nor a subclass
+        list<string> bodies;
+        foreach string member in ("post_processing", "default_post_processing") {
+            bodies += (
+                sprintf("ConnectionProvider::AbstractConnection::%s = sub (auto c, object o) {};", member),
+                sprintf("return exists ConnectionProvider::AbstractConnection::%s;", member),
+            );
+        }
+        foreach string body in (bodies) {
+            hash<ExceptionInfo> ex = getException(sub () {
+                ProcessWideStateReadTest::tenant("tenant-pp", "pp", body);
+            });
+            assertEq("PARSE-EXCEPTION", ex.err, body);
+            Program trusted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            ex = getException(sub () {
+                trusted.parse(sprintf("%s\nauto sub t_pp() { %s }\n", Modules, body), "trusted-pp");
+            });
+            assertEq("PARSE-EXCEPTION", ex.err, body);
+        }
+        # a subclass in trusted code does not reach the holder either
+        {
+            Program trusted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            hash<ExceptionInfo> ex = getException(sub () {
+                trusted.parse(sprintf("%s\nclass T9491 inherits ConnectionProvider::AbstractConnection {\n"
+                    "static *code get() { return default_post_processing; }\n}\n", Modules), "trusted-pp-subclass");
+            });
+            assertEq("PARSE-EXCEPTION", ex.err, "subclass");
+        }
+        # positive control: the same Program code with the setter parses, and is refused in a tenant at runtime
+        Program tenant = ProcessWideStateReadTest::tenant("tenant-pp", "pp", "try { "
+            "ConnectionProvider::AbstractConnection::setPostProcessing(sub (auto c, object o) {}); "
+            "return \"no exception\"; } catch (hash<ExceptionInfo> ex) { return ex.err; }");
+        assertEq("SANDBOX-REGISTRATION-ERROR", tenant.callFunction("t_pp"));
+
+        # only the code set with setPostProcessing() is called: no other fallback
+        *code old_pp = AbstractConnection::getPostProcessing();
+        on_exit AbstractConnection::setPostProcessing(old_pp);
+        AbstractConnection::setPostProcessing();
+        assertNothing(AbstractConnection::getPostProcessing());
+        HttpConnection c("c", "c", VoyageUrl);
+        assertEq("HTTPClient", c.get(False).className());
+        Counter calls();
+        AbstractConnection::setPostProcessing(sub (AbstractConnection conn, object o) { calls.inc(); });
+        assertEq("HTTPClient", c.get(False).className());
+        assertEq(1, calls.getCount());
     }
 
     libraryReadTest() {
@@ -248,6 +301,16 @@ class ProcessWideStateReadTest inherits QUnit::Test {
             "post-processing": "got the code",
             "voyage-client-count": "got the count",
         };
+    }
+
+    #! Returns the exception that the code raises; fails if it raises none
+    private hash<ExceptionInfo> getException(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+        fail("no exception");
     }
 
     #! Returns a sandboxed Program with one function
