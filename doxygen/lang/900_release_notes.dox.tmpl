@@ -3372,6 +3372,12 @@
       - see @ref csvutil_v1_12 for all changes
 
     - @ref connectionproviderintro "ConnectionProvider" module
+      - the tests of a module can check that the options of its connection schemes that hold credentials are declared
+        sensitive (see @ref ConnectionProvider::ConnectionSchemeOptionAudit "ConnectionSchemeOptionAudit";
+        <a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
+      - an @ref ConnectionProvider::InvalidConnection "InvalidConnection" no longer shows its options, which can hold
+        credentials, in its information without passwords
+        (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
       - polling pings and asynchronous requests of HTTP-based connections use non-blocking
         @ref httpclientiointro "HttpClientIo" I/O with HTTP/2 and HTTP/3; the \c http_version option accepts
         \c "auto" (the default), \c "2.0" and \c "3.0"
@@ -3409,6 +3415,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/8935">issue 8935</a>)
       - @ref DataProvider::dp_get_all_expression_info() "dp_get_all_expression_info()" accepts a locale for
         expression and argument labels and descriptions from the Qore app catalog
+      - the tests of a module can check that the options of its data providers that hold credentials are declared
+        sensitive (see @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit";
+        <a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
       - delivery actions can publish @ref DataProvider::DataProviderMessageFormat "message formats" and validate
         a saved form against the installed action, destination variant, and current option values
       - @ref dpql_list_functions "DPQL list functions" flatten and group lists, select records by extreme keys, and compute percentiles
@@ -3484,6 +3493,8 @@
       - see @ref datasourceprovider_1_3 and @ref datasourceprovider_1_2 for all changes
 
     - @ref dbdataproviderintro "DbDataProvider" module
+      - the \c datasource option of the data providers is declared sensitive, as a connection string holds the
+        password of the database (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
       - the @ref DbDataProvider::DatasourceConnection "DatasourceConnection" class for \c db:// connections
       - a lent provider gives restricted code or a tenant no connection, SQL text follows the connection's owner, and
         code whose sandbox refuses SQL text creates no provider subclass of its own (see @ref sqlutil_sandbox_sql_text;
@@ -3906,6 +3917,8 @@
       - see @ref providerindexutil_v1_5, @ref providerindexutil_v1_4 and @ref providerindexutil_v1_3 for all changes
 
     - @ref restclientintro "RestClient" module
+      - the \c oauth2_token_args connection option is declared sensitive and masked in the information of a
+        connection (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
       - data providers make API calls with an asynchronous @ref restclientiointro "RestClientIo" client
         (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
       - explicit request targets (see @ref restclienttargets), and credential headers are redacted in exceptions
@@ -3943,7 +3956,8 @@
         ignoring it for the public endpoint; a platform's placeholder URL still selects the service's own endpoint
         (@ref RestClient::RestConnection::endpointConfig() "endpointConfig()";
         <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
-      - see @ref restclientv2_10, @ref restclientv2_9, @ref restclientv2_8 and @ref restclientv2_7 for all changes
+      - see @ref restclientv2_11, @ref restclientv2_10, @ref restclientv2_9, @ref restclientv2_8 and
+        @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
       - REST routes using the default validator accept @ref resthandler_multipart_forms "multipart form requests",
@@ -4125,6 +4139,8 @@
       - see @ref vda_v0_3 for all changes
 
     - @ref websocketclientintro "WebSocketClient" module
+      - the \c cookie connection option is declared sensitive and masked in the information of a connection
+        (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
       - a host can close a client and know when its last callback has returned (see @ref websocketclient_close;
         <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
       - honors \c ssl_verify_cert and the CA and trust-store options on every protocol, as
@@ -4153,7 +4169,7 @@
       - the return value of the \c raw_callback is ignored for a ping, a pong or a close frame, and it is called once
         for a fragmented message (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8795">issue
         8795</a>)
-      - see @ref wsc_v2_7, @ref wsc_v2_6 and @ref wsc_v2_5 for all changes
+      - see @ref wsc_v2_8, @ref wsc_v2_7, @ref wsc_v2_6 and @ref wsc_v2_5 for all changes
 
     - @ref websockethandlerintro "WebSocketHandler" module
       - added the \c send_min_rate and \c send_min_rate_window options, which bound how slowly a client can take data

@@ -2056,6 +2056,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       time, as their processors run without the pipeline's lock, so a pipeline with several branches takes about as
       long as its slowest branch instead of the sum of its branches (see @ref dataprovider_pipeline_threads)
       (<a href="https://github.com/qoretechnologies/qore/issues/9476">issue 9476</a>)
+    - added @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit", which finds the options that hold
+      credentials and are not declared sensitive, for the tests of modules
+      (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
 
     @section dataprovider_v3_20 DataProvider v3.20
     - the record-level @ref DataProvider::QoreMovingAverageProcessor "QoreMovingAverageProcessor" and
