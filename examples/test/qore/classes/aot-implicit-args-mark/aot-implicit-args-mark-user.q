@@ -2,8 +2,9 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
-# The program of aot-implicit-args-mark.qtest (qore#8601) that loads AotImplicitArgsMark, from source or compiled with
-# qcc -m, and calls its variants from source: prints what aot-implicit-args-mark-child.q prints
+# The program of aot-implicit-args-mark.qtest (qore#8601, qore#8613) that loads AotImplicitArgsMark, from source or
+# compiled with qcc -m, and calls its variants and closures from source: prints what aot-implicit-args-mark-child.q
+# prints
 
 %modern
 
@@ -40,6 +41,13 @@ sub main() {
     out("value-own", own(7));
     out("value-plainf", plainf(7));
     out("value-meth", m.meth(6));
+    ClosureMaker maker();
+    foreach hash<auto> i in (closures(maker).pairIterator()) {
+        out("mark-cl-" + i.key, call_function("dbg_closure_reads_implicit_args", i.value));
+        out("value-cl-" + i.key, i.value(7, 6));
+    }
+    code clv = closures(maker).varargs;
+    out("value-cl-map", (map clv($1 * 2), (1, 2)));
 }
 
 main();

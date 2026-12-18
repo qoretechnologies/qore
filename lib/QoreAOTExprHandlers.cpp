@@ -1931,6 +1931,7 @@ static QoreValue read_expr_closure_create(AOTExprReadCtx& ctx) {
     }
     bool closure_sig_has_varargs = false;
     bool closure_synced = false;
+    bool closure_reads_implicit_args = false;
     int64 closure_code_flags = QCF_NO_FLAGS;
     const char* closure_deprecation_msg = nullptr;
     const bool has_varargs_flags = (ctx.reader.getHeader().feature_flags & QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS) != 0;
@@ -1959,6 +1960,7 @@ static QoreValue read_expr_closure_create(AOTExprReadCtx& ctx) {
         }
         closure_sig_has_varargs = (closure_flags & QORE_AOT_CLOSURE_FLAG_SIG_VARARGS) != 0;
         closure_synced = (closure_flags & QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED) != 0;
+        closure_reads_implicit_args = (closure_flags & QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS) != 0;
         if (closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED) {
             closure_code_flags |= QCF_DEPRECATED;
         }
@@ -2077,6 +2079,10 @@ static QoreValue read_expr_closure_create(AOTExprReadCtx& ctx) {
         const_cast<AbstractQoreFunctionVariant*>(ucf->first()));
     if (closure_deprecation_msg && (closure_code_flags & QCF_DEPRECATED)) {
         closure_variant->setDeprecationMessage(new QoreStringNode(closure_deprecation_msg));
+    }
+    // keeps the closure off the call paths that do not set its implicit arguments, as when parsed (qore#8613)
+    if (closure_reads_implicit_args) {
+        closure_variant->setReadsImplicitArgs();
     }
     UserSignature* closure_sig = closure_variant->getUserSignature();
     closure_sig->enclosing_signature = closure_type_param_owner;

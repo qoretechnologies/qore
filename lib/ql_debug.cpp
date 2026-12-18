@@ -43743,26 +43743,31 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
         uint32_t dep_msg_ref = a_cf.ref("use replacement");
         UT_ASSERT(c, a_cf.finish(), "AOT closure flags: v57 craft image opens");
 
-        // Verify v56 header is refused by the v57 format floor
-        {
-            QoreAOTBinaryWriter w56;
-            uint32_t sec56 = w56.beginSection(QoreAOTSectionType::TYPEDEFS);
-            w56.endSection(sec56);
-            QoreAOTBinaryHeader hdr56{};
-            hdr56.magic = QORE_AOT_BINARY_MAGIC;
-            hdr56.version = QORE_AOT_BATCH_AOT5_VERSION;
-            hdr56.max_opcode_id = QORE_IR_MAX_OPCODE;
-            hdr56.qore_version_major = QORE_VERSION_MAJOR;
-            hdr56.qore_version_minor = QORE_VERSION_MINOR;
-            hdr56.qore_version_patch = QORE_VERSION_PATCH;
-            hdr56.feature_flags = a_cf.w.feature_flags;
-            std::vector<uint8_t> img56;
-            QoreAOTBinaryReader r56;
-            std::string err56;
-            UT_ASSERT(c, w56.finalize(hdr56, img56)
-                && !r56.open(img56.data(), static_cast<uint32_t>(img56.size()), err56)
-                && err56.find("unsupported binary format version 56") != std::string::npos,
-                "AOT closure flags: v56 image is refused by v57 floor");
+        // the headers of the batches before the format floor are refused: v56 (AOT5) and v57 (AOT6, whose closure
+        // records have no implicit-arguments bit, qore#8613)
+        for (uint16_t old_version : {QORE_AOT_BATCH_AOT5_VERSION, QORE_AOT_BATCH_AOT6_VERSION}) {
+            static_assert(QORE_AOT_BATCH_AOT6_VERSION < QORE_AOT_BINARY_MIN_VERSION,
+                "the old versions of the case are below the format floor");
+            QoreAOTBinaryWriter w_old;
+            uint32_t sec_old = w_old.beginSection(QoreAOTSectionType::TYPEDEFS);
+            w_old.endSection(sec_old);
+            QoreAOTBinaryHeader hdr_old{};
+            hdr_old.magic = QORE_AOT_BINARY_MAGIC;
+            hdr_old.version = old_version;
+            hdr_old.max_opcode_id = QORE_IR_MAX_OPCODE;
+            hdr_old.qore_version_major = QORE_VERSION_MAJOR;
+            hdr_old.qore_version_minor = QORE_VERSION_MINOR;
+            hdr_old.qore_version_patch = QORE_VERSION_PATCH;
+            hdr_old.feature_flags = a_cf.w.feature_flags;
+            std::vector<uint8_t> img_old;
+            QoreAOTBinaryReader r_old;
+            std::string err_old;
+            std::string expected = "unsupported binary format version " + std::to_string(old_version);
+            std::string label = "AOT closure flags: a v" + std::to_string(old_version)
+                + " image is refused by the v" + std::to_string(QORE_AOT_BINARY_MIN_VERSION) + " format floor";
+            UT_ASSERT(c, w_old.finalize(hdr_old, img_old)
+                && !r_old.open(img_old.data(), static_cast<uint32_t>(img_old.size()), err_old)
+                && err_old.find(expected) != std::string::npos, label.c_str());
         }
 
         // Minimal valid closure IR payload
@@ -43865,8 +43870,36 @@ static void ut_aot_value_reader_bounds(UnitTestCounters& c) {
             v.discard(nullptr);
         }
 
-        // Malformed case 1: unknown closure_flags bits (0x0020 and 0x8000) must fail
-        for (uint16_t bad_bit : {static_cast<uint16_t>(0x0020), static_cast<uint16_t>(0x8000)}) {
+        // The implicit-arguments bit (v58, qore#8613) marks the closure's variant, which keeps it off the call
+        // paths that do not set its implicit arguments; a closure without the bit has no mark
+        for (bool marked : {true, false}) {
+            Bytes rec = make_v57_closure(marked ? QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS : 0, 0);
+            const uint8_t* p = rec.b.data();
+            const uint8_t* end = p + rec.b.size();
+            std::string err;
+            QoreValue v = readOneExpr(a_cf.r, p, end, err, getProgram(), nullptr, 0, nullptr, 0);
+            const QoreClosureParseNode* cpn = (v.hasNode() && v.getType() == NT_CLOSURE)
+                ? static_cast<const QoreClosureParseNode*>(v.getInternalNode()) : nullptr;
+            const UserClosureVariant* cv = (cpn && cpn->getFunction())
+                ? static_cast<const UserClosureVariant*>(cpn->getFunction()->first()) : nullptr;
+            UT_ASSERT(c, err.empty() && p == end && cv != nullptr,
+                ("AOT closure flags: implicit-arguments closure record decodes cleanly: " + err).c_str());
+            if (cv) {
+                UT_ASSERT(c, cv->readsImplicitArgs() == marked,
+                    marked ? "AOT closure flags: the implicit-arguments bit marks the closure"
+                        : "AOT closure flags: a closure without the implicit-arguments bit has no mark");
+                // the closure has no parameters, defaults, domain or synchronization: the mark alone decides
+                UT_ASSERT(c, cv->isStaticallyFastCallEligible() == !marked,
+                    marked ? "AOT closure flags: a marked closure is not eligible for the fast call paths"
+                        : "AOT closure flags: a closure without the mark is eligible for the fast call paths");
+            }
+            v.discard(nullptr);
+        }
+
+        // Malformed case 1: unknown closure_flags bits (0x0040 and 0x8000) must fail
+        static_assert(!(QORE_AOT_CLOSURE_FLAG_VALID_MASK & 0x0040) && !(QORE_AOT_CLOSURE_FLAG_VALID_MASK & 0x8000),
+            "the bits of the malformed case are unknown");
+        for (uint16_t bad_bit : {static_cast<uint16_t>(0x0040), static_cast<uint16_t>(0x8000)}) {
             Bytes bad = make_v57_closure(bad_bit, 0);
             const uint8_t* p = bad.b.data();
             const uint8_t* end = p + bad.b.size();
@@ -49655,6 +49688,24 @@ static QoreValue f_dbg_user_variant_reads_implicit_args(const QoreListNode* para
         const MethodFunctionBase* f = m ? qore_method_private::get(*m)->getFunction() : nullptr;
         variant = f && f->numVariants() == 1 ? f->first() : nullptr;
     }
+    const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
+    if (!uvb) {
+        return QoreValue();
+    }
+    return uvb->readsImplicitArgs();
+}
+
+//! returns whether the variant of a closure reads the implicit arguments of its own call (the mark that keeps it off
+//! the fast, inlined, native and direct call paths, qore#5805, qore#8613), or NOTHING if the value is not a closure
+//! with a single user variant
+/** @param c the closure
+*/
+static QoreValue f_dbg_closure_reads_implicit_args(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreValue c = get_param_value(params, 0);
+    const QoreClosureBase* closure = dynamic_cast<const QoreClosureBase*>(c.getInternalNode());
+    const QoreFunction* f = closure ? closure->getFunction() : nullptr;
+    const AbstractQoreFunctionVariant* variant = f && f->numVariants() == 1 ? f->first() : nullptr;
     const UserVariantBase* uvb = variant ? variant->getUserVariantBase() : nullptr;
     if (!uvb) {
         return QoreValue();
@@ -62665,6 +62716,8 @@ void init_debug_functions(QoreNamespace& qns) {
     qns.addBuiltinVariant("dbg_user_variant_reads_implicit_args", f_dbg_user_variant_reads_implicit_args,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolOrNothingTypeInfo, 2, stringTypeInfo, QORE_PARAM_NO_ARG, "name",
         stringOrNothingTypeInfo, QORE_PARAM_NO_ARG, "cls");
+    qns.addBuiltinVariant("dbg_closure_reads_implicit_args", f_dbg_closure_reads_implicit_args,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, boolOrNothingTypeInfo, 1, codeTypeInfo, QORE_PARAM_NO_ARG, "c");
     qns.addBuiltinVariant("dbg_function_reference_fast_calls", f_dbg_function_reference_fast_calls,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo);
     qns.addBuiltinVariant("dbg_function_reference_native_calls", f_dbg_function_reference_native_calls,

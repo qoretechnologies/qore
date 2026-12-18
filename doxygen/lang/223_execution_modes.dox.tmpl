@@ -679,11 +679,13 @@ warning: a debugger is attached while code compiled without debugging (qcc -g) i
     the default for its extension, its own parse directives and any <tt>--parse-option</tt> flags, and a source that
     is not \c %%modern is rejected with an error naming the source and the missing parse options.
 
-    The current AOT format is v57. Recompile <tt>.qo</tt> objects and <tt>.qmod</tt> modules, and rebuild standalone
-    executables, if they were produced by a development compiler using v56 or earlier. The linker and runtime refuse
+    The current AOT format is v58. Recompile <tt>.qo</tt> objects and <tt>.qmod</tt> modules, and rebuild standalone
+    executables, if they were produced by a development compiler using v57 or earlier. The linker and runtime refuse
     those images. Version 56 records the civil fields of date literals without an explicit time zone and the values a
     reverse fold releases on an exceptional exit; version 57 adds the instructions of the implicit argument context
-    that a loop sets once (map, select and map-select).
+    that a loop sets once (map, select and map-select); version 58 records which closures read the implicit arguments
+    of their own call (<tt>$1</tt>, <tt>$$</tt>), so that a compiled closure is called as the same closure parsed
+    from source is.
 
     Common \c qcc options:
 

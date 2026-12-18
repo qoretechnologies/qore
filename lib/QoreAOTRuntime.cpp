@@ -6310,6 +6310,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                 }
                 bool closure_sig_has_varargs = false;
                 bool closure_synced = false;
+                bool closure_reads_implicit_args = false;
                 int64 closure_code_flags = QCF_NO_FLAGS;
                 const char* closure_deprecation_msg = nullptr;
                 const uint8_t* slot_boundary = entry_end ? entry_end : end;
@@ -6350,6 +6351,7 @@ static QoreAOTContext* buildContextFromSlotMap(
                     }
                     closure_sig_has_varargs = (closure_flags & QORE_AOT_CLOSURE_FLAG_SIG_VARARGS) != 0;
                     closure_synced = (closure_flags & QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED) != 0;
+                    closure_reads_implicit_args = (closure_flags & QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS) != 0;
                     if (closure_flags & QORE_AOT_CLOSURE_FLAG_DEPRECATED) {
                         closure_code_flags |= QCF_DEPRECATED;
                     }
@@ -6456,6 +6458,11 @@ static QoreAOTContext* buildContextFromSlotMap(
                     const_cast<AbstractQoreFunctionVariant*>(ucf->first()));
                 if (closure_deprecation_msg && (closure_code_flags & QCF_DEPRECATED)) {
                     closure_variant->setDeprecationMessage(new QoreStringNode(closure_deprecation_msg));
+                }
+                // keeps the closure off the call paths that do not set its implicit arguments, as when parsed
+                // (qore#8613)
+                if (closure_reads_implicit_args) {
+                    closure_variant->setReadsImplicitArgs();
                 }
                 UserSignature* closure_sig = closure_variant->getUserSignature();
                 // the closure names the type parameters of the function that creates it (qore#5733)

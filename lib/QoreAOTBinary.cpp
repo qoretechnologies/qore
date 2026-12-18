@@ -13931,6 +13931,15 @@ void qore_aot_write_closure_flags(QoreAOTBinaryWriter& writer, const UserClosure
     if (variant->isSynchronized()) {
         closure_flags |= QORE_AOT_CLOSURE_FLAG_SYNCHRONIZED;
     }
+    // the closure reads the implicit arguments of its own call, which only the parse of its source notes (qore#8613)
+    if (variant->readsImplicitArgs()
+#ifdef DEBUG
+            // test hook: an image written before the bit
+            && !QORE_ENV_IS_SET("QORE_AOT_DBG_OMIT_READS_IMPLICIT_ARGS")
+#endif
+            ) {
+        closure_flags |= QORE_AOT_CLOSURE_FLAG_READS_IMPLICIT_ARGS;
+    }
     int64 code_flags = variant->getFlags();
     const QoreStringNode* dep_msg = nullptr;
     if (code_flags & QCF_DEPRECATED) {
