@@ -679,6 +679,11 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
     private:internal {
         #! The cancel handlers of the requests in progress; see @ref addCallCancelHandler()
         McpCallCancelRegistry cancel_registry();
+
+        #! The client error code of the error of application code that throwClientError() logged in the request
+        #! that each thread runs (see enterClientErrorScope()), by thread ID; a key with no value is a request
+        #! that has logged none
+        hash<string, *string> logged_client_errors;
     }
 
     #! Registers a list of JSON-RPC methods with this handler
@@ -2140,19 +2145,59 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         @ref HttpServer::http_get_masked_exception_string() "http_get_masked_exception_string()", and raised again
         as @ref formatToolError() gives it (qore#9312)
 
+        The error is logged once: a request that logs the errors of the handler itself
+        (@ref enterClientErrorScope()) does not log it again
+
         @param ex the exception that the application code raised
-        @param what what raised it, for the log
+        @param what what failed, for the log line \c "Error <what>: <exception>"; the arguments of a call are given
+        by their shape only (@ref HttpServer::http_get_value_summary() "http_get_value_summary()"), as they can hold
+        a credential (qore#9192)
     */
     private:internal nothing throwClientError(hash<ExceptionInfo> ex, string what) {
         if (ex.err == InputRequiredException || inlist(ex.err, ProtocolErrorCodes)) {
             throw ex.err, ex.desc, ex.arg;
         }
-        error("Error in %s: %s", what, http_get_masked_exception_string(ex));
+        error("Error %s: %s", what, http_get_masked_exception_string(ex));
         hash<auto> cex = getClientError(ex);
+        string tid = gettid().toString();
+        if (logged_client_errors.hasKey(tid)) {
+            logged_client_errors{tid} = cex.err;
+        }
         throw cex.err, cex.desc, cex.arg;
     }
 
+    #! Starts the scope of a request on the current thread in which throwClientError() notes the error that it logged
+    /** @return the state of the enclosing scope on this thread, for @ref exitClientErrorScope()
+    */
+    private:internal hash<auto> enterClientErrorScope() {
+        string tid = gettid().toString();
+        hash<auto> outer = {
+            "tid": tid,
+            "active": logged_client_errors.hasKey(tid),
+            "err": logged_client_errors{tid},
+        };
+        logged_client_errors{tid} = NOTHING;
+        return outer;
+    }
+
+    #! Ends a scope that @ref enterClientErrorScope() started, and restores the enclosing one
+    private:internal nothing exitClientErrorScope(hash<auto> outer) {
+        if (outer.active) {
+            logged_client_errors{outer.tid} = outer.err;
+        } else {
+            remove logged_client_errors{outer.tid};
+        }
+    }
+
+    #! Returns @ref True if the error is the client form of an error that throwClientError() logged in the scope
+    private:internal bool clientErrorLogged(hash<auto> scope, hash<ExceptionInfo> ex) {
+        return logged_client_errors{scope.tid} === ex.err;
+    }
+
     private *hash<auto> toolsCall(hash<auto> cx, *hash<auto> params) {
+        # an error of the tool is logged where it is raised, with the shape of the arguments (see makeToolCall())
+        hash<auto> scope = enterClientErrorScope();
+        on_exit exitClientErrorScope(scope);
         try {
             return toolsCallIntern(cx, params);
         } catch (hash<ExceptionInfo> ex) {
@@ -2167,9 +2212,12 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             if (inlist(ex.err, ProtocolErrorCodes)) {
                 rethrow;
             }
-            # only the shape of the arguments: they are data that can hold a credential (qore#9192)
-            error("Error executing tool %y with arguments %s: %s", http_mask_value(params.name),
-                http_get_value_summary(params.arguments), http_get_masked_exception_string(ex));
+            # only the shape of the arguments: they are data that can hold a credential (qore#9192); an error of the
+            # tool that makeToolCall() logged is not logged again
+            if (!clientErrorLogged(scope, ex)) {
+                error("Error executing tool %y with arguments %s: %s", http_mask_value(params.name),
+                    http_get_value_summary(params.arguments), http_get_masked_exception_string(ex));
+            }
             # an error of the tool is as formatToolError() gives it (see makeToolCall())
             return {
                 "content": ({
@@ -2249,7 +2297,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             content = info.reader(getContextForCode(info.reader, cx), params.uri);
         } catch (hash<ExceptionInfo> ex) {
             # the client gets the error as formatToolError() gives it (qore#9312)
-            throwClientError(ex, sprintf("the reader of resource %y", http_mask_value(params.uri)));
+            throwClientError(ex, sprintf("reading resource %y", http_mask_value(params.uri)));
         }
         # handle different content types
         # NOTE: hash<auto!> — the members below are all strings, so a plain hash<auto> would
@@ -2316,6 +2364,10 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
     }
 
     private *hash<auto> promptsGet(hash<auto> cx, *hash<auto> params) {
+        # an error of the prompt handler is logged where it is raised, with the shape of the arguments (see
+        # promptsGetIntern())
+        hash<auto> scope = enterClientErrorScope();
+        on_exit exitClientErrorScope(scope);
         try {
             # tracked so that a cancel of the session's requests reaches it too
             *string active_rid = beginActiveRequest(cx);
@@ -2330,9 +2382,12 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             if (ex.err == "MCP-CAPABILITY-ERROR" || ex.err == "MCP-REQUEST-STATE-ERROR") {
                 rethrow;
             }
-            # only the shape of the arguments: they are data that can hold a credential (qore#9192)
-            error("Error getting prompt %y with arguments %s: %s", http_mask_value(params.name),
-                http_get_value_summary(params.arguments), http_get_masked_exception_string(ex));
+            # only the shape of the arguments: they are data that can hold a credential (qore#9192); an error of the
+            # prompt handler that promptsGetIntern() logged is not logged again
+            if (!clientErrorLogged(scope, ex)) {
+                error("Error getting prompt %y with arguments %s: %s", http_mask_value(params.name),
+                    http_get_value_summary(params.arguments), http_get_masked_exception_string(ex));
+            }
             # an error of the prompt handler is as formatToolError() gives it (see promptsGetIntern())
             throw "MCP-PROMPT-ERROR", sprintf("%s: %s", ex.err, ex.desc);
         }
@@ -2351,7 +2406,8 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
                 messages = info.handler(getContextForCode(info.handler, cx), params.arguments);
             } catch (hash<ExceptionInfo> ex) {
                 # the client gets the error as formatToolError() gives it (qore#9312)
-                throwClientError(ex, sprintf("the handler of prompt %y", http_mask_value(params.name)));
+                throwClientError(ex, sprintf("getting prompt %y with arguments %s", http_mask_value(params.name),
+                    http_get_value_summary(params.arguments)));
             }
         } else {
             # default: return a simple user message with the prompt description
@@ -2792,7 +2848,8 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
                 }
             }
             # the client gets the error as formatToolError() gives it, in every mode (qore#9312)
-            throwClientError(ex, sprintf("tool %y", http_mask_value(info.name)));
+            throwClientError(ex, sprintf("executing tool %y with arguments %s", http_mask_value(info.name),
+                http_get_value_summary(params.arguments)));
         }
         # If the tool returns a list, treat as pre-formatted MCP content parts
         if (rv.typeCode() == NT_LIST) {
