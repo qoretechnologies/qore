@@ -160,7 +160,8 @@ string sub control_delete_breakpoints(string key) {
         remove lent_controls;
     }
 
-    private Program tenant() {
+    #! a Program of the tenant, with the code \a extra added to its source; run, so that its globals have their values
+    private Program tenant(*string extra) {
         Program p(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
         p.importFunction("host_registry_get");
         p.importFunction("host_program");
@@ -171,13 +172,14 @@ string sub control_delete_breakpoints(string key) {
         # trusted (governed): it may use the objects that its host lends it
         sm.setUncontrolledApiPolicy(True);
         p.setSandboxManager(sm);
-        p.parse(TenantSource, "tenant");
+        p.parse(TenantSource + (extra ?? ""), "tenant");
+        p.run();
         return p;
     }
 
-    #! a Program of the host
-    private Program hostProgram(*string pending) {
-        Program hp(PO_NEW_STYLE);
+    #! a Program of the host, with the parse options \a opts added
+    private Program hostProgram(*string pending, int opts = 0) {
+        Program hp(PO_NEW_STYLE | opts);
         if (pending) {
             # left pending: the commit is the call checked
             hp.parsePending("our auto g; " + pending, "host-pending");
@@ -245,8 +247,8 @@ string sub control_delete_breakpoints(string key) {
         Program reg = hostProgram("int sub pending_fn() { return 1; }");
         Program unreg = hostProgram("int sub pending_fn() { return 1; }");
         checkPair(p, "parse_commit", reg, unreg);
-        # the pending code is not committed
-        assertThrows("NO-FUNCTION", \reg.callFunction(), "pending_fn");
+        # the pending code is not committed: the Program is still being parsed
+        assertThrows("PROGRAM-ERROR", "undergoing parsing", \reg.callFunction(), "pending_fn");
         assertEq(1, unreg.callFunction("pending_fn"));
     }
 
@@ -265,8 +267,11 @@ string sub control_delete_breakpoints(string key) {
     loadTest() {
         Program p = tenant();
         checkPair(p, "load_mod", hostProgram(), hostProgram());
-        checkPair(p, "import_system_api", hostProgram(), hostProgram());
-        checkPair(p, "import_system_functions", hostProgram(), hostProgram());
+        # Programs without the system API whose options are not locked, into which it can be imported
+        checkPair(p, "import_system_api", hostProgram(NOTHING, PO_NO_API | PO_NO_CHILD_PO_RESTRICTIONS),
+            hostProgram(NOTHING, PO_NO_API | PO_NO_CHILD_PO_RESTRICTIONS));
+        checkPair(p, "import_system_functions", hostProgram(NOTHING, PO_NO_API | PO_NO_CHILD_PO_RESTRICTIONS),
+            hostProgram(NOTHING, PO_NO_API | PO_NO_CHILD_PO_RESTRICTIONS));
         # issueModuleCmd() is refused before the module is asked; Util has no module command, so it fails when not
         # registered
         string k = register("issue_module_cmd", hostProgram());
@@ -303,9 +308,7 @@ string sub control_delete_breakpoints(string key) {
         lent_controls.host.setGlobalVarValue("g", 2);
         assertEq(2, hp.getGlobalVariable("g"));
         # a ProgramControl of a sandboxed Program: allowed
-        Program sp = tenant();
-        sp.parsePending("our auto g;", "tenant-g");
-        sp.parseCommit();
+        Program sp = tenant("our auto g;");
         lent_controls.tenant = ProgramControl::resolveProgramId(sp.getProgramId());
         assertEq("\"done\"", p.callFunction("control_set_global", "tenant"));
         assertEq(1, sp.getGlobalVariable("g"));

@@ -266,7 +266,8 @@ string sub program_set_global_host_queue() {
         assertEq("error: SANDBOX-REGISTRATION-ERROR", r.store);
         assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, "registration refused");
         assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-other-thread-refused-%d", getpid())));
-        assertFalse(SandboxManager::isRegisteredObject(hp));
+        # the objects that a failed registration marked stay marked (fails closed; see the marking walk)
+        assertTrue(SandboxManager::isRegisteredObject(hp));
 %else
         testSkip("needs a debug build (dbg_registered_store_hook())");
 %endif

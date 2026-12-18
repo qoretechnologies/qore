@@ -36,7 +36,7 @@ class SandboxProgramHandleRegistrationsTest inherits QUnit::Test {
         const TenantCode = "
 string sub f() { return 'tenant'; }
 code sub tenant_code() { return sub () {}; }
-Program sub make_program() { Program p(PO_NEW_STYLE); p.parse('string sub g() { return \\'made\\'; }', 'made'); return p; }
+Program sub make_program() { Program p(PO_NEW_STYLE); p.parse(\"string sub g() { return 'made'; }\", 'made'); return p; }
 auto sub check_value(auto v) {
     try {
         return SandboxManager::isProcessWideRegistrationAllowedFor(v);
