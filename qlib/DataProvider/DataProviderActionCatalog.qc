@@ -777,12 +777,15 @@ public hashdecl DataProviderActionBaseInfo {
     */
     *list<hash<DataProviderReadOnlyOption>> read_only_options;
 
-    #! True if the caller supplies SQL text to the action (in its input or an option)
-    /** Code governed by a sandbox cannot give SQL text (\c DbDataProviderBase::checkRawSqlAllowed() /
-        \c DbDataProviderBase::checkSqlOnConnection()), so callers that list actions for sandbox-governed code can
-        filter out actions with \c raw_sql set to @ref True.
+    #! True if the action's purpose is to execute caller-supplied SQL text
+    /** Marks actions whose purpose is to accept and execute SQL text from the caller (such as \c DbDataProvider
+        \c select-sql and \c exec-sql, which are refused for sandbox-governed callers by
+        \c DbDataProviderBase::checkRawSqlAllowed() / \c DbDataProviderBase::checkSqlOnConnection()), so callers
+        listing actions for sandbox-governed code can exclude them.  Structured actions that accept ordinary data
+        (and separately reject embedded SQL fragments such as non-plain sequence expressions) do not declare
+        \c raw_sql.
 
-        @since %DataProvider 3.20
+        @since %DataProvider 3.21
     */
     *bool raw_sql;
 

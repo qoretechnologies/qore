@@ -31,7 +31,7 @@
 # enable all warnings
 
 # supports using the DataProvider module
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.21
 
 # supports using the SqlUtil module
 %requires(reexport) SqlUtil >= 3.12
@@ -45,7 +45,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.6";
+    version = "2.7";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -544,11 +544,13 @@ mv.doRequest({"concurrent": True});
 
     @section dbdataprovider_relnotes Release Notes
 
-    @subsection dbdataprovider_v2_6 DbDataProvider v2.6
+    @subsection dbdataprovider_v2_7 DbDataProvider v2.7
     - the \c select-sql and \c exec-sql actions declare
-      @ref DataProvider::DataProviderActionBaseInfo::raw_sql "raw_sql" as @ref True so callers listing actions for
-      sandbox-governed code can exclude actions that take SQL text
-      (<a href="https://github.com/qoretechnologies/qore/issues/8935">issue 8935</a>)
+      @ref DataProvider::DataProviderActionBaseInfo::raw_sql raw_sql as @ref True so callers listing actions for
+      sandbox-governed code can exclude actions whose purpose is executing caller-supplied SQL text
+      (<a href=https://github.com/qoretechnologies/qore/issues/8935>issue 8935</a>)
+
+    @subsection dbdataprovider_v2_6 DbDataProvider v2.6
     - code whose sandbox refuses SQL text creates no object of a subclass that sandboxed code declares of the data
       providers, record iterators, bulk record interfaces and bulk operations of the module that run SQL
       (\c DB-SANDBOX-ERROR) (see @ref sandbox_raw_sql;
