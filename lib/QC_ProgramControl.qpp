@@ -45,12 +45,11 @@
 #include <set>
 #include <string>
 
-//! Refuses a change of a %Program that no sandbox governs through the debugging API to code that a sandbox governs or
-//! that may not read external information (qore#6948)
-/** A ProgramControl object is a new object for any %Program (ProgramControl::resolveProgramId()), not the
-    @ref Qore::Program "Program" object that a process-wide registration may have accepted, so the registered-object
-    check of that object cannot run here: the change is refused to such code whatever the %Program's registration
-*/
+// refuses a change of a Program that no sandbox governs through the debugging API to code that a sandbox governs or
+// that may not read external information (qore#6948): a ProgramControl object is a new object for any Program
+// (ProgramControl::resolveProgramId()), not the Program object that a process-wide registration may have accepted,
+// so the registered-object check of that object cannot run here: the change is refused to such code whatever the
+// Program's registration
 static int program_control_check_change(QoreProgram* p, const char* what, ExceptionSink* xsink) {
     if (qore_program_is_sandboxed(p)) {
         return 0;
