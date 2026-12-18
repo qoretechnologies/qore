@@ -136,12 +136,16 @@ SONAME/package-name bump. Qore 2.2.1 used SONAME 12, while this tree uses 20.
 Qore's binary module API version is separate from the shared-library SONAME.
 
 qore-stdlib is Architecture: any: AOT .qmod files are ELF objects installed under
-the multiarch libdir, while Qore sources/resources live under /usr/share. It is
+the multiarch libdir, while Qore sources, resources, i18n catalogs and runtime
+JSON API metadata (/usr/share/qore/metadata/) live under /usr/share. It is
 not marked Multi-Arch: same; shared data and AOT output have not been qualified
-for simultaneous installations of multiple architectures.
+for simultaneous installations of multiple architectures. It declares versioned
+Breaks/Replaces against libqore-dev (<< ${binary:Version}) for upgrades from
+earlier 3.0 snapshots that shipped /usr/share/qore/metadata/ in libqore-dev.
 
 libqore-dev contains qcc, qpp, CMake/pkg-config integration, the compiler format
-stamp, AOT linker configuration, and the API metadata generator. The format
+stamp, AOT linker configuration, and the API metadata generator
+(qore-extract-qm-metadata). The format
 stamp is data under the multiarch libdir's qore directory; QoreConfig.cmake
 exports its installed path through QORE_QCC_FORMAT_STAMP. It depends on
 the interpreter, C++ compiler, public OpenSSL headers, and the LLVM development

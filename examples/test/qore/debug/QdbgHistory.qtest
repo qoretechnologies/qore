@@ -1,0 +1,141 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - qdbg in child processes with the history file of a home folder (file system errors)
+#
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# qdbg reports no error for a history file that does not exist yet (before the end of its first session), in the
+# home folder or given with -y; a history file that it cannot read is still reported
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires Util
+%requires FsUtil
+
+%try-module process >= 2.2
+%define NoProcess
+%endtry
+%ifndef NoProcess
+%requires ./DebugToolRunner.qm
+%endif
+
+%exec-class QdbgHistoryTest
+
+%ifdef NoProcess
+#! the cases need the process module, which runs the debugger tool (see DebugToolRunner)
+public class QdbgHistoryTest inherits QUnit::Test {
+    constructor() : Test("QdbgHistory", "1.0", \ARGV) {
+        addTestCase("the cases of the test", sub () {
+            testSkip("no process module 2.2 or later");
+        });
+        set_return_value(main());
+    }
+}
+%else
+public class QdbgHistoryTest inherits QUnit::Test {
+    private {
+        string qore_exe = QdbgHistoryTest::getQoreExecutable();
+        string qdbg = normalize_dir(get_script_dir() + "/../../../../bin/qdbg");
+        string qlib_dir = normalize_dir(get_script_dir() + "/../../../../qlib");
+
+        #! runs qdbg, and ends it if it still runs after a case or at the end of the test
+        DebugToolRunner runner();
+
+        const Output = "history-test-ran";
+        const Warning = "Cannot load history";
+    }
+
+    constructor() : Test("QdbgHistory", "1.0", \ARGV) {
+        addTestCase("no history file in the home folder", \noHomeHistoryTest());
+        addTestCase("a history file given with -y that does not exist", \noGivenHistoryTest());
+        addTestCase("a history file that exists", \existingHistoryTest());
+        addTestCase("a history file that cannot be read", \unreadableHistoryTest());
+        set_return_value(main());
+    }
+
+    tearDown() {
+        runner.stopAll();
+    }
+
+    globalTearDown() {
+        runner.stopAll();
+    }
+
+    #! returns the qore executable to run qdbg with; a relative path is made absolute
+    static string getQoreExecutable() {
+        string exe = TestInterpreter::qore_interpreter();
+        if (exe =~ /\// && !absolute_path(exe)) {
+            exe = normalize_dir(getcwd() + DirSep + exe);
+        }
+        return exe;
+    }
+
+    #! runs a program that prints a line in qdbg with the home folder and options given, and the command continue
+    private hash<auto> runQdbg(string home, list<string> opts) {
+        TmpDir tmp("qdbg-history-run-");
+        string program = tmp.path + "/history.q";
+        File f();
+        f.open2(program, O_CREAT | O_WRONLY | O_TRUNC);
+        f.print("%new-style\nprintf(\"" + Output + "\\n\");\n");
+        f.close();
+        string commands = tmp.path + "/commands";
+        f = new File();
+        f.open2(commands, O_CREAT | O_WRONLY | O_TRUNC);
+        f.print("continue\n");
+        f.close();
+        *string module_dir = ENV.QORE_MODULE_DIR;
+        hash<string, string> env = {
+            "QORE_MODULE_DIR": qlib_dir + (module_dir ? ":" + module_dir : ""),
+            "HOME": home,
+            "USERPROFILE": home,
+        };
+        return runner.run(tmp.path, env, (qore_exe, qdbg, "-n", "--no-color") + opts + (program,), commands);
+    }
+
+    noHomeHistoryTest() {
+        TmpDir home("qdbg-history-home-");
+        hash<auto> res = runQdbg(home.path, ());
+        assertEq(0, res.rc, res.out);
+        assertRegex(Output, res.out, "the program ran");
+        assertFalse(res.out =~ /Cannot load history/, res.out);
+    }
+
+    noGivenHistoryTest() {
+        TmpDir home("qdbg-history-home-");
+        hash<auto> res = runQdbg(home.path, ("-y", home.path + "/no-such-history"));
+        assertEq(0, res.rc, res.out);
+        assertRegex(Output, res.out, "the program ran");
+        assertFalse(res.out =~ /Cannot load history/, res.out);
+    }
+
+    existingHistoryTest() {
+        TmpDir home("qdbg-history-home-");
+        File f();
+        f.open2(home.path + "/.qdbg.history", O_CREAT | O_WRONLY | O_TRUNC);
+        f.print("help\n");
+        f.close();
+        hash<auto> res = runQdbg(home.path, ());
+        assertEq(0, res.rc, res.out);
+        assertRegex(Output, res.out, "the program ran");
+        assertFalse(res.out =~ /Cannot load history/, res.out);
+    }
+
+    # a history file below a regular file: it cannot be read for another reason than that it does not exist (not a
+    # directory, also for root), which is reported
+    unreadableHistoryTest() {
+        TmpDir home("qdbg-history-home-");
+        string file = home.path + "/file";
+        File f();
+        f.open2(file, O_CREAT | O_WRONLY | O_TRUNC);
+        f.close();
+        string history = file + "/history";
+        hash<auto> res = runQdbg(home.path, ("-y", history));
+        assertEq(0, res.rc, res.out);
+        assertRegex(Output, res.out, "the program ran");
+        assertRegex("Cannot load history from \"" + history + "\"", res.out);
+    }
+}
+%endif

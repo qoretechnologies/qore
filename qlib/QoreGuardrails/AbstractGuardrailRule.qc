@@ -156,11 +156,45 @@ public class AbstractGuardrailRule {
     abstract string getRuleName();
 
     #! Evaluates the rule against the given text
-    /** @param text the text to evaluate
+    /** The violations of the result must not hold what the rule matched or redacted in the text: a violation names
+        what was found (its type, the rule's reason), not the value, so that violations can be logged and stored.  A
+        rule that redacts (returns the text without what it found as \c modified_text) must also override
+        @ref redacts() and @ref redactText(): without them @ref GuardrailEngine cannot remove what the rule redacts
+        from the violations of the rules before it, and does not.
+
+        @param text the text to evaluate
         @param ctx optional context (e.g., allowed topics, RAG sources)
         @return a @ref GuardrailResult hash
     */
     abstract hash<GuardrailResult> evaluate(string text, *hash<auto> ctx);
+
+    #! Returns True if the rule redacts what it finds in the text it evaluates
+    /** A rule that redacts gives the text without what it found as the \c modified_text of its result, and gives
+        the same text from @ref redactText().  This implementation returns False.
+
+        @since QoreGuardrails 1.1
+    */
+    bool redacts() {
+        return False;
+    }
+
+    #! Removes from a text what this rule removes from the text that it evaluates
+    /** @ref GuardrailEngine applies it to the violations that the rules before a redacting rule reported (their
+        details, redacted texts and metadata), so that a chain's result does not give back what a later rule
+        redacted: an LLM-based rule's reason or an error can quote the text that it checked.
+
+        @param text the text to redact
+        @param source the text that the rule checks (or would have checked) in the chain; what the rule finds in it
+        is removed from \c text wherever it is quoted literally, also where the rule would not detect it in
+        \c text by itself (a quote without the context that a pattern needs)
+
+        @return the text without what this rule redacts; this implementation returns the text unchanged
+
+        @since QoreGuardrails 1.1
+    */
+    string redactText(string text, *string source) {
+        return text;
+    }
 
     #! Returns the rule's effective direction
     /** Returns the config override if set, otherwise the class default.

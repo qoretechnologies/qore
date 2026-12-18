@@ -97,7 +97,9 @@ class DataProviderSandboxState {
         declarations of a name that it does not own; an action it registered would be decided by the declarations of
         an app it does not own, and a file API it registered would be attached to such an app.  Code that is
         restricted or acts for restricted code (Qore::SandboxManager::isRestricted(), also through a policy barrier
-        or a system-policy capability) therefore registers nothing in the process-wide catalog: no app, pending app,
+        or a system-policy capability: a restricting sandbox governs it; code restricted only with parse options, as
+        @ref Qore::PO_NO_UNCONTROLLED_APIS "PO_NO_UNCONTROLLED_APIS", that no sandbox governs registers as any code
+        that no sandbox governs) therefore registers nothing in the process-wide catalog: no app, pending app,
         action, pending or lazy action registration, file API, factory or type; modules register them in their
         initialization, which no sandbox governs.  It cannot remove them either: a dynamic app, a file API or a
         discovery inventory provider that it removed would be removed for every caller.
@@ -200,6 +202,30 @@ class DataProviderSandboxState {
     static bool mayRegisterShared() {
         return SandboxManager::isProcessWideRegistrationAllowed() || Priv::_trusted_deferred_init
             || DataProviderSandboxState::inCheckedRegistration();
+    }
+
+    #! Returns True if the calling code may publish what it builds for every caller of the process
+    /** Code that may publish what it builds runs the callbacks that trusted code registered in a process-wide
+        registry (ex: the deferred output types and options of actions), and publishes what they build for every
+        caller.  It may not if:
+        - a sandbox governs it, also through a policy barrier (Qore::SandboxManager::isSandboxed())
+        - it may not change a process-wide registry (mayRegisterShared())
+        - what it creates now records its provenance (Qore::SandboxManager::recordsCreationProvenance()): any
+          restriction of the creating code, of every functional domain, with or without a sandbox, including those of a
+          restricted %Program that calls code that is not restricted itself (a closure of the host's code that it is
+          given, for example), or the restrictions for the creation of Programs that the thread carries; what it builds
+          could not be registered for every caller (Qore::SandboxManager::isProcessWideRegistrationAllowedFor())
+          (qore#8804)
+        - the process-wide registration of a value is refused to it
+          (Qore::SandboxManager::isProcessWideRegistrationAllowedFor())
+
+        Its callbacks run on a thread that it does not govern instead, as the catalog worker
+        (see @ref dataprovider_deferred_output_types)
+    */
+    static bool mayPublishShared() {
+        return !SandboxManager::isSandboxed() && DataProviderSandboxState::mayRegisterShared()
+            && !SandboxManager::recordsCreationProvenance()
+            && SandboxManager::isProcessWideRegistrationAllowedFor(NOTHING);
     }
 
     #! Returns True if the calling code may register the given value in a process-wide registry or cache (qore#7745)

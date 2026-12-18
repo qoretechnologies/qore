@@ -1,0 +1,290 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class LentObjectDynamicDomainTest
+
+#! Tests that the functional domains of the methods of an object that the host lends bind the borrower's dynamic calls
+#! as its typed calls (qore#9276)
+/** A call that is typed refuses a method of a class with a functional domain to code that the parse options restrict
+    from the domain when the code is parsed.  A call that is resolved at run time (an untyped receiver,
+    call_object_method(), a method call reference) refused the builtin methods of such a class but not the methods
+    that a Qore class declares itself, such as an override of a builtin method that calls the inherited one: the
+    borrower then got what the override returns.  The domain of the class is checked against the restrictions of the
+    caller for those methods too, in every execution mode, also when the call site has seen an unrestricted caller
+*/
+class LentObjectDynamicDomainTest inherits QUnit::Test {
+    private {
+        #! the secret that the lent clients hold
+        const Secret = "PROXY-SECRET-9276";
+
+        #! the execution mode of the Programs that the running case creates
+        ExecMode em = EM_AST;
+    }
+
+    #! the code of the host: classes that inherit builtin classes of functional domains, and one with no domain
+    const HostSource = "%modern
+class NetPlain inherits HTTPClient {
+    constructor(hash<auto> opts) : HTTPClient(opts) {
+    }
+}
+class FsPlain inherits File {
+}
+# a class of the host that declares a method of its own: its code decides what it gives the borrower
+class NetOwn inherits HTTPClient {
+    constructor(hash<auto> opts) : HTTPClient(opts) {
+    }
+    string describe() {
+        return 'describe';
+    }
+}
+class NoDomain {
+    string name() {
+        return 'no-domain';
+    }
+}
+";
+
+    const BorrowerSource = "%modern
+string sub call_obj(object o, string m) {
+    try {
+        return (call_object_method(o, m)) ?? 'NOTHING';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub call_args(object o, string m) {
+    try {
+        return (call_object_method_args(o, m, ())) ?? 'NOTHING';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub untyped_pw(object o) {
+    try {
+        return (o.getProxyPassword()) ?? 'NOTHING';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub auto_pw(auto o) {
+    try {
+        return (o.getProxyPassword()) ?? 'NOTHING';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub untyped_describe(object o) {
+    try {
+        return (o.describe()) ?? 'NOTHING';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub untyped_name(object o) {
+    try {
+        return (o.name()) ?? 'NOTHING';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub untyped_enc(object o) {
+    try {
+        return (o.getEncoding()) ?? 'NOTHING';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+string sub ref_pw(object o) {
+    try {
+        code c = \\o.getProxyPassword();
+        return (c()) ?? 'NOTHING';
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+    #! the same call with a typed receiver, which the parse options of the borrower refuse when it is parsed
+    const TypedSource = "%modern
+string sub typed_pw(HTTPClient o) {
+    return o.getProxyPassword() ?? 'NOTHING';
+}
+";
+
+    constructor() : QUnit::Test("lent objects: dynamic calls follow the functional domains of the methods", "1.0", \ARGV) {
+        addTestCase("a builtin method of a class restricted from the network is refused", \networkTest());
+        addTestCase("the same call is refused after an unrestricted caller made it", \warmSiteTest());
+        addTestCase("the file system domain is refused as well", \fileSystemTest());
+        addTestCase("a method that a class of the host declares is checked against the domains that it declares",
+            \ownMethodTest());
+        addTestCase("a method of a class with no domain is not refused", \noDomainTest());
+        addTestCase("a typed call is refused when the borrower is parsed", \typedTest());
+        addTestCase("the host and an unrestricted Program use the object", \unrestrictedTest());
+        set_return_value(main());
+    }
+
+    #! returns a Program with the parse options \a po and the sources of the borrower parsed
+    private Program getBorrower(int po) {
+        Program p(po | PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setExecMode(em);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(BorrowerSource, "borrower");
+        return p;
+    }
+
+    #! creates the lent client of a class of the host's Program
+    private object getClient(Program host, string cls) {
+        return host.callFunction("new_client", cls, {
+            "url": "http://127.0.0.1:1",
+            "proxy": "http://pu:" + Secret + "@127.0.0.1:2",
+        });
+    }
+
+    #! returns the host's Program with its classes and the function that creates a client
+    private Program getHostWithFactory() {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setExecMode(em);
+        p.parse(HostSource + "
+object sub new_client(string cls, hash<auto> opts) {
+    if (cls == 'NetOwn') {
+        return new NetOwn(opts);
+    }
+    return new NetPlain(opts);
+}
+object sub new_file() {
+    return new FsPlain();
+}
+object sub new_no_domain() {
+    return new NoDomain();
+}
+", "host");
+        return p;
+    }
+
+    networkTest() {
+        foreach ExecMode m in (EM_AST, EM_IR, EM_JIT, EM_TIERED) {
+            em = m;
+            Program host = getHostWithFactory();
+            object o = getClient(host, "NetPlain");
+            # the borrower is restricted from the network with the parse options alone
+            Program p = getBorrower(PO_NO_NETWORK);
+            foreach string f in ("untyped_pw", "auto_pw", "ref_pw") {
+                assertEq("INVALID-FUNCTION-ACCESS", p.callFunction(f, o), f);
+            }
+            foreach string f in ("call_obj", "call_args") {
+                assertEq("INVALID-FUNCTION-ACCESS", p.callFunction(f, o, "getProxyPassword"), f);
+            }
+            # the host's object is as it was
+            assertEq(Secret, o.getProxyPassword(), "the host's own call");
+        }
+    }
+
+    #! calls the function \a f of \a restricted and of \a open many times, alternately, with \a args; returns what the open
+    #! Program got the first time that it did not get the secret, if any, and what the restricted Program got the first
+    #! time that it did not get the refusal, if any
+    private hash<auto> alternate(Program open, Program restricted, string f, list<auto> args) {
+        hash<auto> rv = {};
+        for (int i = 0; i < 300; ++i) {
+            string a = open.callFunctionArgs(f, args).toString();
+            string r = restricted.callFunctionArgs(f, args).toString();
+            if (a != Secret && !rv.open) {
+                rv.open = a;
+            }
+            if (r != "INVALID-FUNCTION-ACCESS" && !rv.restricted) {
+                rv.restricted = r;
+                rv.iteration = i;
+            }
+        }
+        return rv;
+    }
+
+    warmSiteTest() {
+        foreach ExecMode m in (EM_AST, EM_IR, EM_JIT, EM_TIERED) {
+            em = m;
+            Program host = getHostWithFactory();
+            object o = getClient(host, "NetPlain");
+            Program restricted = getBorrower(PO_NO_NETWORK);
+            Program open = getBorrower(0);
+            # a call site that an unrestricted caller made repeatedly (a hot site is compiled in the JIT modes) is checked
+            # against the next caller: no iteration gets the secret in the restricted Program, and the open one always does
+            foreach string f in ("untyped_pw", "auto_pw", "ref_pw") {
+                assertEq({}, alternate(open, restricted, f, (o,)), f);
+            }
+            assertEq({}, alternate(open, restricted, "call_obj", (o, "getProxyPassword")), "call_object_method");
+            assertEq({}, alternate(open, restricted, "call_args", (o, "getProxyPassword")), "call_object_method_args");
+        }
+    }
+
+    fileSystemTest() {
+        foreach ExecMode m in (EM_AST, EM_IR, EM_JIT, EM_TIERED) {
+            em = m;
+            Program host = getHostWithFactory();
+            object o = host.callFunction("new_file");
+            assertEq("UTF-8", o.getEncoding().upr(), "the host's file");
+            Program p = getBorrower(PO_NO_FILESYSTEM);
+            assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("untyped_enc", o), "untyped");
+            assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("call_obj", o, "getEncoding"), "call_object_method");
+            # a borrower restricted from the network only may use the file object
+            assertEq(o.getEncoding(), getBorrower(PO_NO_NETWORK).callFunction("untyped_enc", o),
+                "a borrower restricted from another domain");
+        }
+    }
+
+    ownMethodTest() {
+        foreach ExecMode m in (EM_AST, EM_IR, EM_JIT, EM_TIERED) {
+            em = m;
+            Program host = getHostWithFactory();
+            object o = getClient(host, "NetOwn");
+            Program p = getBorrower(PO_NO_NETWORK);
+            # the method declares no domain, as an override of a builtin method in the existing coverage of
+            # inherited-implementation-domain.qtest: it stays callable, and the inherited builtin
+            # method is refused
+            assertEq("describe", p.callFunction("untyped_describe", o), "own method");
+            assertEq("describe", p.callFunction("call_obj", o, "describe"), "own method by name");
+            assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("untyped_pw", o), "inherited builtin method");
+        }
+    }
+
+    noDomainTest() {
+        foreach ExecMode m in (EM_AST, EM_IR, EM_JIT, EM_TIERED) {
+            em = m;
+            Program host = getHostWithFactory();
+            object o = host.callFunction("new_no_domain");
+            Program p = getBorrower(PO_NO_NETWORK | PO_NO_FILESYSTEM);
+            assertEq("no-domain", p.callFunction("untyped_name", o), "untyped");
+            assertEq("no-domain", p.callFunction("call_obj", o, "name"), "call_object_method");
+        }
+    }
+
+    typedTest() {
+        foreach ExecMode m in (EM_AST, EM_IR, EM_JIT, EM_TIERED) {
+            em = m;
+            Program p(PO_NO_NETWORK | PO_NO_CHILD_PO_RESTRICTIONS);
+            p.setSandboxManager(new SandboxManager());
+            assertThrows("PARSE-EXCEPTION", "functional domain: NETWORK", \p.parse(), (TypedSource, "typed"));
+            # without the restriction the typed form parses
+            Program open(PO_NO_CHILD_PO_RESTRICTIONS);
+            open.parse(TypedSource, "typed-open");
+        }
+    }
+
+    unrestrictedTest() {
+        foreach ExecMode m in (EM_AST, EM_IR, EM_JIT, EM_TIERED) {
+            em = m;
+            Program host = getHostWithFactory();
+            object o = getClient(host, "NetPlain");
+            assertEq(Secret, o.getProxyPassword(), "typed");
+            assertEq(Secret, call_object_method(o, "getProxyPassword"), "call_object_method");
+            Program p = getBorrower(0);
+            assertEq(Secret, p.callFunction("untyped_pw", o), "an unrestricted Program, untyped");
+            assertEq(Secret, p.callFunction("call_obj", o, "getProxyPassword"), "an unrestricted Program, by name");
+        }
+    }
+}

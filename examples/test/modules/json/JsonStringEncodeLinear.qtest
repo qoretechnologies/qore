@@ -1,0 +1,315 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%disable-warning return-value-ignored
+
+%requires qore >= 2.0
+%requires json
+%requires QUnit
+
+%exec-class JsonStringEncodeLinearTest
+
+#! make_json() escapes the control characters of a string in time linear in its length (qore#9240)
+/** The escapes themselves are checked byte by byte, and the time bound compares the thread's CPU time for a string with
+    n control characters with the time for one with 4n of them: linear time is a ratio of about 4, the time of an
+    escape that moves the rest of the string for each control character (quadratic) is a ratio of about 16.  There is
+    no counter of the work of the encoder to bound; the bound is a ratio of the CPU times of one thread (the least of
+    several runs of each), so it does not depend on the speed of the machine, and has a margin of 2 for noise.
+*/
+public class JsonStringEncodeLinearTest inherits QUnit::Test {
+    private {
+        const SmallSize = 32 * 1024;
+        const LargeSize = 4 * SmallSize;
+        const Runs = 7;
+        const MaxRatio = 8.0;
+    }
+
+    constructor() : Test("JsonStringEncodeLinearTest", "1.0") {
+        addTestCase("every control character", \controlCharacters());
+        addTestCase("control characters among other text", \mixedText());
+        addTestCase("non-UTF-8 encodings", \otherEncodings());
+        addTestCase("control characters in keys and nested values", \keysAndNesting());
+        addTestCase("a sandbox limit stops the encoding of a large string", \sandboxTimeout());
+        addTestCase("a sandbox memory limit stops the encoding of a large string", \sandboxMemoryLimit());
+        addTestCase("the time is linear in the number of control characters", \linearTime());
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            addTestCase("each pass of the string escape checks for cancellation as often as the length of its text",
+                \cancellationChecks());
+            addTestCase("the reverse pass of the string escape is cancelled at each of its checks",
+                \reversePassCancellation());
+        }
+        set_return_value(main());
+    }
+
+    private string escapeOf(int c) {
+        switch (c) {
+            case 7: return "\\a";
+            case 8: return "\\b";
+            case 9: return "\\t";
+            case 10: return "\\n";
+            case 11: return "\\v";
+            case 12: return "\\f";
+            case 13: return "\\r";
+        }
+        return sprintf("\\u%04x", c);
+    }
+
+    controlCharacters() {
+        for (int c = 0; c < 32; ++c) {
+            string ch = chr(c);
+            string e = escapeOf(c);
+            assertEq("\"" + e + "\"", make_json(ch), sprintf("control character %d", c));
+            assertEq("\"a" + e + "b\"", make_json("a" + ch + "b"), sprintf("control character %d between text", c));
+            assertEq("\"" + e + e + e + "\"", make_json(ch + ch + ch), sprintf("control character %d repeated", c));
+            assertEq("\"" + e + "x\"", make_json(ch + "x"), sprintf("control character %d first", c));
+            assertEq("\"x" + e + "\"", make_json("x" + ch), sprintf("control character %d last", c));
+        }
+        # DEL is not escaped, nor are the characters after it
+        assertEq("\"\x7f\"", make_json("\x7f"));
+        assertEq("\" \"", make_json(" "));
+        # all of them together
+        string all;
+        string exp;
+        for (int c = 0; c < 32; ++c) {
+            all += chr(c);
+            exp += escapeOf(c);
+        }
+        assertEq("\"" + exp + "\"", make_json(all));
+    }
+
+    mixedText() {
+        assertEq("\"\\\"q\\\" \\\\ \\n \\\\n \\t/\\u0001\"", make_json("\"q\" \\ \n \\n \t/\x01"));
+        assertEq("\"\\\\\\u0000\\\\\"", make_json("\\\x00\\"));
+        assertEq("\"\\u0001\\\"\\u0002\\\\\\u0003\"", make_json("\x01\"\x02\\\x03"));
+        # multi-byte characters are written as they are, and the control characters around them are escaped
+        assertEq("\"\\nä\\u0001€\\r😀\\u001f\"", make_json("\nä\x01€\r😀\x1f"));
+        assertEq("\"ä€😀\"", make_json("ä€😀"));
+        assertEq("\"\"", make_json(""));
+        # a string with its first control character far from the start, and one with only control characters at the end
+        string plain = repeat("abcdefghij", 10000);
+        assertEq("\"" + plain + "\\n\"", make_json(plain + "\n"));
+        assertEq("\"\\n" + plain + "\"", make_json("\n" + plain));
+        assertEq("\"" + plain + "\\n" + plain + "\\t" + plain + "\"", make_json(plain + "\n" + plain + "\t" + plain));
+        assertEq("\"" + plain + "\"", make_json(plain));
+        # in a list, a hash, and with formatting
+        assertEq("[\"\\u0001\",\"a\\nb\"]", make_json(("\x01", "a\nb")));
+        assertEq("{\"k\\u0001\":\"v\\n\"}", make_json({"k\x01": "v\n"}));
+        assertEq("{\n  \"k\\u0001\": \"v\\n\"\n}", make_json({"k\x01": "v\n"}, JGF_ADD_FORMATTING));
+    }
+
+    otherEncodings() {
+        # the text is converted to the encoding of the output (UTF-8 by default)
+        string latin = convert_encoding("café\x01\n\"x\"", "ISO-8859-1");
+        assertEq("\"café\\u0001\\n\\\"x\\\"\"", make_json(latin));
+        string sjis = convert_encoding("日本\x02語\n", "Shift_JIS");
+        assertEq("\"日本\\u0002語\\n\"", make_json(sjis));
+        string ascii = convert_encoding("a\x03" + "b", "US-ASCII");
+        assertEq("\"a\\u0003b\"", make_json(ascii));
+    }
+
+    keysAndNesting() {
+        hash<auto> h = {"a\x01b": ("c\n", {"d\te": "f\x1fg"})};
+        assertEq("{\"a\\u0001b\":[\"c\\n\",{\"d\\te\":\"f\\u001fg\"}]}", make_json(h));
+        assertEq(h, parse_json(make_json(h)));
+    }
+
+    sandboxTimeout() {
+        SandboxManager sm();
+        sm.setWallTimeLimit(20);
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("%requires json\nstring sub enc(string s) { return make_json(s); }", "sandboxed");
+        string big = repeat("\x01", 16 * 1024 * 1024);
+        try {
+            p.callFunction("enc", big);
+            fail("make_json() returned instead of stopping at the limit");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("SANDBOX-TIMEOUT", ex.err, ex.err + ": " + ex.desc);
+            assertRegex("serializing JSON string", ex.desc);
+        }
+    }
+
+    #! the memory limit of the sandbox is checked while the string is escaped (the same limits as the old code, which
+    #! escaped in place, raised and returned at)
+    /** 128 KiB of control characters make an output of 786,434 bytes.  In a sandbox the string grows to its final size
+        by a quarter at a time, with a check after each step, as it grew when each escape was written in place: the
+        old code raised for a limit up to 896 KiB and returned the output from 1024 KiB on, and so does this code, and
+        the memory in use when it raises is a little over the limit (the exception says how much), not the 1.25 times
+        the output of one allocation of the final size, which was 3.75 times a limit of 256 KiB.
+    */
+    sandboxMemoryLimit() {
+        string ctl = repeat("\x01", 128 * 1024);
+        foreach int kib in (256, 400, 512, 700, 896) {
+            int limit = kib * 1024;
+            SandboxManager sm();
+            sm.setMemoryLimit(limit);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse("%requires json\nint sub enc(string s) { return make_json(s).size(); }", "sandboxed");
+            try {
+                int size = p.callFunction("enc", ctl);
+                fail(sprintf("make_json() returned %d bytes with a memory limit of %d", size, limit));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("SANDBOX-MEMORY-LIMIT", ex.err, ex.err + ": " + ex.desc);
+                assertRegex("serializing JSON string", ex.desc);
+                assertRegex(sprintf("memory limit of %d bytes", limit), ex.desc);
+                # "(N bytes in use)": about 1.25 times the limit at most (the old code: 1.22 times)
+                *list<string> m = (ex.desc =~ x/\((\d+) bytes in use\)/);
+                assertTrue(exists m, "the description gives the memory in use: " + ex.desc);
+                if (m) {
+                    assertLe(limit * 3 / 2, m[0].toInt(), sprintf("memory in use for a limit of %d", limit));
+                }
+            }
+        }
+        foreach int kib in (1024, 2048, 64 * 1024) {
+            SandboxManager sm();
+            sm.setMemoryLimit(kib * 1024);
+            Program p(PO_NEW_STYLE);
+            p.setSandboxManager(sm);
+            p.parse("%requires json\nint sub enc(string s) { return make_json(s).size(); }", "sandboxed");
+            assertEq(786434, p.callFunction("enc", ctl), sprintf("memory limit of %d KiB", kib));
+        }
+    }
+
+    #! the number of cancellation checks that the thread makes in a call of make_json() with the string in a sandbox
+    private int checksOf(string s) {
+        SandboxManager sm();
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("%requires json\nstring sub enc(string s) { return make_json(s); }", "sandboxed");
+%ifdef QoreDebug
+        # the program's own setup is not counted
+        p.callFunction("enc", "x");
+        int start = dbg_get_cancel_check_count();
+        p.callFunction("enc", s);
+        return dbg_get_cancel_check_count() - start;
+%else
+        # dbg_get_cancel_check_count() exists only in a debug build of the library, which cannot parse a call to it
+        # otherwise; the cases that use this method are added only when Option::HAVE_LIBRARY_DEBUGGING is set
+        throw "NO-DEBUG-BUILTIN", "dbg_get_cancel_check_count() is not available in a release build";
+%endif
+    }
+
+    #! each pass over the text checks for cancellation once per 100 bytes, so that no pass can run to its end after a limit
+    /** The scan finds the control characters and the reverse pass moves the text, and each is bounded only by the
+        length of the string.  A string without a control character is read by the scan alone (N / 100 checks); a
+        string of N control characters is read by the scan and moved by the reverse pass (2 * N / 100 checks, and the
+        steps of the growth of the buffer, which are a few more); the run of bytes that need no escape after the first
+        that does is moved by the same pass.  The counts are deterministic: they depend on neither the speed of the
+        machine nor its load.
+    */
+    cancellationChecks() {
+        const int N = 200000;
+        const int Per = N / 100;
+        const int Growth = 64;
+        string plain = repeat("a", N);
+        string ctl = repeat("\x01", N);
+        string lead = "\x01" + repeat("a", N - 1);
+        string tail = repeat("a", N - 1) + "\x01";
+        # one pass: the scan only
+        int cp = checksOf(plain);
+        assertGe(Per, cp, "the scan of a string with nothing to escape checks once per 100 bytes");
+        assertLe(Per + Growth, cp, "and a string with nothing to escape has no other pass");
+        # two passes: the scan, then the reverse pass over all of the bytes
+        int cc = checksOf(ctl);
+        assertGe(2 * Per, cc, "the scan and the reverse pass of a string of control characters check once per 100 bytes");
+        assertLe(2 * Per + Growth, cc, "the checks of the passes are the only ones that grow with the string");
+        # the first byte needs an escape and the others none: the reverse pass reads all of them
+        int cl = checksOf(lead);
+        assertGe(2 * Per, cl, "the reverse pass checks over the bytes that need no escape too");
+        assertLe(2 * Per + Growth, cl);
+        # the last byte needs an escape: the reverse pass has one byte to move, which a check is not needed for
+        int ct = checksOf(tail);
+        assertGe(Per, ct);
+        assertLe(Per + Growth, ct, "the reverse pass of a string whose escape is at its end has no bytes to check");
+    }
+
+    #! an interrupt at each check of the reverse pass ends the serialization, and the next serialization is whole
+    reversePassCancellation() {
+        const int N = 20000;
+        SandboxManager sm();
+        Program p(PO_NEW_STYLE);
+        p.setSandboxManager(sm);
+        p.parse("%requires json\nstring sub enc(string s) { return make_json(s); }", "sandboxed");
+        hash<string, string> inputs = {
+            "control characters": repeat("\x01", N),
+            "the first byte": "\x02" + repeat("a", N - 1),
+            "characters of several lengths": repeat("a\x03\u00e9\n", N),
+        };
+        foreach hash<auto> i in (inputs.pairIterator()) {
+            string expected = make_json(i.value);
+            assertEq(expected, p.callFunction("enc", i.value), "the string, serialized in the sandbox: " + i.key);
+            int n = i.value.size() / 100;
+            assertGe(10, n);
+            # the last check that every input reaches: the pass over a string with its first escape at byte 1 has
+            # one byte fewer
+            foreach int check in (1, 2, n / 2, n - 1) {
+                string what = sprintf("%s, check %d of %d", i.key, check, n);
+                json_dbg_interrupt_reverse_pass(check);
+                on_exit json_dbg_interrupt_reverse_pass(0);
+                try {
+                    p.callFunction("enc", i.value);
+                    fail("make_json() returned: " + what);
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("PROGRAM-INTERRUPTED", ex.err, what + ": " + ex.err + ": " + ex.desc);
+                    assertRegex("serializing JSON string", ex.desc, what);
+                }
+                sm.clearInterrupt();
+                json_dbg_interrupt_reverse_pass(0);
+                assertEq(expected, p.callFunction("enc", i.value), "the next serialization is whole: " + what);
+            }
+            # a check that the pass does not reach does not stop it
+            json_dbg_interrupt_reverse_pass(n + 10);
+            on_exit json_dbg_interrupt_reverse_pass(0);
+            assertEq(expected, p.callFunction("enc", i.value), "no interrupt before the check that is not reached: " + i.key);
+        }
+    }
+
+    private string repeat(string s, int n) {
+        string r = s;
+        while (r.size() * 2 <= n) {
+            r += r;
+        }
+        return r + substr(r, 0, n - r.size());
+    }
+
+    # the least CPU time of the thread for encoding the string in a number of runs
+    private int bestTimeNs(string s) {
+        int best = -1;
+        for (int i = 0; i < Runs; ++i) {
+            int t0 = get_thread_cpu_time_ns();
+            string j = make_json(s);
+            int t = get_thread_cpu_time_ns() - t0;
+            if (j.size() != 2 + 6 * s.size()) {
+                throw "BAD-OUTPUT", sprintf("encoded size %d for %d characters", j.size(), s.size());
+            }
+            if (best < 0 || t < best) {
+                best = t;
+            }
+        }
+        return best;
+    }
+
+    linearTime() {
+        try {
+            get_thread_cpu_time_ns();
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "UNSUPPORTED-OPERATION-ERROR") {
+                testSkip("the platform has no per-thread CPU clock");
+            }
+            rethrow;
+        }
+        string small = repeat("\x01", SmallSize);
+        string large = repeat("\x01", LargeSize);
+        # warm up the code and the allocator
+        make_json(small);
+        float ts = bestTimeNs(small);
+        float tl = bestTimeNs(large);
+        float ratio = tl / (ts > 0.0 ? ts : 1.0);
+        printf("time for %d control characters: %d ns, for %d: %d ns, ratio %.2f (limit %.1f)\n", SmallSize, ts,
+            LargeSize, tl, ratio, MaxRatio);
+        assertTrue(ratio < MaxRatio, sprintf("4x the control characters took %.2f times as long", ratio));
+    }
+}

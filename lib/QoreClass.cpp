@@ -1062,14 +1062,7 @@ bool qore_class_private::lookupNamespaceOwnerLocked(qore_ns_private*& n, QorePro
     return true;
 }
 
-qore_ns_private* qore_class_private::enterNamespaceSlow(QoreNamespaceEntry& h, qore_ns_private* n0) const {
-    // the state read after the namespace n0 is that of n0 or of a later namespace (see enterNamespace())
-    if (ns_pgm.load(std::memory_order_acquire)
-            && ns_pgm_module_lifetime.load(std::memory_order_acquire) && qore_module_lifetime_active()
-            && decl_ns.load(std::memory_order_acquire) == n0) {
-        // a module's Program stays allocated, with its namespaces, while any code can run (module lifetime)
-        return n0;
-    }
+qore_ns_private* qore_class_private::enterNamespaceSlow(QoreNamespaceEntry& h) const {
     // a thread unknown to Qore can neither be in the Program nor take the runtime namespace lock
     if (!is_valid_qore_thread()) {
         QoreProgram* p;
