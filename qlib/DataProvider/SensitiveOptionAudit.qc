@@ -27,7 +27,7 @@ public namespace DataProvider {
 #! An option that looks like it holds a credential and is not declared sensitive
 /** @see SensitiveOptionAudit
 
-    @since %DataProvider 3.15
+    @since %DataProvider 3.22
 */
 public hashdecl SensitiveOptionFinding {
     #! what declares the option: a connection scheme or a data provider factory
@@ -80,7 +80,7 @@ assertEq((), findings);
     @see @ref ConnectionProvider::ConnectionSchemeOptionAudit "ConnectionSchemeOptionAudit" for the check of the
     registered connection schemes
 
-    @since %DataProvider 3.15
+    @since %DataProvider 3.22
 */
 public class SensitiveOptionAudit {
     public {

@@ -25,7 +25,7 @@
 #! the ConnectionProvider namespace
 public namespace ConnectionProvider {
 #! How the audit creates a connection of a scheme to read the connection's own declaration of its options
-/** @since %ConnectionProvider 3.2
+/** @since %ConnectionProvider 3.7
 */
 public hashdecl ConnectionSchemeAuditCreateInfo {
     #! the URL of the connection; default: \c "<scheme>://localhost"
@@ -55,7 +55,7 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
 assertEq((), findings);
     @endcode
 
-    @since %ConnectionProvider 3.2
+    @since %ConnectionProvider 3.7
 */
 public class ConnectionSchemeOptionAudit {
     private {
@@ -150,7 +150,7 @@ public class ConnectionSchemeOptionAudit {
         @return a finding for each option that the connection shows and whose name holds a credential, and one if the
         information cannot be read
 
-        @since %ConnectionProvider 3.2
+        @since %ConnectionProvider 3.7
     */
     static list<hash<DataProvider::SensitiveOptionFinding>> checkConnection(string owner, AbstractConnection conn,
             *hash<string, string> allowed) {
