@@ -162,6 +162,31 @@ public class AbstractGuardrailRule {
     */
     abstract hash<GuardrailResult> evaluate(string text, *hash<auto> ctx);
 
+    #! Returns True if the rule redacts what it finds in the text it evaluates
+    /** A rule that redacts gives the text without what it found as the \c modified_text of its result, and gives
+        the same text from @ref redactText().  This implementation returns False.
+
+        @since QoreGuardrails 1.1
+    */
+    bool redacts() {
+        return False;
+    }
+
+    #! Removes from a text what this rule removes from the text that it evaluates
+    /** @ref GuardrailEngine applies it to the violations that the rules before a redacting rule reported (their
+        details, redacted texts and metadata), so that a chain's result does not give back what a later rule
+        redacted: an LLM-based rule's reason or an error can quote the text that it checked.
+
+        @param text the text to redact
+
+        @return the text without what this rule redacts; this implementation returns the text unchanged
+
+        @since QoreGuardrails 1.1
+    */
+    string redactText(string text) {
+        return text;
+    }
+
     #! Returns the rule's effective direction
     /** Returns the config override if set, otherwise the class default.
         Subclasses override this to set their natural default.

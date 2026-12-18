@@ -5553,6 +5553,9 @@ class DataProviderMLProcessorsTest inherits QUnit::Test {
             "guardrail-transform should redact the PII value in the text column");
         assertTrue(out._guardrail_violations[1].size() >= 1,
             "redacted record should include guardrail violation metadata");
+        assertEq("email detected", out._guardrail_violations[1][0].detail);
+        assertEq(-1, index(sprintf("%y", out), "test@example.com"),
+            "the record has neither the redacted value nor a violation that gives it back");
     }
 
     embedTextDataFrameOnnxShape() {

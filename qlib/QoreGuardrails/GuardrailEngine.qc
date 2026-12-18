@@ -28,6 +28,11 @@ public namespace QoreGuardrails {
 /** Evaluates rules in order, collecting violations. By default, short-circuits
     on the first critical violation. Set \c evaluate_all to override.
 
+    A rule that redacts what it finds (@ref QoreGuardrails::PiiDetector "PiiDetector" with the \c "redact" action)
+    gives the rules after it the redacted text, and removes what it redacts from the violations of the rules before
+    it as well (their details, redacted texts and the strings of their metadata), as an LLM-based rule's reason or
+    an error can quote the text that it checked; the result then gives back nothing that the chain redacted.
+
     Rules are filtered by direction: \c evaluateInput() only runs rules with
     direction "input" or "both", and \c evaluateOutput() only runs rules with
     direction "output" or "both".
@@ -315,6 +320,11 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
             hash<GuardrailResult> result = rule.evaluate(eval_text, ctx);
             ++evaluated;
 
+            # what a redacting rule removes is removed from the violations of the rules before it as well, whose
+            # details and metadata can quote the text that they checked
+            if (all_violations && rule.redacts()) {
+                all_violations = map redactViolation($1, rule), all_violations;
+            }
             if (result.violations) {
                 all_violations += result.violations;
             }
@@ -339,6 +349,41 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
             "rules_evaluated": evaluated,
             "duration_ms": elapsed_ms,
         };
+    }
+
+    #! Returns the violation with what the given rule redacts removed from its texts
+    private static hash<GuardrailViolation> redactViolation(hash<GuardrailViolation> v, AbstractGuardrailRule rule) {
+        v.detail = rule.redactText(v.detail);
+        if (exists v.redacted_text) {
+            v.redacted_text = rule.redactText(v.redacted_text);
+        }
+        if (v.metadata) {
+            v.metadata = redactValue(v.metadata, rule);
+        }
+        return v;
+    }
+
+    #! Returns the value with what the given rule redacts removed from every string in it
+    private static auto redactValue(auto v, AbstractGuardrailRule rule) {
+        switch (v.typeCode()) {
+            case NT_STRING:
+                return rule.redactText(v);
+            case NT_HASH: {
+                hash<auto> h = {};
+                foreach hash<auto> i in (v.pairIterator()) {
+                    h{i.key} = redactValue(i.value, rule);
+                }
+                return h;
+            }
+            case NT_LIST: {
+                list<auto> l = ();
+                foreach auto e in (v) {
+                    push l, redactValue(e, rule);
+                }
+                return l;
+            }
+        }
+        return v;
     }
 
     #! Checks if any violation has critical severity

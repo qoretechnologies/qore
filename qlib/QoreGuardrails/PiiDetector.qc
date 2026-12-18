@@ -45,6 +45,10 @@ public namespace QoreGuardrails {
     - \b redact: replace PII with placeholder text and pass
     - \b warn: report violations but pass
 
+    Each value found is reported by a violation whose \c detail names its type (\c "email detected", for example)
+    and whose \c metadata has it as \c pii_type; a violation never holds the value itself, with any action, so that
+    the violations can be logged or stored without the personal data that the rule found.
+
     @par Example: Detect and redact PII in text
     @code{.py}
 PiiDetector pii("critical", {"action": "redact"});
@@ -328,6 +332,69 @@ public class PiiDetector inherits AbstractGuardrailRule {
 
     hash<GuardrailResult> evaluate(string text, *hash<auto> ctx) {
         int start_us = clock_get_monotonic_us();
+        list<hash<auto>> findings = findPii(text);
+
+        if (!findings) {
+            hash<GuardrailResult> result = makePassResult();
+            result.duration_ms = getElapsedMs(start_us);
+            return result;
+        }
+
+        # Build violations: they name the type of each value found, never the value, so that what the rule redacts
+        # does not come back in the violations, nor in the logs or records that keep them
+        list<hash<GuardrailViolation>> violations = ();
+        foreach hash<auto> finding in (findings) {
+            push violations, <GuardrailViolation>{
+                "rule": getRuleName(),
+                "severity": severity,
+                "detail": sprintf("%s detected", finding.pii_type),
+                "metadata": {"pii_type": finding.pii_type},
+            };
+        }
+
+        # Redact if requested
+        *string modified;
+        if (action == ACTION_REDACT) {
+            modified = redactFindings(text, findings);
+        }
+
+        bool passed = (action == ACTION_WARN || action == ACTION_REDACT);
+
+        return <GuardrailResult>{
+            "passed": passed,
+            "violations": violations,
+            "modified_text": modified,
+            "rules_evaluated": 1,
+            "duration_ms": getElapsedMs(start_us),
+        };
+    }
+
+    #! Returns True if the rule redacts the PII that it finds (the \c "redact" action)
+    /** @since QoreGuardrails 1.1
+    */
+    bool redacts() {
+        return action == ACTION_REDACT;
+    }
+
+    #! Replaces the PII in the given text with the placeholders of its types, as this rule redacts it
+    /** @param text the text to redact
+
+        @return the text with every PII value that this rule detects replaced with the placeholder of its type
+        (\c "[EMAIL_REDACTED]" for example); the text unchanged when it holds none, or when the rule does not redact
+        (its action is \c "block" or \c "warn")
+
+        @since QoreGuardrails 1.1
+    */
+    string redactText(string text) {
+        if (action != ACTION_REDACT) {
+            return text;
+        }
+        list<hash<auto>> findings = findPii(text);
+        return findings ? redactFindings(text, findings) : text;
+    }
+
+    #! Returns the PII values found in the text, each with its type
+    private list<hash<auto>> findPii(string text) {
         list<hash<auto>> findings = ();
 
         if (enabled_types{PII_EMAIL}) {
@@ -382,44 +449,16 @@ public class PiiDetector inherits AbstractGuardrailRule {
             }
         }
 
-        if (!findings) {
-            hash<GuardrailResult> result = makePassResult();
-            result.duration_ms = getElapsedMs(start_us);
-            return result;
-        }
+        return findings;
+    }
 
-        # Build violations
-        list<hash<GuardrailViolation>> violations = ();
+    #! Replaces each value found with the placeholder of its type
+    private string redactFindings(string text, list<hash<auto>> findings) {
         foreach hash<auto> finding in (findings) {
-            push violations, <GuardrailViolation>{
-                "rule": getRuleName(),
-                "severity": severity,
-                "detail": sprintf("%s detected: %s", finding.pii_type, finding.matched),
-                "metadata": {"pii_type": finding.pii_type},
-            };
+            string placeholder = sprintf("[%s_REDACTED]", finding.pii_type.upr());
+            text = regex_subst(text, regex_escape(finding.matched), placeholder, RE_Global);
         }
-
-        # Redact if requested
-        *string modified;
-        if (action == ACTION_REDACT) {
-            string redacted = text;
-            foreach hash<auto> finding in (findings) {
-                string placeholder = sprintf("[%s_REDACTED]", finding.pii_type.upr());
-                redacted = regex_subst(redacted, regex_escape(finding.matched),
-                    placeholder, RE_Global);
-            }
-            modified = redacted;
-        }
-
-        bool passed = (action == ACTION_WARN || action == ACTION_REDACT);
-
-        return <GuardrailResult>{
-            "passed": passed,
-            "violations": violations,
-            "modified_text": modified,
-            "rules_evaluated": 1,
-            "duration_ms": getElapsedMs(start_us),
-        };
+        return text;
     }
 
     #! Detects all matches of a pattern in text

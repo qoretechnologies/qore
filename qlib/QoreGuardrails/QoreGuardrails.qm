@@ -32,7 +32,7 @@
 %requires json
 
 module QoreGuardrails {
-    version = "1.0.0";
+    version = "1.1.0";
     desc = "user module providing input and output guardrails for AI-powered "
         "chat endpoints including PII detection, prompt injection detection, "
         "topic restriction, and output format enforcement";
@@ -96,6 +96,13 @@ if (!result.passed) {
     @endcode
 
     @section qoreguardrailsrelnotes QoreGuardrails Module Release Notes
+
+    @subsection qoreguardrails_1_1 QoreGuardrails Module Version 1.1
+    - security: a violation of @ref QoreGuardrails::PiiDetector "PiiDetector" names the type of the PII that it found,
+      no longer the value, with every action, and @ref QoreGuardrails::GuardrailEngine "GuardrailEngine" removes what
+      a redacting rule redacts from the violations of the rules before it in the chain, whose LLM reasons or errors
+      can quote the text
+      (<a href="https://github.com/qoretechnologies/qore/issues/9478">issue 9478</a>)
 
     @subsection qoreguardrails_1_0 QoreGuardrails Module Version 1.0
     - initial release
