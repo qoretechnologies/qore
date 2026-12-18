@@ -2039,7 +2039,12 @@ authenticate();
       or remove through a reference or a weak list or hash reference that the object holds; to change those, it
       registers a new value, which the registration checks in full.  A weak reference that the object holds counts as
       no reference to its target: a change that drops one is allowed, and its target, which it does not hold, stays
-      as it is
+      as it is.  A builtin method that removes a queue, an observer or a callback that the object uses is such a drop
+      too (such as @ref Qore::SQL::Datasource::clearMutationObserver() "Datasource::clearMutationObserver()" or
+      @ref Qore::Socket::clearWarningQueue() "Socket::clearWarningQueue()"); nor can it attach code or storage to a
+      registered %Program: the methods of @ref Qore::Program "Program" that import, parse, commit or load into it
+      refuse it, as do the methods of @ref Qore::ProgramControl "ProgramControl" that change a %Program that no
+      sandbox governs
     - code that a sandbox with an isolation domain governs changes nothing, and restricted code changes nothing of an
       object that is also a @ref sandbox_shared_objects "shared object"; consuming the values of a registered queue is
       its use, which stays allowed
