@@ -326,7 +326,8 @@ public sub reg_scheme(string scheme) {
 ";
 
 #! the source of a module whose initialization makes a deferred registration of the given kind (\c "app",
-#! \c "action" or \c "lazy") with a data provider factory; the name of the module and of the app are given
+#! \c "action" or \c "lazy") with a data provider factory, or registers a lazy value whose builder registers one
+#! (\c "value"); the name of the module and of the app are given
 const ModuleSource = "%%modern
 %%requires DataProvider
 
@@ -367,6 +368,12 @@ public namespace %s {
 public class Fixture {
     public {
         static bool init_ran;
+        static int value_id;
+    }
+
+    #! returns the lazy value of the \"value\" kind: only the module's code can read it
+    static auto getValue() {
+        return DataProviderActionCatalog::getLazyValue(Fixture::value_id);
     }
 
     static init() {
@@ -389,6 +396,15 @@ public class Fixture {
                 Fixture::init_ran = True;
                 DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
                 DataProvider::registerFactory(new F(app.name));
+            });
+            return;
+        }
+        if (kind == \"value\") {
+            # a lazy value whose builder registers a factory of the module: the builder is the module's code
+            Fixture::value_id = DataProviderActionCatalog::registerLazyValue(sub () {
+                Fixture::init_ran = True;
+                DataProvider::registerFactory(new F(app.name));
+                return 1;
             });
             return;
         }
@@ -498,6 +514,8 @@ class RestrictedPendingRegistrationsTest inherits QUnit::Test {
         addTestCase("the registries that publish refuse restricted code for its restrictions", \registriesTest());
         addTestCase("a module that restricted code loads first by its path has its registrations refused at its load",
             \byPathModuleTest());
+        addTestCase("the builder of a lazy value of a module that restricted code loads first does not run as trusted "
+            "code", \byPathLazyValueTest());
         addTestCase("a library module that restricted code loads first keeps its registrations deferred",
             \libraryModuleTest());
         addTestCase("code without restrictions cannot register an initialization that restricted code created",
@@ -518,6 +536,8 @@ class RestrictedPendingRegistrationsTest inherits QUnit::Test {
             \valueHoldingObjectsTest());
         addTestCase("only code without restrictions attributes a pending app to a module that is not its own",
             \moduleContextTest());
+        addTestCase("an initialization that cannot be checked for what restricted code created is refused",
+            \uncheckableTest());
         set_return_value(main());
     }
 
@@ -665,6 +685,42 @@ public bool sub stored() {
             assertEq((), DataProviderActionCatalog::getInitializationFailures((app.name,)), kind + ": no failure");
             assertEq(NOTHING, DataProvider::getFactory(app.name), kind + ": no factory");
         }
+    }
+
+    byPathLazyValueTest() {
+        # a module that restricted code loads first by its path takes its restrictions; it registers a lazy value
+        # whose builder registers a factory of a class that the module declares.  The builder runs on the thread of
+        # the first reader, here a trusted deferred initialization of the host that reads the value through a
+        # Program without restrictions: the builder is checked as the module's own code, so the factory is refused
+        # and the refusal is raised to the reader, as the initialization's failure
+        string dir = make_tmp_dir("q8245c-");
+        on_exit remove_tree(dir);
+        string mod = "Q8245cByPathValue";
+        string path = dir + "/" + mod + ".qm";
+        hash<auto> app = newApp("path-value");
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf(ModuleSource, mod, mod, mod, app.name, "value"));
+        f.close();
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        # the load registers only the lazy value, which is not built
+        assertEq(NOTHING, p.callFunction("load", path), "load");
+
+        # a Program of the host without restrictions that reads the value through the module's code
+        Program h(PO_NEW_STYLE);
+        h.parse(sprintf("%%requires %s\nauto sub get() { return %s::Fixture::getValue(); }\n", path, mod), "reader");
+        hash<auto> reader_app = newApp("path-value-reader");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(reader_app.name);
+        DataProviderActionCatalog::registerPendingApp(reader_app.name, sub () {
+            h.callFunction("get");
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(reader_app));
+        });
+        assertEq("none", read("host", reader_app.name), "the initialization failed");
+        list<hash<auto>> failures = DataProviderActionCatalog::getInitializationFailures((reader_app.name,));
+        assertEq(1, failures.size(), "one failure");
+        assertRegex("DATA-PROVIDER-REGISTRATION-DENIED.*an object of class 'F' that records the restrictions of the "
+            "code that created it or declared its class", sprintf("%y", failures[0]), "the builder's refusal");
+        assertEq(NOTHING, DataProvider::getFactory(app.name), "no factory");
     }
 
     libraryModuleTest() {
@@ -1130,6 +1186,69 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
                 "cannot be read", \DataProviderActionCatalog::registerPendingApp(), (app.name, i.value(app)), i.key);
             assertEq("none", read("host", app.name), i.key + ": not registered");
         }
+    }
+
+    uncheckableTest() {
+        # an initialization of the registrant that reaches nothing that restricted code created, but whose check
+        # cannot decide that, is refused (fails closed): a value nested deeper than the check follows, a lock that
+        # another thread holds and a check stopped by a limit; the same initialization is accepted when it can be
+        # checked, so that the refusal is for the check alone
+        string uncheckable = "^the initialization of application .* cannot be registered to run later as the code "
+            "of the registrant: SANDBOX-REGISTRATION-ERROR: the value cannot be checked for what restricted code "
+            "created \\(";
+
+        # plain data of the registrant nested deeper than the check follows (no cause of a restricted origin)
+        auto deep = 1;
+        for (int i = 0; i < 300; ++i) {
+            deep = (deep,);
+        }
+        hash<auto> app_deep = newApp("uncheckable-deep");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app_deep.name);
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", uncheckable + "a value that is nested too deeply",
+            \DataProviderActionCatalog::registerPendingApp(), (app_deep.name, sub () { auto v = deep; }), "deep");
+        assertEq("none", read("host", app_deep.name), "deep: not registered");
+
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the busy and stopped checks need a debug build");
+        }
+
+        # a variable that a reference of the initialization designates, whose lock another thread holds: the check
+        # waits for no lock
+        hash<auto> app = newApp("uncheckable-busy");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        int n = 1;
+        reference<int> r = \n;
+        code init_ref = sub () {
+            if (r == 1) {
+                DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
+            }
+        };
+        {
+            call_function("dbg_registration_reference_busy", 1);
+            on_exit call_function("dbg_registration_reference_busy", 0);
+            assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", uncheckable + "a variable that a reference of the value "
+                "designates, whose lock another thread holds", \DataProviderActionCatalog::registerPendingApp(),
+                (app.name, init_ref), "busy");
+        }
+        assertEq("none", read("host", app.name), "busy: not registered");
+        DataProviderActionCatalog::registerPendingApp(app.name, init_ref);
+        assertEq("app", read("host", app.name), "busy: registered when the lock is free");
+
+        # a check stopped at a checkpoint (every 4096 values), as a limit or the cancellation of the thread stops it
+        list<int> many = range(1, 5000);
+        hash<auto> app2 = newApp("uncheckable-stopped");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app2.name);
+        code init_many = sub () {
+            if (many.size() == 5000) {
+                DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app2));
+            }
+        };
+        call_function("dbg_registered_change_check_stop");
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", uncheckable + "a value whose check was stopped at a "
+            "checkpoint", \DataProviderActionCatalog::registerPendingApp(), (app2.name, init_many), "stopped");
+        assertEq("none", read("host", app2.name), "stopped: not registered");
+        DataProviderActionCatalog::registerPendingApp(app2.name, init_many);
+        assertEq("app", read("host", app2.name), "stopped: registered when the check runs to its end");
     }
 
     moduleContextTest() {
