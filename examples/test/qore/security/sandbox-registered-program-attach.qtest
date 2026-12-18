@@ -1,0 +1,271 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-debugger
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRegisteredProgramAttachTest
+
+#! Code that a sandbox governs attaches no code or storage to a registered Program by name (qore#6948)
+/** A Program that a process-wide registration accepted runs for every user of the registry: the methods that give it
+    code or storage by name (importFunction(), importGlobalVariable(), importClass(), importHashDecl(),
+    parseCommit(), the module loaders, the importSystem*() methods and issueModuleCmd()) are refused to code that a
+    sandbox governs as an attach to a registered object, and allowed for a Program that is not registered and to host
+    code.  The debugging API (ProgramControl) changes no Program that no sandbox governs for governed code, as its
+    object is not the registered one.
+*/
+
+#! the host lends its caller the registered value under \a key
+auto sub host_registry_get(string key) {
+    return get_app_registry(key);
+}
+
+#! the Programs that the host lends its callers, which are not registered
+our hash<string, Program> lent_programs;
+
+#! the host lends its caller a Program that is not registered
+Program sub host_program(string key) {
+    return lent_programs{key};
+}
+
+#! the ProgramControl objects that the host lends its callers
+our hash<string, ProgramControl> lent_controls;
+
+#! the host lends its caller a ProgramControl
+ProgramControl sub host_control(string key) {
+    return lent_controls{key};
+}
+
+class SandboxRegisteredProgramAttachTest inherits QUnit::Test {
+    private {
+        hash<string, bool> reg_keys;
+        const TenantSource = "
+class TBox {}
+
+hashdecl THash {
+    int a = 1;
+}
+
+our auto tg = 'tenant';
+
+string sub tenant_fn() {
+    return 'tenant';
+}
+
+string sub run(code c) {
+    try {
+        return sprintf('%y', c());
+    } catch (hash<ExceptionInfo> ex) {
+        return 'error: ' + ex.err;
+    }
+}
+
+Program sub get(string key, bool registered) {
+    return registered ? host_registry_get(key) : host_program(key);
+}
+
+string sub import_function(string key, bool registered) {
+    return run(sub () { get(key, registered).importFunction('tenant_fn'); return 'done'; });
+}
+
+string sub import_function_as(string key, bool registered) {
+    return run(sub () { get(key, registered).importFunction('tenant_fn', 'tenant_fn2'); return 'done'; });
+}
+
+string sub import_global(string key, bool registered) {
+    return run(sub () { get(key, registered).importGlobalVariable('tg'); return 'done'; });
+}
+
+string sub import_class(string key, bool registered) {
+    return run(sub () { get(key, registered).importClass('TBox'); return 'done'; });
+}
+
+string sub import_hashdecl(string key, bool registered) {
+    return run(sub () { get(key, registered).importHashDecl('THash'); return 'done'; });
+}
+
+string sub parse_commit(string key, bool registered) {
+    return run(sub () { get(key, registered).parseCommit(); return 'done'; });
+}
+
+string sub load_mod(string key, bool registered) {
+    return run(sub () { get(key, registered).loadModule('Util'); return 'done'; });
+}
+
+string sub import_system_api(string key, bool registered) {
+    return run(sub () { get(key, registered).importSystemApi(); return 'done'; });
+}
+
+string sub import_system_functions(string key, bool registered) {
+    return run(sub () { get(key, registered).importSystemFunctions(); return 'done'; });
+}
+
+string sub issue_module_cmd(string key, bool registered) {
+    return run(sub () { get(key, registered).issueModuleCmd('Util', 'x'); return 'done'; });
+}
+
+string sub control_set_global(string key) {
+    return run(sub () { host_control(key).setGlobalVarValue('g', 1); return 'done'; });
+}
+
+string sub control_delete_breakpoints(string key) {
+    return run(sub () { host_control(key).deleteAllBreakpoints(); return 'done'; });
+}
+";
+    }
+
+    constructor() : Test("SandboxRegisteredProgramAttachTest", "1.0") {
+        addTestCase("importFunction() into a registered Program", \importFunctionTest());
+        addTestCase("importGlobalVariable() into a registered Program", \importGlobalTest());
+        addTestCase("importClass() and importHashDecl() into a registered Program", \importTypeTest());
+        addTestCase("parseCommit() of a registered Program", \parseCommitTest());
+        addTestCase("module and system API loads into a registered Program", \loadTest());
+        addTestCase("the host attaches to its own registered Program", \hostTest());
+        addTestCase("ProgramControl of a Program of the host", \programControlTest());
+        set_return_value(main());
+    }
+
+    globalTearDown() {
+        foreach string k in (reg_keys.keyIterator()) {
+            set_app_registry(k, NOTHING);
+        }
+        remove lent_programs;
+        remove lent_controls;
+    }
+
+    private Program tenant() {
+        Program p(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        p.importFunction("host_registry_get");
+        p.importFunction("host_program");
+        p.importFunction("host_control");
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        # trusted (governed): it may use the objects that its host lends it
+        sm.setUncontrolledApiPolicy(True);
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    #! a Program of the host
+    private Program hostProgram(*string pending) {
+        Program hp(PO_NEW_STYLE);
+        if (pending) {
+            # left pending: the commit is the call checked
+            hp.parsePending("our auto g; " + pending, "host-pending");
+            return hp;
+        }
+        hp.parse("our auto g;", "host-program");
+        hp.run();
+        return hp;
+    }
+
+    #! registers \a v in the process-wide app registry under a key of this test
+    private string register(string name, auto v) {
+        string k = sprintf("q6948fu9-%s-%d", name, getpid());
+        reg_keys{k} = True;
+        set_app_registry(k, v);
+        return k;
+    }
+
+    #! lends \a hp unregistered under \a name
+    private string lend(string name, Program hp) {
+        lent_programs{name} = hp;
+        return name;
+    }
+
+    #! the call \a func is refused for a registered Program, and allowed for one that is not
+    private checkPair(Program p, string func, Program reg, Program unreg) {
+        string k = register(func, reg);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction(func, k, True), func + " registered");
+        assertEq("\"done\"", p.callFunction(func, lend(func, unreg), False), func + " not registered");
+    }
+
+    importFunctionTest() {
+        Program p = tenant();
+        Program reg = hostProgram();
+        Program unreg = hostProgram();
+        checkPair(p, "import_function", reg, unreg);
+        # a reader of the registry would run the tenant's code as the host's
+        assertThrows("NO-FUNCTION", \reg.callFunction(), "tenant_fn");
+        assertEq("tenant", unreg.callFunction("tenant_fn"));
+
+        reg = hostProgram();
+        unreg = hostProgram();
+        checkPair(p, "import_function_as", reg, unreg);
+        assertThrows("NO-FUNCTION", \reg.callFunction(), "tenant_fn2");
+        assertEq("tenant", unreg.callFunction("tenant_fn2"));
+    }
+
+    importGlobalTest() {
+        Program p = tenant();
+        Program reg = hostProgram();
+        Program unreg = hostProgram();
+        checkPair(p, "import_global", reg, unreg);
+        assertEq(NOTHING, reg.getGlobalVariable("tg"));
+        assertEq("tenant", unreg.getGlobalVariable("tg"));
+    }
+
+    importTypeTest() {
+        Program p = tenant();
+        checkPair(p, "import_class", hostProgram(), hostProgram());
+        checkPair(p, "import_hashdecl", hostProgram(), hostProgram());
+    }
+
+    parseCommitTest() {
+        Program p = tenant();
+        Program reg = hostProgram("int sub pending_fn() { return 1; }");
+        Program unreg = hostProgram("int sub pending_fn() { return 1; }");
+        checkPair(p, "parse_commit", reg, unreg);
+        # the pending code is not committed
+        assertThrows("NO-FUNCTION", \reg.callFunction(), "pending_fn");
+        assertEq(1, unreg.callFunction("pending_fn"));
+    }
+
+    loadTest() {
+        Program p = tenant();
+        checkPair(p, "load_mod", hostProgram(), hostProgram());
+        checkPair(p, "import_system_api", hostProgram(), hostProgram());
+        checkPair(p, "import_system_functions", hostProgram(), hostProgram());
+        # issueModuleCmd() is refused before the module is asked; Util has no module command, so it fails when not
+        # registered
+        string k = register("issue_module_cmd", hostProgram());
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("issue_module_cmd", k, True));
+        assertNeq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("issue_module_cmd",
+            lend("issue_module_cmd", hostProgram()), False));
+    }
+
+    hostTest() {
+        Program hp = hostProgram("int sub pending_fn() { return 2; }");
+        register("host", hp);
+        hp.importGlobalVariable("lent_programs");
+        hp.parseCommit();
+        assertEq(2, hp.callFunction("pending_fn"));
+        hp.loadModule("Util");
+    }
+
+    programControlTest() {
+        Program p = tenant();
+        Program hp = hostProgram();
+        lent_controls.host = ProgramControl::resolveProgramId(hp.getProgramId());
+        assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("control_set_global", "host"));
+        assertEq(NOTHING, hp.getGlobalVariable("g"));
+        assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("control_delete_breakpoints", "host"));
+        # the host changes it
+        lent_controls.host.setGlobalVarValue("g", 2);
+        assertEq(2, hp.getGlobalVariable("g"));
+        # a ProgramControl of a sandboxed Program: allowed
+        Program sp = tenant();
+        sp.parsePending("our auto g;", "tenant-g");
+        sp.parseCommit();
+        lent_controls.tenant = ProgramControl::resolveProgramId(sp.getProgramId());
+        assertEq("\"done\"", p.callFunction("control_set_global", "tenant"));
+        assertEq(1, sp.getGlobalVariable("g"));
+    }
+}
