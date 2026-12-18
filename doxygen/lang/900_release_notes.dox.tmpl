@@ -96,6 +96,11 @@
     so rebuild AOT callers and check code that inspects result types or writes other types into rows or vectors,
     as assignments can now convert the value or raise a type error (<a href="https://github.com/qoretechnologies/qore/issues/9460">issue 9460</a>).
 
+    @par Sandboxed Code Cannot Give a Sandbox That It Creates Looser Limits Than Its Own
+    A @ref Qore::SandboxManager "SandboxManager" that sandboxed or restricted code creates starts with its creator's
+    resource limits where they are tighter, and its limit setters raise \c SANDBOX-ACCESS-ERROR for a looser limit
+    (see @ref sandbox_limit_caps; <a href="https://github.com/qoretechnologies/qore/issues/9420">issue 9420</a>).
+
     @par Chained Implied Constructor Calls Raise a Parse Error
     Chained call arguments on an implied constructor declaration such as <tt>MyClass x(1)(2);</tt> now raise
     \c INVALID-CODE-REFERENCE-CALL at parse time instead of silently discarding the first argument list on local

@@ -3946,6 +3946,53 @@ DLLLOCAL bool qore_calling_code_sandbox_allows_uncontrolled_apis();
 */
 DLLLOCAL void qore_sandbox_manager_record_creator(const QoreSandboxManager* sm);
 
+//! The resource limits of the sandboxes that govern the calling code (qore#9420)
+/** Each value is the tightest limit of the sandboxes that govern the code: those of its calls (the wall-time, CPU-time,
+    stack and memory limits of the call budgets of the thread, see QoreSandboxBudgetStack) and that of the sandbox that
+    its threads are counted against (see QoreInheritedSandbox::capture()); 0 if none of them has the limit.
+*/
+struct QoreSandboxLimitCaps {
+    //! the most threads at once
+    int64 max_threads = 0;
+    //! the wall time of a call in milliseconds
+    int64 wall_time_ms = 0;
+    //! the CPU time of a call in milliseconds
+    int64 cpu_time_ms = 0;
+    //! the stack size of a call in bytes
+    int64 stack_bytes = 0;
+    //! the memory in bytes
+    int64 memory_bytes = 0;
+};
+
+//! Returns the resource limits that the sandboxes that the calling code creates cannot exceed (qore#9420)
+/** For code that is not trusted (see qore_calling_code_is_untrusted()), the limits of the sandboxes that govern it
+    (QoreSandboxLimitCaps); all 0 for other code, which a sandbox that it creates or changes does not cap.  May throw
+    std::bad_alloc
+*/
+DLLLOCAL QoreSandboxLimitCaps qore_sandbox_limit_caps();
+
+//! Caps the limits of a SandboxManager that the calling code creates at those of the sandboxes that govern it
+/** Called by the SandboxManager constructors that %Qore code calls (constructor, copy() and the presets), so that code
+    that is not trusted cannot create a sandbox that reports looser limits than its own (qore#9420); each limit of \a sm
+    that is unlimited or looser than its cap (qore_sandbox_limit_caps()) is set to the cap.  May throw std::bad_alloc
+*/
+DLLLOCAL void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm);
+
+//! Checks a resource limit that the calling code sets on a sandbox against the limit of the sandboxes that govern it
+/** Code that is not trusted cannot set a limit looser than its cap (qore_sandbox_limit_caps()): a value above the cap,
+    or no limit (a value of 0 or less) where it has one (qore#9420)
+
+    @param value the limit to set; 0 or less is no limit
+    @param cap the cap, 0 for none
+    @param unit the unit of the values, for the exception (ex: \c "bytes")
+    @param what the API, for the exception
+    @param xsink raises \c SANDBOX-ACCESS-ERROR if the limit is looser than the cap
+
+    @return 0 if the limit may be set, -1 if an exception was raised
+*/
+DLLLOCAL int qore_sandbox_check_limit_cap(int64 value, int64 cap, const char* unit, const char* what,
+        ExceptionSink* xsink);
+
 //! Sets the budget of a sandbox for time zones loaded from paths (qore#7566)
 /** Only code that is not restricted (see qore_caller_is_untrusted()) can raise either limit, also of a manager that
     restricted code created; restricted code can only lower them.
