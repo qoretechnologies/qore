@@ -75,6 +75,11 @@ class DebianInstalledFilesTest(unittest.TestCase):
         self.assertEqual(["qore-debug-tools"], packages_of("usr/bin/qdbg-mcp", self.patterns))
         self.assertEqual(["qore-debug-tools"], packages_of("usr/share/man/man1/qdbg-mcp.1", self.patterns))
 
+    def test_runtime_api_metadata_is_in_stdlib(self):
+        self.assertEqual(["qore-stdlib"], packages_of("usr/share/qore/metadata/", self.patterns))
+        owners = sorted({pkg for pat, pkg in self.patterns if pat.startswith("usr/share/qore/metadata")})
+        self.assertEqual(["qore-stdlib"], owners)
+
 
 if __name__ == "__main__":
     unittest.main()
