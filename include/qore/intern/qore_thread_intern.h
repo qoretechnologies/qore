@@ -2578,6 +2578,33 @@ DLLLOCAL void qore_dbg_hold_next_thread_start(int ms);
 DLLLOCAL bool qore_dbg_wait_thread_start_held(int timeout_ms);
 //! Releases the starting thread held, and waits until it has continued
 DLLLOCAL void qore_dbg_release_thread_start();
+//! Sets up a race of exit() with a thread of another runtime, for a test that calls exit() next (qore#8294)
+/** @param race
+    - 1: exit() decides first, held with the lock of the thread list, and a thread then registers with
+      q_register_foreign_thread()
+    - 2: as 1, but the thread reserves a TID with q_reserve_foreign_thread_id()
+    - 3: a thread registers first, and is held before it returns, and exit() then decides
+    - 4: a thread registers and reserves a TID after libc exit() has destroyed thread_list (in a static destructor)
+    - 5: after the exit decision, a thread that is not registered runs the exit hooks (qore_run_exit_hooks())
+    - 6: after the exit decision, a thread that is not registered deletes a QoreProgramHelper created here
+    - 7: a thread is registered and held when exit() decides, which then ends the process with _Exit(); a second thread
+      registers after the decision and is accepted
+    - 8: exit() is called by the signal thread (the script's signal handler): it ends the process with _Exit(), and a
+      thread registers after the decision and is accepted (<tt>exit race signal: rc=<n> tid=0 end=quick</tt>)
+    @param timeout_ms the longest hold or wait
+
+    A process-end callback writes the result to stdout when exit() runs (races 1 to 3: <tt>exit race: rc=<n>
+    exiting=<0|1> end=<exit|quick></tt>, where \c rc is the result of the registration (0: accepted, -1: refused),
+    \c exiting the value of q_libqore_exiting() that the thread read after the registration, and \c end whether
+    exit() calls libc exit() (\c exit), which runs the static destructors, or ends the process with _Exit()
+    (\c quick); races 5 and 6: <tt>exit race hooks: rc=<n> returned end=<..></tt>, <tt>exit race teardown: rc=<n>
+    returned end=<..></tt>, where \c rc is the result of a registration of the thread; race 7: <tt>exit race quick:
+    rc=<n> first=<n> end=<..></tt>); race 4 writes <tt>exit race late: register=<n> reserve=<n> destroyed=<0|1></tt> from a static
+    destructor.  A race is set up once per process.
+
+    @return 0 if the race is set up, -1 on an error (an invalid argument, a race set up already, or a failure)
+*/
+DLLLOCAL int qore_dbg_exit_registration_race(int race, int timeout_ms);
 
 //! Returns true, and disarms the site, if the next step at \a site is armed to fail
 DLLLOCAL bool qore_dbg_program_entry_fails(int site);
@@ -5658,6 +5685,10 @@ private:
 // acquires a TID and thread entry, returns -1 if not successful
 //! takes a TID for a new thread; \a creator is the code that starts it on its own behalf (qore#6750)
 DLLLOCAL int get_thread_entry(bool reuse_last = false, QoreThreadCreator creator = QoreThreadCreator());
+//! Returns true if the calling thread is not counted by exit() (no thread data, or the signal thread) and exit() has
+//! closed the admission gate: the thread cannot register, and must not touch state that exit() ends
+//! (qore#8294)
+DLLLOCAL bool q_thread_refused_at_exit();
 // acquires TID 0 and sets up the signal thread entry, always returns 0
 DLLLOCAL int get_signal_thread_entry();
 DLLLOCAL void deregister_signal_thread();

@@ -431,11 +431,15 @@ public:
             : nullptr;
     }
 
-    //! Takes a TID for a new thread
+    //! Takes a TID for a new thread, or returns -1 if the list is full
     /** @param status the status of the entry
         @param reuse_last true to take the TID taken last again, if it is free
         @param creator the code that starts the thread on its own behalf (see qore_thread_creator()), taken before the
         lock, as it takes the sandbox's own locks; empty for a thread that belongs to no tenant (qore#6750)
+
+        A thread that exit() does not count (a thread of another runtime, the signal thread) must allocate its TID
+        through the exit admission gate (qore_get_admitted_tid() in thread.cpp), which refuses it once exit() has begun
+        (qore#8294)
     */
     DLLLOCAL int get(int status = QTS_NA, bool reuse_last = false, QoreThreadCreator creator = QoreThreadCreator()) {
         int tid = -1;
@@ -523,7 +527,9 @@ public:
     }
 
     DLLLOCAL int releaseReserved(int tid) {
-        bool last;
+        // join_lck is held across the release and the wakeup of the joiners: the caller can be a thread that exit()
+        // does not count, which then follows the whole release or counts the TID (see beginExit(); qore#8294)
+        AutoLocker jl(join_lck);
         {
             AutoLocker al(lck);
             if (entry[tid].status != QTS_RESERVED) {
@@ -532,12 +538,13 @@ public:
 
             // a TID reserved for a foreign thread: the end of a foreign thread does not end the child, whose
             // application goes on with its code
-            last = releaseIntern(tid, false);
+#ifndef NDEBUG
+            bool last =
+#endif
+                releaseIntern(tid, false);
+            assert(!last);
         }
-        notifyJoiners();
-        if (last) {
-            afterLastRelease();
-        }
+        join_cond.broadcast();
         return 0;
     }
 
@@ -627,6 +634,17 @@ public:
     DLLLOCAL unsigned getNumThreads() const {
         return num_threads.load(std::memory_order_relaxed);
     }
+
+    //! Marks the process as exiting (qore_exiting) and returns the number of threads, under the locks (qore#8294)
+    /** exit() decides with the count whether it may call libc exit(), which runs the static destructors.  It closes
+        the exit admission gate first (thread.cpp), under whose lock a thread that is not counted allocates its TID, so
+        every such TID is allocated, and counted here, or refused by the gate.
+
+        join_lck is taken too (before lck, in the lock order): a foreign thread releases its TID and wakes the joiners
+        with join_lck held (deleteDataRelease(), releaseReserved()), so a release that is not counted here has also
+        ended its use of join_lck and join_cond, which are static objects that libc exit() destroys.
+    */
+    DLLLOCAL unsigned beginExit();
 
     //! acquires the lock before fork() (see QoreForkHandlers.h)
     DLLLOCAL void forkPrepare() {

@@ -10037,6 +10037,17 @@ bool qore_take_last_exit_hook(QoreProgram* pgm, QoreExitHook& hook) {
     return false;
 }
 
+//! Returns true if a hook of a Program, or of any Program, is registered
+static bool qore_has_exit_hook(QoreProgram* pgm) {
+    std::lock_guard<std::mutex> l(exit_hook_lock);
+    for (const QoreExitHook& hook : exit_hooks) {
+        if (!pgm || hook.pgm == pgm) {
+            return true;
+        }
+    }
+    return false;
+}
+
 //! Runs a hook taken from the registry and releases it
 void qore_run_exit_hook(QoreExitHook& hook) {
     ExceptionSink xsink;
@@ -10127,15 +10138,27 @@ bool qore_deregister_exit_hook(int64 id, ExceptionSink* xsink) {
 }
 
 void qore_run_exit_hooks(QoreProgram* pgm) {
+    // a thread that cannot register any more does not touch the hooks, which libc exit() can destroy (qore#8294)
+    if (q_thread_refused_at_exit()) {
+        return;
+    }
     // the hooks are taken one at a time, so that a hook that deletes a Program, or a Program deleted meanwhile by
     // another thread, runs that Program's hooks still registered when it is deleted, and none is run after it
     qore_close_exit_hooks(pgm);
+    if (!qore_has_exit_hook(pgm)) {
+        return;
+    }
+    // a hook runs in a Qore thread; a thread that is not one is registered before a hook is taken: its registration
+    // is refused once exit() has begun (qore#8294), and the hooks are then left as they are, not run, as the process
+    // is ending
+    QoreForeignThreadHelper qfth;
+    if (!qfth && !is_valid_qore_thread()) {
+        return;
+    }
     QoreExitHook hook;
     if (!qore_take_last_exit_hook(pgm, hook)) {
         return;
     }
-    // a hook runs in a Qore thread
-    QoreForeignThreadHelper qfth;
     do {
         qore_run_exit_hook(hook);
     } while (qore_take_last_exit_hook(pgm, hook));
