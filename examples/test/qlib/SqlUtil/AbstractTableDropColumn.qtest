@@ -1,0 +1,883 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Non-DB regression test for AbstractTable::dropColumn() (qore#8777):
+# - single acquisition of the table mutex l (no recursive LOCK-ERROR)
+# - preserves callerMayUseConnection() guard and AlignTableOptions validation
+# - preserves sql_callback / sql_callback_executed and independent ordered DDL output
+# - executes each DDL statement exactly once when inDb is True
+# - preserves exact original dependency identities, key order, manual models, and linked-index
+#   deduplication across failures and retries on the same table
+# - handles offline/online column SQL generation failures, reference assignment failures,
+#   rollback failures, ambiguous commit failures, and implicit-commit DDL drivers
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+
+%exec-class AbstractTableDropColumnTest
+
+#! In-memory datasource that records DDL/transaction events and optionally injects failures
+class RecordingDatasource inherits AbstractDatasource {
+    public {
+        #! Recorded events in order: "execRaw: <sql>", "<commit>", "<rollback>", "<begin transaction>"
+        list<string> events = ();
+
+        #! Optional 0-based execRaw() index at which to throw fail_err / fail_desc
+        *int fail_at_exec;
+        string fail_err = "MOCK-DDL-ERROR";
+        string fail_desc = "injected DDL failure";
+
+        #! Optional failure injection on commit() / rollback()
+        bool fail_commit = False;
+        string commit_err = "MOCK-COMMIT-ERR";
+        bool fail_rollback = False;
+        string rollback_err = "MOCK-ROLLBACK-ERR";
+
+        #! Count of execRaw() calls observed
+        int exec_count = 0;
+    }
+
+    private {
+        bool in_trans = False;
+    }
+
+    nothing resetFaults() {
+        remove fail_at_exec;
+        fail_commit = False;
+        fail_rollback = False;
+        events = ();
+        exec_count = 0;
+    }
+
+    nothing commit() {
+        events += "<commit>";
+        in_trans = False;
+        if (fail_commit) {
+            throw commit_err, "injected commit failure";
+        }
+    }
+
+    nothing rollback() {
+        events += "<rollback>";
+        in_trans = False;
+        if (fail_rollback) {
+            throw rollback_err, "injected rollback failure";
+        }
+    }
+
+    auto exec(string sql, ...) {
+        return vexec(sql, argv);
+    }
+
+    auto vexec(string sql, *softlist<auto> vargs) {
+        return execRaw(sql);
+    }
+
+    auto execRaw(string sql) {
+        int idx = exec_count++;
+        events += "execRaw: " + sql;
+        in_trans = True;
+        if (exists fail_at_exec && idx == fail_at_exec) {
+            throw fail_err, fail_desc;
+        }
+        return 0;
+    }
+
+    auto select(string sql, ...) { return {}; }
+    auto selectRow(string sql, ...) { return vselectRow(sql, argv); }
+    auto selectRows(string sql, ...) { return (); }
+    auto selectTyped(string sql, ...) { return {}; }
+    auto selectRowsTyped(string sql, ...) { return (); }
+    auto vselect(string sql, *softlist<auto> vargs) { return {}; }
+    auto vselectRow(string sql, *softlist<auto> vargs) {
+        if (sql =~ /current_schema/) {
+            return {"schema": "public"};
+        }
+        return NOTHING;
+    }
+    auto vselectRows(string sql, *softlist<auto> vargs) { return (); }
+    auto vselectTyped(string sql, *softlist<auto> vargs) { return {}; }
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) { return (); }
+    nothing beginTransaction() {
+        events += "<begin transaction>";
+        in_trans = True;
+    }
+    *string getUserName() {}
+    *string getPassword() {}
+    *string getDBName() {}
+    *string getDBEncoding() { return "utf8"; }
+    *string getOSEncoding() { return "UTF-8"; }
+    *string getHostName() {}
+    *int getPort() {}
+    string getDriverName() { return "pgsql"; }
+    string getDriverRealName() { return "pgsql"; }
+    auto getServerVersion() { return 170000; }
+    auto getClientVersion() { return 170000; }
+    bool inTransaction() { return in_trans; }
+    bool currentThreadInTransaction() { return in_trans; }
+    hash<auto> getConfigHash() { return {"type": "pgsql"}; }
+    string getConfigString() { return "pgsql:"; }
+    int getCapabilities() { return 0; }
+}
+
+#! PgsqlColumn subclass that can fail getDropSql() on demand
+class FailingDropSqlColumn inherits PgsqlSqlUtilBase::PgsqlColumn {
+    public {
+        bool should_fail = False;
+    }
+
+    constructor(string n, string nt, *string qt, int sz, bool nul) : PgsqlColumn(n, nt, qt, sz, nul) {
+    }
+
+    string getDropSql(string table_name) {
+        if (should_fail) {
+            throw "MOCK-COL-SQL-GEN-ERR", "injected failure generating column drop SQL";
+        }
+        return PgsqlColumn::getDropSql(table_name);
+    }
+}
+
+#! PgsqlTable subclass that observes mutex ownership, staging, and driver DDL transactionality
+class DropColumnProbeTable inherits PgsqlSqlUtilBase::PgsqlTable {
+    public {
+        int unlocked_calls = 0;
+        *bool lock_held_in_unlocked;
+        *bool had_sql_callback;
+        *bool sql_callback_executed;
+        bool fail_option_validation = False;
+        bool lock_held_in_get_align_options = False;
+        int get_align_options_calls = 0;
+        bool fail_before_callback = False;
+        bool transactional_ddl = True;
+        int describe_impl_calls = 0;
+        *FailingDropSqlColumn fail_col;
+    }
+
+    constructor(AbstractDatasource nds, string nname = "public.drop_probe") : PgsqlTable(nds, nname) {
+    }
+
+    bool isLockHeld() {
+        return l.lockOwner();
+    }
+
+    bool isManual() {
+        return manual;
+    }
+
+    #! Inserts a linked backing index directly (same name as a unique constraint) to exercise deduplication
+    nothing addLinkedIndex(string iname, softlist<string> cols) {
+        hash<auto> ch = map {$1: columns{$1}}, cols;
+        indexes.add(iname, addIndexImpl(iname, True, ch));
+    }
+
+    #! Snapshots cached container identities and entry identities/order without triggering lazy loads
+    hash<auto> snapshotMetadata() {
+        hash<auto> rv = {
+            "has_columns": exists columns,
+            "has_pk": exists primaryKey,
+            "pk_hash": exists primaryKey ? primaryKey.uniqueHash() : NOTHING,
+            "pk_name": exists primaryKey ? primaryKey.getName() : NOTHING,
+            "pk_empty": exists primaryKey ? primaryKey.empty() : True,
+            "has_constraints": exists constraints,
+            "constraints_hash": exists constraints ? constraints.uniqueHash() : NOTHING,
+            "constraint_keys": exists constraints ? constraints.keys() : NOTHING,
+            "constraint_ids": {},
+            "has_fks": exists foreignConstraints,
+            "fks_hash": exists foreignConstraints ? foreignConstraints.uniqueHash() : NOTHING,
+            "fk_keys": exists foreignConstraints ? foreignConstraints.keys() : NOTHING,
+            "fk_ids": {},
+            "has_indexes": exists indexes,
+            "indexes_hash": exists indexes ? indexes.uniqueHash() : NOTHING,
+            "index_keys": exists indexes ? indexes.keys() : NOTHING,
+            "index_ids": {},
+        };
+        if (exists constraints) {
+            foreach string k in (constraints.keys()) {
+                rv.constraint_ids{k} = constraints{k}.uniqueHash();
+            }
+        }
+        if (exists foreignConstraints) {
+            foreach string k in (foreignConstraints.keys()) {
+                rv.fk_ids{k} = foreignConstraints{k}.uniqueHash();
+            }
+        }
+        if (exists indexes) {
+            foreach string k in (indexes.keys()) {
+                rv.index_ids{k} = indexes{k}.uniqueHash();
+            }
+        }
+        return rv;
+    }
+
+    nothing setFailColDropSql(bool on) {
+        if (!fail_col) {
+            fail_col = new FailingDropSqlColumn("notes_2", "integer", "integer", 0, True);
+            columns.add("notes_2", fail_col);
+        }
+        fail_col.should_fail = on;
+    }
+
+    private bool partitionDdlIsTransactionalImpl() {
+        return transactional_ddl;
+    }
+
+    private Columns describeImpl() {
+        ++describe_impl_calls;
+        Columns c();
+        c.add("id", new PgsqlSqlUtilBase::PgsqlColumn("id", "integer", "integer", 0, False));
+        return c;
+    }
+
+    private hash<auto> getAlignTableOptions() {
+        ++get_align_options_calls;
+        lock_held_in_get_align_options = l.lockOwner();
+        if (fail_option_validation) {
+            return {};
+        }
+        return PgsqlTable::getAlignTableOptions();
+    }
+
+    private list<auto> getDropAllConstraintsAndIndexesOnColumnSqlUnlocked(string cname, *hash<auto> opt) {
+        ++unlocked_calls;
+        lock_held_in_unlocked = l.lockOwner();
+        had_sql_callback = exists opt.sql_callback;
+        sql_callback_executed = opt.sql_callback_executed;
+        if (fail_before_callback) {
+            throw "MOCK-PRE-CALLBACK-ERR", "failure before any DDL callback";
+        }
+        return PgsqlTable::getDropAllConstraintsAndIndexesOnColumnSqlUnlocked(cname, opt);
+    }
+}
+
+class AbstractTableDropColumnTest inherits QUnit::Test {
+    public {
+        #! Independent expected PostgreSQL DDL strings in exact order (not derived from getDropColumnSql())
+        const ExpectedColSql = "alter table public.drop_probe drop column notes_2";
+        const ExpectedPkSql = "alter table public.drop_probe drop constraint pk_drop_probe cascade";
+        const ExpectedDepSql = (
+            "alter table public.drop_probe drop constraint uk_drop_probe_notes cascade",
+            "alter table public.drop_probe drop constraint if exists fk_drop_probe_notes cascade",
+            "drop index if exists ix_drop_probe_notes",
+        );
+        const ExpectedAllSql = ExpectedDepSql + (ExpectedColSql,);
+    }
+
+    constructor() : QUnit::Test("AbstractTableDropColumnTest", "1.0", \ARGV) {
+        addTestCase("offline ordinary nullable column", \offlineNullableColumnTest());
+        addTestCase("online ordinary nullable column", \onlineNullableColumnTest());
+        addTestCase("offline column with constraint, FK, and index (order & identity)", \offlineConstrainedColumnTest());
+        addTestCase("online column with constraint, FK, and index executes once", \onlineConstrainedColumnTest());
+        addTestCase("linked backing index deduplication, failure restore, and retry", \linkedIndexDedupAndRetryTest());
+        addTestCase("primary key on dropped column, failure restore, and retry", \primaryKeyFailureAndRetryTest());
+        addTestCase("online failure on 1st dependent drop restores and retries", \onlineFirstDropFailureRetryTest());
+        addTestCase("online failure on 2nd dependent drop restores and retries", \onlineSecondDropFailureRetryTest());
+        addTestCase("online failure on column drop restores and retries", \onlineColumnDropFailureRetryTest());
+        addTestCase("online column SQL generation error after callbacks restores and retries",
+            \onlineColSqlGenFailureRetryTest());
+        addTestCase("offline column SQL generation error preserves manual model and retries",
+            \offlineColSqlGenFailureRetryTest());
+        addTestCase("reference assignment failure rolls back, restores metadata, and retries",
+            \refAssignFailureRetryTest());
+        addTestCase("online failure before DDL callback does not roll back and restores metadata",
+            \onlinePreCallbackFailureTest());
+        addTestCase("ambiguous commit failure invalidates cache without rollback or deleting old refs",
+            \ambiguousCommitFailureTest());
+        addTestCase("rollback failure invalidates cache and rethrows original error", \rollbackFailureTest());
+        addTestCase("implicit DDL driver invalidates after DDL failure and restores before DDL",
+            \implicitDdlFailureTest());
+        addTestCase("missing column throws COLUMN-ERROR and releases lock", \missingColumnErrorTest());
+        addTestCase("option validation runs before locking and rejects unknown keys", \optionValidationTest());
+        addTestCase("PO_NO_EXTERNAL_INFO non-owner caller receives PERMISSION-DENIED", \noExternalInfoGuardTest());
+        set_return_value(main());
+    }
+
+    private static DropColumnProbeTable makeTable(RecordingDatasource ds, bool with_deps, bool in_db,
+            bool pk_includes_notes = False, bool with_linked_index = False) {
+        Tables cache();
+        DropColumnProbeTable parent(ds, "public.parent_ref");
+        parent.setupTable({
+            "columns": {"id": {"qore_type": "integer", "notnull": True}},
+            "primary_key": {"name": "pk_parent_ref", "columns": ("id",)},
+        }, {"table_cache": cache});
+        cache.add("public.parent_ref", parent);
+
+        hash<auto> desc = {
+            "columns": {
+                "id": {"qore_type": "integer", "notnull": True},
+                "keep_a": {"qore_type": "integer", "notnull": False},
+                "keep_z": {"qore_type": "integer", "notnull": False},
+                "notes_2": {"qore_type": "integer", "notnull": pk_includes_notes},
+            },
+            "primary_key": {
+                "name": "pk_drop_probe",
+                "columns": pk_includes_notes ? ("id", "notes_2") : ("id",),
+            },
+        };
+        if (with_deps) {
+            desc.unique_constraints = {
+                "uk_a_keep": {"columns": ("keep_a",)},
+                "uk_drop_probe_notes": {"columns": ("notes_2",)},
+                "uk_z_keep": {"columns": ("keep_z",)},
+            };
+            desc.foreign_constraints = {
+                "fk_a_keep": {
+                    "columns": ("keep_a",),
+                    "table": "public.parent_ref",
+                    "target_columns": ("id",),
+                },
+                "fk_drop_probe_notes": {
+                    "columns": ("notes_2",),
+                    "table": "public.parent_ref",
+                    "target_columns": ("id",),
+                },
+                "fk_z_keep": {
+                    "columns": ("keep_z",),
+                    "table": "public.parent_ref",
+                    "target_columns": ("id",),
+                },
+            };
+            desc.indexes = {
+                "ix_a_keep": {"columns": ("keep_a",)},
+                "ix_drop_probe_notes": {"columns": ("notes_2",)},
+                "ix_z_keep": {"columns": ("keep_z",)},
+            };
+        }
+        DropColumnProbeTable t(ds, "public.drop_probe");
+        t.setupTable(desc, {"table_cache": cache});
+        if (with_linked_index) {
+            t.addLinkedIndex("uk_drop_probe_notes", ("notes_2",));
+        }
+        if (in_db) {
+            t.setInDb(True);
+        }
+        # reset probe counters from setupTable
+        t.unlocked_calls = 0;
+        t.get_align_options_calls = 0;
+        t.describe_impl_calls = 0;
+        ds.resetFaults();
+        return t;
+    }
+
+    private assertMetadataRestored(hash<auto> before, DropColumnProbeTable t, string ctx) {
+        hash<auto> after = t.snapshotMetadata();
+        assertEq(before, after, ctx + ": metadata containers, order, and identities restored");
+        assertTrue(t.describe().hasKey("notes_2"), ctx + ": column notes_2 retained");
+        assertFalse(t.isLockHeld(), ctx + ": mutex released");
+    }
+
+    private assertInvalidated(DropColumnProbeTable t, string ctx) {
+        hash<auto> after = t.snapshotMetadata();
+        assertFalse(after.has_columns, ctx + ": columns invalidated");
+        assertFalse(after.has_pk, ctx + ": primaryKey invalidated");
+        assertFalse(after.has_constraints, ctx + ": constraints invalidated");
+        assertFalse(after.has_fks, ctx + ": foreignConstraints invalidated");
+        assertFalse(after.has_indexes, ctx + ": indexes invalidated");
+        assertFalse(t.isLockHeld(), ctx + ": mutex released");
+    }
+
+    private assertSurvivingIdentities(hash<auto> before, DropColumnProbeTable t, string ctx) {
+        hash<auto> after = t.snapshotMetadata();
+        assertEq(("uk_a_keep", "uk_z_keep"), after.constraint_keys, ctx + ": surviving constraint order");
+        assertEq(before.constraint_ids.uk_a_keep, after.constraint_ids.uk_a_keep, ctx + ": uk_a_keep identity");
+        assertEq(before.constraint_ids.uk_z_keep, after.constraint_ids.uk_z_keep, ctx + ": uk_z_keep identity");
+        assertEq(("fk_a_keep", "fk_z_keep"), after.fk_keys, ctx + ": surviving FK order");
+        assertEq(before.fk_ids.fk_a_keep, after.fk_ids.fk_a_keep, ctx + ": fk_a_keep identity");
+        assertEq(before.fk_ids.fk_z_keep, after.fk_ids.fk_z_keep, ctx + ": fk_z_keep identity");
+        assertEq(("ix_a_keep", "ix_z_keep"), after.index_keys, ctx + ": surviving index order");
+        assertEq(before.index_ids.ix_a_keep, after.index_ids.ix_a_keep, ctx + ": ix_a_keep identity");
+        assertEq(before.index_ids.ix_z_keep, after.index_ids.ix_z_keep, ctx + ": ix_z_keep identity");
+    }
+
+    private offlineNullableColumnTest() {
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, False, False);
+        assertTrue(t.describe().hasKey("notes_2"), "precondition: column present");
+        assertFalse(t.inDb(), "precondition: offline");
+        assertFalse(t.isLockHeld(), "precondition: unlocked");
+
+        list<auto> lsql;
+        AbstractColumn col = t.dropColumn("notes_2", \lsql);
+        assertEq("notes_2", col.name);
+        assertFalse(t.describe().hasKey("notes_2"), "column removed");
+        assertEq((ExpectedColSql,), lsql, "independent expected column SQL");
+        assertEq((), ds.events, "no DB statements executed offline");
+        assertEq(1, t.unlocked_calls);
+        assertTrue(t.lock_held_in_unlocked, "mutex held in unlocked helper");
+        assertFalse(t.had_sql_callback, "no sql_callback offline");
+        assertTrue(t.sql_callback_executed, "sql_callback_executed is True");
+        assertTrue(t.isManual(), "manual remains True offline");
+        assertFalse(t.isLockHeld(), "mutex released after return");
+
+        # 1-argument call (without optional lsql reference)
+        RecordingDatasource ds2();
+        DropColumnProbeTable t2 = makeTable(ds2, False, False);
+        AbstractColumn col2 = t2.dropColumn("notes_2");
+        assertEq("notes_2", col2.name);
+        assertFalse(t2.describe().hasKey("notes_2"));
+        assertFalse(t2.isLockHeld());
+    }
+
+    private onlineNullableColumnTest() {
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, False, True);
+        assertTrue(t.describe().hasKey("notes_2"), "precondition: column present");
+        assertTrue(t.inDb(), "precondition: online");
+
+        list<auto> lsql;
+        AbstractColumn col = t.dropColumn("notes_2", \lsql);
+        assertEq("notes_2", col.name);
+        assertFalse(t.describe().hasKey("notes_2"));
+        assertEq((ExpectedColSql,), lsql);
+        assertEq(("execRaw: " + ExpectedColSql, "<commit>"), ds.events, "executed once and committed");
+        assertTrue(t.lock_held_in_unlocked);
+        assertTrue(t.had_sql_callback, "sql_callback set when inDb");
+        assertTrue(t.sql_callback_executed);
+        assertFalse(t.isLockHeld());
+    }
+
+    private offlineConstrainedColumnTest() {
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, True, False);
+        hash<auto> before = t.snapshotMetadata();
+        assertEq(("uk_a_keep", "uk_drop_probe_notes", "uk_z_keep"), before.constraint_keys);
+        assertEq(("fk_a_keep", "fk_drop_probe_notes", "fk_z_keep"), before.fk_keys);
+        assertEq(("ix_a_keep", "ix_drop_probe_notes", "ix_z_keep"), before.index_keys);
+
+        # Also check independent constant matches getDropColumnSql()
+        assertEq(ExpectedAllSql, t.getDropColumnSql("notes_2"), "independent expected SQL matches getDropColumnSql");
+
+        list<auto> lsql;
+        AbstractColumn col = t.dropColumn("notes_2", \lsql);
+        assertEq("notes_2", col.name);
+        assertEq(ExpectedAllSql, lsql, "ordered SQL matches independent expected list");
+        assertEq((), ds.events, "no DB statements offline");
+        assertFalse(t.describe().hasKey("notes_2"));
+        assertSurvivingIdentities(before, t, "offlineConstrained");
+        assertEq(before.pk_hash, t.snapshotMetadata().pk_hash, "unrelated PK identity preserved");
+        assertFalse(t.isLockHeld());
+    }
+
+    private onlineConstrainedColumnTest() {
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, True, True);
+        hash<auto> before = t.snapshotMetadata();
+
+        list<auto> lsql;
+        AbstractColumn col = t.dropColumn("notes_2", \lsql);
+        assertEq("notes_2", col.name);
+        assertEq(ExpectedAllSql, lsql, "ordered SQL preserved in lsql");
+
+        list<string> expected_events = (map "execRaw: " + $1, ExpectedAllSql) + ("<commit>",);
+        assertEq(expected_events, ds.events, "each DDL executed exactly once in order, then single commit");
+        assertFalse(t.describe().hasKey("notes_2"));
+        assertSurvivingIdentities(before, t, "onlineConstrained");
+        assertTrue(t.lock_held_in_unlocked);
+        assertTrue(t.had_sql_callback);
+        assertTrue(t.sql_callback_executed);
+        assertFalse(t.isLockHeld());
+    }
+
+    private linkedIndexDedupAndRetryTest() {
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, True, True, False, True);
+        hash<auto> before = t.snapshotMetadata();
+        assertEq(("ix_a_keep", "ix_drop_probe_notes", "ix_z_keep", "uk_drop_probe_notes"), before.index_keys,
+            "precondition: linked backing index present in indexes");
+
+        # Fail on 2nd DDL (FK drop) after unique constraint + linked backing index were removed from staging
+        ds.fail_at_exec = 1;
+        ds.fail_err = "MOCK-LINKED-ERR";
+        *hash<ExceptionInfo> caught;
+        try {
+            t.dropColumn("notes_2");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("MOCK-LINKED-ERR", caught.err);
+        assertEq(("execRaw: " + ExpectedDepSql[0], "execRaw: " + ExpectedDepSql[1], "<rollback>"), ds.events);
+        assertMetadataRestored(before, t, "linkedIndex after failure");
+
+        # Retry on the same table: still deduplicated (no duplicate drop index uk_drop_probe_notes)
+        ds.resetFaults();
+        list<auto> lsql;
+        t.dropColumn("notes_2", \lsql);
+        assertEq(ExpectedAllSql, lsql, "linked index deduplicated on retry");
+        list<string> expected_events = (map "execRaw: " + $1, ExpectedAllSql) + ("<commit>",);
+        assertEq(expected_events, ds.events, "each deduplicated statement executed once + commit");
+        assertSurvivingIdentities(before, t, "linkedIndex after retry");
+        assertFalse(t.isLockHeld());
+    }
+
+    private primaryKeyFailureAndRetryTest() {
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, True, True, True);
+        hash<auto> before = t.snapshotMetadata();
+        assertTrue(before.has_pk && !before.pk_empty, "precondition: composite PK containing notes_2");
+
+        list<string> expected_pk_all = (ExpectedPkSql,) + ExpectedAllSql;
+
+        # Fail on 2nd DDL (uk_drop_probe_notes) after PK was removed from staging
+        ds.fail_at_exec = 1;
+        ds.fail_err = "MOCK-PK-ERR";
+        *hash<ExceptionInfo> caught;
+        try {
+            t.dropColumn("notes_2");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("MOCK-PK-ERR", caught.err);
+        assertEq(("execRaw: " + expected_pk_all[0], "execRaw: " + expected_pk_all[1], "<rollback>"), ds.events);
+        assertMetadataRestored(before, t, "primaryKey after failure");
+
+        # Retry on the same table
+        ds.resetFaults();
+        list<auto> lsql;
+        t.dropColumn("notes_2", \lsql);
+        assertEq(expected_pk_all, lsql, "PK + deps + column SQL in exact order");
+        list<string> expected_events = (map "execRaw: " + $1, expected_pk_all) + ("<commit>",);
+        assertEq(expected_events, ds.events);
+        assertFalse(t.snapshotMetadata().has_pk, "PK removed after successful retry");
+        assertSurvivingIdentities(before, t, "primaryKey after retry");
+        assertFalse(t.isLockHeld());
+    }
+
+    private onlineFirstDropFailureRetryTest() {
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, True, True);
+        hash<auto> before = t.snapshotMetadata();
+
+        ds.fail_at_exec = 0;
+        ds.fail_err = "MOCK-FIRST-ERR";
+        *hash<ExceptionInfo> caught;
+        try {
+            t.dropColumn("notes_2");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("MOCK-FIRST-ERR", caught.err);
+        assertEq(("execRaw: " + ExpectedAllSql[0], "<rollback>"), ds.events);
+        assertMetadataRestored(before, t, "firstDropFailure");
+
+        # Retry succeeds with all 4 statements once + commit
+        ds.resetFaults();
+        list<auto> lsql;
+        t.dropColumn("notes_2", \lsql);
+        assertEq(ExpectedAllSql, lsql);
+        assertEq((map "execRaw: " + $1, ExpectedAllSql) + ("<commit>",), ds.events);
+        assertSurvivingIdentities(before, t, "firstDropRetry");
+    }
+
+    private onlineSecondDropFailureRetryTest() {
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, True, True);
+        hash<auto> before = t.snapshotMetadata();
+
+        ds.fail_at_exec = 1;
+        ds.fail_err = "MOCK-SECOND-ERR";
+        *hash<ExceptionInfo> caught;
+        try {
+            t.dropColumn("notes_2");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("MOCK-SECOND-ERR", caught.err);
+        assertEq(("execRaw: " + ExpectedAllSql[0], "execRaw: " + ExpectedAllSql[1], "<rollback>"), ds.events);
+        assertMetadataRestored(before, t, "secondDropFailure");
+
+        # Retry succeeds with all 4 statements once + commit
+        ds.resetFaults();
+        list<auto> lsql;
+        t.dropColumn("notes_2", \lsql);
+        assertEq(ExpectedAllSql, lsql);
+        assertEq((map "execRaw: " + $1, ExpectedAllSql) + ("<commit>",), ds.events);
+        assertSurvivingIdentities(before, t, "secondDropRetry");
+    }
+
+    private onlineColumnDropFailureRetryTest() {
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, True, True);
+        hash<auto> before = t.snapshotMetadata();
+
+        ds.fail_at_exec = 3;
+        ds.fail_err = "MOCK-COL-ERR";
+        *hash<ExceptionInfo> caught;
+        try {
+            t.dropColumn("notes_2");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("MOCK-COL-ERR", caught.err);
+        assertEq((map "execRaw: " + $1, ExpectedAllSql) + ("<rollback>",), ds.events);
+        assertMetadataRestored(before, t, "columnDropFailure");
+
+        # Retry succeeds with all 4 statements once + commit
+        ds.resetFaults();
+        list<auto> lsql;
+        t.dropColumn("notes_2", \lsql);
+        assertEq(ExpectedAllSql, lsql);
+        assertEq((map "execRaw: " + $1, ExpectedAllSql) + ("<commit>",), ds.events);
+        assertSurvivingIdentities(before, t, "columnDropRetry");
+    }
+
+    private onlineColSqlGenFailureRetryTest() {
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, True, True);
+        hash<auto> before = t.snapshotMetadata();
+
+        t.setFailColDropSql(True);
+        *hash<ExceptionInfo> caught;
+        try {
+            t.dropColumn("notes_2");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("MOCK-COL-SQL-GEN-ERR", caught.err);
+        assertEq((map "execRaw: " + $1, ExpectedDepSql) + ("<rollback>",), ds.events,
+            "dependent drops rolled back once when column SQL generation failed");
+        assertMetadataRestored(before, t, "onlineColSqlGenFailure");
+
+        # Retry succeeds
+        t.setFailColDropSql(False);
+        ds.resetFaults();
+        list<auto> lsql;
+        t.dropColumn("notes_2", \lsql);
+        assertEq(ExpectedAllSql, lsql);
+        assertEq((map "execRaw: " + $1, ExpectedAllSql) + ("<commit>",), ds.events);
+    }
+
+    private offlineColSqlGenFailureRetryTest() {
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, True, False, False, True);
+        hash<auto> before = t.snapshotMetadata();
+        assertTrue(t.isManual(), "precondition: manual model");
+
+        t.setFailColDropSql(True);
+        *hash<ExceptionInfo> caught;
+        try {
+            t.dropColumn("notes_2");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("MOCK-COL-SQL-GEN-ERR", caught.err);
+        assertEq((), ds.events, "no DB calls offline");
+        assertTrue(t.isManual(), "manual flag preserved");
+        assertMetadataRestored(before, t, "offlineColSqlGenFailure");
+
+        # Retry succeeds
+        t.setFailColDropSql(False);
+        list<auto> lsql;
+        t.dropColumn("notes_2", \lsql);
+        assertEq(ExpectedAllSql, lsql);
+        assertEq((), ds.events);
+        assertSurvivingIdentities(before, t, "offlineColSqlGenRetry");
+    }
+
+    private refAssignFailureRetryTest() {
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, True, True);
+        hash<auto> before = t.snapshotMetadata();
+
+        int bad_ref = 0;
+        *hash<ExceptionInfo> caught;
+        try {
+            t.dropColumn("notes_2", \bad_ref);
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught, "type mismatch assigning lsql throws");
+        assertEq("RUNTIME-TYPE-ERROR", caught.err);
+        assertEq((map "execRaw: " + $1, ExpectedDepSql) + ("<rollback>",), ds.events,
+            "dependent drops rolled back before commit on reference assignment failure");
+        assertMetadataRestored(before, t, "refAssignFailure");
+
+        # Retry with valid list<auto> reference succeeds
+        ds.resetFaults();
+        list<auto> lsql;
+        t.dropColumn("notes_2", \lsql);
+        assertEq(ExpectedAllSql, lsql);
+        assertEq((map "execRaw: " + $1, ExpectedAllSql) + ("<commit>",), ds.events);
+    }
+
+    private onlinePreCallbackFailureTest() {
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, True, True);
+        hash<auto> before = t.snapshotMetadata();
+        t.fail_before_callback = True;
+
+        *hash<ExceptionInfo> caught;
+        try {
+            t.dropColumn("notes_2");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("MOCK-PRE-CALLBACK-ERR", caught.err);
+        assertEq((), ds.events, "no spurious rollback when no DDL ran");
+        assertMetadataRestored(before, t, "preCallbackFailure");
+    }
+
+    private ambiguousCommitFailureTest() {
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, True, True);
+        # Keep an external reference to confirm invalidation detaches without deleting it
+        Indexes ext_indexes = t.getIndexes();
+        assertTrue(ext_indexes.hasKey("ix_a_keep"));
+
+        ds.fail_commit = True;
+        *hash<ExceptionInfo> caught;
+        try {
+            t.dropColumn("notes_2");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("MOCK-COMMIT-ERR", caught.err);
+        assertEq((map "execRaw: " + $1, ExpectedAllSql) + ("<commit>",), ds.events,
+            "commit attempted once, no rollback on ambiguous commit failure");
+        assertInvalidated(t, "ambiguousCommitFailure");
+        assertTrue(ext_indexes.hasKey("ix_a_keep"), "external container reference not deleted");
+
+        # Next describe() reloads from DB instead of returning stale cache
+        Columns reloaded = t.describe();
+        assertEq(1, t.describe_impl_calls, "describe() triggered DB reload after invalidation");
+        assertFalse(reloaded.hasKey("notes_2"), "reloaded columns reflect DB state");
+    }
+
+    private rollbackFailureTest() {
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, True, True);
+
+        ds.fail_at_exec = 1;
+        ds.fail_err = "MOCK-SECOND-ERR";
+        ds.fail_rollback = True;
+        *hash<ExceptionInfo> caught;
+        try {
+            t.dropColumn("notes_2");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("MOCK-SECOND-ERR", caught.err, "original DDL error preserved when rollback throws");
+        assertEq(("execRaw: " + ExpectedAllSql[0], "execRaw: " + ExpectedAllSql[1], "<rollback>"), ds.events);
+        assertInvalidated(t, "rollbackFailure");
+    }
+
+    private implicitDdlFailureTest() {
+        # 1. Failure after DDL executed on non-transactional DDL driver -> invalidate cache
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, True, True);
+        t.transactional_ddl = False;
+
+        ds.fail_at_exec = 1;
+        ds.fail_err = "MOCK-IMPLICIT-ERR";
+        *hash<ExceptionInfo> caught;
+        try {
+            t.dropColumn("notes_2");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("MOCK-IMPLICIT-ERR", caught.err);
+        assertEq(("execRaw: " + ExpectedAllSql[0], "execRaw: " + ExpectedAllSql[1], "<rollback>"), ds.events);
+        assertInvalidated(t, "implicitDdl after DDL");
+
+        # 2. Failure before any DDL executed on non-transactional DDL driver -> restore metadata
+        RecordingDatasource ds2();
+        DropColumnProbeTable t2 = makeTable(ds2, True, True);
+        t2.transactional_ddl = False;
+        hash<auto> before2 = t2.snapshotMetadata();
+        t2.fail_before_callback = True;
+
+        remove caught;
+        try {
+            t2.dropColumn("notes_2");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("MOCK-PRE-CALLBACK-ERR", caught.err);
+        assertEq((), ds2.events);
+        assertMetadataRestored(before2, t2, "implicitDdl before DDL");
+    }
+
+    private missingColumnErrorTest() {
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, False, True);
+
+        *hash<ExceptionInfo> caught;
+        try {
+            t.dropColumn("no_such_col");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("COLUMN-ERROR", caught.err);
+        assertEq((), ds.events);
+        assertEq(0, t.unlocked_calls);
+        assertFalse(t.isLockHeld());
+    }
+
+    private optionValidationTest() {
+        RecordingDatasource ds();
+        DropColumnProbeTable t = makeTable(ds, False, True);
+        t.fail_option_validation = True;
+
+        *hash<ExceptionInfo> caught;
+        try {
+            t.dropColumn("notes_2");
+        } catch (hash<ExceptionInfo> ex) {
+            caught = ex;
+        }
+        assertTrue(exists caught);
+        assertEq("OPTION-ERROR", caught.err);
+        assertEq(1, t.get_align_options_calls);
+        assertFalse(t.lock_held_in_get_align_options, "option validation runs before acquiring mutex");
+        assertEq(0, t.unlocked_calls);
+        assertEq((), ds.events);
+        assertTrue(t.describe().hasKey("notes_2"));
+        assertFalse(t.isLockHeld());
+    }
+
+    private noExternalInfoGuardTest() {
+        string src = "%requires SqlUtil
+hash<auto> sub try_drop(AbstractTable t, string cname) {
+    try {
+        t.dropColumn(cname);
+        return {\"ok\": True};
+    } catch (hash<ExceptionInfo> ex) {
+        return {\"ok\": False, \"err\": ex.err, \"desc\": ex.desc};
+    }
+}
+";
+        Program restricted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_EXTERNAL_INFO, True);
+        restricted.loadModule("SqlUtil");
+        restricted.parse(src, "no-external-info-drop-column");
+
+        foreach bool in_db in ((False, True)) {
+            RecordingDatasource ds();
+            DropColumnProbeTable t = makeTable(ds, True, in_db);
+            assertTrue(t.describe().hasKey("notes_2"), "precondition: column present");
+
+            hash<auto> res = restricted.callFunction("try_drop", t, "notes_2");
+            assertFalse(res.ok, sprintf("inDb=%y: restricted caller refused", in_db));
+            assertEq("PERMISSION-DENIED", res.err, sprintf("inDb=%y: exact error code", in_db));
+            assertEq((), ds.events, sprintf("inDb=%y: no DB calls", in_db));
+            assertEq(0, t.unlocked_calls, sprintf("inDb=%y: unlocked helper not reached", in_db));
+            assertTrue(t.describe().hasKey("notes_2"), sprintf("inDb=%y: column untouched", in_db));
+            assertFalse(t.isLockHeld(), sprintf("inDb=%y: mutex not held", in_db));
+        }
+    }
+}

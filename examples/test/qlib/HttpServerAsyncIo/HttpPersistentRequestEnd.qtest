@@ -38,6 +38,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires Mime
 %requires Logger
 %requires HttpServerUtil
@@ -484,6 +485,11 @@ class ServerCtx {
 
 class HttpPersistentRequestEndTest inherits QUnit::Test {
     private {
+        # Only this test's requests can register with the counted handlers after port reuse.
+        static string route = "/" + TestConnectionCount::makeToken();
+    }
+
+    private {
         Logger mLogger;
 
         #! The protocols of the connections
@@ -648,25 +654,25 @@ class HttpPersistentRequestEndTest inherits QUnit::Test {
         ctx.target = ctx.server.target;
         ctx.ws_handler = new EchoHandler({"logger": mLogger});
         ctx.sse_handler = new RecordingSseHandler();
-        ctx.server.setHandler("ws-handler", "/ws", NOTHING, ctx.ws_handler);
-        ctx.server.setHandler("sse-handler", "/sse", NOTHING, ctx.sse_handler);
+        ctx.server.setHandler("ws-handler", route + "/ws", NOTHING, ctx.ws_handler);
+        ctx.server.setHandler("sse-handler", route + "/sse", NOTHING, ctx.sse_handler);
         ctx.server.setHandler("probe", "/probe", NOTHING, new ProbeHandler());
         ctx.source_handler = new SourceHandler();
-        ctx.server.setHandler("source", "/source", NOTHING, ctx.source_handler);
+        ctx.server.setHandler("source", route + "/source", NOTHING, ctx.source_handler);
         ctx.probe_port = ctx.server.addListener(<HttpListenerOptionInfo>{
-            "node": "localhost",
+            "node": "127.0.0.1",
             "service": 0,
         }).port;
         hash<auto> info;
         if (proto == "h1") {
             info = ctx.server.addListener(<HttpListenerOptionInfo>{
-                "node": "localhost",
+                "node": "127.0.0.1",
                 "service": 0,
             });
         } else {
             try {
                 info = ctx.server.addListener(<HttpListenerOptionInfo>{
-                    "node": "localhost",
+                    "node": "127.0.0.1",
                     "service": 0,
                     "cert": new SSLCertificate(TestCertificates::CertPem),
                     "key": new SSLPrivateKey(TestCertificates::KeyPem),
@@ -692,7 +698,7 @@ class HttpPersistentRequestEndTest inherits QUnit::Test {
             WebSocketClient wsc(sub (*data msg) {
                 received.push(msg);
             }, {
-                "url": sprintf("%s://localhost:%d/ws", proto == "h1" ? "ws" : "wss", ctx.port),
+                "url": sprintf("%s://127.0.0.1:%d", proto == "h1" ? "ws" : "wss", ctx.port) + route + "/ws",
                 "logger": mLogger,
                 "http_version": proto == "h1" ? "1.1" : (proto == "h2" ? "2.0" : "3.0"),
                 "ssl_verify_cert": False,
@@ -712,7 +718,7 @@ class HttpPersistentRequestEndTest inherits QUnit::Test {
             # a stream whose events an event source pushes
             HttpClientIo::HttpClientConnectionManager mgr = makeManager(proto);
             HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-                sprintf("%s://localhost:%d", proto == "h1" ? "http" : "https", ctx.port), "GET", "/source",
+                sprintf("%s://127.0.0.1:%d", proto == "h1" ? "http" : "https", ctx.port), "GET", route + "/source",
                 {"Accept": "text/event-stream"});
             ctx.target.persistent_returned.get(HangTimeout);
             assertEq(0, ctx.source_handler.last.started.waitForZero(HangTimeout), "the event source has started");
@@ -724,7 +730,7 @@ class HttpPersistentRequestEndTest inherits QUnit::Test {
         ctx.sse_handler.reset();
         HttpClientIo::HttpClientConnectionManager mgr = makeManager(proto);
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            sprintf("%s://localhost:%d", proto == "h1" ? "http" : "https", ctx.port), "GET", "/sse",
+            sprintf("%s://127.0.0.1:%d", proto == "h1" ? "http" : "https", ctx.port), "GET", route + "/sse",
             {"Accept": "text/event-stream"});
         assertEq(0, ctx.sse_handler.registered.waitForZero(HangTimeout), "the SSE stream is registered");
         # the request of the stream has returned
@@ -866,7 +872,7 @@ class HttpPersistentRequestEndTest inherits QUnit::Test {
         WebSocketClient wsc(sub (*data msg) {
             received.push(msg);
         }, {
-            "url": sprintf("%s://localhost:%d/ws", proto == "h1" ? "ws" : "wss", ctx.port),
+            "url": sprintf("%s://127.0.0.1:%d", proto == "h1" ? "ws" : "wss", ctx.port) + route + "/ws",
             "logger": mLogger,
             "http_version": proto == "h1" ? "1.1" : (proto == "h2" ? "2.0" : "3.0"),
             "ssl_verify_cert": False,
@@ -895,8 +901,8 @@ class HttpPersistentRequestEndTest inherits QUnit::Test {
         on_exit ctx.sse_handler.releaseSetupGate();
         HttpClientIo::HttpClientConnectionManager mgr = makeManager(proto);
         on_exit delete mgr;
-        string url = sprintf("https://localhost:%d", ctx.port);
-        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/sse",
+        string url = sprintf("https://127.0.0.1:%d", ctx.port);
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", route + "/sse",
             {"Accept": "text/event-stream"});
         assertEq(0, ctx.sse_handler.registered.waitForZero(HangTimeout), "the SSE stream is registered");
         # the stream is reset while its request is being handled; the reply to a request on the same connection
@@ -912,7 +918,7 @@ class HttpPersistentRequestEndTest inherits QUnit::Test {
         ServerCtx ctx = startServer("h1");
         on_exit delete ctx.server;
         HTTPClient hc({
-            "url": sprintf("http://localhost:%d", ctx.port),
+            "url": sprintf("http://127.0.0.1:%d", ctx.port),
             "timeout": HangTimeout,
             "connect_timeout": HangTimeout,
         });
@@ -932,7 +938,7 @@ class HttpPersistentRequestEndTest inherits QUnit::Test {
         ctx.target.raise_persistent = True;
         ws_ended = new Counter(1);
         WebSocketClient wsc(sub (*data msg) {}, {
-            "url": sprintf("ws://localhost:%d/ws", ctx.port),
+            "url": sprintf("ws://127.0.0.1:%d", ctx.port) + route + "/ws",
             "logger": mLogger,
             "http_version": "1.1",
             "timeout": 30000,

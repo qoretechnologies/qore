@@ -55,7 +55,11 @@ class ProcessWideRegistriesTest inherits QUnit::Test {
         bool webhooks = DataProviderWebhook::hasWebhookSupport();
         Program tenant = ProcessWideRegistriesTest::tenant();
         foreach string f in (keys Calls) {
-            assertThrows("DATA-PROVIDER-CALLBACK-ERROR", \tenant.callFunction(), (f,), f);
+            # a handler is deregistered only by code that no sandbox governs, as for shutdown() (qore#8831)
+            string err = f == "deregister_shutdown_handler"
+                ? "SANDBOX-REGISTRATION-ERROR"
+                : "DATA-PROVIDER-CALLBACK-ERROR";
+            assertThrows(err, \tenant.callFunction(), (f,), f);
         }
         # nothing changed
         assertEq(options, DataProvider::getOptions());

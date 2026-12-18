@@ -1,0 +1,32 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# a module of closure-host-code.qtest that the restricted caller loads by its path, so it is not library code: the
+# closures that it creates are the caller's own code, whose restrictions count for the host's code that they reach
+# (qore#9229)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires Q9229HostMod
+
+module Q9229PathMod {
+    version = "1.0";
+    desc = "path-loaded test module for qore#9229";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+#! the module's API
+public namespace Q9229PathMod {
+#! calls the library module's API that calls the host's callback directly
+public string sub call_direct() {
+    return Q9229HostMod::call_direct();
+}
+
+#! calls the library module's API that calls the host's callback through a closure that this module creates
+public string sub call_closure() {
+    code c = string sub () { return Q9229HostMod::call_direct(); };
+    return c();
+}
+}

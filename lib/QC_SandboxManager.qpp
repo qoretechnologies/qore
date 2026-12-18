@@ -941,6 +941,9 @@ qclass SandboxManager [arg=QoreSandboxManager* sm; ns=Qore];
     @code{.py}
 SandboxManager sm();
     @endcode
+
+    @note in sandboxed or restricted code, each limit of the new sandbox that is missing or looser than that of the
+    sandboxes that govern the code is set to theirs (see @ref sandbox_limit_caps)
 */
 SandboxManager::constructor() {
     QoreSandboxManager* nsm = new QoreSandboxManager();
@@ -949,8 +952,10 @@ SandboxManager::constructor() {
         nsm->deref(xsink);
         return;
     }
-    // code that is not trusted may change the managers that it creates (issue #5659)
+    // code that is not trusted may change the managers that it creates (issue #5659), which have limits no looser than
+    // its own (qore#9420)
     qore_sandbox_manager_record_creator(nsm);
+    qore_sandbox_manager_cap_limits(nsm);
     self->setPrivate(CID_SANDBOXMANAGER, nsm);
 }
 
@@ -963,6 +968,9 @@ SandboxManager::destructor() {
 
 //! Creates a copy of this sandbox manager
 /** @return A new SandboxManager with the same configuration
+
+    @note in sandboxed or restricted code, each limit of the new sandbox that is missing or looser than that of the
+    sandboxes that govern the code is set to theirs (see @ref sandbox_limit_caps)
 */
 SandboxManager::copy() {
     QoreSandboxManager* nsm = sm->copy();
@@ -971,8 +979,10 @@ SandboxManager::copy() {
         nsm->deref(xsink);
         return;
     }
-    // code that is not trusted may change the managers that it creates (issue #5659)
+    // code that is not trusted may change the managers that it creates (issue #5659), which have limits no looser than
+    // its own (qore#9420)
     qore_sandbox_manager_record_creator(nsm);
+    qore_sandbox_manager_cap_limits(nsm);
     self->setPrivate(CID_SANDBOXMANAGER, nsm);
 }
 
@@ -999,12 +1009,20 @@ sm.setMaxThreads(max_threads: 4);
     @note A SandboxManager has no thread limit unless one is set, so sandboxed code is bounded only by the maximum
     number of threads of the process; a host that runs untrusted code should always set a limit (see
     @ref sandbox_resources)
+
+    @throw SANDBOX-ACCESS-ERROR sandboxed or restricted code set a limit looser than that of the sandboxes that govern
+    it, or no limit where they have one (see @ref sandbox_limit_caps)
 */
 nothing SandboxManager::setMaxThreads(int max_threads) [flags=NAMED_ARGS] {
     // a stricter limit only adds restrictions (see qore_sandbox_manager_check_change())
     int64 current = sm->getMaxThreads();
     if (!(max_threads > 0 && (!current || max_threads <= current))
         && qore_sandbox_manager_check_change(sm, "SandboxManager::setMaxThreads()", xsink)) {
+        return QoreValue();
+    }
+    // sandboxed code cannot set a limit looser than its own (qore#9420)
+    if (qore_sandbox_check_limit_cap(max_threads, qore_sandbox_limit_caps().max_threads, "threads",
+            "SandboxManager::setMaxThreads()", xsink)) {
         return QoreValue();
     }
     sm->setMaxThreads(max_threads);
@@ -1100,6 +1118,8 @@ sm.setWallTimeLimit(max_wall_time_ms: 5000);  # 5 seconds per call
     @endcode
 
     @throw SANDBOX-CONFIG-ERROR the limit is negative
+    @throw SANDBOX-ACCESS-ERROR sandboxed or restricted code set a limit looser than that of the sandboxes that govern
+    it, or no limit where they have one (see @ref sandbox_limit_caps)
 
     @since %Qore 3.0
 */
@@ -1113,6 +1133,11 @@ nothing SandboxManager::setWallTimeLimit(int max_wall_time_ms) [flags=NAMED_ARGS
     if (max_wall_time_ms < 0) {
         xsink->raiseException("SANDBOX-CONFIG-ERROR", "the wall time limit cannot be negative; got: " QLLD,
             max_wall_time_ms);
+        return QoreValue();
+    }
+    // sandboxed code cannot set a limit looser than its own (qore#9420)
+    if (qore_sandbox_check_limit_cap(max_wall_time_ms, qore_sandbox_limit_caps().wall_time_ms, "ms",
+            "SandboxManager::setWallTimeLimit()", xsink)) {
         return QoreValue();
     }
     sm->setWallTimeLimit(max_wall_time_ms);
@@ -1144,6 +1169,8 @@ sm.setCPUTimeLimit(max_cpu_time_ms: 1000);  # 1 second of CPU time per call
     @endcode
 
     @throw SANDBOX-CONFIG-ERROR the limit is negative
+    @throw SANDBOX-ACCESS-ERROR sandboxed or restricted code set a limit looser than that of the sandboxes that govern
+    it, or no limit where they have one (see @ref sandbox_limit_caps)
 
     @since %Qore 3.0
 */
@@ -1157,6 +1184,11 @@ nothing SandboxManager::setCPUTimeLimit(int max_cpu_time_ms) [flags=NAMED_ARGS] 
     if (max_cpu_time_ms < 0) {
         xsink->raiseException("SANDBOX-CONFIG-ERROR", "the CPU time limit cannot be negative; got: " QLLD,
             max_cpu_time_ms);
+        return QoreValue();
+    }
+    // sandboxed code cannot set a limit looser than its own (qore#9420)
+    if (qore_sandbox_check_limit_cap(max_cpu_time_ms, qore_sandbox_limit_caps().cpu_time_ms, "ms",
+            "SandboxManager::setCPUTimeLimit()", xsink)) {
         return QoreValue();
     }
     sm->setCPUTimeLimit(max_cpu_time_ms);
@@ -1190,6 +1222,8 @@ sm.setMemoryLimit(max_memory_bytes: 10 * 1024 * 1024);  # 10MB
     @endcode
 
     @throw SANDBOX-CONFIG-ERROR the limit is negative
+    @throw SANDBOX-ACCESS-ERROR sandboxed or restricted code set a limit looser than that of the sandboxes that govern
+    it, or no limit where they have one (see @ref sandbox_limit_caps)
 
     @since %Qore 3.0
 */
@@ -1203,6 +1237,11 @@ nothing SandboxManager::setMemoryLimit(int max_memory_bytes) [flags=NAMED_ARGS] 
     if (max_memory_bytes < 0) {
         xsink->raiseException("SANDBOX-CONFIG-ERROR", "the memory limit cannot be negative; got: " QLLD,
             max_memory_bytes);
+        return QoreValue();
+    }
+    // sandboxed code cannot set a limit looser than its own (qore#9420)
+    if (qore_sandbox_check_limit_cap(max_memory_bytes, qore_sandbox_limit_caps().memory_bytes, "bytes",
+            "SandboxManager::setMemoryLimit()", xsink)) {
         return QoreValue();
     }
     sm->setMemoryLimit(max_memory_bytes);
@@ -1291,6 +1330,8 @@ sm.setMaxStackSize(max_stack_bytes: 1024 * 1024);  # 1MB per call
     @endcode
 
     @throw SANDBOX-CONFIG-ERROR the limit is negative
+    @throw SANDBOX-ACCESS-ERROR sandboxed or restricted code set a limit looser than that of the sandboxes that govern
+    it, or no limit where they have one (see @ref sandbox_limit_caps)
 
     @since %Qore 3.0
 */
@@ -1304,6 +1345,11 @@ nothing SandboxManager::setMaxStackSize(int max_stack_bytes) [flags=NAMED_ARGS] 
     if (max_stack_bytes < 0) {
         xsink->raiseException("SANDBOX-CONFIG-ERROR", "the stack size limit cannot be negative; got: " QLLD,
             max_stack_bytes);
+        return QoreValue();
+    }
+    // sandboxed code cannot set a limit looser than its own (qore#9420)
+    if (qore_sandbox_check_limit_cap(max_stack_bytes, qore_sandbox_limit_caps().stack_bytes, "bytes",
+            "SandboxManager::setMaxStackSize()", xsink)) {
         return QoreValue();
     }
     sm->setMaxStackSize(max_stack_bytes);
@@ -1478,12 +1524,17 @@ bool SandboxManager::trustsUncontrolledApis() [flags=RET_VALUE_ONLY] {
     @code{.py}
 SandboxManager sm = SandboxManager::createLockdown();
     @endcode
+
+    @note in sandboxed or restricted code, each limit of the new sandbox that is missing or looser than that of the
+    sandboxes that govern the code is set to theirs (see @ref sandbox_limit_caps)
 */
 static SandboxManager SandboxManager::createLockdown() {
     QoreObject* obj = new QoreObject(QC_SANDBOXMANAGER, getProgram());
     QoreSandboxManager* nsm = QoreSandboxManager::createLockdown();
-    // code that is not trusted may change the managers that it creates (issue #5659)
+    // code that is not trusted may change the managers that it creates (issue #5659), which have limits no looser than
+    // its own (qore#9420)
     qore_sandbox_manager_record_creator(nsm);
+    qore_sandbox_manager_cap_limits(nsm);
     obj->setPrivate(CID_SANDBOXMANAGER, nsm);
     return obj;
 }
@@ -1504,12 +1555,17 @@ static SandboxManager SandboxManager::createLockdown() {
     @code{.py}
 SandboxManager sm = SandboxManager::createWebSafe();
     @endcode
+
+    @note in sandboxed or restricted code, each limit of the new sandbox that is missing or looser than that of the
+    sandboxes that govern the code is set to theirs (see @ref sandbox_limit_caps)
 */
 static SandboxManager SandboxManager::createWebSafe() {
     QoreObject* obj = new QoreObject(QC_SANDBOXMANAGER, getProgram());
     QoreSandboxManager* nsm = QoreSandboxManager::createWebSafe();
-    // code that is not trusted may change the managers that it creates (issue #5659)
+    // code that is not trusted may change the managers that it creates (issue #5659), which have limits no looser than
+    // its own (qore#9420)
     qore_sandbox_manager_record_creator(nsm);
+    qore_sandbox_manager_cap_limits(nsm);
     obj->setPrivate(CID_SANDBOXMANAGER, nsm);
     return obj;
 }
@@ -3518,6 +3574,45 @@ static nothing SandboxManager::checkProcessWideRegistrationOf(string what, auto 
 */
 static bool SandboxManager::isProcessWideRegistrationAllowedFor(auto value) [flags=RET_VALUE_ONLY] {
     return qore_process_wide_registration_of_allowed(&value, 1);
+}
+
+//! Returns @ref True if what the current thread's code creates now records its provenance: a sandbox or restrictions of the creating code
+/** An object of a module's class (and a value that holds one) that the calling code creates now records the sandbox
+    that governs the code (also a trusted (governed) one, unless callDetached() leaves it out) and every restriction
+    of the creating code, of any functional domain (see @ref sandbox_manager_classes), also those of a restricted
+    %Program that calls code without restrictions of its own, such as a closure of the host's code that it is given,
+    and the restrictions for the creation of Programs that the thread carries.  Such a value cannot be registered for
+    every caller of the process by trusted code (isProcessWideRegistrationAllowedFor()).
+
+    Trusted infrastructure that builds a value for its caller and publishes it for every caller of the process (a
+    process-wide cache) uses it to decide whether the calling code may build the value itself, or trusted code must
+    build it (on a thread of its own, for example), so that the published value records nothing of the caller: unlike
+    isRestricted() and isCallerRestricted(), it also covers code that is not restricted itself but runs for code that
+    is.
+
+    It reveals only whether the calling code is restricted or governed, so it is not restricted itself.
+
+    @return @ref True if an object of a module's class that the calling code creates now records a sandbox or
+    restrictions of the code that creates it, @ref False if it records neither; this answers only for the provenance of
+    sandboxes and restrictions: a call reference can still be marked as untrusted for host attestation
+
+    @par Example:
+    @code{.py}
+# a process-wide cache: values that would record the caller's restrictions are built by trusted code instead
+if (SandboxManager::recordsCreationProvenance()) {
+    return getFromTrustedBuilder(key);
+}
+return cache{key} = build(key);
+    @endcode
+
+    @see
+    - isProcessWideRegistrationAllowedFor()
+    - isCallerRestricted()
+
+    @since %Qore 3.0
+*/
+static bool SandboxManager::recordsCreationProvenance() [flags=RET_VALUE_ONLY] {
+    return qore_creation_records_provenance();
 }
 
 //! Publishes a value to every %Program of the process: registers it process-wide and freezes the objects of the given classes that it reaches

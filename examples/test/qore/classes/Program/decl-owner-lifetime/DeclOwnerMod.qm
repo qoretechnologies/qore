@@ -26,5 +26,10 @@ public namespace DeclOwnerMod {
         static int sm(int a, int b) {
             return a + b;
         }
+
+        #! private static method for testing inaccessible cross-Program static dispatch
+        private static int psm(int a) {
+            return a * 2;
+        }
     }
 }

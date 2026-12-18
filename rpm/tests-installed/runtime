@@ -80,3 +80,17 @@ while IFS= read -r module; do
         exit 1
     fi
 done < aot-modules.list
+
+# Runtime JSON API metadata for core C++, bundled modules and qlib ships in
+# qore-stdlib so LSP/IDE, MCP and AI tools work without qore-devel installed.
+test -d /usr/share/qore/metadata/core
+find /usr/share/qore/metadata/core -type f -name '*.meta.json' | grep -q .
+cat > metadata-runtime.q <<'EOF'
+%modern
+%requires QoreApiMetadata
+hash<string, hash<auto>> index = QoreApiMetadata::QppDocIndex::buildFromDirectory("/usr/share/qore/metadata");
+if (!index.size()) {
+    throw "PACKAGE-TEST-ERROR", "runtime API metadata index is empty";
+}
+EOF
+qore -b --enable-debug metadata-runtime.q
