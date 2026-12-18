@@ -16277,6 +16277,8 @@ static QORE_INTERN_NOINLINE QoreValue qore_rt_exec_deopt_body(StatementBlock* st
 //! qore#7394); defined in the main unit of the JIT runtime, and used by its copies in the units of the calls that give
 //! their arguments (JITRuntimeGivenArgs.cpp, JITRuntimeTakeOver.cpp) as well
 DLLLOCAL bool qore_dbg_jit_force_deopt_enabled();
+//! makes the return of a native body a guard failure once after dbg_jit_force_guard_deopt(True) (qore#9381)
+DLLLOCAL void qore_dbg_jit_take_forced_guard_deopt(uint64_t& result_bits, ExceptionSink* xsink);
 #ifdef DEBUG
 //! the deletes through an lvalue path of two or more steps that the JIT runtime finished
 //! (dbg_jit_lv_path_delete_count(); qore#7882)
@@ -16295,6 +16297,26 @@ DLLLOCAL void qore_dbg_jit_force_deopt(bool on) {
 
 DLLLOCAL bool qore_dbg_jit_force_deopt_enabled() {
     return qore_dbg_jit_force_deopt_flag;
+}
+
+//! makes the next native return of a call of the thread a guard failure (dbg_jit_force_guard_deopt(), qore#9381)
+static thread_local bool qore_dbg_jit_force_guard_deopt_flag = false;
+
+DLLLOCAL void qore_dbg_jit_force_guard_deopt(bool on) {
+    qore_dbg_jit_force_guard_deopt_flag = on;
+}
+
+DLLLOCAL void qore_dbg_jit_take_forced_guard_deopt(uint64_t& result_bits, ExceptionSink* xsink) {
+    if (!qore_dbg_jit_force_guard_deopt_flag || *xsink) {
+        return;
+    }
+    qore_dbg_jit_force_guard_deopt_flag = false;
+    // the result of the body that ran is released, as the native code of a guard that fails releases its values
+    // before it returns NOTHING
+    QoreValue first = std::bit_cast<QoreValue>(result_bits);
+    result_bits = 0;
+    first.discard(xsink);
+    qore_rt_request_jit_deopt(nullptr);
 }
 #endif
 #endif
@@ -16523,6 +16545,10 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
         qore_native_allocation_failure();
     }
 #ifdef DEBUG
+    // a guard failure of native code, forced by a test (qore#9381): a body that the IR interpreter ran has no guards
+    if (!fn_invalidated && (has_aot || uvb->hasCachedFunction())) {
+        qore_dbg_jit_take_forced_guard_deopt(result_bits, xsink);
+    }
     // the AST retry of the body, forced by a test (qore#7394), of a body that ran to its end: its result is released
     // first, as the retry gives the result of the call
     if (__builtin_expect(qore_dbg_jit_force_deopt_enabled(), 0) && !fn_invalidated && !*xsink) {
@@ -16556,6 +16582,11 @@ static void execJITWithDeopt(std::optional<QoreJITStackLocation>& frame,
                     ? qore_rt_exec_deopt_body(stmts, xsink, body_call_ctx, exec_pgm, caller_pgm, body_call_ctx_td)
                     : qore_exec_call_body(stmts, xsink);
                 saveReturnTypeInfo(old_rti);
+            } else if (!*xsink) {
+                // a variant loaded from an AOT image has no statements to run again in the AST interpreter: returning
+                // nothing in their place would return as if the code had run, such as an object that a constructor
+                // never initialized (qore#9381)
+                qore_raise_aot_no_deopt_body(call_name.c_str(), xsink);
             }
             if (deopt_locals) {
                 for (int i = (int)body_locals.size() - 1; i >= 0; --i) {

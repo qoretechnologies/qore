@@ -1,0 +1,168 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qcc, the programs it compiles and qore in child processes
+# test-platform: macos - AOT code generation, the native code of its executables and their deoptimization
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires FsUtil
+
+%exec-class AOTDeoptNoBodyTest
+
+#! A deoptimization of AOT-compiled code without parsed statements fails closed (qore#9381)
+/** When native code requests its deoptimization (a guard that fails), the call runs the parsed statements of the
+    function in the AST interpreter in its place.  Code loaded from an AOT image has no parsed statements: the call
+    returned NOTHING as if the code had run, and a constructor returned an object whose body never completed.  The
+    call raises AOT-BODY-ERROR instead.
+
+    dbg_jit_force_guard_deopt() makes the next return of native code in the thread a guard failure: the return of the
+    code that each case calls.
+*/
+class AOTDeoptNoBodyTest inherits QUnit::Test {
+    public {
+        const Source = "%modern
+our int DestroyedCount = 0;
+
+string sub plain() {
+    return \"plain ran\";
+}
+
+class DeoptGate {
+    public {
+        string who;
+    }
+
+    constructor(string who) {
+        self.who = who;
+    }
+
+    destructor() {
+        ++DestroyedCount;
+    }
+
+    string open() {
+        return \"open ran\";
+    }
+}
+
+# the first native code that returns after the request is the code that the closure calls
+string sub result(code<auto()> c) {
+    dbg_jit_force_guard_deopt(True);
+    on_exit dbg_jit_force_guard_deopt(False);
+    try {
+        auto v = c();
+        return sprintf(\"%y\", v);
+    } catch (hash<ExceptionInfo> ex) {
+        # the error and the code that raised it
+        *string callee = (ex.desc =~ x/^([^ ]+\\(\\)):/)[0];
+        return sprintf(\"%s %s\", ex.err, callee ?? \"?\");
+    }
+}
+
+sub main() {
+    printf(\"call_function: %s\\n\", result(auto sub () { return call_function(\"plain\"); }));
+    printf(\"call reference: %s\\n\", result(auto sub () { code c = \\plain(); return c(); }));
+    printf(\"constructor: %s\\n\", result(auto sub () { DeoptGate g(\"x\"); return g.who; }));
+    printf(\"destructors: %d\\n\", DestroyedCount);
+    DeoptGate g(\"y\");
+    printf(\"method: %s\\n\", result(auto sub () { return g.open(); }));
+    printf(\"method call reference: %s\\n\", result(auto sub () { code c = \\g.open(); return c(); }));
+}
+
+main();
+";
+    }
+
+    private {
+        string env;
+    }
+
+    constructor() : QUnit::Test("AOTDeoptNoBodyTest", "1.0", \ARGV) {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        string source_root = realpath(dirname(get_script_path()) + "/../../..");
+        env = sprintf("LD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_INCLUDE_DIR=%s",
+            libqore_dir, libqore_dir, source_root + "/include");
+
+        addTestCase("parsed code runs its statements again after a guard failure", \testInterpreted());
+        addTestCase("AOT code without statements fails closed after a guard failure (O0)", \testAOTO0());
+        addTestCase("AOT code without statements fails closed after a guard failure (O3)", \testAOTO3());
+        set_return_value(main());
+    }
+
+    #! runs a program; returns its exit status and output
+    private hash<ExecModeHarness::ModeRunResult> runCmd(string cmd) {
+        return ExecModeHarness::run_command(cmd, NOTHING, "QORE_JIT_TIMING=1");
+    }
+
+    private write(string path, string body) {
+        File f();
+        f.open2(path, O_WRONLY | O_CREAT | O_TRUNC, 0644);
+        f.write(body);
+    }
+
+    testInterpreted() {
+%ifndef QoreDebug
+        testSkip("dbg_jit_force_guard_deopt() is only in debug builds of the library");
+%endif
+        TmpDir tmp("qore-aot-deopt-src-");
+        string script = tmp.path + "/deopt.q";
+        write(script, Source);
+        string qore_bin = TestInterpreter::qore_interpreter();
+        # every call returns the result of its statements: in jit mode the guard failure of its native code runs
+        # them again; in the other modes the code that the closures call has no native code, and runs once
+        string expected = "call_function: \"plain ran\"\n"
+            "call reference: \"plain ran\"\n"
+            "constructor: \"x\"\n"
+            "destructors: 1\n"
+            "method: \"open ran\"\n"
+            "method call reference: \"open ran\"\n";
+        foreach string mode in (("ast", "ir", "jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> r = runCmd(sprintf("%s %s --exec-mode=%s %s", env, qore_bin, mode,
+                script));
+            assertEq(0, r.rc, mode + " mode: exit status: " + r.out);
+            assertEq("", r.stderr, mode + " mode: stderr");
+            assertEq(expected, r.stdout, mode + " mode output");
+        }
+    }
+
+    testAOTO0() {
+        runAOT("O0");
+    }
+
+    testAOTO3() {
+        runAOT("O3");
+    }
+
+    private runAOT(string optimization) {
+%ifndef QoreDebug
+        testSkip("dbg_jit_force_guard_deopt() is only in debug builds of the library");
+%endif
+        TmpDir tmp("qore-aot-deopt-" + optimization.lwr() + "-");
+        string src = tmp.path + "/deopt.q";
+        string exe = tmp.path + "/deopt";
+        write(src, Source);
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        hash<ExecModeHarness::ModeRunResult> c = runCmd(sprintf("%s %s -%s -o %s %s", env, qcc_bin, optimization, exe,
+            src));
+        assertTrue(is_file(exe), optimization + " executable compiled: " + c.out);
+
+        hash<ExecModeHarness::ModeRunResult> r = runCmd(sprintf("%s %s", env, exe));
+        assertEq(0, r.rc, optimization + ": exit status: " + r.out);
+        assertEq("", r.stderr, optimization + ": stderr");
+        # every call whose native code is deoptimized fails; the constructor does not complete, so no destructor
+        # runs for its object
+        assertEq("call_function: AOT-BODY-ERROR plain()\n"
+            "call reference: AOT-BODY-ERROR plain()\n"
+            "constructor: AOT-BODY-ERROR constructor()\n"
+            "destructors: 0\n"
+            "method: AOT-BODY-ERROR DeoptGate::open()\n"
+            "method call reference: AOT-BODY-ERROR DeoptGate::open()\n", r.stdout, optimization + " output");
+    }
+}
