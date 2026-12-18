@@ -1,0 +1,207 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Code restricted from database access (PO_NO_DATABASE) that uses a datasource, a table or a schema object that the
+# host lent it through the classes of Schema, SchemaReverse, TableMapper and QoreModelRegistry gets the same outcome
+# whether or not a sandbox governs it: those modules call the methods of the datasource themselves, which the
+# functional domain DATABASE of the module allows them to do for the code that called them (qore#8774).
+#
+# Run it with the repository's qlib directory in QORE_MODULE_DIR (run_tests.sh sets it): the modules count as library
+# code only then, and without it the restricted calls are refused and the pinned values below fail.
+
+%modern
+%no-child-restrictions
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires Schema
+
+%exec-class SqlUtilLentDatasourceModulesTest
+
+#! a schema of the host with no tables, which the restricted code aligns on the datasource that the host lent it
+class ProbeSchema inherits AbstractSchema {
+    constructor(AbstractDatasource ds) : AbstractSchema(ds) {
+    }
+
+    private string getNameImpl() {
+        return "ProbeSchema";
+    }
+
+    private string getVersionImpl() {
+        return "1.0";
+    }
+
+    private *hash<auto> getTablesImpl() {
+        return NOTHING;
+    }
+}
+
+#! the functions of the restricted Programs; each returns a value that shows what the call read or did
+const RestrictedSource = "%modern
+%requires SqlUtil
+%requires Schema
+%requires SchemaReverse
+%requires TableMapper
+auto sub reverse_tables(AbstractDatasource ds) {
+    SchemaReverse r(ds, \"s\");
+    return sort(r.toQore().tables.keys());
+}
+auto sub align_schema(AbstractSchema s) {
+    return s.align();
+}
+auto sub insert_row(AbstractTable t) {
+    InboundTableMapper m(t, {\"id\": \"id\", \"name\": \"name\"});
+    return m.insertRow({\"id\": 9, \"name\": \"x\"});
+}
+auto sub statement_mapper(Table t) {
+    SqlStatementOutboundMapper m(t, {\"columns\": \"id\"}, {\"id\": \"id\"});
+    return \"ok\";
+}
+";
+
+const RegistrySource = "%modern
+%requires SqlUtil
+%requires QoreModelRegistry
+auto sub delete_tenant(AbstractDatasource ds) {
+    QoreModelRegistry::DatabaseBackend b(ds);
+    b.deleteTenantStorage(\"t1\");
+    return \"ok\";
+}
+";
+
+class SqlUtilLentDatasourceModulesTest inherits QUnit::Test {
+    private {
+        string dir;
+        int serial;
+    }
+
+    constructor() : Test("SqlUtilLentDatasourceModules", "1.0", \ARGV) {
+        addTestCase("SchemaReverse: the same outcome with and without a sandbox", \reverseTest());
+        addTestCase("Schema: the same outcome with and without a sandbox", \schemaTest());
+        addTestCase("TableMapper: the same outcome with and without a sandbox", \mapperTest());
+        addTestCase("QoreModelRegistry: the same outcome with and without a sandbox", \registryTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        dir = make_tmp_dir();
+    }
+
+    globalTearDown() {
+        remove_tree(dir);
+    }
+
+    #! a database of the host with a table, which the restricted code is lent
+    private Datasource hostDatasource() {
+%ifdef NoSqlite
+        testSkip("the sqlite3 module is not available");
+%endif
+        Datasource ds(sprintf("sqlite3:x/x@%s", dir + DirSep + sprintf("host%d.db", ++serial)));
+        AbstractTable t = (new Table(ds, "pub_t")).getTable();
+        t.setupTable({
+            "columns": {
+                "id": {"qore_type": "integer", "notnull": True},
+                "name": {"qore_type": "string", "size": 20},
+            },
+            "primary_key": {"name": "pub_pk", "columns": ("id",)},
+        });
+        t.createCommit();
+        return ds;
+    }
+
+    #! checks that every Program gives the expected outcome for the call
+    private check(Datasource ds, string fname, auto arg, string expected) {
+        foreach hash<auto> prog in (programs(RestrictedSource)) {
+            assertEq(expected, outcome(prog.program, fname, arg), sprintf("%s: %s", prog.label, fname));
+            # the mapper's row is removed for the next Program
+            ds.exec("delete from pub_t");
+            ds.commit();
+        }
+    }
+
+    reverseTest() {
+        Datasource ds = hostDatasource();
+        on_exit ds.close();
+        check(ds, "reverse_tables", ds, sprintf("value: %y", ("pub_t",)));
+    }
+
+    schemaTest() {
+        Datasource ds = hostDatasource();
+        on_exit ds.close();
+        check(ds, "align_schema", new ProbeSchema(ds), sprintf("value: %y", 0));
+    }
+
+    mapperTest() {
+        Datasource ds = hostDatasource();
+        on_exit ds.close();
+        check(ds, "insert_row", (new Table(ds, "pub_t")).getTable(), sprintf("value: %y", {"id": 9, "name": "x"}));
+        check(ds, "statement_mapper", new Table(ds, "pub_t"), sprintf("value: %y", "ok"));
+    }
+
+    registryTest() {
+%ifdef NoSqlite
+        testSkip("the sqlite3 module is not available");
+%endif
+        Datasource ds(sprintf("sqlite3:x/x@%s", dir + DirSep + "registry.db"));
+        on_exit ds.close();
+        foreach string name in ("ml_models", "ml_versions", "ml_blobs") {
+            ds.exec("create table " + name + " (tenant_id varchar(20), name varchar(20), versionid integer)");
+        }
+        ds.commit();
+        foreach hash<auto> prog in (programs(RegistrySource, True)) {
+            ds.exec("delete from ml_models");
+            ds.exec("insert into ml_models (tenant_id, name) values ('t1', 'm')");
+            ds.commit();
+            assertEq(sprintf("value: %y", "ok"), outcome(prog.program, "delete_tenant", ds),
+                sprintf("%s: delete_tenant", prog.label));
+        }
+    }
+
+    #! the Programs: one without restrictions, one restricted from database access, and one restricted and governed by
+    #! a trusted sandbox; the registry's binary modules may be missing, which skips the case
+    private list<hash<auto>> programs(string source, bool skip_if_missing = False) {
+        int base = PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_REQUIRE_OUR | PO_NO_TOP_LEVEL_STATEMENTS;
+        list<hash<auto>> rv = ();
+        foreach hash<auto> c in (({"label": "unrestricted", "opts": 0},
+                {"label": "no database", "opts": PO_NO_DATABASE},
+                {"label": "no database, sandbox", "opts": PO_NO_DATABASE | PO_NO_THREAD_CONTROL
+                    | PO_NO_PROCESS_CONTROL})) {
+            Program p(base | c.opts, True);
+            try {
+                p.parse(source, c.label);
+            } catch (hash<ExceptionInfo> ex) {
+                if (skip_if_missing) {
+                    testSkip(sprintf("%s: %s", ex.err, ex.desc));
+                }
+                rethrow;
+            }
+            if (c.label == "no database, sandbox") {
+                SandboxManager sm();
+                sm.setFilesystemDefaultPolicy(True);
+                sm.setNetworkDefaultPolicy(True);
+                sm.setUncontrolledApiPolicy(True);
+                p.setSandboxManager(sm);
+            }
+            rv += {"label": c.label, "program": p};
+        }
+        return rv;
+    }
+
+    #! the outcome of the call: its value, or the code and description of its exception
+    private static string outcome(Program p, string fname, auto arg) {
+        try {
+            return sprintf("value: %y", p.callFunction(fname, arg));
+        } catch (hash<ExceptionInfo> ex) {
+            return sprintf("exception: %s: %s", ex.err, ex.desc);
+        }
+    }
+}

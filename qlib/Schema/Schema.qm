@@ -44,7 +44,7 @@
 module Schema {
     # EMBEDDED_LOGIC: the Program that the module creates to run the script of a migration step (MigrationExecutor);
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
-    domains = "EMBEDDED_LOGIC";
+    domains = "EMBEDDED_LOGIC,DATABASE";
     version = "1.11.0";
     desc = "user module for working with SQL schemas";
     author = "David Nichols <david@qore.org>";
@@ -1070,6 +1070,10 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
       it records its version and its upgrades run their migrations; before, the next upgrade found no version and
       skipped every migration (see @ref schema_data_version;
       <a href="https://github.com/qoretechnologies/qore/issues/9426">issue 9426</a>)
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database
+      access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a datasource, table or database object that the
+      host lent it through the classes of this module gets the same outcome whether or not a sandbox governs it
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
 
     @section schema_v1_10_0 Schema Module v1.10.0
     - code whose sandbox refuses SQL text gives a schema and migration steps as at the \c untrusted access level: the

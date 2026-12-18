@@ -53,7 +53,7 @@ module DataProvider {
     # the background threads of its asynchronous operations (ex: AbstractDataProvider::searchRecordsAsync());
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
-    domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
+    domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
     version = "3.22";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
@@ -2010,6 +2010,10 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       a first call by code that the sandbox of an isolation domain governs fills it with types that every caller
       shares and that @ref DataProvider::AbstractDataProviderType::freeze() "freeze()" accepts, as a first call by
       trusted code does (<a href="https://github.com/qoretechnologies/qore/issues/8971">issue 8971</a>)
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
+      (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a table or database object that the host lent it gets the same
+      outcome whether or not the object has already read its description from the database
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
 
     @section dataprovider_v3_21 DataProvider v3.21
     - added @ref DataProvider::DataProviderActionBaseInfo::raw_sql "DataProviderActionBaseInfo::raw_sql" (inherited by

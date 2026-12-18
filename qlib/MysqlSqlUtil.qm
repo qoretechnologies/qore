@@ -39,11 +39,13 @@
 # enable all warnings
 
 module MysqlSqlUtil {
-    version = "1.7";
+    version = "1.8";
     desc = "user module for working with MySQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
+    # the module\'s code operates on the datasource of its caller
+    domains = "DATABASE";
 }
 
 /** @mainpage MysqlSqlUtil Module
@@ -203,6 +205,15 @@ hash<auto> desc = {
 */
 /** @page mysql_relnotes Release Notes
 
+
+    @section mysqlsqlutilv18 MysqlSqlUtil v1.8
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
+      (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a table or database object that the host lent it gets the same
+      outcome whether or not the object has already read its description from the database
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
+    - an index whose method is not \c BTREE or \c HASH raises \c INDEX-OPTION-ERROR when its SQL is generated, as it
+      does when the index is added, so a changed index object cannot carry SQL text into the DDL
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
 
     @section mysqlsqlutilv17 MysqlSqlUtil v1.7
     - guarded populated @c TIMESTAMP alignments to non-temporal targets such as @c VARCHAR or @c BIGINT
@@ -520,6 +531,10 @@ public namespace MysqlSqlUtil {
 
         #! returns a string that can be used to create the index in the database
         string getCreateSql(string table_name, *hash opt) {
+            if (method.val() && !inlist(method.upr(), ("BTREE", "HASH"))) {
+                throw "INDEX-OPTION-ERROR", sprintf("index %y: invalid index method %y for MySQL; expecting \"BTREE\" "
+                    "or \"HASH\"", name, method);
+            }
             string sql = sprintf("create %sindex %s", unique ? "unique " : "", mysql_get_ddl_identifier(name));
             if (method.val()) {
                 sql += sprintf(" using %s", method.upr());
