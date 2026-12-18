@@ -4569,9 +4569,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
 
         # check for required keys and normalize action fields; the callbacks of the action run now for code that a
         # sandbox governs and without a catalog worker
-        hash<auto> entry = DataProviderActionCatalog::prepareAction(\action, True);
-        entry.action = action;
-        entry.key = sprintf("%s/%s", action.app, action.action);
+        hash<DataProviderPreparedActionInfo> entry = DataProviderActionCatalog::prepareAction(\action, True);
 
         # a pending app is initialized before the catalog lock is taken: its initialization registers through the
         # catalog, and can read other apps, whose deferred initializations are not run under the lock
@@ -4744,12 +4742,12 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         *string module_path = DataProviderActionCatalog::registrationModulePath();
 
         # Validate and normalize every action, grouping by app in declaration order
-        hash<string, list<hash<auto>>> by_app = {};
+        hash<string, list<hash<DataProviderPreparedActionInfo>>> by_app = {};
         list<string> app_order = ();
         hash<string, bool> batch_keys = {};
         foreach hash<DataProviderActionInfo> action in (actions) {
-            hash<auto> entry = DataProviderActionCatalog::prepareAction(\action, False);
-            string key = sprintf("%s/%s", action.app, action.action);
+            hash<DataProviderPreparedActionInfo> entry = DataProviderActionCatalog::prepareAction(\action, False);
+            string key = entry.key;
             if (batch_keys{key}) {
                 throw "ACTION-ERROR", sprintf("Action with application %y, action %y is duplicated in registerActions()",
                     action.app, action.action);
@@ -4759,8 +4757,6 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
                 by_app{action.app} = ();
                 app_order += action.app;
             }
-            entry.action = action;
-            entry.key = key;
             by_app{action.app} += entry;
         }
 
@@ -4780,8 +4776,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
 
         # (1) destination checks: nothing is changed before all of them have passed
         hash<string, hash<DataProviderAppInfo>> apps = {};
-        hash<string, list<hash<auto>>> to_publish = {};
-        hash<string, list<hash<auto>>> duplicates = {};
+        hash<string, list<hash<DataProviderPreparedActionInfo>>> to_publish = {};
+        hash<string, list<hash<DataProviderPreparedActionInfo>>> duplicates = {};
         list<hash<DataProviderActionInfo>> pub_list = ();
         foreach string app_name in (app_order) {
             *hash<DataProviderAppInfo> app = appcache{app_name};
@@ -4793,7 +4789,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             apps{app_name} = app;
             to_publish{app_name} = ();
             duplicates{app_name} = ();
-            foreach hash<auto> entry in (by_app{app_name}) {
+            foreach hash<DataProviderPreparedActionInfo> entry in (by_app{app_name}) {
                 entry = DataProviderActionCatalog::checkActionDestination(app, entry);
                 if (entry.kind == "duplicate") {
                     duplicates{app_name} += entry;
@@ -4820,10 +4816,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         # keepUntilUnlocked()), so that no destructor of a value that it holds runs during the stores
         defer_thread_cancel(sub () {
             foreach string app_name in (app_order) {
-                foreach hash<auto> entry in (duplicates{app_name}) {
+                foreach hash<DataProviderPreparedActionInfo> entry in (duplicates{app_name}) {
                     DataProviderActionCatalog::storeAction(apps{app_name}, entry, module_path);
                 }
-                foreach hash<auto> entry in (to_publish{app_name}) {
+                foreach hash<DataProviderPreparedActionInfo> entry in (to_publish{app_name}) {
                     DataProviderActionCatalog::storeAction(apps{app_name}, entry, module_path);
                 }
             }
@@ -4840,12 +4836,11 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @param action the action definition, normalized and, if its callbacks ran now, completed by them
         @param check_pub if @ref True, the action is checked for publication before any of its callbacks is called
 
-        @return \c has_get_output_type (the action keeps a deferred output type), \c callbacks_ran (its callbacks ran
-        now), \c output_type_failure and \c options_failure (the exceptions of callbacks that ran now and failed, which
-        the registration retains), and \c completed_registration (the registration as given, if its callbacks
-        completed it now)
+        @return the prepared action, with the fields that the preparation sets (see
+        Priv::DataProviderPreparedActionInfo)
     */
-    private:internal static hash<auto> prepareAction(reference<hash<DataProviderActionInfo>> action, bool check_pub) {
+    private:internal static hash<DataProviderPreparedActionInfo> prepareAction(
+            reference<hash<DataProviderActionInfo>> action, bool check_pub) {
         if (*hash<auto> missing = RequiredActionKeys - keys action) {
             throw "ACTION-ERROR", sprintf("action is missing the following required keys: %y (action: %y)",
                 keys missing, action);
@@ -5019,7 +5014,10 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
             }
         }
 
-        return {
+        # a hashdecl: a hash literal would take the type of its values, which can all be bool or nothing
+        return <DataProviderPreparedActionInfo>{
+            "action": action,
+            "key": sprintf("%s/%s", action.app, action.action),
             "has_get_output_type": has_get_output_type,
             "callbacks_ran": callbacks_ran,
             "output_type_failure": output_type_failure,
@@ -5033,7 +5031,7 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         published, so that a refusal of the publication leaves nothing of the registration stored (qore#6947)
 
         @param app the application of the action
-        @param entry the prepared action: \c action, \c key and the fields that prepareAction() returns
+        @param entry the prepared action that prepareAction() returns
 
         @return \a entry with \c kind: \c "new", \c "replace" (a lazy registration that runs again replaces what its
         stopped run registered) or \c "duplicate" (a registration equal to the action registered, which is ignored);
@@ -5043,7 +5041,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @throw ACTION-ERROR the action has a class and the application a scheme, or another action is registered with
         the same name
     */
-    private:internal static hash<auto> checkActionDestination(hash<DataProviderAppInfo> app, hash<auto> entry) {
+    private:internal static hash<DataProviderPreparedActionInfo> checkActionDestination(hash<DataProviderAppInfo> app,
+            hash<DataProviderPreparedActionInfo> entry) {
         hash<DataProviderActionInfo> action = entry.action;
         if (app.scheme && exists action.cls) {
             throw "ACTION-ERROR", sprintf("Application %y has scheme %y and action has cls %y; it is not allowed to "
@@ -5126,7 +5125,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         it, if what they built is stored into the action registered (see storeAction()): the output type and the
         options that its callbacks built (qore#6947)
     */
-    private:internal static *hash<DataProviderActionInfo> getActionPublication(hash<auto> entry) {
+    private:internal static *hash<DataProviderActionInfo> getActionPublication(
+            hash<DataProviderPreparedActionInfo> entry) {
         if (entry.kind != "duplicate" || entry.publish_output_type || entry.publish_options) {
             return entry.action;
         }
@@ -5141,7 +5141,8 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
         @param entry the result of checkActionDestination()
         @param module_path the path of the registering module, if any
     */
-    private:internal static storeAction(hash<DataProviderAppInfo> app, hash<auto> entry, *string module_path) {
+    private:internal static storeAction(hash<DataProviderAppInfo> app, hash<DataProviderPreparedActionInfo> entry,
+            *string module_path) {
         hash<DataProviderActionInfo> action = entry.action;
         DataProviderActionCatalog::recordActionRegistration(action);
         if (entry.kind == "replace") {
@@ -5185,8 +5186,9 @@ map log("unavailable: %s: %s", $1.identity, $1.error), qualification.getReport()
     #! Stores a registration equal to the action registered (see checkActionDestination()); lck is held
     /** What its callbacks built has been published if it is stored (see getActionPublication())
     */
-    private:internal static storeDuplicateAction(hash<auto> entry, *string module_path) {
+    private:internal static storeDuplicateAction(hash<DataProviderPreparedActionInfo> entry, *string module_path) {
         hash<DataProviderActionInfo> action = entry.action;
+        # set for a duplicate (see checkActionDestination())
         hash<DataProviderActionInfo> act = entry.act;
         if (module_path) {
             bool new_owner = !actionmodmap{action.app}{action.action}{module_path};
@@ -9743,6 +9745,37 @@ DataProviderActionCatalog::checkSandboxAccess(app_name, True);
 }
 
 namespace Priv {
+#! An action that DataProviderActionCatalog::prepareAction() prepared for its registration; module-private
+/** DataProviderActionCatalog::checkActionDestination() sets where it goes, and DataProviderActionCatalog::storeAction()
+    stores it
+*/
+hashdecl DataProviderPreparedActionInfo {
+    #! the action definition, normalized and, if its callbacks ran at registration, completed by them
+    hash<DataProviderActionInfo> action;
+    #! the \c "app/action" key of the action
+    string key;
+    #! @ref True if the action keeps a deferred output type (\c get_output_type)
+    bool has_get_output_type = False;
+    #! @ref True if the callbacks of the action ran at registration, on the registering thread
+    bool callbacks_ran = False;
+    #! the exception of a \c get_output_type callback that ran at registration and failed, which is retained
+    *hash<ExceptionInfo> output_type_failure;
+    #! the exception of a \c get_dynamic_options callback that ran at registration and failed, which is retained
+    *hash<ExceptionInfo> options_failure;
+    #! the registration as given, if its callbacks completed it at registration
+    *hash<DataProviderActionInfo> completed_registration;
+    #! where the action goes: \c "new", \c "replace" or \c "duplicate"; set by checkActionDestination()
+    *string kind;
+    #! for a duplicate: the action registered
+    *hash<DataProviderActionInfo> act;
+    #! for a duplicate: @ref True if its callbacks did not run for code that may not publish what it builds
+    bool trusted_run = False;
+    #! for a duplicate: @ref True if the output type that its callbacks built is published into the action registered
+    bool publish_output_type = False;
+    #! for a duplicate: @ref True if the options that its callbacks built are published into the action registered
+    bool publish_options = False;
+}
+
 thread_local *string _mod_init_ctx;
 #! The module load context in effect when the deferred initialization in progress was started
 thread_local *string _mod_init_load_ctx;
