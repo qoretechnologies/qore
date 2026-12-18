@@ -102,6 +102,11 @@
     declarations (see @ref variable_implicit_construction;
     <a href="https://github.com/qoretechnologies/qore/issues/9263">issue 9263</a>).
 
+    @par set_return_value() Is Allowed in Sandboxes and Checked When It Runs
+    @ref Qore::set_return_value() "set_return_value()" left the process-control domain: restricted code may set the
+    value that @ref Qore::Program::run() "Program::run()" returns to its host, but not the exit status of the process
+    (an exception at run time; <a href="https://github.com/qoretechnologies/qore/issues/9503">issue 9503</a>).
+
     @par File Polling Globs Match Whole Filenames
     File and FTP polling globs now match the whole name (<tt>*.csv</tt> excludes <tt>report.csv.part</tt>) and are
     case-sensitive by default; globs accept POSIX bracket classes (<tt>[[:digit:]]</tt>), treat backslash and
