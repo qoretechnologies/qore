@@ -167,6 +167,16 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
         addTestCase("four blocked sandboxed readers' jobs run at once, on four workers", \workerPoolGrowthTest());
         addTestCase("listeners are called on a catalog worker, never on a sandboxed reader's thread",
             \listenerThreadTest());
+        addTestCase("a reader restricted with PO_NO_UNCONTROLLED_APIS has a worker run trusted registrations",
+            \restrictedWorkerTest());
+        addTestCase("a reader restricted with PO_NO_DATABASE has a worker run trusted registrations",
+            \otherDomainWorkerTest());
+        addTestCase("without a worker, an action's callbacks run when it is registered", \noWorkerCallbacksTest());
+        addTestCase("the definition of an action completed when it was registered is a duplicate",
+            \noWorkerDuplicateTest());
+        addTestCase("a change that restricted code makes is delivered by a worker", \restrictedChangeDeliveryTest());
+        addTestCase("a change that code restricted with PO_NO_DATABASE makes is delivered by a worker",
+            \otherDomainChangeDeliveryTest());
         addTestCase("a listener runs under no tenant's policy", \listenerPolicyTest());
         addTestCase("sandboxed code makes no catalog change", \governedChangeDeliveryTest());
         addTestCase("a worker's change is delivered when the reader stopped waiting", \interruptedReaderDeliveryTest());
@@ -180,6 +190,8 @@ class LazyAppActionsSafetyTest inherits QUnit::Test {
         addTestCase("sandboxed code cannot set or clear a process-wide callback", \callbackSetterTest());
         addTestCase("an action that sandboxed code registers is refused before its callbacks run",
             \governedActionCallbacksTest());
+        addTestCase("what the callbacks of a duplicate registration build under a sandbox is not published",
+            \governedDuplicateCallbacksTest());
         addTestCase("a module that sandboxed code loads first sets its callbacks only from the module path",
             \sandboxedCallbackModuleLoadTest());
         addTestCase("a module whose load fails removes its lazy values", \failedLoadValueTest());
@@ -1262,6 +1274,330 @@ printf(\"first reader: %y\\n\", result.get());
 %endif
     }
 
+    #! A reader restricted with PO_NO_UNCONTROLLED_APIS, which no sandbox governs, is handled as a sandboxed reader
+    /** It runs no registration that trusted code made, and calls no listener: what they create on its thread would
+        record its restrictions (qore#8804)
+    */
+    restrictedWorkerTest() {
+        checkRestrictedWorker(PO_NO_UNCONTROLLED_APIS, "SafeRestrictedWorker");
+    }
+
+    #! A reader restricted with PO_NO_DATABASE, which no sandbox governs, is handled as a sandboxed reader
+    /** A restriction of any functional domain is recorded by what is created on the reader's thread (qore#8804)
+    */
+    otherDomainWorkerTest() {
+        checkRestrictedWorker(PO_NO_DATABASE, "SafeOtherDomainWorker");
+    }
+
+    #! Checks that a reader restricted with the given parse options runs no registration and calls no listener
+    private checkRestrictedWorker(int po, string name) {
+%ifdef QoreDebug
+        string app = registerApp(name);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        Queue run_tids();
+        DataProviderActionCatalog::registerPendingAppAction(app, "pending-a", sub () {
+            run_tids.push(gettid());
+            LazyAppActionsSafetyTest::registerAction(app, "pending-a");
+        });
+        SafetyListener listener();
+        int id = DataProviderActionCatalog::addCatalogChangeListener(listener);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+        Program reader(PO_NEW_STYLE | po | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        reader.parse("%requires DataProvider\n"
+            "sub read(string app) { DataProviderActionCatalog::getActions(app, False); }\n", "restricted-reader");
+        Counter done(1);
+        Queue errors();
+        Queue tids();
+        background LazyAppActionsSafetyTest::readInWithTid(reader, app, done, errors, tids);
+        assertEq(0, done.waitForZero(Deadline));
+        assertEq(0, errors.size());
+        int reader_tid = tids.get();
+        list<int> workers = DataProviderActionCatalog::getLazyWorkers();
+        assertEq(1, run_tids.size(), "the registration ran once");
+        int run_tid = run_tids.get();
+        assertTrue(inlist(run_tid, workers), "a worker ran the registration");
+        assertTrue(run_tid != reader_tid, "the registration did not run on the reader's thread");
+        list<int> calls = listener.getTids();
+        assertTrue(calls.size() > 0, "the change was delivered");
+        assertEq((), (map $1, calls, !inlist($1, workers)), "every call ran on a worker");
+        assertFalse(inlist(reader_tid, calls), "no call ran on the reader's thread");
+        assertEq(("pending-a",), map $1.action, DataProviderActionCatalog::getActions(app, False));
+%else
+        testSkip("the test needs the catalog worker's test hooks, which only debug builds have");
+%endif
+    }
+
+    #! A catalog change that code restricted with PO_NO_UNCONTROLLED_APIS makes is delivered by a catalog worker
+    /** The listeners are trusted code, which would run for the restricted code on its thread (qore#8804)
+    */
+    restrictedChangeDeliveryTest() {
+        checkRestrictedChangeDelivery(PO_NO_UNCONTROLLED_APIS, "SafeRestrictedChange");
+    }
+
+    #! A catalog change that code restricted with PO_NO_DATABASE makes is delivered by a catalog worker
+    /** A restriction of any functional domain is recorded by what the listeners create on its thread (qore#8804)
+    */
+    otherDomainChangeDeliveryTest() {
+        checkRestrictedChangeDelivery(PO_NO_DATABASE, "SafeOtherDomainChange");
+    }
+
+    #! Checks that a catalog change that code restricted with the given parse options makes is delivered by a worker
+    private checkRestrictedChangeDelivery(int po, string name) {
+        string app = registerApp(name);
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        QueueListener listener(get_script_path());
+        int id = DataProviderActionCatalog::addCatalogChangeListener(listener);
+        on_exit DataProviderActionCatalog::removeCatalogChangeListener(id);
+        Program writer(PO_NEW_STYLE | po | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        writer.parse("%requires DataProvider\n"
+            "int sub reg(string app) {\n"
+            "    DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": \"act\",\n"
+            "        \"path\": \"/act\", \"display_name\": \"act\", \"short_desc\": \"act\", \"desc\": \"act\",\n"
+            "        \"action_code\": DPAT_API});\n"
+            "    return gettid();\n"
+            "}\n", "restricted-writer");
+        int writer_tid = writer.callFunction("reg", app);
+        assertEq(("act",), map $1.action, DataProviderActionCatalog::getActionsNoInit(app));
+        # the change is delivered, on another thread than the restricted code's
+        hash<auto> call = listener.calls.get(Deadline);
+        assertTrue(call.tid != writer_tid, "the listener did not run on the restricted code's thread");
+        assertEq((), DataProviderActionCatalog::getCatalogChangeListenerFailures(id));
+    }
+
+    #! Without a catalog worker, the callbacks of an action run when the action is registered
+    /** A reader that may not build them, as a restricted or sandboxed reader, could not have them built later
+        (qore#8804)
+    */
+    noWorkerCallbacksTest() {
+        hash<auto> r = runChild("no-worker-callbacks", "
+%requires reflection
+# the process has no worker, as when the module was loaded first by code that may not create its capability
+StaticMember starter = Class::forName(\"DataProviderActionCatalog\").getStaticMember(\"lazy_worker_start\");
+starter.setValue();
+string app = register_lazy(\"NoWorkerCallbacks\");
+list<int> calls = ();
+DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": \"act\",
+    \"path\": \"/act\", \"display_name\": \"act\", \"short_desc\": \"act\", \"desc\": \"registered\",
+    \"action_code\": DPAT_API,
+    \"get_output_type\": AbstractDataProviderType sub () { calls += 1; return new HashDataType(); },
+    \"get_dynamic_options\": sub (reference<hash<DataProviderActionInfo>> info) { calls += 2; info.desc = \"built\"; },
+});
+hash<DataProviderActionInfo> registered = (map $1, DataProviderActionCatalog::getActionsNoInit(app),
+    $1.action == \"act\")[0];
+printf(\"registered: %y %y %y %y %y\\n\", calls, exists registered.output_type, exists registered.get_output_type,
+    registered.desc, exists registered.get_dynamic_options);
+Program reader(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+reader.parse(\"%requires DataProvider\\nstring sub read(string app) { \"
+    \"hash<DataProviderActionInfo> i = DataProviderActionCatalog::getAppActionEx(app, 'act'); \"
+    \"hash<DataProviderActionInfo> o = DataProviderActionCatalog::checkAppActionOptions(app, 'act'); \"
+    \"return sprintf('%y %y', exists i.output_type, o.desc); }\\n\"
+    \"string sub read_error(string app, string act) { try { DataProviderActionCatalog::checkAppActionOptions(app, \"
+    \"act); } catch (hash<ExceptionInfo> ex) { return sprintf('%s %y', ex.err, ex.arg ? ex.arg[0].error : NOTHING); } \"
+    \"return 'no error'; }\\n\"
+    \"string sub read_type_error(string app, string act) { try { DataProviderActionCatalog::getAppAction(app, act); } \"
+    \"catch (hash<ExceptionInfo> ex) { return sprintf('%s %y', ex.err, ex.arg ? ex.arg[0].error : NOTHING); } \"
+    \"return 'no error'; }\\n\", \"reader\");
+printf(\"reader: %s %y\\n\", reader.callFunction(\"read\", app), calls);
+# callbacks that fail do not fail the registration: they are kept, and their failure is reported to the reader
+hash<DataProviderActionInfo> bad_action = <DataProviderActionInfo>{\"app\": app, \"action\": \"bad\",
+    \"path\": \"/bad\", \"display_name\": \"bad\", \"short_desc\": \"bad\", \"desc\": \"bad\",
+    \"action_code\": DPAT_API,
+    \"get_output_type\": AbstractDataProviderType sub () { throw \"BAD-TYPE\", \"type\"; },
+    \"get_dynamic_options\": sub (reference<hash<DataProviderActionInfo>> info) { throw \"BAD-OPTIONS\", \"options\"; },
+};
+DataProviderActionCatalog::registerAction(bad_action);
+hash<DataProviderActionInfo> bad = (map $1, DataProviderActionCatalog::getActionsNoInit(app), $1.action == \"bad\")[0];
+# a reader that may not build them gets the failure of the callback, not an error for the missing worker (qore#8804)
+printf(\"reader bad: %s\\n\", reader.callFunction(\"read_error\", app, \"bad\"));
+string err;
+try {
+    DataProviderActionCatalog::checkAppActionOptions(app, \"bad\");
+} catch (hash<ExceptionInfo> ex) {
+    err = ex.err;
+}
+printf(\"bad: %y %y %y %y\\n\", exists bad.output_type, exists bad.get_output_type, exists bad.get_dynamic_options, err);
+# the same registration again, as code that injects it does: its callbacks fail again, and their failure is retained,
+# without a new catalog revision, as they failed the same way
+int revision = DataProviderActionCatalog::getCatalogRevision();
+DataProviderActionCatalog::registerAction(bad_action);
+printf(\"bad again: %y\\n\", DataProviderActionCatalog::getCatalogRevision() - revision);
+printf(\"reader bad again: %s\\n\", reader.callFunction(\"read_error\", app, \"bad\"));
+# callbacks that failed and complete the same registration made again: what they built is published, and their
+# retained failures are gone; registering it once more is a duplicate registration
+bool flaky = True;
+hash<DataProviderActionInfo> flaky_action = <DataProviderActionInfo>{\"app\": app, \"action\": \"flaky\",
+    \"path\": \"/flaky\", \"display_name\": \"flaky\", \"short_desc\": \"flaky\", \"desc\": \"flaky\",
+    \"action_code\": DPAT_API,
+    \"get_output_type\": AbstractDataProviderType sub () {
+        if (flaky) {
+            throw \"FLAKY-TYPE\", \"type\";
+        }
+        return new HashDataType();
+    },
+    \"get_dynamic_options\": sub (reference<hash<DataProviderActionInfo>> info) {
+        if (flaky) {
+            throw \"FLAKY-OPTIONS\", \"options\";
+        }
+        info.desc = \"built\";
+    },
+};
+DataProviderActionCatalog::registerAction(flaky_action);
+printf(\"reader flaky: %s\\n\", reader.callFunction(\"read_error\", app, \"flaky\"));
+printf(\"flaky failures: %y\\n\", (map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)),
+    $1.action == \"flaky\"));
+flaky = False;
+DataProviderActionCatalog::registerAction(flaky_action);
+hash<DataProviderActionInfo> flaky_now = (map $1, DataProviderActionCatalog::getActionsNoInit(app),
+    $1.action == \"flaky\")[0];
+printf(\"flaky again: %y %y %y %y\\n\", flaky_now.output_type instanceof HashDataType,
+    exists flaky_now.get_output_type, flaky_now.desc, exists flaky_now.get_dynamic_options);
+printf(\"reader flaky again: %s\\n\", reader.callFunction(\"read_error\", app, \"flaky\"));
+printf(\"flaky failures again: %y\\n\", (map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)),
+    $1.action == \"flaky\"));
+DataProviderActionCatalog::registerAction(flaky_action);
+printf(\"flaky duplicate: %y\\n\", (map $1.desc, DataProviderActionCatalog::getActionsNoInit(app),
+    $1.action == \"flaky\")[0]);
+# the same registration made again by trusted governed code, whose callbacks complete it under its sandbox: what they
+# built is not published, and the failure retained for the action stays, also for a reader that may not build it
+bool gov_fail = True;
+hash<DataProviderActionInfo> gov_action = <DataProviderActionInfo>{\"app\": app, \"action\": \"govflaky\",
+    \"path\": \"/govflaky\", \"display_name\": \"govflaky\", \"short_desc\": \"govflaky\", \"desc\": \"govflaky\",
+    \"action_code\": DPAT_API,
+    \"get_output_type\": AbstractDataProviderType sub () {
+        if (gov_fail) {
+            throw \"GOV-TYPE\", \"type\";
+        }
+        return new HashDataType();
+    },
+};
+DataProviderActionCatalog::registerAction(gov_action);
+gov_fail = False;
+SandboxManager gov_sm();
+gov_sm.setUncontrolledApiPolicy(True);
+Program gov_tenant(PO_NEW_STYLE, True);
+gov_tenant.parse(\"%requires DataProvider\\nsub reg(hash<DataProviderActionInfo> a) { \"
+    \"DataProviderActionCatalog::registerAction(a); }\\n\", \"gov-tenant\");
+gov_tenant.setSandboxManager(gov_sm);
+revision = DataProviderActionCatalog::getCatalogRevision();
+gov_tenant.callFunction(\"reg\", gov_action);
+printf(\"gov duplicate: %y %y\\n\", DataProviderActionCatalog::getCatalogRevision() - revision,
+    exists (map $1, DataProviderActionCatalog::getActionsNoInit(app), $1.action == \"govflaky\")[0].get_output_type);
+printf(\"gov failures: %y\\n\", (map $1.error, DataProviderActionCatalog::getInitializationFailures((app,)),
+    $1.action == \"govflaky\"));
+# the action has no dynamic options for checkAppActionOptions() to build: the reader resolves its output type
+printf(\"reader gov: %s\\n\", reader.callFunction(\"read_type_error\", app, \"govflaky\"));
+# an action whose only callback fails: the reader gets the failure of its dynamic options
+DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": \"badopts\",
+    \"path\": \"/badopts\", \"display_name\": \"badopts\", \"short_desc\": \"badopts\", \"desc\": \"badopts\",
+    \"action_code\": DPAT_API,
+    \"get_dynamic_options\": sub (reference<hash<DataProviderActionInfo>> info) { throw \"BAD-OPTIONS\", \"options\"; },
+});
+hash<DataProviderActionInfo> badopts = (map $1, DataProviderActionCatalog::getActionsNoInit(app),
+    $1.action == \"badopts\")[0];
+printf(\"reader badopts: %s\\n\", reader.callFunction(\"read_error\", app, \"badopts\"));
+remove err;
+try {
+    DataProviderActionCatalog::checkAppActionOptions(app, \"badopts\");
+} catch (hash<ExceptionInfo> ex) {
+    err = ex.err;
+}
+printf(\"badopts: %y %y\\n\", exists badopts.get_dynamic_options, err);
+");
+        assertEq(0, r.rc, r.output);
+        assertLines(("registered: [1, 2] True False \"built\" False", "reader: True \"built\" [1, 2]",
+            "reader bad: ACTION-OUTPUT-TYPE-ERROR \"BAD-TYPE\"", "bad: False True True \"ACTION-OUTPUT-TYPE-ERROR\"",
+            "bad again: 0", "reader bad again: ACTION-OUTPUT-TYPE-ERROR \"BAD-TYPE\"",
+            "reader flaky: ACTION-OUTPUT-TYPE-ERROR \"FLAKY-TYPE\"", "flaky failures: [\"FLAKY-TYPE\"]",
+            "flaky again: True False \"built\" False", "reader flaky again: no error", "flaky failures again: []",
+            "flaky duplicate: \"built\"", "gov duplicate: 0 True", "gov failures: [\"GOV-TYPE\"]",
+            "reader gov: ACTION-OUTPUT-TYPE-ERROR \"GOV-TYPE\"",
+            "reader badopts: BAD-OPTIONS null", "badopts: True \"BAD-OPTIONS\""), r.output);
+    }
+
+    # an action whose callbacks ran when it was registered, as no worker could run them later, is the same action as
+    # its definition registered again when a worker can run them (qore#8861)
+    noWorkerDuplicateTest() {
+        hash<auto> r = runChild("no-worker-duplicate", "
+%requires reflection
+StaticMember starter = Class::forName(\"DataProviderActionCatalog\").getStaticMember(\"lazy_worker_start\");
+auto start = starter.getValue();
+string app = register_lazy(\"NoWorkerDuplicate\");
+list<int> calls = ();
+code get_output_type = AbstractDataProviderType sub () { calls += 1; return new HashDataType(); };
+code get_dynamic_options = sub (reference<hash<DataProviderActionInfo>> info) { calls += 2; info.desc = \"built\"; };
+sub reg(string app, code get_output_type, code get_dynamic_options, string desc = \"registered\") {
+    DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{\"app\": app, \"action\": \"act\",
+        \"path\": \"/act\", \"display_name\": \"act\", \"short_desc\": \"act\", \"desc\": desc,
+        \"action_code\": DPAT_API, \"get_output_type\": get_output_type,
+        \"get_dynamic_options\": get_dynamic_options,
+    });
+}
+# the action is registered when the process has no worker
+starter.setValue();
+reg(app, get_output_type, get_dynamic_options);
+starter.setValue(start);
+printf(\"registered: %y\\n\", calls);
+# its definition is registered again when it has one
+reg(app, get_output_type, get_dynamic_options);
+hash<DataProviderActionInfo> act = (map $1, DataProviderActionCatalog::getActionsNoInit(app), $1.action == \"act\")[0];
+printf(\"again: %y %y %y\\n\", calls, act.desc, exists act.get_dynamic_options);
+string err;
+try {
+    reg(app, get_output_type, get_dynamic_options, \"other\");
+} catch (hash<ExceptionInfo> ex) {
+    err = ex.err;
+}
+printf(\"other: %y\\n\", err);
+
+# both registrations are made when the process has no worker: the callbacks run for each, and build a new type
+starter.setValue();
+app = register_lazy(\"NoWorkerDuplicateBoth\");
+calls = ();
+reg(app, get_output_type, get_dynamic_options);
+reg(app, get_output_type, get_dynamic_options);
+act = (map $1, DataProviderActionCatalog::getActionsNoInit(app), $1.action == \"act\")[0];
+printf(\"both: %y %y\\n\", calls, act.desc);
+
+# the options callback fails when the action is registered; a reader builds the options later
+app = register_lazy(\"NoWorkerDuplicateLater\");
+calls = ();
+bool fail = True;
+code get_failing_options = sub (reference<hash<DataProviderActionInfo>> info) {
+    calls += 2;
+    if (fail) {
+        fail = False;
+        throw \"OPTIONS-ERROR\", \"the first build fails\";
+    }
+    info.desc = \"built later\";
+};
+reg(app, get_output_type, get_failing_options);
+printf(\"later: %y\\n\", DataProviderActionCatalog::checkAppActionOptions(app, \"act\").desc);
+reg(app, get_output_type, get_failing_options);
+act = (map $1, DataProviderActionCatalog::getActionsNoInit(app), $1.action == \"act\")[0];
+printf(\"later again: %y %y\\n\", calls, act.desc);
+
+# the only callback of the action fails when it is registered, and succeeds when its definition is registered again:
+# the duplicate registration publishes the options that it built
+app = register_lazy(\"NoWorkerDuplicateFailed\");
+calls = ();
+fail = True;
+hash<DataProviderActionInfo> options_only = <DataProviderActionInfo>{\"app\": app, \"action\": \"act\",
+    \"path\": \"/act\", \"display_name\": \"act\", \"short_desc\": \"act\", \"desc\": \"registered\",
+    \"action_code\": DPAT_API, \"get_dynamic_options\": get_failing_options,
+};
+DataProviderActionCatalog::registerAction(options_only);
+DataProviderActionCatalog::registerAction(options_only);
+act = (map $1, DataProviderActionCatalog::getActionsNoInit(app), $1.action == \"act\")[0];
+printf(\"failed again: %y %y %y\\n\", calls, act.desc, exists act.get_dynamic_options);
+starter.setValue(start);
+");
+        assertEq(0, r.rc, r.output);
+        assertLines(("registered: [1, 2]", "again: [1, 2] \"built\" False", "other: \"ACTION-ERROR\"",
+            "both: [1, 2, 1, 2] \"built\"", "later: \"built later\"",
+            "later again: [1, 2, 2, 1, 2] \"built later\"",
+            "failed again: [2, 2] \"built later\" False"), r.output);
+    }
+
     listenerPolicyTest() {
         string app = registerLazyApp("SafeListenerPolicy");
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
@@ -1682,6 +2018,52 @@ printf(\"first reader: %y\\n\", result.get());
         assertNothing(rv.output_type, "the output type callback did not run");
         assertNothing(rv.options, "the options callback did not run");
         assertEq((), DataProviderActionCatalog::getActionsNoInit(app) ?? ());
+    }
+
+    #! A duplicate registration that trusted governed code makes runs the action's callbacks under its sandbox
+    /** What they build is not published in the catalog, which every caller reads: a reader has the callbacks run as
+        when the action was registered (qore#8861)
+    */
+    governedDuplicateCallbacksTest() {
+        string app = registerApp("SafeGovernedDuplicate");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app);
+        list<bool> sandboxed = ();
+        hash<DataProviderActionInfo> action = <DataProviderActionInfo>{"app": app, "action": "dup",
+            "path": "/dup", "display_name": "dup", "short_desc": "dup", "desc": "dup",
+            "action_code": DPAT_API,
+            "get_output_type": AbstractDataProviderType sub () {
+                sandboxed += SandboxManager::isSandboxed();
+                return new HashDataType(sprintf("SafeGovernedDuplicate%s",
+                    SandboxManager::isSandboxed() ? "Sandboxed" : "Trusted"));
+            },
+            "get_dynamic_options": sub (reference<hash<DataProviderActionInfo>> info) {
+                info.desc = SandboxManager::isSandboxed() ? "sandboxed" : "trusted";
+            },
+        };
+        # trusted code registers the action: its callbacks are left to a reader, as a worker can run them
+        DataProviderActionCatalog::registerAction(action);
+        assertEq((), sandboxed, "the callbacks did not run when the action was registered");
+        # trusted governed code registers the same action again, as code that injects it does
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS, True);
+        tenant.parse("%requires DataProvider\n"
+            "sub reg(hash<DataProviderActionInfo> action) { DataProviderActionCatalog::registerAction(action); }\n",
+            "tenant-duplicate-callbacks");
+        tenant.setSandboxManager(sm);
+        tenant.callFunction("reg", action);
+        assertEq((True,), sandboxed, "the callbacks ran under the tenant's sandbox");
+        # nothing that they built is in the catalog: the action keeps its callbacks
+        hash<DataProviderActionInfo> registered = (map $1, DataProviderActionCatalog::getActionsNoInit(app),
+            $1.action == "dup")[0];
+        assertTrue(exists registered.get_output_type, "the output type callback is kept");
+        assertTrue(exists registered.get_dynamic_options, "the options callback is kept");
+        assertEq("dup", registered.desc);
+        # a trusted reader has them run as for the registration
+        hash<DataProviderActionInfo> read = DataProviderActionCatalog::checkAppActionOptions(app, "dup");
+        assertEq("trusted", read.desc);
+        assertEq("SafeGovernedDuplicateTrusted", DataProviderActionCatalog::getAppActionEx(app, "dup").output_type
+            .getName());
     }
 
     failedLoadValueTest() {

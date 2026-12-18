@@ -4759,6 +4759,11 @@
       registered again meanwhile (see @ref dataprovider_v3_14)
       (<a href="https://github.com/qoretechnologies/qore/issues/8803">issue 8803</a>)
 
+    - @ref DataProvider::DataProviderActionCatalog::registerAction() "registerAction()" raised \c ACTION-ERROR for a
+      registration of an action whose dynamic options or output type were already built, instead of ignoring it as a
+      duplicate registration (see @ref dataprovider_v3_14)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8861">issue 8861</a>)
+
     - the @ref backquote_operator "backquote operator" and @ref Qore::backquote() "backquote()" no longer lose the
       output of the command when a host or a module closed the standard descriptors of the process after %Qore was
       initialized (<a href="https://github.com/qoretechnologies/qore/issues/8661">issue 8661</a>)
