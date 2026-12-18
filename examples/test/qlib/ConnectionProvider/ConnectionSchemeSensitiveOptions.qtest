@@ -1,0 +1,588 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+%requires DataProvider
+%requires ConnectionProvider
+
+%exec-class ConnectionSchemeSensitiveOptionsTest
+
+#! The options of the connection schemes and data providers of the qore repository's modules that hold credentials
+#! are declared sensitive (qore#9297)
+/** Loads every module of qlib that registers connection schemes or data provider factories, and checks their options
+    with ConnectionSchemeOptionAudit and SensitiveOptionAudit: the options of the registered schemes, those of the
+    connections that they create, and those of the data providers of the factories.  The rule itself is checked with
+    names and declarations that must and must not be reported, and with a scheme of the test that declares a
+    credential option without the sensitive flag (the guard fails on it).
+*/
+
+#! a connection of the test whose own declaration of its options drops the sensitive flag of the registered scheme
+class DropsSensitiveConnection inherits AbstractConnection {
+    public {
+        #! the option whose sensitive flag the connection drops
+        static string option = "api_token";
+    }
+
+    constructor(hash<auto> config, *hash<auto> attr) : AbstractConnection(config, attr) {
+    }
+
+    string getType() {
+        return "audit-drop";
+    }
+
+    hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        hash<ConnectionSchemeInfo> rv = ConnectionSchemeSensitiveOptionsTest::getTestSchemeInfo(
+            Class::forName("DropsSensitiveConnection"), {DropsSensitiveConnection::option: True});
+        rv.options{DropsSensitiveConnection::option}.sensitive = False;
+        return rv;
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        return self;
+    }
+}
+
+#! a connection of the test that keeps the options of another connection and declares none of them
+class KeepsOptionsConnection inherits AbstractConnection {
+    constructor(hash<auto> config, *hash<auto> attr) : AbstractConnection(config - "opts", attr) {
+        orig_opts = config.opts;
+    }
+
+    string getType() {
+        return "audit-keeps";
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        return self;
+    }
+}
+
+#! a connection of the test that cannot be created
+class NoCreateConnection inherits AbstractConnection {
+    constructor(hash<auto> config, *hash<auto> attr) : AbstractConnection(config, attr) {
+        throw "AUDIT-TEST-ERROR", "this connection cannot be created";
+    }
+
+    string getType() {
+        return "audit-nocreate";
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        return self;
+    }
+}
+
+#! a connection of the test that declares its options as the registered scheme does
+class PlainConnection inherits AbstractConnection {
+    public {
+        static hash<string, bool> sensitive = {};
+    }
+
+    constructor(hash<auto> config, *hash<auto> attr) : AbstractConnection(config, attr) {
+    }
+
+    string getType() {
+        return "audit-plain";
+    }
+
+    hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        return ConnectionSchemeSensitiveOptionsTest::getTestSchemeInfo(Class::forName("PlainConnection"),
+            PlainConnection::sensitive);
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        return self;
+    }
+}
+
+#! a connection of the test that cannot give its own declaration of its options once it is created
+class ThrowsInfoConnection inherits AbstractConnection {
+    private {
+        bool created;
+    }
+
+    constructor(hash<auto> config, *hash<auto> attr) : AbstractConnection(config, attr) {
+        created = True;
+    }
+
+    string getType() {
+        return "audit-throws";
+    }
+
+    hash<ConnectionSchemeInfo> getConnectionSchemeInfoImpl() {
+        if (created) {
+            throw "AUDIT-TEST-ERROR", "no scheme information";
+        }
+        return ConnectionSchemeSensitiveOptionsTest::getTestSchemeInfo(Class::forName("ThrowsInfoConnection"),
+            {"password": True});
+    }
+
+    private object getImpl(bool connect = True, *hash<auto> rtopts) {
+        return self;
+    }
+}
+
+#! a data provider factory of the test whose provider declares credential options outside the request options
+class AuditTestFactory inherits AbstractDataProviderFactory {
+    public {
+        const Name = "audit-test-sensitive-option-factory";
+    }
+
+    private hash<DataProviderFactoryInfo> getInfoImpl() {
+        return <DataProviderFactoryInfo>{
+            "name": Name,
+            "desc": "audit test",
+        };
+    }
+
+    private hash<DataProviderInfo> getProviderInfoImpl() {
+        return ConnectionSchemeSensitiveOptionsTest::getTestProviderInfo();
+    }
+
+    private Class getClassImpl() {
+        return Class::forName("AuditTestFactory");
+    }
+}
+
+class ConnectionSchemeSensitiveOptionsTest inherits QUnit::Test {
+    public {
+        #! names that hold credentials
+        const CredentialNames = (
+            "api_token", "apiKey", "api-key", "password", "ssl_key_password", "passphrase", "client_secret",
+            "clientSecret", "token", "refresh_token", "accessToken", "private_key", "privateKey", "jwt",
+            "keystore_data",
+            "sharedAccessSignature", "sas_token", "basic_auth", "basicAuth", "connection_string", "connectionString",
+            "conninfo", "session", "sessionId", "session_id", "ticket", "auth", "signature", "sasl.jaas.config",
+            "ssl.keystore.password", "cookie", "credentials", "aws_secret_access_key", "AccessKey", "otp", "pin",
+            "bearer", "authorization", "secret_key", "master_key", "signing_key", "auth_header", "authorization_header",
+            "sas_url", "signedUrl", "presigned_url", "session_id", "sessionID", "client_assertion", "dsn", "datasource",
+            "partition_key", "token_header",
+        );
+
+        #! names that look like credentials but describe something about one, or do not hold one at all
+        const PlainNames = (
+            "keyspace", "author", "passive", "monkey", "token_url", "oauth2_token_url", "ssl_key_location",
+            "ssl_key_path", "ssl.keystore.location", "ssl.keystore.type", "token_type", "auth_method",
+            "auth_mechanism", "azure_auth_mode", "host_key_policy", "apikey_header", "token_name",
+            "aws_role_session_name", "session_expiry_interval", "jwt_algorithm", "connect-timeout", "url", "username",
+            "user", "client_id", "HTTPSProxy", "sasl.kerberos.ticket.renew.jitter", "cert_location", "",
+            "master_keyspace", "access_key_id", "key_file", "ticket_id", "auth_field", "secret_ids",
+            "private_key_file", "token_api_key_header",
+        );
+    }
+
+    constructor() : QUnit::Test("connection scheme sensitive options", "1.0", \ARGV) {
+        addTestCase("the name rule", \nameRuleTest());
+        addTestCase("the type rule", \typeRuleTest());
+        addTestCase("the declarations of options", \optionsTest());
+        addTestCase("a test scheme with an unmarked credential option fails the guard", \unmarkedSchemeTest());
+        addTestCase("a connection that drops the sensitive flag fails the guard", \droppedFlagTest());
+        addTestCase("a connection that drops the sensitive flag of an option with a plain name fails the guard",
+            \droppedPlainFlagTest());
+        addTestCase("a scheme whose connection cannot be created fails the guard", \noCreateTest());
+        addTestCase("one failing scheme does not stop the others", \failingSchemeTest());
+        addTestCase("every option hash of a data provider is checked", \providerOptionsTest());
+        addTestCase("the options that a connection shows", \shownOptionsTest());
+        addTestCase("the qlib connection schemes", \qlibSchemesTest());
+        addTestCase("the qlib data provider factories", \qlibFactoriesTest());
+        addTestCase("the datasource option of the database data providers", \datasourceOptionsTest());
+        set_return_value(main());
+    }
+
+    #! the information of a scheme of the test with an option for each name: name -> sensitive
+    static hash<ConnectionSchemeInfo> getTestSchemeInfo(Class cls, hash<string, bool> options) {
+        return <ConnectionSchemeInfo>{
+            "display_name": "audit test",
+            "short_desc": "audit test",
+            "desc": "audit test",
+            "cls": cls,
+            "schemes": {"audit-test": True},
+            "options": map {
+                $1.key: <ConnectionOptionInfo>{
+                    "display_name": $1.key,
+                    "short_desc": $1.key,
+                    "desc": $1.key,
+                    "type": "string",
+                    "sensitive": $1.value,
+                },
+            }, options.pairIterator(),
+        };
+    }
+
+    #! the information of the data provider of the test factory
+    static hash<DataProviderInfo> getTestProviderInfo() {
+        return <DataProviderInfo>{
+            "type": "AuditTestProvider",
+            "send_message_options": {
+                "api_token": <DataProviderOptionInfo>{
+                    "type": AbstractDataProviderTypeMap."string",
+                    "desc": "audit test",
+                },
+            },
+            "child_create_options": {
+                "secret": <DataProviderOptionInfo>{
+                    "type": AbstractDataProviderTypeMap."string",
+                    "desc": "audit test",
+                    "sensitive": True,
+                },
+            },
+            "pipeline_processor_options": {
+                "client_secret": <DataProviderOptionInfo>{
+                    "type": AbstractDataProviderTypeMap."string",
+                    "desc": "audit test",
+                },
+                "timeout": <DataProviderOptionInfo>{
+                    "type": AbstractDataProviderTypeMap."int",
+                    "desc": "audit test",
+                },
+            },
+        };
+    }
+
+    nameRuleTest() {
+        foreach string name in (CredentialNames) {
+            assertTrue(SensitiveOptionAudit::isCredentialName(name), name);
+        }
+        foreach string name in (PlainNames) {
+            assertFalse(SensitiveOptionAudit::isCredentialName(name), name);
+        }
+        assertEq(("shared", "access", "signature"), SensitiveOptionAudit::getNameWords("sharedAccessSignature"));
+        assertEq(("https", "proxy"), SensitiveOptionAudit::getNameWords("HTTPSProxy"));
+        assertEq(("sasl", "jaas", "config"), SensitiveOptionAudit::getNameWords("sasl.jaas.config"));
+        assertEq((), SensitiveOptionAudit::getNameWords("-_."));
+        # each allowed name is allowed because the rule reports it
+        foreach string name in (keys SensitiveOptionAudit::DefaultAllowedOptions) {
+            assertTrue(SensitiveOptionAudit::isCredentialName(name), name);
+        }
+    }
+
+    typeRuleTest() {
+        assertTrue(SensitiveOptionAudit::isCredentialType("SSLPrivateKey"));
+        assertTrue(SensitiveOptionAudit::isCredentialType("*Qore::SSLPrivateKey"));
+        assertTrue(SensitiveOptionAudit::isCredentialType("SealedOAuth2Credentials"));
+        assertTrue(SensitiveOptionAudit::isCredentialType("string", "password"));
+        assertTrue(SensitiveOptionAudit::isCredentialType(("string", "SSLPrivateKey")));
+        assertTrue(SensitiveOptionAudit::isCredentialType(AbstractDataProviderTypeMap."string", "password"));
+        assertFalse(SensitiveOptionAudit::isCredentialType("string"));
+        assertFalse(SensitiveOptionAudit::isCredentialType("SSLTrustStore"));
+        assertFalse(SensitiveOptionAudit::isCredentialType("file-as-string"));
+        assertFalse(SensitiveOptionAudit::isCredentialType("hash<auto>"));
+        assertFalse(SensitiveOptionAudit::isCredentialType(AbstractDataProviderTypeMap."string"));
+        assertFalse(SensitiveOptionAudit::isCredentialType(NOTHING, "text"));
+        # type names are read as names: a type that describes a credential does not hold one
+        assertFalse(SensitiveOptionAudit::isCredentialType("AuthMethod"));
+        assertFalse(SensitiveOptionAudit::isCredentialType("TokenType"));
+
+        # a credential type makes an option with any name a credential option
+        assertTrue(SensitiveOptionAudit::isCredentialOption("client_identity", {"type": "SSLPrivateKey"}));
+        assertTrue(SensitiveOptionAudit::isCredentialOption("value", {"type": "string", "ui_type": "password"}));
+        # the values of these types cannot be credentials
+        foreach string type in ("bool", "boolean", "int", "integer", "softint", "float", "number", "date",
+                "timeout", "*int") {
+            assertFalse(SensitiveOptionAudit::isCredentialOption("max_tokens", {"type": type}), type);
+        }
+        assertTrue(SensitiveOptionAudit::isCredentialOption("max_tokens", {"type": "string"}));
+        assertTrue(SensitiveOptionAudit::isCredentialOption("api_token", NOTHING));
+    }
+
+    optionsTest() {
+        hash<auto> options = {
+            "api_token": <ConnectionOptionInfo>{"type": "string"},
+            "password": <ConnectionOptionInfo>{"type": "string", "sensitive": True},
+            "token_url": <ConnectionOptionInfo>{"type": "string"},
+            "oauth2_auth_args": <ConnectionOptionInfo>{"type": "hash"},
+            "my_secret": <ConnectionOptionInfo>{"type": "string"},
+            "identity": <ConnectionOptionInfo>{"type": "string", "ui_type": "password"},
+            "dp_token": <DataProviderOptionInfo>{"type": (AbstractDataProviderTypeMap."string",)},
+        };
+        list<hash<SensitiveOptionFinding>> findings = SensitiveOptionAudit::checkOptions("o", "s", options);
+        assertEq(("api_token", "dp_token", "identity", "my_secret"), (map $1.option, findings));
+        assertEq("o", findings[0].owner);
+        assertEq("s", findings[0].source);
+        # a caller allows more names, each with its reason
+        findings = SensitiveOptionAudit::checkOptions("o", "s", options, {"my_secret": "a test name"});
+        assertEq(("api_token", "dp_token", "identity"), (map $1.option, findings));
+        assertEq((), SensitiveOptionAudit::checkOptions("o", "s", NOTHING));
+        # every default allowance has its reason
+        foreach hash<auto> i in (SensitiveOptionAudit::DefaultAllowedOptions.pairIterator()) {
+            assertTrue(i.value.val(), i.key);
+        }
+    }
+
+    unmarkedSchemeTest() {
+        PlainConnection::sensitive = {"api_token": False, "password": True, "token_url": False};
+        hash<ConnectionSchemeInfo> info = getTestSchemeInfo(Class::forName("PlainConnection"),
+            PlainConnection::sensitive);
+        list<hash<SensitiveOptionFinding>> findings = ConnectionSchemeOptionAudit::checkScheme("audit-plain", info);
+        assertEq(1, findings.size());
+        assertEq("api_token", findings[0].option);
+        assertEq("registered scheme", findings[0].source);
+        assertEq("audit-plain", findings[0].owner);
+
+        # registered: the guard over the registered schemes finds it too
+        ConnectionSchemeCache::registerScheme("audit-plain", info);
+        on_exit ConnectionSchemeCache::deregisterScheme("audit-plain");
+        findings = ConnectionSchemeOptionAudit::checkRegisteredSchemes(
+            bool sub (string scheme, hash<ConnectionSchemeInfo> info) { return scheme == "audit-plain"; });
+        assertEq(("api_token",), (map $1.option, findings));
+
+        # marked: no finding
+        PlainConnection::sensitive.api_token = True;
+        info = getTestSchemeInfo(Class::forName("PlainConnection"), PlainConnection::sensitive);
+        assertEq((), ConnectionSchemeOptionAudit::checkScheme("audit-plain", info));
+    }
+
+    droppedFlagTest() {
+        # the registered scheme declares api_token sensitive; the connection's own declaration, which the masking
+        # reads, does not
+        hash<ConnectionSchemeInfo> info = getTestSchemeInfo(Class::forName("DropsSensitiveConnection"),
+            {"api_token": True});
+        list<hash<SensitiveOptionFinding>> findings = ConnectionSchemeOptionAudit::checkScheme("audit-drop", info);
+        assertEq(1, findings.size());
+        assertEq("api_token", findings[0].option);
+        assertEq("connection", findings[0].source);
+        # and the value is indeed not masked: what the finding means
+        AbstractConnection conn = new DropsSensitiveConnection({"name": "x", "desc": "x",
+            "url": "audit-drop://localhost", "opts": {"api_token": "SECRET"}});
+        assertEq("SECRET", conn.getInfo().opts.api_token);
+    }
+
+    droppedPlainFlagTest() {
+        # an option whose name and type do not look like a credential, which only the registered scheme declares
+        # sensitive: only the check of the connection's declarations against the registered scheme finds it
+        DropsSensitiveConnection::option = "extra";
+        on_exit DropsSensitiveConnection::option = "api_token";
+        assertFalse(SensitiveOptionAudit::isCredentialOption("extra", <ConnectionOptionInfo>{"type": "string"}));
+        hash<ConnectionSchemeInfo> info = getTestSchemeInfo(Class::forName("DropsSensitiveConnection"),
+            {"extra": True});
+        list<hash<SensitiveOptionFinding>> findings = ConnectionSchemeOptionAudit::checkScheme("audit-drop", info);
+        assertEq(1, findings.size());
+        assertEq("extra", findings[0].option);
+        assertEq("connection", findings[0].source);
+        assertEq("audit-drop", findings[0].owner);
+        assertRegex("registered scheme declares it sensitive, but the connection does not", findings[0].reason);
+        # and the value is indeed not masked: what the finding means
+        AbstractConnection conn = new DropsSensitiveConnection({"name": "x", "desc": "x",
+            "url": "audit-drop://localhost", "opts": {"extra": "SECRET"}});
+        assertEq("SECRET", conn.getInfo().opts.extra);
+
+        # a connection that keeps the flag is not reported
+        DropsSensitiveConnection::option = "api_token";
+        assertEq((), ConnectionSchemeOptionAudit::checkScheme("audit-drop", getTestSchemeInfo(
+            Class::forName("DropsSensitiveConnection"), {"extra": True})));
+    }
+
+    noCreateTest() {
+        hash<ConnectionSchemeInfo> info = getTestSchemeInfo(Class::forName("NoCreateConnection"),
+            {"api_token": True});
+        list<hash<SensitiveOptionFinding>> findings = ConnectionSchemeOptionAudit::checkScheme("audit-nocreate",
+            info);
+        assertEq(1, findings.size());
+        assertEq("", findings[0].option);
+        assertRegex("can be created.*AUDIT-TEST-ERROR", findings[0].reason);
+    }
+
+    failingSchemeTest() {
+        # a class that is not a connection, a connection that cannot give its declarations, and a scheme with an
+        # unmarked credential option: each gives its finding
+        PlainConnection::sensitive = {"api_token": False};
+        hash<string, hash<ConnectionSchemeInfo>> schemes = {
+            "audit-a-notconn": getTestSchemeInfo(Class::forName("AuditTestFactory"), {"password": True}),
+            "audit-b-throws": getTestSchemeInfo(Class::forName("ThrowsInfoConnection"), {"password": True}),
+            "audit-c-plain": getTestSchemeInfo(Class::forName("PlainConnection"), PlainConnection::sensitive),
+        };
+        foreach hash<auto> i in (schemes.pairIterator()) {
+            ConnectionSchemeCache::registerScheme(i.key, i.value);
+        }
+        on_exit {
+            map ConnectionSchemeCache::deregisterScheme($1), keys schemes;
+        }
+        list<hash<SensitiveOptionFinding>> findings = ConnectionSchemeOptionAudit::checkRegisteredSchemes(
+            bool sub (string scheme, hash<ConnectionSchemeInfo> info) { return exists schemes{scheme}; });
+        assertEq(("audit-a-notconn", "audit-b-throws", "audit-c-plain"), (map $1.owner, findings));
+        assertEq(("", "", "api_token"), (map $1.option, findings));
+        assertRegex("can be created", findings[0].reason);
+        assertRegex("AUDIT-TEST-ERROR: no scheme information", findings[1].reason);
+    }
+
+    providerOptionsTest() {
+        list<hash<SensitiveOptionFinding>> findings = SensitiveOptionAudit::checkDataProviderInfo("p",
+            getTestProviderInfo());
+        assertEq(("pipeline_processor_options:client_secret", "send_message_options:api_token"),
+            (map $1.source + ":" + $1.option, findings));
+
+        # through the registered factories
+        DataProvider::registerFactory(new AuditTestFactory());
+        findings = SensitiveOptionAudit::checkDataProviderFactories(
+            bool sub (string name) { return name == AuditTestFactory::Name; });
+        assertEq(("pipeline_processor_options:client_secret", "send_message_options:api_token"),
+            (map $1.source + ":" + $1.option, findings));
+        assertEq((AuditTestFactory::Name, AuditTestFactory::Name), (map $1.owner, findings));
+    }
+
+    shownOptionsTest() {
+        hash<auto> opts = {"password": "SECRET", "api_token": "SECRET", "timeout": 5};
+        # an invalid connection keeps the options of a connection that could not be created, without their
+        # declarations: it shows none of them
+        InvalidConnection invalid("x", "x", "http://localhost", {"error": "test"}, opts);
+        assertEq((), ConnectionSchemeOptionAudit::checkConnection("invalid", invalid));
+        assertEq(NOTHING, invalid.getInfo().opts);
+        assertEq(opts, invalid.getInfo({"with_passwords": True}).opts);
+        InvalidConnection invalid_config({"name": "x", "url": "http://localhost", "opts": opts});
+        assertEq((), ConnectionSchemeOptionAudit::checkConnection("invalid", invalid_config));
+
+        # the options of another connection that it shows without their declarations: by name and value type
+        assertEq(("api_token",), (map $1.option, ConnectionSchemeOptionAudit::checkConnection("keeps",
+            new KeepsOptionsConnection({"name": "x", "url": "audit-keeps://localhost",
+                "opts": {"api_token": "SECRET", "token_auth": True, "auth_tries": 3}}))));
+
+        # a connection that shows a credential option: the value check finds it
+        PlainConnection::sensitive = {"api_token": False, "timeout": False};
+        AbstractConnection plain = new PlainConnection({"name": "x", "url": "audit-plain://localhost",
+            "opts": {"api_token": "SECRET", "timeout": "5"}});
+        list<hash<SensitiveOptionFinding>> findings = ConnectionSchemeOptionAudit::checkConnection("plain", plain);
+        assertEq(("api_token",), (map $1.option, findings));
+        assertEq("safe information", findings[0].source);
+        assertEq((), ConnectionSchemeOptionAudit::checkConnection("plain", plain, {"api_token": "a test name"}));
+        PlainConnection::sensitive.api_token = True;
+        assertEq((), ConnectionSchemeOptionAudit::checkConnection("plain", plain));
+    }
+
+    #! loads the modules; returns the names of those that were loaded
+    /** A module that cannot be loaded because it needs a binary module of the repository that this build does not
+        have (ex: \c mongodb, which is built only with libmongoc) is not loaded; any other error is raised
+    */
+    private list<string> loadModules(list<string> mods) {
+        # the binary modules of the repository that this build cannot load
+        list<string> unavailable = ();
+        Dir d();
+        d.chdir(normalize_dir(get_script_dir() + "/../../../../modules"));
+        foreach string bin in (d.listDirs()) {
+            try {
+                load_module(bin);
+            } catch (hash<ExceptionInfo> ex) {
+                unavailable += bin;
+            }
+        }
+        list<string> rv = ();
+        foreach string mod in (mods) {
+            try {
+                load_module(mod);
+                rv += mod;
+            } catch (hash<ExceptionInfo> ex) {
+                if (!(select unavailable, regex(ex.desc, "\\b" + $1 + "\\b"))) {
+                    rethrow;
+                }
+                printf("not checked: %s: %s: %s\n", mod, ex.err, ex.desc);
+            }
+        }
+        return rv;
+    }
+
+    #! returns the names of the modules of the repository's qlib whose sources register connection schemes or data
+    #! provider factories
+    private list<string> getQlibModules(string pattern) {
+        string qlib = normalize_dir(get_script_dir() + "/../../../../qlib");
+        list<string> rv = ();
+        Dir d();
+        d.chdir(qlib);
+        # single-file modules
+        foreach string f in (d.listFiles("\\.qm$")) {
+            if (regex(ReadOnlyFile::readTextFile(qlib + "/" + f), pattern)) {
+                rv += f.substr(0, -3);
+            }
+        }
+        # separated modules: the module's directory has <name>.qm and its .qc files
+        foreach string dir in (d.listDirs()) {
+            if (!is_file(qlib + "/" + dir + "/" + dir + ".qm")) {
+                continue;
+            }
+            Dir subdir();
+            subdir.chdir(qlib + "/" + dir);
+            foreach string f in (subdir.listFiles("\\.q[mc]$")) {
+                if (regex(ReadOnlyFile::readTextFile(qlib + "/" + dir + "/" + f), pattern)) {
+                    rv += dir;
+                    break;
+                }
+            }
+        }
+        return sort(rv);
+    }
+
+    qlibSchemesTest() {
+        # not vacuous: the qlib modules that register connection schemes are found and loaded
+        list<string> mods = loadModules(getQlibModules("registerScheme|registerPendingScheme"));
+        assertGt(50, mods.size());
+        hash<string, bool> mod_set = map {$1: True}, mods;
+        int checked = 0;
+        code filter = bool sub (string scheme, hash<ConnectionSchemeInfo> info) {
+            if (mod_set{info.cls.getModuleName()}) {
+                ++checked;
+                return True;
+            }
+            return False;
+        };
+        # the schemes whose connections need more than a value for each required option to be created
+        hash<string, hash<ConnectionSchemeAuditCreateInfo>> create = {
+            "azure-openai": <ConnectionSchemeAuditCreateInfo>{
+                "url": "https://localhost",
+                "opts": {"api_key": "audit", "azure_deployment": "audit"},
+            },
+            "db": <ConnectionSchemeAuditCreateInfo>{
+                "url": "db://audit:audit@audit",
+            },
+        };
+        list<hash<SensitiveOptionFinding>> findings = ConnectionSchemeOptionAudit::checkRegisteredSchemes(filter,
+            NOTHING, create);
+        assertGt(100, checked);
+        assertEq((), (map sprintf("%s (%s): %s: %s", $1.owner, $1.source, $1.option, $1.reason), findings));
+    }
+
+    qlibFactoriesTest() {
+        list<string> mods = loadModules(getQlibModules("registerFactory"));
+        assertGt(50, mods.size());
+        hash<string, bool> mod_set = map {$1: True}, mods;
+        int checked = 0;
+        code filter = bool sub (string name) {
+            # a factory that cannot be read is reported by the audit
+            *string mod;
+            try {
+                mod = Class::getClass(DataProvider::getFactoryEx(name)).getModuleName();
+            } catch (hash<ExceptionInfo> ex) {
+                return True;
+            }
+            if (mod_set{mod}) {
+                ++checked;
+                return True;
+            }
+            return False;
+        };
+        list<hash<SensitiveOptionFinding>> findings = SensitiveOptionAudit::checkDataProviderFactories(filter);
+        assertGt(50, checked);
+        assertEq((), (map sprintf("%s (%s): %s: %s", $1.owner, $1.source, $1.option, $1.reason), findings));
+    }
+
+    datasourceOptionsTest() {
+        # the data providers that are created only with a database, which the factory audit does not reach, declare
+        # their datasource option sensitive (the subclasses that do not declare their own constructor options, such
+        # as DbExecSql, inherit DbDataProviderBase's); the model registry's provider is a factory's, which
+        # qlibFactoriesTest() checks
+        load_module("DbDataProvider");
+        foreach string cls in ("DbDataProvider::DbDataProviderBase", "DbDataProvider::DbTableDataProvider",
+                "DbDataProvider::DbViewDataProvider", "DbDataProvider::DbMaterializedViewDataProvider",
+                "DbDataProvider::DbDataProvider") {
+            hash<auto> opts = Class::forName(cls).getConstant("ConstructorOptions").getValue();
+            assertTrue(opts.datasource.sensitive, cls);
+            assertEq((), (map $1.option, SensitiveOptionAudit::checkOptions(cls, "ConstructorOptions", opts)), cls);
+            # the audit reports the option if the flag is dropped
+            opts.datasource.sensitive = False;
+            assertEq(("datasource",), (map $1.option, SensitiveOptionAudit::checkOptions(cls, "ConstructorOptions",
+                opts)), cls + ": dropped");
+        }
+    }
+}

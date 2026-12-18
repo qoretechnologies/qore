@@ -47,7 +47,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.5";
+    version = "3.6";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -240,6 +240,22 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
     \c int, which the options of a location string are parsed to, and raises an error for @ref NULL (see
     \c FileLocationHandler::checkOptions() in the FileLocationHandler module).
 
+    @subsection connectionprovider_sensitive_options Sensitive Connection Options
+    The values of the options that a connection declares \c sensitive in its
+    @ref ConnectionProvider::ConnectionOptionInfo "ConnectionOptionInfo" are masked in its information, so an option
+    that holds a credential (a password, token, key, secret, cookie, connection string, or a hash or list holding one)
+    must be declared sensitive.  The tests of a module that registers connection schemes or data provider factories
+    should check this with @ref ConnectionProvider::ConnectionSchemeOptionAudit "ConnectionSchemeOptionAudit" and
+    @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit", which find such options by their names and types
+    in the registered schemes, in the connections that the schemes create, and in the data providers of the factories:
+    @code{.py}
+# the schemes of the module's own classes; the list must be empty
+list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOptionAudit::checkRegisteredSchemes(
+    bool sub (string scheme, hash<ConnectionSchemeInfo> info) { return info.cls.getModuleName() == "MyModule"; });
+    @endcode
+    An option whose name looks like a credential but that holds none is given, with the reason, in the \c allowed
+    argument.
+
     @subsection connectionprovider_presentation Connection Form Translations
 
     Define scheme constants with @ref connection_scheme_presentation() before reusing their options:
@@ -276,6 +292,15 @@ $env:QORE_CONNECTION_PROVIDERS="MyConnectionProvider;OtherConnectionProvider"
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_6 ConnectionProvider 3.6
+    - added @ref ConnectionProvider::ConnectionSchemeOptionAudit "ConnectionSchemeOptionAudit", which finds the options
+      of the registered connection schemes and of their connections that hold credentials and are not declared
+      sensitive, for the tests of modules (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue
+      9297</a>)
+    - an @ref ConnectionProvider::InvalidConnection "InvalidConnection" shows none of the options that it keeps, whose
+      declarations are not known, in its information without passwords; they were shown in clear
+      (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
 
     @section connectionprovider_3_5 ConnectionProvider 3.5
     - @ref ConnectionProvider::HttpConnection "HttpConnection" and the connections based on its options take the new

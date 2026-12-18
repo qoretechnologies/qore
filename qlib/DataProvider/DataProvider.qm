@@ -54,7 +54,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.20";
+    version = "3.21";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -1987,6 +1987,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_21 DataProvider v3.21
+    - added @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit", which finds the options that hold
+      credentials and are not declared sensitive, for the tests of modules
+      (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
 
     @section dataprovider_v3_20 DataProvider v3.20
     - the record-level @ref DataProvider::QoreMovingAverageProcessor "QoreMovingAverageProcessor" and
