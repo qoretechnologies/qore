@@ -112,6 +112,8 @@ public hashdecl PipelineElementMetrics {
     *int max_queue_depth;
 
     #! Number of times queue was full (backpressure events)
+    /** For a queue: the number of submissions to the queue that found it full and waited for it
+    */
     int queue_full_count = 0;
 
     #! Timestamp of first record processed by this element
@@ -121,6 +123,10 @@ public hashdecl PipelineElementMetrics {
     *date last_record_time;
 
     #! Number of errors encountered by this element
+    /** The errors raised by the element when it processes a record or is flushed; the errors of a queue outside of
+        its processors (such as an error of the
+        @ref DataProvider::PipelineOptionInfo::output_callback "output callback") are counted for the queue's ID
+    */
     int error_count = 0;
 }
 
@@ -222,6 +228,9 @@ public hashdecl PipelineMetricsSnapshot {
     bool bulk_mode;
 
     #! Total number of errors across all elements
+    /** The sum of the \c error_count of the elements and of the queues; a submission that a queue refuses because the
+        pipeline has aborted after an error is not an error of its own
+    */
     int total_errors = 0;
 
     #! Optional context data passed through from pipeline options
@@ -1290,6 +1299,12 @@ class PipelineQueue {
             int elem_count = elems.size();
             # the processor elements precede the list of child queues, which can only be the last element
             int proc_count = (elem_count && elems.last().typeCode() == NT_LIST) ? elem_count - 1 : elem_count;
+            # the index of the element that processes the record, whose error is recorded in its metrics; -1 outside
+            # of a processor (the output callback, the submissions to the child queues), whose errors are recorded in
+            # the metrics of the queue (qore#9477)
+            int error_elem = -1;
+            # True while the record is submitted to the child queues
+            bool fan_out = False;
 
             try {
                 # Initialize per-element accumulators on first record
@@ -1315,6 +1330,7 @@ class PipelineQueue {
 
                     for (int elem_index = 0; elem_index < proc_count; ++elem_index) {
                         AbstractDataProcessor processor = cast<AbstractDataProcessor>(elems[elem_index]);
+                        error_elem = elem_index;
                         softlist<auto> new_recs;
                         # Measure per-element processing time
                         int elem_start_us;
@@ -1344,6 +1360,8 @@ class PipelineQueue {
                             }
                         }
 
+                        error_elem = -1;
+
                         # Invoke output callback for terminal processor output records
                         if (output_callback && elem_index == elem_count - 1) {
                             emitOutputRecords(new_recs);
@@ -1358,13 +1376,15 @@ class PipelineQueue {
                     if (has_metrics && !id) {
                         acc_in[proc_count] += countShapedRecords(data_recs);
                     }
-                    # the pipeline can have been stopped while the processors ran without the lock; the records are
-                    # then dropped, as the records in the queues are
-                    if (!queue_stop) {
+                    # the pipeline can have been stopped or aborted while the processors ran without the lock; the
+                    # records are then dropped, as the records in the queues are
+                    if (!queue_stop && !queue_abort) {
                         list<auto> children = elems[proc_count];
+                        fan_out = True;
                         foreach auto data_elem in (data_recs) {
                             map $1.submit(data_elem), children;
                         }
+                        fan_out = False;
                     }
                 }
 
@@ -1392,8 +1412,18 @@ class PipelineQueue {
                     flushMetricsBatch(\batch_count, \acc_in, \acc_out,
                         \acc_completed, \acc_processing_us, \acc_queue_wait_us);
                 }
+                # a child queue refuses the record because the pipeline has aborted after an error of another queue
+                # (or abort()): the record is dropped, as the records in the queues are, and the refusal is not an error
+                # of its own (qore#9477)
+                if (fan_out && queue_abort && ex.err == "PIPELINE-SUBMISSION-ABORTED") {
+                    processing = False;
+                    if (queue_waiting) {
+                        cond.broadcast();
+                    }
+                    continue;
+                }
                 if (mc_cache) {
-                    mc_cache.recordError(id_str);
+                    mc_cache.recordError(error_elem >= 0 ? elem_ids[error_elem] : id_str);
                 }
                 reportErrorToPipeline(ex);
             }
@@ -1482,14 +1512,17 @@ class PipelineQueue {
         int elem_count = elems.size();
         # the processor elements precede the list of child queues, which can only be the last element
         int proc_count = (elem_count && elems.last().typeCode() == NT_LIST) ? elem_count - 1 : elem_count;
+        # the index of the element that is flushed or processes the flushed records, whose error is recorded in its
+        # metrics; -1 outside of a processor, whose errors are recorded in the metrics of the queue (qore#9477)
+        int error_elem = -1;
+        # the metrics of the flush, recorded once the lock is held again, so that the metrics collector is called with
+        # the lock held, as the queue threads report their metrics (see flushMetricsBatch()); also when the flush fails
+        list<list<auto>> elem_metrics();
 
         try {
             for (int elem_index = 0; elem_index < proc_count; ++elem_index) {
                 # the flushed records, after the processors that follow the flushed element
                 softlist<auto> data_recs;
-                # the metrics of the flush, recorded once the lock is held again, so that the metrics collector is
-                # called with the lock held, as the queue threads report their metrics (see flushMetricsBatch())
-                list<list<auto>> elem_metrics();
                 {
                     if (unlocked) {
                         lck.unlock();
@@ -1504,7 +1537,9 @@ class PipelineQueue {
                     if (mc) {
                         start_us = clock_get_monotonic_us();
                     }
+                    error_elem = elem_index;
                     *list<auto> flush_results = elem.flushAndCollect();
+                    error_elem = -1;
                     int processing_us = 0;
                     *date end_time;
                     if (mc) {
@@ -1531,6 +1566,7 @@ class PipelineQueue {
                     for (int i = elem_index + 1; i < proc_count; ++i) {
                         softlist<auto> new_recs;
                         AbstractDataProcessor elem2 = cast<AbstractDataProcessor>(elems[i]);
+                        error_elem = i;
                         # iterate each data element in the current data set and submit it to processors
                         foreach auto data_elem in (data_recs) {
                             # Measure processing time (conditional)
@@ -1558,6 +1594,7 @@ class PipelineQueue {
                         }
                         data_recs = new_recs;
                     }
+                    error_elem = -1;
 
                     # Invoke output callback for terminal flushed output records
                     if (output_callback && proc_count == elem_count && data_recs) {
@@ -1569,16 +1606,25 @@ class PipelineQueue {
                 if (!data_flushed) {
                     data_flushed = True;
                 }
-                foreach list<auto> m in (elem_metrics) {
-                    mc.recordElementProcessing(m[0], m[1], m[2], m[3], 0, m[4], m[5]);
-                }
+                map mc.recordElementProcessing($1[0], $1[1], $1[2], $1[3], 0, $1[4], $1[5]), elem_metrics;
+                elem_metrics = ();
 
                 # submit the flushed records to the child queues; the pipeline can have been stopped while the
                 # processors ran without the lock, and the records are then dropped, as the records in the queues are
-                if (proc_count < elem_count && data_recs && !queue_stop) {
+                if (proc_count < elem_count && data_recs && !queue_stop && !queue_abort) {
                     list<auto> children = elems[proc_count];
-                    foreach auto data_elem in (data_recs) {
-                        map $1.submit(data_elem), children;
+                    try {
+                        foreach auto data_elem in (data_recs) {
+                            map $1.submit(data_elem), children;
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        # a child queue refuses the records because the pipeline has aborted after an error of another
+                        # queue (or abort()): they are dropped, and the refusal is not an error of its own (qore#9477); the
+                        # flush of the queue's later processors ends, as their records would be refused too
+                        if (!queue_abort || ex.err != "PIPELINE-SUBMISSION-ABORTED") {
+                            rethrow;
+                        }
+                        break;
                     }
                 }
             }
@@ -1595,7 +1641,8 @@ class PipelineQueue {
         } catch (hash<ExceptionInfo> ex) {
             # Record error for flush operations
             if (mc) {
-                mc.recordError(id_str);
+                map mc.recordElementProcessing($1[0], $1[1], $1[2], $1[3], 0, $1[4], $1[5]), elem_metrics;
+                mc.recordError(error_elem >= 0 ? elem_ids[error_elem] : id_str);
             }
             reportErrorToPipeline(ex);
         }
@@ -2306,7 +2353,7 @@ public class PipelineMetricsCollector {
         # When element_id_alias contains an entry for a key, the output uses the alias (e.g. FSM state key).
         # Queue elements (element_type == "queue") and mapper elements (element_type == "mapper") are
         # always filtered out — they are infrastructure, not meaningful FSM states.
-        hash<string, hash<PipelineElementMetrics>> out_metrics;
+        hash<string, hash<PipelineElementMetrics>> out_metrics();
         foreach string k in (keys element_metrics) {
             hash<PipelineElementMetrics> em = element_metrics{k};
             if (em.element_type == "queue" || em.element_type == "mapper") {
@@ -2325,8 +2372,9 @@ public class PipelineMetricsCollector {
         }
 
         # Calculate average latency across reported (non-queue) elements.
-        # Note: total_errors is computed from ALL element_metrics (including queues) because
-        # recordError() is called with the queue ID, which may have element_type "queue" if
+        # Note: total_errors is computed from ALL element_metrics (including queues): the error of a processor is
+        # recorded for the processor's element, and an error outside of a processor (the output callback, a
+        # submission to a child queue) for the queue's ID, whose entry may have element_type "queue" if
         # recordQueueDepth() created the entry first.
         float total_latency = 0.0;
         int latency_samples = 0;
@@ -2401,7 +2449,7 @@ public class PipelineMetricsCollector {
         prev_submitted = total_submitted;
         prev_completed = total_completed;
         # Only snapshot elements that appear in delta output (non-queue, non-mapper)
-        hash<string, hash<auto>> new_prev;
+        hash<string, hash<auto>> new_prev();
         foreach string k in (keys element_metrics) {
             hash<PipelineElementMetrics> em = element_metrics{k};
             if (em.element_type == "queue" || em.element_type == "mapper") {

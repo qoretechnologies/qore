@@ -2005,6 +2005,13 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_20 DataProvider v3.20
+    - the metrics of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" count the error of a processor in
+      its element's \c error_count instead of in an entry for its queue, a queue's submission that a branch refuses
+      after another branch's error aborted the pipeline is no longer an error of its own (in \c total_errors and in the
+      \c PIPELINE-FAILED error), and a snapshot of a pipeline without reported elements no longer raises an error;
+      back-pressure (\c queue_full_count) was undercounted, as a submitter waited for the pipeline lock that the
+      consumer held while it processed its record, not for the full queue
+      (<a href="https://github.com/qoretechnologies/qore/issues/9477">issue 9477</a>)
     - the queues of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" report the metrics of the records
       that they process at the record and time intervals of the
       @ref DataProvider::AbstractPipelineMetricsCollector "metrics collector" also while they are busy, so that a queue
