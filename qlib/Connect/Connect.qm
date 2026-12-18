@@ -41,7 +41,10 @@
 %endtry
 
 module Connect {
-    version = "1.4";
+    # the module arms the timers of the checks of the minimum send rate of its own server streams on the async I/O
+    # controller (the connect_send_min_rate section; design/user-functional-domains.md)
+    domains = "THREAD_CONTROL";
+    version = "1.5";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -296,6 +299,38 @@ ConnectClient client("https://example.com:8080", NOTHING,
     @note HTTP/3 support requires the Qore runtime to be compiled with QUIC
     support.  Use <tt>&quot;h2&quot;</tt> if QUIC is not available in your environment.
 
+    @section connect_send_min_rate Minimum Send Rate of Server Streams
+
+    The responses of a Connect server on HTTP/2 and HTTP/3 streams are bounded by the minimum rate of their
+    connection, so that a client that takes the data of a stream too slowly, or not at all, cannot keep it buffered
+    in the server or hold the handler's thread (qoretechnologies/qore#7280).  The rate is the listener's
+    \c stream_send_min_rate option with its \c stream_send_min_rate_window (see
+    ConnectHandler::getSendMinRate()); it applies to the connection, across all its streams, while one of them waits
+    for the client: a client that keeps one stream busy is not dropped because each of its streams takes only a share
+    of the connection.  A listener rate of 0 means no rate.
+
+    A send hands the data to the stream's buffer; on HTTP/3, a send waits only while the stream's send buffer is full,
+    and checks the connection's rate itself while it waits (see ConnectHelper::sendQuicStreamData()).  Data handed to
+    the stream at least one check interval (the window divided by 16) before, and not yet taken by the client (on
+    HTTP/2, by its flow control; on HTTP/3, acknowledged by it), waits for the client; data in flight for less time
+    does not, and a stream whose data has all been taken is never charged.  The stream is checked every check interval
+    while it has data in flight, also after the handler has returned, so that the end of a response that the client
+    does not take is bounded as well.  A client found below the rate has the stream reset (HTTP/2: \c RST_STREAM with
+    \c CANCEL) or cancelled (HTTP/3), and the next send on the stream raises \c STREAM-SEND-TIMEOUT.
+
+    A client takes data only when its flow-control credit (HTTP/2) or its acknowledgement (HTTP/3) reaches the server,
+    one round trip after the data was written to the socket: a client whose round trip, with the time that the server
+    takes to write the data, is longer than one check interval is charged for data that it takes as fast as it can,
+    and can be found below the rate.  The window must therefore be well above 16 times the round-trip time of the
+    clients plus the server's write latency; the default window of 60 seconds (a check interval of 3.75 seconds)
+    is.
+
+    A send never raises an error for data that the transport has taken: if the timer of a check cannot be added, a
+    warning is logged in the HTTP server's log and the stream goes on without the checks until a later send arms
+    them, as an SSE stream does.  ConnectHandler gives its streams the rate of the server's context of the request,
+    which a handler of restricted code cannot change (see
+    @ref HttpServer::HttpServerValueAccess "HttpServerValueAccess").
+
     @section connecttransport_datagram QUIC Datagrams (RFC 9221)
 
     QUIC datagrams (RFC 9221) provide an alternative to QUIC streams for sending
@@ -433,6 +468,18 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_5 Connect Module Version 1.5
+    - the data of a server stream on HTTP/2 and HTTP/3 that waits for the client is bounded by the minimum rate of its
+      connection, across all its streams, which the listener's \c stream_send_min_rate option sets: while a send
+      waits for the stream's full send buffer (HTTP/3), and while data handed to the stream has not been taken by the
+      client, also after the handler has returned; a listener rate of 0 means no rate for the connection, and when
+      both exist, the connection's rate governs (see @ref connect_send_min_rate, ConnectHelper::sendQuicStreamData(),
+      ConnectHandler::getSendMinRate() and ConnectServerStream::getSendMinRate();
+      <a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>)
+    - added ConnectServerStream::sendFrame(), with which the handler sends the end of a response
+    - the module declares the \c THREAD_CONTROL functional domain for the timers of the checks of the rate of its own
+      streams, so a %Program restricted from thread control still loads it
 
     @section connect_v1_4 Connect Module Version 1.4
     - a method that restricted code registered with @ref Connect::ConnectHandler "ConnectHandler" sends no response

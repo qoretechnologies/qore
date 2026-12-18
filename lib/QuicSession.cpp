@@ -8883,33 +8883,42 @@ void QuicSession::setInputStreamSendBound(int64_t min_rate, int64_t window_ms, i
     }
     pump_bound_set_ = true;
     pump_bound_explicit_ = !listener_default;
-    pump_send_rate_ = SendRateWindow();
     pump_stall_ms_ = 30 * 60 * 1000;
     if (min_rate > 0 && window_ms > 0) {
+        // the rate of the bounds (the listener's) is the connection's: it replaces a rate that a send of a handler
+        // thread brought, with a new measurement
         pump_send_rate_ = SendRateWindow(min_rate, window_ms);
         // acknowledgements come in steps of the client's flow-control window; the I/O thread checks at least every
         // check interval, so a longer time between checks is its own delay
         pump_send_rate_.enableProgressSteps();
         pump_send_rate_.setMaxWaitCharge(2 * pump_send_rate_.getCheckIntervalMs());
+        pump_rate_set_ = true;
+        pump_rate_bounds_ = true;
+    } else if (pump_rate_bounds_) {
+        // bounds without a rate that replace a listener's default leave the connection without a rate
+        pump_send_rate_ = SendRateWindow();
+        pump_rate_set_ = false;
+        pump_rate_bounds_ = false;
     }
+    // bounds without a rate keep a rate that a send brought: a listener without a rate never disables the rate of a
+    // handler (qore#7280)
     if (stall_ms > 0) {
         pump_stall_ms_ = stall_ms;
     }
 }
 
 void QuicSession::setSendRateUnlocked(int64_t min_rate, int64_t window_ms) {
-    // the bounds of the connection, its listener's default or its own, include the rate
-    if (pump_bound_set_ || pump_rate_set_) {
+    // a connection with a rate (its bounds', or one that a send brought) keeps it; no rate leaves the connection
+    // without one, so that a later send that brings a rate sets it (qore#7280)
+    if (pump_rate_set_ || min_rate <= 0 || window_ms <= 0) {
         return;
     }
     pump_rate_set_ = true;
-    if (min_rate > 0 && window_ms > 0) {
-        pump_send_rate_ = SendRateWindow(min_rate, window_ms);
-        // acknowledgements come in steps of the client's flow-control window; the I/O thread and the waiting senders
-        // check at least every check interval, so a longer time between checks is their own delay
-        pump_send_rate_.enableProgressSteps();
-        pump_send_rate_.setMaxWaitCharge(2 * pump_send_rate_.getCheckIntervalMs());
-    }
+    pump_send_rate_ = SendRateWindow(min_rate, window_ms);
+    // acknowledgements come in steps of the client's flow-control window; the I/O thread and the waiting senders
+    // check at least every check interval, so a longer time between checks is their own delay
+    pump_send_rate_.enableProgressSteps();
+    pump_send_rate_.setMaxWaitCharge(2 * pump_send_rate_.getCheckIntervalMs());
 }
 
 bool QuicSession::isConnectionWaitingUnlocked(int64_t except) const {
@@ -8917,6 +8926,11 @@ bool QuicSession::isConnectionWaitingUnlocked(int64_t except) const {
         if (id != except) {
             return true;
         }
+    }
+    // the bodies are charged only by the rate of the bounds: a rate that a send brought is not the listener's
+    // (qore#7280)
+    if (!pump_rate_bounds_) {
+        return false;
     }
     for (auto& [stream_id, b] : bound_bodies_) {
         if (isBoundBodyWaiting(stream_id, b)) {
@@ -8942,7 +8956,11 @@ bool QuicSession::updateSendRateUnlocked(int64_t now_ms, std::vector<int64_t>& e
         pump_send_rate_.restart();
         return false;
     }
+    // only the rate of the bounds ends bodies (see isConnectionWaitingUnlocked())
     for (auto& [stream_id, b] : bound_bodies_) {
+        if (!pump_rate_bounds_) {
+            break;
+        }
         if (!isBoundBodyWaiting(stream_id, b) || std::find(ended.begin(), ended.end(), stream_id) != ended.end()) {
             continue;
         }
@@ -8981,6 +8999,12 @@ bool QuicSession::checkStreamSendRate(int64_t stream_id, bool waiting, int64_t m
     setSendRateUnlocked(min_rate, window_ms);
     if (send_rate_ended_.erase(stream_id)) {
         return true;
+    }
+    // a send without a rate of its own is covered only by the rate of the connection's bounds (its listener's); a
+    // rate that another send brought covers the sends that bring a rate (qore#7280)
+    if (min_rate <= 0 && !pump_rate_bounds_) {
+        endSendRateWaitUnlocked(stream_id);
+        return false;
     }
     // only an open stream waits: a wait registered for another one would never be ended by its close
     if (waiting && open_bidi_streams_.count(stream_id)) {
@@ -9090,7 +9114,7 @@ int QuicSession::getInputStreamPollTimeoutMs() const {
         }
         // a body that waits but was not seen yet is seen at the next check, not a whole stall time later
         int64_t t = b.bound_progress_ms ? b.bound_progress_ms + pump_stall_ms_ - now : 1;
-        if (pump_send_rate_.enabled() && pump_send_rate_.getCheckIntervalMs() < t) {
+        if (pump_rate_bounds_ && pump_send_rate_.enabled() && pump_send_rate_.getCheckIntervalMs() < t) {
             t = pump_send_rate_.getCheckIntervalMs();
         }
         if (rv < 0 || t < rv) {

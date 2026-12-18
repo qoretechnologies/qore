@@ -7794,6 +7794,26 @@ int qore_socket_object_h2_check_stream_send_rate(QoreSocketObject* s, int64_t st
     return rv ? 1 : 0;
 }
 
+int64_t qore_socket_object_h2_send_rate_info(QoreSocketObject* s, bool check_interval, ExceptionSink* xsink) {
+    Http2SessionPtr h2 = qore_socket_object_get_h2_session(s);
+    if (!h2) {
+        xsink->raiseException("HTTP2-ERROR", "no HTTP/2 session active");
+        return -1;
+    }
+    return check_interval ? h2->getSendRateCheckIntervalMs() : h2->getSendMinRate();
+}
+
+int64_t qore_socket_object_quic_send_rate_info(QoreSocketObject* s, int64_t session_id, bool check_interval,
+        ExceptionSink* xsink) {
+    // the session's own lock serializes the read with the checks of the I/O thread
+    std::shared_ptr<QuicSession> session = qore_socket_object_get_quic_session(s, session_id);
+    if (!session) {
+        xsink->raiseException("QUIC-SESSION-ERROR", "no QUIC session %lld", (long long)session_id);
+        return -1;
+    }
+    return check_interval ? session->getSendRateCheckIntervalMs() : session->getSendMinRate();
+}
+
 int64_t qore_socket_object_h2_stream_taken(QoreSocketObject* s, int64_t stream_id, ExceptionSink* xsink) {
     Http2SessionPtr h2 = qore_socket_object_get_h2_session(s);
     if (!h2) {

@@ -1,0 +1,474 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - SSE over HTTP/1.1, HTTP/2 and HTTP/3: socket send buffers of a client that stops reading, HTTP/2 flow control, QUIC stream acknowledgements and the timers of the minimum send rate
+
+/*  SseSendMinRateServer.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qore#7280: the minimum send rate of a Server-Sent Events stream, wired through a real HttpServer listener.  A
+    client that takes nothing (a raw HTTP/1.1 socket that never reads, a raw HTTP/2 client that grants no
+    flow-control window, an HTTP/3 client whose stream's data the server holds back with the debug hook
+    dbg_quic_hold_stream_data(), as when the client grants no credit) is dropped by the minimum rate, with the rate
+    that decided in the warning.  The data held for the client is bounded far above what a case sends, and the
+    handler sends no heartbeats, so the minimum rate is the only reason for a drop; each case waits for the drop with
+    a hang guard only.  The HTTP/3 cases that need a client that takes nothing skip without a debug build.
+
+    The precedence of the rates (the listener's rate is applied by HttpServer's configureSseStream() to a stream
+    whose handler set none):
+    - listener rate, handler rate not set: the listener's rate is the stream's, and a client below it is dropped
+    - listener rate 0, handler rate: the handler's rate is enforced (a listener without a rate never disables it)
+    - listener rate and handler rate on HTTP/2 and HTTP/3: the connection's rate (the listener's) governs
+    - handler rate 0 set explicitly: the listener's rate is not applied to the stream, which is exempt
+    - listener rate 0, handler rate not set: the stream has no rate
+
+    The HTTP/3 cases run the precedence through the QUIC session's own code (QuicSession::checkStreamSendRate() and
+    setSendRateUnlocked()), which the HTTP/2 cases do not reach; a listener rate of 0 with a handler rate on HTTP/3
+    fails if the session ignores the rate that a send brings on a connection whose (rate-less) bounds are set.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires ServerSentEventHandler
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class SseSendMinRateServerTest
+
+#! The bound on every blocking wait in this test: a hang guard only, never a timing assertion
+const HangGuard = 60s;
+
+#! The bound of the data held for a client; never reached
+const LargeBound = 1024 * 1024 * 1024;
+
+#! The minimum rate of the listeners that have one: 8 MiB/s
+const ListenerRate = 8 * 1024 * 1024;
+
+#! The minimum rate that the handler sets on the streams that set their own: 4 MiB/s
+const HandlerRate = 4 * 1024 * 1024;
+
+#! The window of the minimum rates
+const RateWindow = 200ms;
+
+#! The size of the event sent to an HTTP/1.1 client that stops reading: far more than the socket buffers between the
+#! server and the client can hold, so that the send waits for the client
+const H1EventSize = 32 * 1024 * 1024;
+
+#! The size of the event sent to an HTTP/2 client that grants no window, or to an HTTP/3 client whose stream's data
+#! is held: the stream can send none of it
+const H2EventSize = 65536;
+
+#! The protocols of the cases, with their labels
+const Protocols = {
+    "h1": "HTTP/1.1",
+    "h2": "HTTP/2",
+    "h3": "HTTP/3",
+};
+
+#! Returns one byte
+binary sub b1(int b) {
+    return parse_hex_string(sprintf("%02x", b));
+}
+
+#! Returns a serialized HTTP/2 frame
+binary sub h2_frame(int type, int flags, int sid, binary payload) {
+    return parse_hex_string(sprintf("%06x%02x%02x%08x", payload.size(), type, flags, sid)) + payload;
+}
+
+#! A client that stops reading its SSE stream
+class StalledClient {
+    abstract close();
+}
+
+#! An HTTP/1.1 client that sends its request and never reads
+class StalledH1 inherits StalledClient {
+    private {
+        Socket s();
+    }
+
+    constructor(int port, string path) {
+        s.connect(sprintf("127.0.0.1:%d", port), HangGuard);
+        s.send(sprintf("GET /%s HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\n\r\n", path));
+    }
+
+    close() {
+        s.close();
+    }
+}
+
+#! A cleartext HTTP/2 client that grants no flow-control window to its streams and never reads
+class StalledH2 inherits StalledClient {
+    private {
+        Socket s();
+    }
+
+    constructor(int port, string path) {
+        s.connect(sprintf("127.0.0.1:%d", port), HangGuard);
+        # SETTINGS_INITIAL_WINDOW_SIZE (0x4) = 0: the server can send no DATA on the stream
+        binary settings = h2_frame(4, 0, 0, <000400000000>);
+        string p = "/" + path;
+        # :method GET (static index 2), :scheme http (static index 6), :path and :authority as literals with
+        # indexed names (static indexes 4 and 1), and accept as a literal with a literal name; no Huffman coding
+        binary block = <8286> + <04> + b1(p.size()) + binary(p) + <01> + b1(9) + binary("127.0.0.1")
+            + <00> + b1(6) + binary("accept") + b1(17) + binary("text/event-stream");
+        # HEADERS with END_STREAM | END_HEADERS on stream 1
+        s.send(binary("PRI * HTTP/2.0\r\n\r\nSM\r\n\r\n") + settings + h2_frame(1, 0x5, 1, block));
+    }
+
+    close() {
+        s.close();
+    }
+}
+
+#! An HTTP/3 client whose stream takes nothing: the server holds the stream's data back (see
+#! RecordingHandler::connectionRegisteredImpl()), as when the client grants no flow-control credit
+class StalledH3 inherits StalledClient {
+    private {
+        HttpClientIo::HttpClientConnectionManager mgr;
+        HttpClientIo::HttpClientStreamHandle stream;
+    }
+
+    constructor(int port, string path) {
+        mgr = new HttpClientIo::HttpClientConnectionManager(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": HangGuard,
+            "connect_timeout": HangGuard,
+        });
+        stream = mgr.acquireAndStartStreaming(sprintf("https://127.0.0.1:%d", port), "GET", "/" + path,
+            {"Accept": "text/event-stream"});
+    }
+
+    close() {
+        # the stream's data is held for one stream at a time; the next case holds its own
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_quic_release_stream_data");
+        }
+        on_exit delete mgr;
+        stream.cancel();
+    }
+}
+
+#! A ServerSentEventHandler that records its connections and warnings, and sets the rate of some streams itself
+/** A request whose path contains \c own sets the rate of its stream to HandlerRate, one whose path contains
+    \c lenient to 1 byte/s, and one whose path contains \c exempt to 0, when the connection is registered, which is
+    before the server applies its listener's rate to a stream whose handler set none.  The data of an HTTP/3 stream is
+    held back from its client from then on (in a debug build of the library), so that its client takes nothing
+*/
+class RecordingHandler inherits ServerSentEventHandler::ServerSentEventHandler {
+    private {
+        Mutex rm();
+        Condition rc();
+
+        #! the registered connections, keyed by the path of their request without the leading slash
+        hash<string, ServerSentEventHandler::ServerSentEventConnection> conns = {};
+
+        #! the IDs of the deregistered connections
+        hash<string, bool> gone = {};
+
+        #! the warnings logged
+        list<string> warnings = ();
+    }
+
+    constructor() : ServerSentEventHandler::ServerSentEventHandler({"data": "none", "heartbeat": 0,
+            "sse_max_buffer_size": LargeBound}) {
+    }
+
+    connectionRegisteredImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
+        string key = conn.hdr.path;
+        key =~ s/^\///;
+        hash<auto> hi = conn.cx."header-info" ?? {};
+        if (hi.http3 && Option::HAVE_LIBRARY_DEBUGGING) {
+            call_function("dbg_quic_hold_stream_data", hi.session_id, hi.stream_id);
+        }
+        if (key =~ /own/) {
+            setRate(conn, HandlerRate);
+        } else if (key =~ /lenient/) {
+            setRate(conn, 1);
+        } else if (key =~ /exempt/) {
+            setRate(conn, 0);
+        }
+        AutoLock al(rm);
+        conns{key} = conn;
+        rc.broadcast();
+    }
+
+    deregisterConnectionImpl(ServerSentEventHandler::ServerSentEventConnection conn) {
+        AutoLock al(rm);
+        gone{conn.cid} = True;
+        rc.broadcast();
+    }
+
+    logWarn(string fmt, ...) {
+        string msg = vsprintf(fmt, argv);
+        AutoLock al(rm);
+        warnings += msg;
+        rc.broadcast();
+    }
+
+    #! Returns the connection of the request with the given path, once it has been registered
+    ServerSentEventHandler::ServerSentEventConnection waitConn(string path) {
+        date deadline = microseconds(clock_get_monotonic_us()) + HangGuard;
+        AutoLock al(rm);
+        while (!conns{path}) {
+            if (microseconds(clock_get_monotonic_us()) >= deadline) {
+                throw "SSE-TEST-ERROR", sprintf("connection %y was not registered", path);
+            }
+            rc.wait(rm, deadline - microseconds(clock_get_monotonic_us()));
+        }
+        return conns{path};
+    }
+
+    #! Waits for the connection to be deregistered; returns True if it was
+    bool waitGone(string cid) {
+        date deadline = microseconds(clock_get_monotonic_us()) + HangGuard;
+        AutoLock al(rm);
+        while (!gone{cid}) {
+            if (microseconds(clock_get_monotonic_us()) >= deadline) {
+                return False;
+            }
+            rc.wait(rm, deadline - microseconds(clock_get_monotonic_us()));
+        }
+        return True;
+    }
+
+    #! Returns the warnings logged for the connection
+    list<string> getWarnings(string cid) {
+        AutoLock al(rm);
+        return select warnings, $1.find(sprintf("%y", cid)) >= 0;
+    }
+
+    #! Returns the minimum rate of the connection's stream, and whether one was set
+    static hash<auto> getRate(ServerSentEventHandler::ServerSentEventConnection conn) {
+        *HttpServerAsyncIo::AbstractSseConnection sse = conn.getAsyncSseConnection();
+        if (sse) {
+            return {"rate": sse.getSendMinRate(), "set": sse.hasSendMinRate()};
+        }
+        HttpServerAsyncIo::HttpSseStreamPollOperation op = conn.getAsyncPollOp();
+        return {"rate": op.getSendMinRate(), "set": op.hasSendMinRate()};
+    }
+
+    private static setRate(ServerSentEventHandler::ServerSentEventConnection conn, int rate) {
+        *HttpServerAsyncIo::AbstractSseConnection sse = conn.getAsyncSseConnection();
+        if (sse) {
+            sse.setSendMinRate(rate, RateWindow);
+        } else {
+            conn.getAsyncPollOp().setSendMinRate(rate, RateWindow);
+        }
+    }
+}
+
+class SseSendMinRateServerTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RecordingHandler handler();
+
+        #! the ports of the listeners with a minimum rate, keyed by protocol
+        hash<string, int> rate_ports;
+        #! the ports of the listeners with a minimum rate of 0, keyed by protocol
+        hash<string, int> zero_ports;
+
+        #! True if the HTTP/3 listeners were added: QUIC is not available in every build
+        bool h3;
+    }
+
+    constructor() : Test("SseSendMinRateServerTest", "1.0") {
+        foreach hash<auto> i in (Protocols.pairIterator()) {
+            string proto = i.key;
+            string v = i.value;
+            addTestCase(v + ": the listener's rate drops a client that takes nothing", \testListenerRate(), proto);
+            addTestCase(v + ": a listener rate of 0 leaves the handler's rate enforced", \testListenerZeroHandlerRate(),
+                proto);
+            addTestCase(v + ": a handler rate of 0 set explicitly is not replaced by the listener's rate",
+                \testHandlerExempt(), proto);
+            addTestCase(v + ": a listener rate of 0 with no handler rate leaves the stream without a rate",
+                \testNoRate(), proto);
+        }
+        foreach string proto in (("h2", "h3")) {
+            addTestCase(Protocols{proto} + ": the connection's rate governs when the handler sets one too",
+                \testConnectionGoverns(), proto);
+        }
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("sse-send-min-rate", LoggerLevel::getLevelInfo());
+        if (m_options.verbose > 2) {
+            logger.addAppender(new StdoutAppender());
+        }
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": True,
+        });
+        server.setDefaultHandler("sse", handler);
+        server.waitForAsyncIo();
+
+        foreach hash<auto> i in ({"proto": "h1", "ver": NOTHING}, {"proto": "h2", "ver": "h2c"}) {
+            hash<HttpListenerOptionInfo> opts = <HttpListenerOptionInfo>{
+                "node": "127.0.0.1",
+                "service": 0,
+                "sse_max_buffer_size": LargeBound,
+                "stream_send_min_rate": ListenerRate,
+                "stream_send_min_rate_window": RateWindow,
+            };
+            if (i.ver) {
+                opts.http_version = i.ver;
+            }
+            rate_ports{i.proto} = server.addListener(opts).port;
+            opts.stream_send_min_rate = 0;
+            zero_ports{i.proto} = server.addListener(opts).port;
+        }
+        # HTTP/3 (QUIC on the UDP port of the same number as the TLS listener's)
+        hash<HttpListenerOptionInfo> h3_opts = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+            "sse_max_buffer_size": LargeBound,
+            "stream_send_min_rate": ListenerRate,
+            "stream_send_min_rate_window": RateWindow,
+        };
+        # only the HTTP/3 cases are skipped without QUIC
+        try {
+            rate_ports.h3 = server.addListener(h3_opts).port;
+            h3_opts.stream_send_min_rate = 0;
+            zero_ports.h3 = server.addListener(h3_opts).port;
+            h3 = True;
+        } catch (hash<ExceptionInfo> ex) {
+            if (m_options.verbose) {
+                printf("HTTP/3 is not available: %s: %s\n", ex.err, ex.desc);
+            }
+        }
+        server.waitForAsyncIo();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    #! the listener's rate is the rate of a stream whose handler set none, and drops a client that takes nothing
+    testListenerRate(string proto) {
+        skipWithoutProtocol(proto);
+        hash<auto> r = runStalled(proto, rate_ports{proto}, "stall-" + proto);
+        assertEq({"rate": ListenerRate, "set": True}, r.rate, "the listener's rate is the stream's");
+        assertTrue(r.gone, "the client that takes nothing is dropped");
+        assertWarning(r, ListenerRate);
+    }
+
+    #! a listener without a rate never disables the rate of a handler
+    testListenerZeroHandlerRate(string proto) {
+        skipWithoutProtocol(proto);
+        hash<auto> r = runStalled(proto, zero_ports{proto}, "own-" + proto);
+        assertEq({"rate": HandlerRate, "set": True}, r.rate, "the handler's rate is kept");
+        assertTrue(r.gone, "the handler's rate is enforced");
+        assertWarning(r, HandlerRate);
+    }
+
+    #! a stream exempted by its handler is not given the listener's rate
+    testHandlerExempt(string proto) {
+        skipWithoutProtocol(proto);
+        StalledClient c = getStalled(proto, rate_ports{proto}, "exempt-" + proto);
+        ServerSentEventHandler::ServerSentEventConnection conn = handler.waitConn("exempt-" + proto);
+        # the server applies the listener's settings after the handler registered the connection; the connection is
+        # deregistered only through the end callback set after them, so the rate is read once it is gone
+        c.close();
+        assertTrue(handler.waitGone(conn.cid), "the connection is deregistered when its client closes");
+        assertEq({"rate": 0, "set": True}, RecordingHandler::getRate(conn),
+            "the rate of 0 set explicitly is kept: the stream is exempt from the listener's rate");
+    }
+
+    #! with a rate of 0 on the listener and none set by the handler, the stream has no rate
+    testNoRate(string proto) {
+        skipWithoutProtocol(proto);
+        StalledClient c = getStalled(proto, zero_ports{proto}, "none-" + proto);
+        ServerSentEventHandler::ServerSentEventConnection conn = handler.waitConn("none-" + proto);
+        # the server applies the listener's settings after the handler registered the connection; the connection is
+        # deregistered only through the end callback set after them, so the rate is read once it is gone
+        c.close();
+        assertTrue(handler.waitGone(conn.cid), "the connection is deregistered when its client closes");
+        assertEq({"rate": 0, "set": True}, RecordingHandler::getRate(conn), "the listener's rate of 0 is set");
+    }
+
+    #! the handler's rate of 1 byte/s would keep the client for far longer than the case; the connection's rate (the
+    #! listener's) governs and drops it
+    testConnectionGoverns(string proto) {
+        skipWithoutProtocol(proto);
+        hash<auto> r = runStalled(proto, rate_ports{proto}, "lenient-" + proto);
+        assertEq({"rate": 1, "set": True}, r.rate, "the handler's own rate is kept on the stream");
+        assertTrue(r.gone, "the connection's rate drops the client");
+        assertWarning(r, ListenerRate);
+    }
+
+    #! Skips the case if its protocol is not available: HTTP/3 needs QUIC
+    private skipWithoutProtocol(string proto) {
+        if (proto == "h3" && !h3) {
+            testSkip("HTTP/3 is not available");
+        }
+    }
+
+    #! Sends one event to a client that takes nothing and waits for it to be dropped
+    private hash<auto> runStalled(string proto, int port, string path) {
+        if (proto == "h3" && !Option::HAVE_LIBRARY_DEBUGGING) {
+            # the client's stream takes nothing only while the server holds its data with a debug hook
+            testSkip("requires a debug build");
+        }
+        StalledClient c = getStalled(proto, port, path);
+        on_exit c.close();
+        ServerSentEventHandler::ServerSentEventConnection conn = handler.waitConn(path);
+        int size = proto == "h1" ? H1EventSize : H2EventSize;
+        handler.sendOne(conn.cid, <SseMessageInfo>{"event": "n", "data": strmul("x", size)});
+        bool gone = handler.waitGone(conn.cid);
+        return {
+            # read once the stream is gone: the server applies the listener's settings after the handler registered
+            # the connection, and it is deregistered only through the end callback set after them
+            "rate": RecordingHandler::getRate(conn),
+            "gone": gone,
+            "warnings": handler.getWarnings(conn.cid),
+        };
+    }
+
+    #! Checks that the client was dropped for the minimum rate, which the warning gives
+    private assertWarning(hash<auto> r, int rate) {
+        list<string> w = select r.warnings, $1 =~ /less than the minimum rate/;
+        assertEq(1, w.size(), sprintf("one warning for the minimum rate: %y", r.warnings));
+        assertRegex(sprintf("less than the minimum rate of %d bytes/s", rate), w[0] ?? "",
+            "the warning gives the rate that decided");
+    }
+
+    private StalledClient getStalled(string proto, int port, string path) {
+        switch (proto) {
+            case "h1": return new StalledH1(port, path);
+            case "h2": return new StalledH2(port, path);
+        }
+        @assert(proto == "h3");
+        return new StalledH3(port, path);
+    }
+}

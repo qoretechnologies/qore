@@ -223,6 +223,17 @@ DLLLOCAL int qore_socket_object_h2_check_stream_send_rate(QoreSocketObject* s, i
 DLLLOCAL int qore_socket_object_quic_check_stream_send_rate(QoreSocketObject* s, int64_t session_id,
     int64_t stream_id, bool waiting, int64_t min_rate, int64_t window_ms, ExceptionSink* xsink);
 DLLLOCAL int64_t qore_socket_object_h2_stream_taken(QoreSocketObject* s, int64_t stream_id, ExceptionSink* xsink);
+//! Returns the minimum send rate of the HTTP/2 connection in bytes per second (0: none), or its check interval in
+//! milliseconds (-1: no rate) with \a check_interval (qore#7280)
+/** @return the value, or -1 with an exception raised (no HTTP/2 session)
+*/
+DLLLOCAL int64_t qore_socket_object_h2_send_rate_info(QoreSocketObject* s, bool check_interval, ExceptionSink* xsink);
+//! Returns the minimum send rate of a QUIC connection in bytes per second (0: none), or its check interval in
+//! milliseconds (-1: no rate) with \a check_interval (qore#7280)
+/** @return the value, or -1 with an exception raised (no such QUIC session)
+*/
+DLLLOCAL int64_t qore_socket_object_quic_send_rate_info(QoreSocketObject* s, int64_t session_id,
+    bool check_interval, ExceptionSink* xsink);
 
 //! Returns the bytes of a client stream's data that the peer has acknowledged on the socket's first QUIC session
 /** @return the byte count (never decreases), -1 if the session or the stream's data record is gone, or if an

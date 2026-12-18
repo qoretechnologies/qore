@@ -19283,6 +19283,11 @@ int64 qore_socket_poll_events_ops::getDeliveredBytes(const SocketSendPollOperati
         - qore_socket_private::getUnacknowledgedBytes(qore_socket_private::get(*op.sock->priv->socket)->sock));
 }
 
+int64 qore_socket_poll_events_ops::getBytesSent(const SocketSendPollOperation& op) {
+    AutoLocker al(op.sock->priv->m);
+    return static_cast<int64>(op.getBytesSent());
+}
+
 const char* SocketSendPollOperation::getStateImpl() const {
     return sent ? "sent" : "sending";
 }

@@ -38,8 +38,14 @@ public namespace AsyncSocketIo {
 */
 public class AbstractStreamContext {
     private {
-        #! the minimum rate of the sends on the stream, if any (see @ref setSendMinRate())
-        *SendRateMonitor send_rate;
+        #! the minimum rate of the sends on the stream in bytes per second (see @ref setSendMinRate())
+        int send_min_rate = 0;
+        #! the window of the minimum rate in milliseconds
+        int send_min_rate_window_ms = 0;
+        #! the longest time between two checks of the minimum rate while a send waits, in milliseconds
+        int send_rate_check_ms = 0;
+        #! True once @ref setSendMinRate() was called; a rate of 0 set explicitly exempts the stream from the check
+        bool send_min_rate_set = False;
     }
 
     private {
@@ -90,37 +96,156 @@ public class AbstractStreamContext {
     abstract sendData(binary data, bool end_stream = False);
 
     #! Sets the minimum average rate at which the peer must take data while a send waits for it
-    /** The rate is measured over a sliding window of the time spent waiting for the peer, kept across the sends on the
-        stream; a send that waits for a peer below it raises \c STREAM-SEND-TIMEOUT.
+    /** The rate applies to the connection of the stream (since AsyncSocketIo 3.1, qore#7280): it is measured across
+        all the streams of the connection while one of them waits for the peer, so that many streams that share a
+        fast connection are not ended because each of them takes only a share of it, and a peer that takes too little
+        of the connection as a whole has all its waiting streams ended at once (see
+        @ref Qore::Socket::checkHttp2StreamSendRate() "Socket::checkHttp2StreamSendRate()" and
+        @ref Qore::Socket::checkQuicStreamSendRate() "Socket::checkQuicStreamSendRate()").  A send that waits for a
+        peer below the rate raises \c STREAM-SEND-TIMEOUT.
 
-        @param min_rate the minimum rate in bytes per second; 0 disables the check
+        Which rate applies (an HTTP server sets the connection's rate from the \c stream_send_min_rate and
+        \c stream_send_min_rate_window options of its listener when it accepts the connection):
+        - a listener rate that is not set or is 0 means that the connection has no rate: the rate of the stream
+          applies, so that a listener without a rate never disables the rate of a stream; the first stream of the
+          connection that brings a rate sets it for the streams that bring one
+        - when both exist, the connection's rate governs, and the arguments are ignored
+        - a rate of 0 set explicitly with this method exempts the stream; a stream whose rate was never set is
+          covered by the rate of the connection's listener, if it has one
+
+        @param min_rate the minimum rate in bytes per second; 0 exempts the sends on this stream from the check, which
+        are then never ended for the rate
         @param window the length of the sliding window
 
-        @throw SEND-RATE-ERROR invalid arguments
+        @throw SEND-RATE-ERROR \a min_rate is negative, or \a window is not positive with a non-zero \a min_rate
 
         @since AsyncSocketIo 1.0
     */
     setSendMinRate(int min_rate, timeout window) {
-        send_rate = min_rate > 0 ? new SendRateMonitor(min_rate, window) : NOTHING;
-        if (send_rate) {
-            # the transport shows a peer's progress in steps of its flow-control window; the sender wakes at least
-            # every check interval, so a longer time between updates is its own delay
-            send_rate.enableProgressSteps();
-            send_rate.setMaxWaitCharge(2 * send_rate.getCheckInterval());
+        # 0 while the rate is disabled, as the member that keeps it
+        int check_ms = 0;
+        if (min_rate) {
+            # validates the arguments, and gives the check interval that the connection's measurement uses
+            SendRateMonitor rate(min_rate, window);
+            check_ms = rate.getCheckInterval();
         }
+        send_min_rate = min_rate;
+        send_min_rate_window_ms = min_rate ? window : 0;
+        send_rate_check_ms = check_ms;
+        send_min_rate_set = True;
     }
 
-    #! Ends the measurement of a send that waited; a wait that used up the credit between two checks is decided here
-    /** @param taken the bytes that the peer has taken, or -1 if that is not known
-        @param end_stream @ref True if the send ended the stream, which leaves nothing more to bound
+    #! Returns the minimum rate set with @ref setSendMinRate() in bytes per second, or 0 if none
+    /** @since AsyncSocketIo 3.1
+    */
+    int getSendMinRate() {
+        return send_min_rate;
+    }
+
+    #! Returns @ref True if @ref setSendMinRate() was called, also with a rate of 0 (which exempts the stream)
+    /** @since AsyncSocketIo 3.1
+    */
+    bool hasSendMinRate() {
+        return send_min_rate_set;
+    }
+
+    #! Returns the longest time in milliseconds between two checks of the minimum rate while a send waits, or -1 if
+    #! the sends of the stream are not checked
+    /** A stream exempted with a rate of 0 set explicitly is not checked.  The others are checked at the check
+        interval of their connection's rate, which governs, if the connection has one; otherwise a stream with a rate
+        of its own is checked at the check interval of its rate, which its first check sets for the connection, and
+        one whose rate was never set is not checked (qore#7280)
+
+        @since AsyncSocketIo 3.1
+    */
+    private int getSendRateCheckMs() {
+        if (!send_min_rate && send_min_rate_set) {
+            return -1;
+        }
+        int conn_ms;
+        try {
+            conn_ms = getConnectionSendRateCheckInterval();
+        } catch (hash<ExceptionInfo> ex) {
+            # the stream or its session is gone: the send reports the state of the stream
+            conn_ms = -1;
+        }
+        if (conn_ms > 0) {
+            return conn_ms;
+        }
+        return send_min_rate ? send_rate_check_ms : -1;
+    }
+
+    #! Returns the check interval of the minimum rate of the stream's connection in milliseconds, or -1 if none
+    /** The transports whose streams share a connection (HTTP/2 and HTTP/3) override it; the default implementation
+        returns -1
+
+        @since AsyncSocketIo 3.1
+    */
+    private int getConnectionSendRateCheckInterval() {
+        return -1;
+    }
+
+    #! Returns the minimum rate of the stream's connection in bytes per second, or 0 if it has none
+    /** The transports whose streams share a connection (HTTP/2 and HTTP/3) override it; the default implementation
+        returns 0
+
+        @since AsyncSocketIo 3.1
+    */
+    private int getConnectionSendMinRate() {
+        return 0;
+    }
+
+    #! Returns the rate that a verdict of the connection was reached with: the connection's, else the stream's
+    private int getDecidingSendMinRate() {
+        try {
+            int rate = getConnectionSendMinRate();
+            if (rate > 0) {
+                return rate;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # the stream or its session is gone
+        }
+        return send_min_rate;
+    }
+
+    #! Checks the minimum rate of the stream's connection for a send; returns @ref True if the send must end for it
+    /** The transports whose streams share a connection (HTTP/2 and HTTP/3) override it; the default implementation
+        returns @ref False
+
+        @param waiting @ref True while the send waits for the peer, @ref False once it is done
+
+        @since AsyncSocketIo 3.1
+    */
+    private bool checkConnectionSendRate(bool waiting) {
+        return False;
+    }
+
+    #! Ends the wait of a send that waited; a wait that used up the connection's credit between two checks is decided
+    #! here
+    /** @param end_stream @ref True if the send ended the stream, which leaves nothing more to bound
         @param stream_desc the description of the stream for the error
 
         @throw STREAM-SEND-TIMEOUT the peer took less than the minimum rate
     */
-    private endRateWait(int taken, bool end_stream, string stream_desc) {
-        if (send_rate.update(taken, False) && !end_stream) {
-            throw "STREAM-SEND-TIMEOUT", sprintf("%s: the peer took less than the minimum rate of %d bytes/s",
-                stream_desc, send_rate.getMinRate());
+    private endRateWait(bool end_stream, string stream_desc) {
+        bool below;
+        try {
+            below = checkConnectionSendRate(False);
+        } catch (hash<ExceptionInfo> ex) {
+            # the stream or its session is gone: nothing more is measured
+        }
+        if (below && !end_stream) {
+            throw "STREAM-SEND-TIMEOUT", sprintf("%s: the peer took less than the minimum rate of %d bytes/s on its "
+                "connection", stream_desc, getDecidingSendMinRate());
+        }
+    }
+
+    #! Ends the wait of a send that failed, without a verdict
+    private abandonRateWait() {
+        try {
+            checkConnectionSendRate(False);
+        } catch (hash<ExceptionInfo> ex) {
+            # the stream or its session is gone, which ends the wait
         }
     }
 

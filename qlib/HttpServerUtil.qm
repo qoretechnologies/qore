@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.11";
+    version = "1.12";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -492,6 +492,14 @@ class MyHandler inherits AbstractHttpRequestHandler {
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
+    @section httputil1_12 HttpServerUtil 1.12
+    - the \c stream_send_min_rate and \c stream_send_min_rate_window listener options
+      (@ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "HttpListenerOptionInfo::stream_send_min_rate")
+      also bound the Server-Sent Events streams of the listener on HTTP/1.x, HTTP/2 and HTTP/3, and the WebSocket and
+      \c Connect streams of its HTTP/2 and HTTP/3 connections: a listener rate that is not set or is 0 means that the
+      connection has no rate and the stream's own rate applies; when both exist, the connection's rate governs; a
+      stream rate of 0 exempts the stream only if the handler set 0 explicitly
+      (<a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>)
 
     @section httputil1_11 HttpServerUtil 1.11
     - the handler tables of the server modules (the persistent-thread handlers, the handler thread contexts and the
@@ -1854,12 +1862,37 @@ public hashdecl HttpListenerOptionInfo {
         frame has been sent is in the connection's send buffer, which a reset does not free: a client that does not
         take it has its connection closed.
 
+        The rate also bounds the Server-Sent Events streams of the listener whose handler sets no rate of its own
+        (see @ref httpserverasyncio_sse_send_rate): on HTTP/1.x, a send that waits for the client; on HTTP/2 and
+        HTTP/3, a stream whose data waits for the client, which the connection's rate covers with its other streams.
+        The waits of the WebSocket streams on HTTP/2 and HTTP/3 connections are covered by the connection's rate as
+        well, and so is the data of the streams of a \c Connect handler while data handed to a stream has not been
+        taken by the client, also after the handler has returned (since HttpServerUtil 1.12), with this precedence
+        between the listener's rate and the rate of a stream that its handler sets:
+        - a listener rate that is not set or is 0 means that the connection has no rate: the stream's own rate
+          applies, so that a rate that a handler sets is never disabled by a listener without one (this option
+          defaults to 1 KiB/s, so only a rate of 0 leaves a connection of the listener without a rate; the rate of a
+          stream then covers the streams that bring a rate, not the listener's responses)
+        - when both exist, the connection's rate governs
+        - a stream rate of 0 exempts the stream only if the handler set 0 explicitly
+
+        The streams of an SSE or \c Connect handler on HTTP/2 and HTTP/3 are checked every check interval (the window
+        divided by 16) while data handed to the transport at least one check interval before has not been taken by the
+        client: see \c stream_send_min_rate_window for the window that this needs.
+
         @since HttpServerUtil 1.6
     */
     int stream_send_min_rate = 1024;
 
     #! The sliding window of \c stream_send_min_rate; must be at least one millisecond
-    /** @since HttpServerUtil 1.6
+    /** On HTTP/2 and HTTP/3, a client takes data only when its flow-control credit (HTTP/2) or its acknowledgement
+        (HTTP/3) reaches the server, one round trip after the data was written to the socket: a client of an SSE or
+        \c Connect stream whose round trip, with the time that the server takes to write the data, is longer than one
+        check interval (the window divided by 16) is charged for data that it takes as fast as it can, and can be found
+        below the rate.  The window must therefore be well above 16 times the round-trip time of the clients plus the
+        server's write latency; the default of 60 seconds (a check interval of 3.75 seconds) is.
+
+        @since HttpServerUtil 1.6
     */
     date stream_send_min_rate_window = 60s;
 

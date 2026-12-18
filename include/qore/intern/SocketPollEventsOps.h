@@ -65,6 +65,10 @@ public:
 
     //! Returns the bytes of a send operation delivered, subtracting queued TCP data when the platform reports it
     DLLLOCAL static int64 getDeliveredBytes(const SocketSendPollOperation& op);
+
+    //! Returns the payload bytes that a send operation has written to the socket so far, read with the socket's lock
+    //! held, so that another thread can drive the operation meanwhile (qore#7280)
+    DLLLOCAL static int64 getBytesSent(const SocketSendPollOperation& op);
 };
 
 #endif

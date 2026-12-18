@@ -32,7 +32,7 @@
 %requires(reexport) HttpServerUtil
 
 module AsyncSocketIo {
-    version = "3.0";
+    version = "3.1";
     desc    = "API for async socket I/O";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -85,6 +85,14 @@ module AsyncSocketIo {
     @endcode
 
     @section asyncsocketiorelnotes Release Notes
+
+    @subsection asyncsocketio_3_1 AsyncSocketIo 3.1
+    - the minimum rate of the sends of an HTTP/2 or HTTP/3 stream context
+      (@ref AsyncSocketIo::AbstractStreamContext::setSendMinRate() "AbstractStreamContext::setSendMinRate()")
+      applies to the stream's connection, across all its streams: a listener rate that is not set or is 0 means that
+      the connection has no rate and the stream's own rate applies; when both exist, the connection's rate governs; a
+      stream rate of 0 exempts the stream only if it was set explicitly, and a stream whose rate was never set is
+      covered by its listener's rate (<a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>)
 
     @subsection asyncsocketio_3_0 AsyncSocketIo 3.0
     - in debug builds, @ref AsyncSocketIo::AsyncSocketIoController::waitForNotifier() "waitForNotifier()" logs

@@ -36,8 +36,7 @@
 %requires reflection
 
 module HttpServerAsyncIo {
-    # NOTE: this module has never been released; version starts at 1.0
-    version = "1.1";
+    version = "1.2";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -109,6 +108,61 @@ module HttpServerAsyncIo {
     \c ServerSentEventHandler::sendAll() or an Observable streamed by \c SseObservableBridge) never raises an
     exception for the state of one of them.
 
+    @section httpserverasyncio_sse_send_rate Minimum Send Rate of Server-Sent Events Streams
+
+    An SSE stream whose data waits for its client is bounded by a minimum rate at which the client must take it, so
+    that a client that takes very little data cannot hold the data of the stream, nor, on HTTP/2 and HTTP/3, the
+    capacity of a connection that other streams share (qoretechnologies/qore#7280).  A stream with nothing to send
+    is never below the rate: the time in which no data waits for the client is not counted.  The rate is set with
+    \c setSendMinRate() (see
+    @ref HttpServerAsyncIo::AbstractSseConnection::setSendMinRate() "AbstractSseConnection::setSendMinRate()" and
+    @ref HttpServerAsyncIo::HttpSseStreamPollOperation::setSendMinRate()
+    "HttpSseStreamPollOperation::setSendMinRate()");
+    the HTTP server sets it on a stream whose handler has not set one from the \c stream_send_min_rate and
+    \c stream_send_min_rate_window options of its listener (1 KiB/s over 60 seconds by default).  On HTTP/1.x, a
+    rate of 0 disables the check of the stream.
+
+    |!Transport|!Measured|!Checked|!Client below the rate
+    |HTTP/1.x|the bytes of the stream that the client has acknowledged (the bytes written to the socket less those \
+    that the client has not acknowledged yet), with a credit of the time that the most seen from the client in a \
+    sample or a second (128 KiB to 8 MiB) takes at the minimum rate, for at most 10 minutes and at least the window, \
+    which the bytes that it takes renew (as for a WebSocket connection over HTTP/1.1)|by the poll operation of the \
+    stream after each write attempt while a write waits for the client, at least every check interval (the window \
+    divided by 16), and when the write ends|the connection is closed; \c error_info of the output of the poll \
+    operation has \c SOCKET-TIMEOUT
+    |HTTP/2, HTTP/3|the connection: all its streams together while one of them waits for the client (see \
+    @ref Qore::Socket::checkHttp2StreamSendRate() "Socket::checkHttp2StreamSendRate()" and \
+    @ref Qore::Socket::checkQuicStreamSendRate() "Socket::checkQuicStreamSendRate()"); a stream waits while the \
+    client's flow control has not taken all the data handed to the transport (HTTP/2), or the client has not \
+    acknowledged it (HTTP/3)|on a timer of the async I/O controller, one check interval after data was handed to the \
+    transport and then every check interval while data handed to the transport at least one check interval before \
+    has not been taken (data in flight for less time, such as the round trip of an HTTP/3 acknowledgement, does not \
+    wait for the client)|the stream is reset
+
+    A client found below the rate is dropped as for its bound (see @ref httpserverasyncio_sse_buffer): a warning with
+    the rate that decided (on HTTP/2 and HTTP/3 the connection's) is logged through the warning callback, and the end
+    of the stream is reported as for any other end.
+
+    On HTTP/2 and HTTP/3, a client takes data only when its flow-control credit (HTTP/2) or its acknowledgement
+    (HTTP/3) reaches the server, one round trip after the data was written to the socket: a client whose round trip,
+    with the time that the server takes to write the data, is longer than one check interval is charged for data that
+    it takes as fast as it can, and can be found below the rate.  The window must therefore be well above 16 times the
+    round-trip time of the clients plus the server's write latency; the default window of 60 seconds (a check interval
+    of 3.75 seconds) is.
+
+    On HTTP/2 and HTTP/3, the HTTP server sets the connection's rate from its listener when it accepts the
+    connection, and the rates apply with this precedence:
+    - a listener rate that is not set or is 0 means that the connection has no rate: the stream's own rate applies,
+      so a rate that a handler sets is never disabled by a listener without one (the first stream of the connection
+      that brings a rate sets it for the streams that bring one)
+    - when both exist, the connection's rate governs
+    - a stream rate of 0 exempts the stream only if the handler set 0 explicitly; a stream whose handler set no rate
+      gets the listener's
+
+    Over TLS, the HTTP/1.x progress is the plaintext bytes written less the encrypted bytes that the client has not
+    acknowledged, which undercounts the client's progress by the overhead of the TLS records of the data that it has
+    not acknowledged yet, as for a WebSocket connection over HTTP/1.1.
+
     @section httpserverasyncio_sse_encoding Character Encoding of Server-Sent Events Streams
 
     An event stream is always UTF-8 (WHATWG HTML, "text/event-stream"): the SSE streams of all HTTP versions send the
@@ -131,6 +185,11 @@ module HttpServerAsyncIo {
       text or bytes and declares \c charset=utf-8 itself (as \c A2aServerHandler does)
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_2 Version 1.2
+    - SSE streams are bounded by a minimum rate at which the client must take the data that waits for it, on
+      HTTP/1.x, HTTP/2 and HTTP/3 (see @ref httpserverasyncio_sse_send_rate;
+      <a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>)
 
     @subsection httpserverasyncio_v1_1 Version 1.1
     - the failures of connections that a listener accepted (a failed TLS handshake or connection setup) are no longer

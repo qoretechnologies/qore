@@ -168,6 +168,8 @@ public class Http3SseStream inherits AbstractSseConnection {
         if (!queued) {
             dropOverflowingClient(data.size());
         }
+        # the data waits for the client until the client has taken it (qore#7280)
+        noteSendSubmitted(data.size());
         noteSseDataSent();
     }
 
@@ -255,11 +257,41 @@ public class Http3SseStream inherits AbstractSseConnection {
     abort() {
         notifyEnded();
         markStreamClosed();
+        # the connection ends the wait of a reset stream for the minimum rate
+        stopSendRateChecks();
         # abort() is a teardown path: same rationale as close().
         try {
             sock.cancelQuicStream(session_id, stream_id);
         } catch (hash<ExceptionInfo> ex) {
         }
+    }
+
+    #! Returns the payload bytes of the stream that the client has acknowledged, or -1 if the stream is gone (qore#7280)
+    /** See @ref Qore::Socket::getQuicStreamAckedBytes() "Socket::getQuicStreamAckedBytes()"
+    */
+    private int getSendTakenBytes() {
+        return sock.getQuicStreamAckedBytes(session_id, stream_id);
+    }
+
+    #! Checks the minimum rate of the stream's connection; returns @ref True if the stream must end for it (qore#7280)
+    /** See @ref Qore::Socket::checkQuicStreamSendRate() "Socket::checkQuicStreamSendRate()"
+    */
+    private bool checkConnectionSendRate(bool waiting, int min_rate, int window_ms) {
+        return sock.checkQuicStreamSendRate(session_id, stream_id, waiting, min_rate, window_ms);
+    }
+
+    #! Returns the minimum rate of the stream's connection in bytes per second, or 0 if it has none (qore#7280)
+    /** See @ref Qore::Socket::getQuicSendMinRate() "Socket::getQuicSendMinRate()"
+    */
+    private int getConnectionSendMinRate() {
+        return sock.getQuicSendMinRate(session_id);
+    }
+
+    #! Returns the check interval of the minimum rate of the stream's connection in milliseconds, or -1 if none
+    /** See @ref Qore::Socket::getQuicSendRateCheckInterval() "Socket::getQuicSendRateCheckInterval()"
+    */
+    private int getConnectionSendRateCheckInterval() {
+        return sock.getQuicSendRateCheckInterval(session_id);
     }
 
     #! Returns the QUIC session ID
@@ -475,7 +507,10 @@ public class Http3SseStream inherits AbstractSseConnection {
             noteSseDataSent();
         } catch (hash<ExceptionInfo> ex) {
             markStreamClosed();
+            return;
         }
+        # the heartbeat waits for the client until the client has taken it (qore#7280)
+        noteSendSubmitted(msg.size());
     }
 }
 

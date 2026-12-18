@@ -33,6 +33,10 @@ public namespace HttpServerAsyncIo {
 
     SSE connections are persistent and unidirectional (server to client).
     The client receives events in the text/event-stream format.
+
+    With a minimum send rate (see @ref setSendMinRate(); the HTTP server sets the rate of its listener, see
+    @ref httpserverasyncio_sse_send_rate), a send that waits for a client that takes the data more slowly ends the
+    stream: the client is dropped, as for any other failed send.
 */
 public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase {
     public {
@@ -143,6 +147,30 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
 
         #! Set when the client was dropped because its queued data would have exceeded the bound
         bool overflowed = False;
+
+        #! The minimum rate at which the client must take the data while a send waits for it, if any (qore#7280)
+        /** Set with @ref setSendMinRate(); a check that allows for the client's progress in steps of its TCP receive
+            window (see @ref Qore::SendRateMonitor::enableProgressSteps() "SendRateMonitor::enableProgressSteps()")
+        */
+        *SendRateMonitor send_rate;
+
+        #! True once @ref setSendMinRate() was called, also with a rate of 0
+        bool send_rate_set = False;
+
+        #! The payload bytes of the sends that have ended
+        int send_bytes_done = 0;
+
+        #! True if the current send has waited for the client
+        bool send_waited = False;
+
+        #! The time of the last sample of the client's progress, in milliseconds of the monotonic clock
+        int send_rate_sample_ms = 0;
+
+        #! The shortest time between two samples of the client's progress from sends that did not wait, in ms
+        /** A send that does not wait is the path of every event: it is sampled only now and then, to learn how much
+            the client's buffers hold
+        */
+        const SendRateSampleMs = 100;
     }
 
     #! Creates the poll operation
@@ -337,7 +365,9 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
                     return NOTHING;
                 }
                 if (info) {
-                    return info;
+                    # the send waits for the client: checked after the attempt to send, so that a late wakeup is not
+                    # charged to a client that has made room (qore#7280)
+                    return checkSendWait(info);
                 }
                 continue;
             }
@@ -388,7 +418,7 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
                     return NOTHING;
                 }
                 if (info) {
-                    return info;
+                    return checkSendWait(info);
                 }
                 return getIdlePollInfo(heartbeat_ms);
             }
@@ -459,6 +489,7 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
             }
 
             remove send_op;
+            send_bytes_done += pending_data.size();
             remove pending_data;
             if (pending_counted) {
                 AutoLock al(qm);
@@ -466,6 +497,11 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
                 pending_counted = 0;
             }
             last_send_us = clock_get_monotonic_us();
+            # the time until the next send is not time waiting for the client; a wait that used up the client's credit
+            # between two checks is decided here, so that no verdict is left for a later send (qore#7280)
+            if (send_rate) {
+                endSendWait();
+            }
             return NOTHING;
         } catch (hash<ExceptionInfo> ex) {
             # the stream ends; the reason is kept (see getOutput()), and an error that is not the end of the
@@ -482,6 +518,11 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
 
     #! Logs an error that ended the stream through the warning callback, if any
     private logSendError(hash<ExceptionInfo> ex) {
+        logWarning(sprintf("http1 SSE stream: sending data failed; the stream is closed: %s: %s", ex.err, ex.desc));
+    }
+
+    #! Logs a warning through the warning callback, if any
+    private logWarning(string msg) {
         # pinned for the method: see @ref httpasyncio_lock_pin
         Mutex qm_pin = qm;
         *code<nothing(string)> cb;
@@ -491,11 +532,160 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         }
         if (cb) {
             try {
-                cb(sprintf("http1 SSE stream: sending data failed; the stream is closed: %s: %s", ex.err, ex.desc));
+                cb(msg);
             } catch (hash<ExceptionInfo> ex1) {
                 # logging must not change the outcome
             }
         }
+    }
+
+    #! Sets the minimum average rate at which the client must take the data while a send waits for it
+    /** Only the time that a send waits for the client counts, and only the bytes that the client takes in that time
+        (the bytes that it acknowledges, see @ref Qore::Socket::getUnacknowledgedSendBytes()
+        "Socket::getUnacknowledgedSendBytes()"): a stream with nothing to send is never below the rate.  The
+        measurement is kept across the sends of the stream, so that a client cannot start it again with each event.
+        A sender sees a slow reader's progress only in steps of its TCP receive window, so the rate is a credit (see
+        @ref Qore::SendRateMonitor::enableProgressSteps() "SendRateMonitor::enableProgressSteps()"): each byte that the
+        client takes buys the time that it takes at the minimum rate, and waiting uses it up; the credit holds at
+        least one window.  A client that runs out of credit while a send waits for it is dropped: the stream ends
+        with a \c SOCKET-TIMEOUT error (see the \c error_info key of @ref getOutput()), and a warning is logged
+        through the warning callback (see @ref setWarningCallback()).
+
+        @param min_rate the minimum rate in bytes per second; 0 disables the check
+        @param window the window of the minimum rate; must be positive with a non-zero \a min_rate
+
+        @throw SEND-RATE-ERROR \a min_rate is negative, or \a window is not positive with a non-zero \a min_rate
+
+        @note the HTTP server sets the minimum rate of its listener (the \c stream_send_min_rate and
+        \c stream_send_min_rate_window listener options) on a stream whose handler has not set one
+
+        @since HttpServerAsyncIo 1.2
+    */
+    setSendMinRate(int min_rate, timeout window) {
+        *SendRateMonitor rate;
+        if (min_rate) {
+            # validates the arguments
+            rate = new SendRateMonitor(min_rate, window);
+            # TCP shows a slow reader's progress only in steps of its receive window; the operation wakes at least
+            # every check interval while a send waits, so a longer time between two checks is its own delay
+            rate.enableProgressSteps();
+            rate.setMaxWaitCharge(2 * rate.getCheckInterval());
+        }
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        lockState("setSendMinRate");
+        on_exit m_pin.unlock();
+        send_rate = rate;
+        send_rate_set = True;
+    }
+
+    #! Returns the minimum rate in bytes per second set with @ref setSendMinRate(), or 0 if there is none
+    /** @since HttpServerAsyncIo 1.2
+    */
+    int getSendMinRate() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        lockState("getSendMinRate");
+        on_exit m_pin.unlock();
+        return send_rate ? send_rate.getMinRate() : 0;
+    }
+
+    #! Returns the window of the minimum rate in milliseconds, or 0 if there is no minimum rate
+    /** @since HttpServerAsyncIo 1.2
+    */
+    int getSendMinRateWindow() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        lockState("getSendMinRateWindow");
+        on_exit m_pin.unlock();
+        return send_rate ? send_rate.getWindow() : 0;
+    }
+
+    #! Returns @ref True if @ref setSendMinRate() was called, also with a rate of 0
+    /** @since HttpServerAsyncIo 1.2
+    */
+    bool hasSendMinRate() {
+        # pinned for the method: see @ref httpasyncio_lock_pin
+        Mutex m_pin = m;
+        lockState("hasSendMinRate");
+        on_exit m_pin.unlock();
+        return send_rate_set;
+    }
+
+    #! Checks a send that waits for the client against the minimum rate; called with the state lock held
+    /** @param info the poll info of the send's wait for the socket
+
+        @return the poll info to wait with, which wakes the operation at least every check interval of the rate so
+        that a client that does not read at all is found, or no value if the client was found below the rate, which
+        ended the stream
+    */
+    private *hash<SocketPollInfo> checkSendWait(hash<SocketPollInfo> info) {
+        if (!send_rate) {
+            return info;
+        }
+        send_waited = True;
+        int now = getSendRateNowMs();
+        send_rate_sample_ms = now;
+        if (send_rate.update(getSendProgress(), True, now)) {
+            endBelowRate();
+            return NOTHING;
+        }
+        int check_ms = send_rate.getCheckInterval();
+        # a timeout of 0 or less continues the operation at once, and is kept
+        if (!exists info.poll_timeout_ms || info.poll_timeout_ms > check_ms) {
+            info.poll_timeout_ms = check_ms;
+        }
+        return info;
+    }
+
+    #! Records the end of a send for the minimum rate; called with the state lock held, with a minimum rate set
+    private endSendWait() {
+        int now = getSendRateNowMs();
+        bool waited = send_waited;
+        send_waited = False;
+        # a send that did not wait is sampled only now and then
+        if (!waited && (now - send_rate_sample_ms) < SendRateSampleMs) {
+            return;
+        }
+        send_rate_sample_ms = now;
+        if (send_rate.update(getSendProgress(), False, now)) {
+            endBelowRate();
+        }
+    }
+
+    #! Ends the stream of a client that took less than the minimum rate; called with the state lock held
+    private endBelowRate() {
+        string msg = sprintf("the client took less than the minimum rate of %d bytes/s", send_rate.getMinRate());
+        try {
+            throw "SOCKET-TIMEOUT", msg;
+        } catch (hash<ExceptionInfo> ex) {
+            error_info = ex;
+        }
+        state = STATE_DISCONNECTED;
+        # the send is abandoned: the controller closes the connection when the operation ends
+        remove send_op;
+        logWarning(sprintf("http1 SSE stream: %s; dropping the client", msg));
+    }
+
+    #! Returns the payload bytes that the client has acknowledged so far, as far as the system tells
+    /** The bytes written by the sends of the stream, less those in the socket's send buffer that the client has not
+        acknowledged
+    */
+    private int getSendProgress() {
+        int written = send_bytes_done;
+        if (send_op instanceof SocketPollOperation) {
+            int op_sent = cast<SocketPollOperation>(send_op).getBytesSent();
+            if (op_sent > 0) {
+                written += op_sent;
+            }
+        }
+        int rv = written - sock.getUnacknowledgedSendBytes();
+        return rv > 0 ? rv : 0;
+    }
+
+    #! Returns the time of the monotonic clock in milliseconds, for the minimum rate
+    private int getSendRateNowMs() {
+        return clock_get_monotonic_us() / 1000;
     }
 
     #! Queues an SSE event for sending

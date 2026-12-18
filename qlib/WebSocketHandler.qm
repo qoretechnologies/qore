@@ -28,7 +28,7 @@
 %requires HttpServerUtil >= 1.11
 %requires WebSocketUtil >= 1.6
 %requires Util
-%requires AsyncSocketIo
+%requires AsyncSocketIo >= 3.1
 %requires AsyncApi >= 1.0
 %requires DataProvider >= 3.14
 %requires(reexport) Logger
@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.10";
+    version = "2.11";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -139,6 +139,14 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
 
+    @section websockethandler_v2_11 Version 2.11
+    - on HTTP/2 and HTTP/3, the minimum rate of a send that waits for the client (the \c send_min_rate option) applies
+      to the connection, across all its streams, so that many WebSocket streams that share a fast connection are not
+      disconnected because each takes only a share of it: a listener rate (\c stream_send_min_rate) that is not set
+      or is 0 means that the connection has no rate and the handler's applies; when both exist, the connection's
+      governs; a \c send_min_rate of 0 set explicitly exempts the streams (see
+      @ref WebSocketHandler::WebSocketHandler::setSendMinRate() "setSendMinRate()";
+      <a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>)
 
     @section websockethandler_v2_10 Version 2.10
     - the owner ID of the handler for async I/O is @ref Qore::get_object_unique_hash() "get_object_unique_hash()" of the
@@ -736,7 +744,9 @@ public class WebSocketConnection {
     */
     setStreamContext(*AsyncSocketIo::AbstractStreamContext ctx) {
         self.stream_ctx = ctx;
-        # the rate is measured for the stream, across its sends (qore#7280)
+        # the rate applies to the stream's connection, across all its streams: the connection's own rate, set from
+        # its listener when it was accepted, governs; without one, this one applies; a rate of 0 (set explicitly: the
+        # default is not 0) exempts the stream (qore#7280)
         if (ctx) {
             ctx.setSendMinRate(handler.getSendMinRate(), get_duration_milliseconds(handler.getSendMinRateWindow()));
         }
@@ -3140,8 +3150,16 @@ public class WebSocketHandler inherits HttpServer::AbstractHttpSocketHandler, Lo
           send waits for it; a slower client is disconnected, so that a client that takes very little data cannot hold
           a send (default: @ref DefaultSendMinRate); 0 disables the check, and \c send_timeout then applies unscaled
         - \c send_min_rate_window: a relative date/time value, or an integer in milliseconds, of at least one
-          millisecond (default: @ref DefaultSendMinRateWindow).  On HTTP/2 and HTTP/3 it is the sliding window of the
-          rate.  Over HTTP/1.1 a sender sees a slow client's progress only in steps of its TCP receive window, so a
+          millisecond (default: @ref DefaultSendMinRateWindow).  On HTTP/2 and HTTP/3 the rate applies to the
+          connection (since WebSocketHandler 2.11): it is measured across all the streams of the connection while one
+          of them waits for the client.  The HTTP server sets the connection's rate from the \c stream_send_min_rate
+          and \c stream_send_min_rate_window options of its listener (see
+          @ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "HttpListenerOptionInfo::stream_send_min_rate"),
+          with this precedence: a listener rate that is not set or is 0 means that the connection has no rate, and
+          the handler's rate (these options, or their defaults) applies, so that a listener without a rate never
+          disables it; when both exist, the connection's rate governs; a \c send_min_rate of 0 exempts the
+          handler's WebSocket streams only because it is set explicitly (the default is not 0).  Over HTTP/1.1 a
+          sender sees a slow client's progress only in steps of its TCP receive window, so a
           client instead has a credit of the time that the most seen from it in a sample or a second (128 KiB to
           8 MiB) takes at the minimum rate, for at most 10 minutes and at least this window, which the bytes that it
           takes renew; the default \c send_timeout allows the same time, and one set explicitly is applied exactly.  A

@@ -1,0 +1,253 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# ConnectH2SendMinRate.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# test-platform: macos - HTTP/2 connections, flow control and stream resets of the Connect server
+# The data of a Connect server stream on HTTP/2 is bounded by the minimum send rate of its connection
+# (qoretechnologies/qore#7280): a send hands the data to the stream's buffer and does not wait, so a client that grants
+# connection credit but never sends a WINDOW_UPDATE for the stream would keep its data buffered for as long as the
+# connection lasts.  The data that the client has not taken one check interval after it was handed to the stream is
+# charged to the client; a client below the rate has its stream reset (RST_STREAM with CANCEL), also after the handler
+# has returned, and the next send on the stream raises STREAM-SEND-TIMEOUT.  A client that takes the data is never
+# charged, also while the stream is idle.  The client is a raw HTTP/2 client with a stream window of 0, which takes no
+# data of the response.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires yaml
+%requires Connect
+%requires ../../TestCertificates.qm
+%requires ../../RawHttp2TestClient.qm
+
+%exec-class ConnectH2SendMinRateTest
+
+#! the minimum rate of the listener: high, so that the credit of the connection is one window, not one TCP step (128
+#! KiB) at the rate (see SendRateWindow::enableProgressSteps())
+const ListenerRate = 1024000;
+
+#! the window of the minimum rate of the listener
+const Window = 1s;
+
+#! the window in milliseconds
+const WindowMs = 1000;
+
+#! the time that the raw client waits for each frame, far longer than the window: the bug never resets the stream
+const ClientTimeout = 20s;
+
+#! the time that the handler of the idle stream sends nothing: three windows
+const IdleTime = 3s;
+
+#! the content type of a Connect streaming request with the YAML codec
+const ContentType = "application/connect+yaml";
+
+#! a raw HTTP/2 client that sends Connect requests
+class ConnectRawClient inherits RawHttp2TestClient::RawHttp2Client {
+    #! Connects with TLS and a stream window of \a window
+    constructor(int port, int window) : RawHttp2TestClient::RawHttp2Client(port, True, window) {
+    }
+
+    #! Sends a POST request with the given body; returns its stream ID
+    /** The header block uses the static table and literals without Huffman coding: @c :method @c POST (static index
+        3), @c :scheme @c https, @c :path, @c :authority @c localhost and @c content-type
+    */
+    int postConnect(string path, binary body) {
+        int stream_id = next_stream_id;
+        next_stream_id += 2;
+        binary block = <8387> + <04> + RawHttp2Client::literalLength(path) + binary(path)
+            + <01> + RawHttp2Client::literalLength("localhost") + binary("localhost")
+            + RawHttp2Client::literalHeader("content-type", ContentType);
+        sock.send(RawHttp2Client::frame(RawHttp2TestClient::FrameHeaders, RawHttp2TestClient::FlagEndHeaders,
+                stream_id, block)
+            + RawHttp2Client::frame(RawHttp2TestClient::FrameData, RawHttp2TestClient::FlagEndStream, stream_id, body),
+            io_timeout);
+        return stream_id;
+    }
+}
+
+#! records the result of each request, which the server acts on
+class RecordingConnectHandler inherits Connect::ConnectHandler {
+    public {
+        Queue results();
+    }
+
+    constructor(Connect::AbstractConnectCodec codec) : Connect::ConnectHandler(NOTHING, codec) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        hash<HttpResponseInfo> rv = Connect::ConnectHandler::handleRequest(listener, s, cx, hdr, body);
+        results.push(rv);
+        return rv;
+    }
+}
+
+class ConnectH2SendMinRateTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        RecordingConnectHandler handler;
+        Connect::YamlConnectCodec codec();
+        int port;
+
+        #! the time on the monotonic clock in microseconds when a handler had handed its first message to the stream
+        Queue started();
+        #! the outcome of the second write of a handler: the exception that ended it, or COMPLETED
+        Queue outcomes();
+        #! the handler of the stalled stream writes again once the test has seen its stream reset
+        Queue resume();
+    }
+
+    constructor() : QUnit::Test("ConnectH2SendMinRate", "1.0") {
+        addTestCase("a client that takes no data of a stream is dropped within the rate's window", \stalledTest());
+        addTestCase("the end of a response that the client does not take is bounded after the handler returned",
+            \endedTest());
+        addTestCase("a client that takes the data is not charged while the stream is idle", \idleTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("s", LoggerLevel::getLevelInfo())});
+        handler = new RecordingConnectHandler(codec);
+        # writes one message; once the test has seen the stream reset, writes another, which must fail
+        handler.registerServerStream("Test", "Stall",
+            sub (auto request, Connect::ConnectServerStream stream, hash<auto> metadata) {
+                stream.write({"data": "first"});
+                started.push(clock_get_monotonic_us());
+                resume.get(60s);
+                writeAgain(stream);
+            });
+        # writes one message and returns: the end of the response is sent by the handler of the module
+        handler.registerServerStream("Test", "End",
+            sub (auto request, Connect::ConnectServerStream stream, hash<auto> metadata) {
+                stream.write({"data": "first"});
+                started.push(clock_get_monotonic_us());
+            });
+        # writes one message, sends nothing for several windows, and writes another
+        handler.registerServerStream("Test", "Idle",
+            sub (auto request, Connect::ConnectServerStream stream, hash<auto> metadata) {
+                stream.write({"data": "first"});
+                started.push(clock_get_monotonic_us());
+                # the time of the idle stream is what the case checks: a stream whose data was taken is not charged
+                usleep(IdleTime);
+                writeAgain(stream);
+            });
+        server.setDefaultHandler("connect", handler);
+        server.waitForAsyncIo();
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "stream_send_min_rate": ListenerRate,
+            "stream_send_min_rate_window": Window,
+        }).port;
+        server.waitForAsyncIo();
+    }
+
+    setUp() {
+        # nothing that a case before left, if it failed, is read by this one
+        started.clear();
+        outcomes.clear();
+        resume.clear();
+        handler.results.clear();
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    stalledTest() {
+        # a client that grants the connection's default window but no window to the stream
+        ConnectRawClient c(port, 0);
+        c.credit_data = False;
+        on_exit c.close();
+        int stream_id = c.postConnect("/Test/Stall", request());
+        # the handler is released whatever the outcome, so that the server stops at once
+        bool resumed;
+        on_exit if (!resumed) {
+            resume.push(True);
+        }
+        int start_us = started.get(30s);
+        hash<RawHttp2TestClient::RawHttp2StreamResult> r = c.readStream(stream_id, ClientTimeout);
+        int elapsed_ms = (clock_get_monotonic_us() - start_us) / 1000;
+        assertEq(8, r.reset_code, "the stream is reset with CANCEL");
+        assertEq(0, r.data_bytes, "the client took no data");
+        assertGe(WindowMs, elapsed_ms, "the client is dropped once it has been below the rate for a window");
+        assertLt(ClientTimeout.durationMilliseconds(), elapsed_ms, "the client is dropped within the bound");
+
+        # the next send on the stream fails
+        resumed = True;
+        resume.push(True);
+        hash<auto> outcome = outcomes.get(30s);
+        assertEq("STREAM-SEND-TIMEOUT", outcome.err, "the next write fails: " + outcome.desc);
+        assertRegex("^HTTP/2 stream " + stream_id + ": the peer took less than the minimum rate of " + ListenerRate
+            + " bytes/s on its connection; [0-9]+ bytes were not sent$", outcome.desc);
+        checkResult("stalled");
+    }
+
+    endedTest() {
+        ConnectRawClient c(port, 0);
+        c.credit_data = False;
+        on_exit c.close();
+        int stream_id = c.postConnect("/Test/End", request());
+        int start_us = started.get(30s);
+        # the handler has returned, and the end of the response is buffered for the client
+        checkResult("ended");
+        hash<RawHttp2TestClient::RawHttp2StreamResult> r = c.readStream(stream_id, ClientTimeout);
+        int elapsed_ms = (clock_get_monotonic_us() - start_us) / 1000;
+        assertEq(8, r.reset_code, "the stream is reset with CANCEL");
+        assertFalse(r.ended, "the response did not end");
+        assertGe(WindowMs, elapsed_ms, "the client is dropped once it has been below the rate for a window");
+        assertLt(ClientTimeout.durationMilliseconds(), elapsed_ms, "the client is dropped within the bound");
+    }
+
+    idleTest() {
+        # a client that grants the largest windows and credits the data back as it reads it
+        ConnectRawClient c(port, RawHttp2TestClient::MaxWindow);
+        on_exit c.close();
+        int stream_id = c.postConnect("/Test/Idle", request());
+        hash<RawHttp2TestClient::RawHttp2StreamResult> r = c.readStream(stream_id, ClientTimeout);
+        assertNothing(r.reset_code, "the stream is not reset");
+        assertTrue(r.ended, "the response ends");
+        assertGt(0, r.data_bytes, "the client took the data");
+        started.get(30s);
+        hash<auto> outcome = outcomes.get(30s);
+        assertEq("COMPLETED", outcome.err, "the write after the idle time succeeds: " + outcome.desc);
+        checkResult("idle");
+    }
+
+    #! writes a second message, and records its outcome
+    private writeAgain(Connect::ConnectServerStream stream) {
+        try {
+            stream.write({"data": "second"});
+            outcomes.push({"err": "COMPLETED", "desc": ""});
+        } catch (hash<ExceptionInfo> ex) {
+            outcomes.push({"err": ex.err, "desc": ex.desc});
+            rethrow;
+        }
+    }
+
+    #! returns the body of a request: one framed message
+    private binary request() {
+        return Connect::ConnectHelper::frameMessage(codec.serialize({}));
+    }
+
+    #! checks the result of a request: the response was sent, and no error response follows it on its stream
+    private checkResult(string what) {
+        *hash<auto> rv;
+        try {
+            rv = handler.results.get(30s);
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        assertTrue(rv.reply_sent ?? False, what + ": the handler reports the response as sent");
+        assertNothing(rv.code, what + ": no error response is sent on the stream");
+    }
+}

@@ -527,6 +527,12 @@
     @ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "stream_send_min_rate", which \c 0 disables
     (<a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>).
 
+    @par Server-Sent Events Clients Below the Minimum Send Rate Are Dropped
+    An SSE stream on any HTTP version, also HTTP/1.x, now drops a client that takes less than the listener's
+    \c stream_send_min_rate (default 1 KiB/s) while data waits for it; a listener rate of 0 means no connection rate,
+    and the stream's own value applies, of which only a 0 set explicitly exempts the stream (see
+    @ref httpserverasyncio_sse_send_rate; <a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>).
+
     @par A Lent Connection Gives Restricted Code Only Clients Bound to the Host's Target
     Code restricted from the \c NETWORK domain gets no synchronous client from a lent REST, YAML-RPC or server-sent
     event connection (\c PERMISSION-DENIED), and the HTTP clients that it gets connect only to the target of the code
@@ -3735,8 +3741,8 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
       - a streamed HTTP/2 or HTTP/3 response to a client that takes nothing for the stall time fails with
         \c STREAM-SEND-TIMEOUT; the new listener option
-        @ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "stream_send_min_rate" sets a minimum rate (see
-        @ref httputil1_6; <a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>)
+        @ref HttpServer::HttpListenerOptionInfo::stream_send_min_rate "stream_send_min_rate" sets a minimum rate, also
+        of SSE streams (see @ref httputil1_6; <a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>)
       - async I/O for high-concurrency connection handling
         (<a href="https://github.com/qoretechnologies/qore/issues/5019">issue 5019</a>) and HTTP/3 (see
         @ref httpserverhttp3)
@@ -3770,7 +3776,7 @@
         restoreThreadLocalData() with a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can
         verify (see @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue
         9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
-      - see @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
+      - see @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - the server modules no longer call the \c uniqueHash(), \c className() or \c hasCallableMethod() method of a
@@ -3792,8 +3798,8 @@
       - an authenticator can tell whether the server's own dispatch is authenticating the request with
         @ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating() "AbstractHttpRequestHandler::serverAuthenticating()"
         (<a href="https://github.com/qoretechnologies/qore/issues/8965">issue 8965</a>)
-      - see @ref httputil1_11, @ref httputil1_10, @ref httputil1_9, @ref httputil1_8, @ref httputil1_7 and @ref
-        httputil1_6 for all changes
+      - see @ref httputil1_12, @ref httputil1_11, @ref httputil1_10, @ref httputil1_9, @ref httputil1_8,
+        @ref httputil1_7 and @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
       - see @ref Huerestclientv1_0_1 for all changes
@@ -4226,8 +4232,10 @@
       - see @ref wsc_v2_8, @ref wsc_v2_7, @ref wsc_v2_6 and @ref wsc_v2_5 for all changes
 
     - @ref websockethandlerintro "WebSocketHandler" module
-      - added the \c send_min_rate and \c send_min_rate_window options, which bound how slowly a client can take data
-         on HTTP/1.1, HTTP/2 and HTTP/3 (<a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>)
+      - added the \c send_min_rate and \c send_min_rate_window options, which bound how slowly a client can take data;
+         on HTTP/2 and HTTP/3 a listener rate that is unset or 0 means no connection rate and the handler's applies,
+         the connection's rate governs when both exist, and 0 exempts a stream only if set explicitly (see
+         @ref websockethandler_v2_11; <a href="https://github.com/qoretechnologies/qore/issues/7280">issue 7280</a>)
       - permessage-deflate compression
         (<a href="https://github.com/qoretechnologies/qore/issues/5065">issue 5065</a>) and AsyncAPI 3.0
         message validation
@@ -4245,7 +4253,8 @@
         once on the monotonic clock, so that a step of the system clock does not change it; new
         @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosedFor() "waitForConnectionsClosedFor()" and
         waitForConnectionsClosedMonotonic() (<a href="https://github.com/qoretechnologies/qore/issues/9262">issue 9262</a>)
-      - see @ref websockethandler_v2_10, @ref websockethandler_v2_9 and @ref websockethandler_v2_8 for all changes
+      - see @ref websockethandler_v2_11, @ref websockethandler_v2_10, @ref websockethandler_v2_9 and
+        @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
       - a pluggable WebSocket extension framework

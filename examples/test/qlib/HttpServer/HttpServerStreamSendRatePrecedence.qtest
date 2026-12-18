@@ -1,0 +1,398 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# HttpServerStreamSendRatePrecedence.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# test-platform: macos - HTTP/2 and HTTP/3 connections: the minimum send rate of a real session, HTTP/2 flow control and QUIC stream data held back
+# The precedence between the minimum send rate of a connection's bounds (its listener's rate) and a rate that a send
+# of a handler thread brings, checked on real HTTP/2 and HTTP/3 sessions (qoretechnologies/qore#7280):
+# - a listener rate of 0 never disables the rate of a handler: the first send that brings a rate sets the connection's
+# - a send without a rate of its own is covered only by the rate of the bounds, not by a rate that another send brought
+# - the bodies that the I/O thread pumps are charged only by the rate of the bounds, not by a rate that a send brought
+# - on HTTP/3, explicit bounds without a rate that replace a listener's default remove the listener's rate
+# The handler checks the connection's rate itself (Socket::checkHttp2StreamSendRate(),
+# Socket::checkQuicStreamSendRate()) while nothing is sent on its own stream, so that a wait has no progress.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+%requires ../../RawHttp2TestClient.qm
+
+%exec-class HttpServerStreamSendRatePrecedenceTest
+
+#! the minimum rate that the sends bring and the listeners with a rate have, in bytes per second
+const Rate = 1048576;
+
+#! the window of the minimum rates; the check interval is 1/16 of it (62.5 ms), and one check charges at most 2 check
+#! intervals (125 ms)
+const Window = 1s;
+
+#! the time between the checks of a wait, as a sender checks it
+const CheckStep = 50ms;
+
+#! the checks of one wait without progress: 4 s, far more than the window and its credit (one window without any
+#! progress), so that a connection that charges the wait finds it below the rate
+const WaitChecks = 80;
+
+#! the waits of a send that end at once, with a time without a wait after each
+const GapCount = 16;
+
+#! the time without a wait after each wait of a send: at most what one check may charge, so that 16 of them charge
+#! 2 s, twice the window, when the time between the waits is charged
+const GapTime = 125ms;
+
+#! the size of a pumped body: its client takes none of it
+const PumpSize = 1024 * 1024;
+
+#! the request timeout of the clients: a hang guard only
+const ClientTimeout = 60s;
+
+#! checks the connection's minimum rate for its own stream directly, while nothing is sent on the stream
+/** Paths:
+    - \c /pump: a body that the I/O thread sends from an InputStream; on HTTP/3 its stream's data is held back, as
+      when its client grants no credit (the HTTP/2 client grants none to it)
+    - \c /bring: one check without a wait, with a rate: the send brings its rate to the connection
+    - \c /live: one wait with a rate, without progress, for longer than the window
+    - \c /zero: one wait without a rate of its own, without progress, for longer than the window
+    - \c /gaps: waits with a rate that end at once, each followed by a time without a wait
+    - \c /unbound (HTTP/3): explicit bounds without a rate for the connection, then a wait as \c /zero
+
+    Each check path returns <tt>rate=<connection's rate> verdicts=<checks that ended the send> session=<QUIC
+    session ID or 0></tt>
+*/
+class PrecedenceHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the QUIC session IDs of the pumped bodies (0 on HTTP/2), pushed as their handler returns
+        Queue pumps();
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data b) {
+        hash<auto> hi = cx."header-info";
+        bool http3 = boolean(hi.http3);
+        code<bool(bool, int)> check = bool sub (bool waiting, int min_rate) {
+            return http3
+                ? s.checkQuicStreamSendRate(hi.session_id, hi.stream_id, waiting, min_rate, Window)
+                : s.checkHttp2StreamSendRate(hi.stream_id, waiting, min_rate, Window);
+        };
+        int verdicts = 0;
+        switch (cx.raw_path) {
+            case "/pump": {
+                # only the HTTP/3 case that holds the data requests it, and it skips without a debug build
+                if (http3 && Option::HAVE_LIBRARY_DEBUGGING) {
+                    call_function("dbg_quic_hold_stream_data", hi.session_id, hi.stream_id);
+                }
+                pumps.push(hi.session_id ?? 0);
+                return <HttpResponseInfo>{
+                    "code": 200,
+                    "body": new BinaryInputStream(binary(strmul("x", PumpSize))),
+                };
+            }
+            case "/bring":
+                verdicts += check(False, Rate) ? 1 : 0;
+                break;
+            case "/live":
+                verdicts = waitChecks(check, Rate);
+                break;
+            case "/zero":
+                verdicts = waitChecks(check, 0);
+                break;
+            case "/gaps":
+                verdicts = gapChecks(check, Rate);
+                break;
+            case "/unbound":
+                @assert(http3);
+                s.setQuicInputStreamSendBound(hi.session_id, 0, Window);
+                verdicts = waitChecks(check, 0);
+                break;
+            default:
+                return <HttpResponseInfo>{"code": 404, "body": "unknown path " + cx.raw_path};
+        }
+        int rate = http3 ? s.getQuicSendMinRate(hi.session_id) : s.getHttp2SendMinRate();
+        return <HttpResponseInfo>{
+            "code": 200,
+            "body": sprintf("rate=%d verdicts=%d session=%d", rate, verdicts, hi.session_id ?? 0),
+        };
+    }
+
+    #! one wait without progress, checked as a sender checks it, for longer than the window; then the end of the send
+    private static int waitChecks(code<bool(bool, int)> check, int min_rate) {
+        int verdicts = 0;
+        for (int i = 0; i < WaitChecks; ++i) {
+            if (check(True, min_rate)) {
+                ++verdicts;
+                break;
+            }
+            usleep(CheckStep);
+        }
+        verdicts += check(False, min_rate) ? 1 : 0;
+        return verdicts;
+    }
+
+    #! waits that end at once, each followed by a time without a wait: the connection does not wait then, unless
+    #! another send or a body that the rate charges waits
+    private static int gapChecks(code<bool(bool, int)> check, int min_rate) {
+        int verdicts = 0;
+        for (int i = 0; i < GapCount; ++i) {
+            verdicts += check(True, min_rate) ? 1 : 0;
+            verdicts += check(False, min_rate) ? 1 : 0;
+            usleep(GapTime);
+        }
+        return verdicts;
+    }
+}
+
+class HttpServerStreamSendRatePrecedenceTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpServerStreamSendRatePrecedence", "1.0") {
+        foreach bool http3 in ((False, True)) {
+            string v = http3 ? "HTTP/3" : "HTTP/2";
+            addTestCase(v + ": a listener rate of 0 leaves the rate that a send brings enforced",
+                \testHandlerRateOnRatelessConnection(), http3);
+            addTestCase(v + ": a send without a rate is not charged by a rate that another send brought",
+                \testRatelessSendNotCharged(), http3);
+            addTestCase(v + ": the listener's rate covers a send without a rate", \testListenerRateCoversSend(),
+                http3);
+            addTestCase(v + ": a pumped body does not make the connection wait for a rate that a send brought",
+                \testPumpedBodyNotCharged(), http3);
+        }
+        addTestCase("HTTP/3: explicit bounds without a rate remove the rate of the listener's default",
+            \testExplicitBoundsRemoveListenerRate());
+        set_return_value(main());
+    }
+
+    #! on a listener without a rate, the first send that brings one sets the connection's rate, which finds the
+    #! connection below it when the send waits without progress
+    /** Kills the mutation of QuicSession::setSendRateUnlocked() that ignores the rate of a send on a connection whose
+        bounds are set (an early return for \c pump_bound_set_): a listener's default of 0 sets the bounds of every
+        HTTP/3 connection, so the rate would never be set (rate=0) and the wait never ended (verdicts=0).  The same
+        on HTTP/2 for Http2Session::setSendRateUnlocked() and \c pump_bound_set.
+    */
+    testHandlerRateOnRatelessConnection(bool http3) {
+        list<hash<auto>> r = runRequests(http3, 0, ("/live",));
+        assertEq(Rate, r[0].rate, "the rate that the send brought is the connection's");
+        assertEq(1, r[0].verdicts, "the wait without progress is ended for the rate");
+    }
+
+    #! a send without a rate of its own is covered only by the rate of the connection's bounds: on a listener without
+    #! a rate, a rate that an earlier send (another stream) brought does not charge it
+    /** Kills the deletion of the early return of Http2Session::checkStreamSendRate() and
+        QuicSession::checkStreamSendRate() for a send without a rate on a connection whose bounds have none
+        (<tt>if (min_rate <= 0 && !pump_rate_bounds) { endSendRateWaitUnlocked(); return false; }</tt>): without it,
+        the wait of \c /zero is registered and charged by the connection's rate that \c /bring set, and the wait
+        without progress, longer than the window, is ended (verdicts=1).
+    */
+    testRatelessSendNotCharged(bool http3) {
+        list<hash<auto>> r = runRequests(http3, 0, ("/bring", "/zero"));
+        assertEq(0, r[0].verdicts, "a send that does not wait is never ended");
+        if (http3) {
+            assertEq(r[0].session, r[1].session, "the requests share one connection");
+        }
+        # the connection of the second request has the rate that the first brought: the requests share it
+        assertEq(Rate, r[1].rate, "the connection has the rate that the other send brought");
+        assertEq(0, r[1].verdicts, "the send without a rate of its own is not charged by it");
+    }
+
+    #! the control of testRatelessSendNotCharged(): the rate of a listener (the connection's bounds) covers a send
+    #! without a rate of its own
+    /** Kills a mutation of the early return of checkStreamSendRate() that leaves out <tt>!pump_rate_bounds</tt>: a
+        send without a rate would then never be checked (verdicts=0)
+    */
+    testListenerRateCoversSend(bool http3) {
+        list<hash<auto>> r = runRequests(http3, Rate, ("/zero",));
+        assertEq(Rate, r[0].rate, "the listener's rate is the connection's");
+        assertEq(1, r[0].verdicts, "the wait without progress of a send without a rate is ended for it");
+    }
+
+    #! a body that the I/O thread pumps and whose client takes nothing does not make the connection wait for a rate
+    #! that a send brought: the time between the waits of the send is not charged, and the body is not reset
+    /** Kills the deletion of the guard of Http2Session::isConnectionWaitingUnlocked() and
+        QuicSession::isConnectionWaitingUnlocked() (<tt>if (!pump_rate_bounds) return false;</tt>): without it, the
+        waiting pumped body makes the connection wait all the time, so the times without a wait between the waits of
+        \c /gaps (2 s in all, twice the window, with no progress) are charged by the rate that \c /gaps brought, and
+        one of its waits is ended (verdicts > 0).  The body is still not reset with that mutation alone (the bodies
+        are ended only for the rate of the bounds in updateSendRateUnlocked() as well), which the body's check
+        covers on its own.
+    */
+    testPumpedBodyNotCharged(bool http3) {
+        if (http3 && !Option::HAVE_LIBRARY_DEBUGGING) {
+            # the client of an HTTP/3 body takes nothing only while the server holds its data with a debug hook
+            testSkip("requires a debug build");
+        }
+        PrecedenceHandler h();
+        hash<auto> setup = startServer(h, 0);
+        on_exit setup.server.stop();
+        if (http3) {
+            pumpedHttp3(h, setup.port);
+        } else {
+            pumpedHttp2(setup.port);
+        }
+    }
+
+    #! explicit bounds without a rate that replace a listener's default remove the listener's rate from the HTTP/3
+    #! connection: a send without a rate of its own is then not checked
+    /** Kills the deletion of the <tt>else if (pump_rate_bounds_)</tt> branch of QuicSession::setInputStreamSendBound():
+        without it, the listener default's rate stays the connection's (rate=1048576) and still covers the send without
+        a rate, whose wait without progress is ended (verdicts=1).  testListenerRateCoversSend() is its control: the
+        same send on the same listener without the explicit bounds is ended.
+    */
+    testExplicitBoundsRemoveListenerRate() {
+        list<hash<auto>> r = runRequests(True, Rate, ("/unbound",));
+        assertEq(0, r[0].rate, "the explicit bounds without a rate leave the connection without one");
+        assertEq(0, r[0].verdicts, "the send without a rate of its own is not checked");
+    }
+
+    #! the pumped body on HTTP/2: a raw client that grants its streams no window, except the one of the checks
+    private pumpedHttp2(int port) {
+        RawHttp2Client c(port, True, 0);
+        on_exit c.close();
+        int pump = c.get("/pump");
+        # the response of the pumped body has started: it is bound and waits for its client, which grants no window
+        *hash<auto> f = c.readUntil(bool sub (hash<auto> fr) {
+            return fr.stream_id == pump
+                && (fr.type == RawHttp2TestClient::FrameHeaders || fr.type == RawHttp2TestClient::FrameRstStream);
+        }, ClientTimeout);
+        assertEq(RawHttp2TestClient::FrameHeaders, f.type, "the response of the pumped body started");
+        int gaps = c.get("/gaps");
+        # the response of the checks needs a window
+        c.credit(gaps, 65536);
+        hash<auto> r = parse(readBody(c, gaps));
+        assertEq(Rate, r.rate, "the connection has the rate that the send brought");
+        assertEq(0, r.verdicts, "the times between the waits are not charged while the pumped body waits");
+        # every frame that the server sent before the acknowledgement of the PING has been read
+        assertTrue(c.ping(ClientTimeout), "the connection is open");
+        assertNothing(c.resets{pump}, "the pumped body was not reset");
+        assertNothing(c.goaway_code, "the connection was not ended");
+    }
+
+    #! the pumped body on HTTP/3: its stream's data is held, so that its client acknowledges none of it
+    private pumpedHttp3(PrecedenceHandler h, int port) {
+        string url = "https://127.0.0.1:" + port;
+        HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "accept_all_certs": True,
+            "request_timeout": ClientTimeout,
+            "connect_timeout": ClientTimeout,
+        });
+        on_exit delete mgr;
+        # the outcome of the pumped body's request
+        Queue pumped();
+        Counter running(1);
+        code req = sub () {
+            on_exit running.dec();
+            try {
+                hash<auto> r = mgr.request(url, "GET", "/pump", NOTHING, NOTHING);
+                pumped.push({"code": r.status_code, "size": (r.body ?? binary()).size()});
+            } catch (hash<ExceptionInfo> ex) {
+                pumped.push({"err": ex.err + ": " + ex.desc});
+            }
+        };
+        background req();
+        # at the end, in this order: the release of the held data, the end of the pumped body's request
+        on_exit running.waitForZero(ClientTimeout);
+        on_exit call_function("dbg_quic_release_stream_data");
+        # the pumped body's handler has returned: its body is bound as the handler returns
+        int session = h.pumps.get(ClientTimeout);
+        hash<auto> resp = mgr.request(url, "GET", "/gaps", NOTHING, NOTHING);
+        assertEq(200, resp.status_code, "the checks' request succeeded");
+        hash<auto> r = parse((resp.body ?? binary()).toString());
+        assertEq(session, r.session, "the requests share one connection");
+        assertEq(Rate, r.rate, "the connection has the rate that the send brought");
+        assertEq(0, r.verdicts, "the times between the waits are not charged while the pumped body waits");
+        # the client takes the body from now on: a body that was not cancelled arrives whole
+        call_function("dbg_quic_release_stream_data");
+        assertEq({"code": 200, "size": PumpSize}, pumped.get(ClientTimeout),
+            "the pumped body was not cancelled");
+    }
+
+    #! starts a server whose listener has the given minimum rate
+    private hash<auto> startServer(PrecedenceHandler h, int listener_rate) {
+        HttpServer hs(<HttpServerOptionInfo>{});
+        on_error hs.stop();
+        hs.setDefaultHandler("precedence", h);
+        hs.waitForAsyncIo();
+        int port = hs.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+            # the bounds of a connection are its listener's, set when it is accepted
+            "stream_send_min_rate": listener_rate,
+            "stream_send_min_rate_window": Window,
+        }).port;
+        hs.waitForAsyncIo();
+        return {"server": hs, "port": port};
+    }
+
+    #! sends the requests one after the other on one connection of a new server; returns their parsed responses
+    private list<hash<auto>> runRequests(bool http3, int listener_rate, list<string> paths) {
+        PrecedenceHandler h();
+        hash<auto> setup = startServer(h, listener_rate);
+        on_exit setup.server.stop();
+        string url = "https://127.0.0.1:" + setup.port;
+        list<hash<auto>> rv = ();
+        if (http3) {
+            HttpClientIo::HttpClientConnectionManager mgr(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "protocol": "h3",
+                "accept_all_certs": True,
+                "request_timeout": ClientTimeout,
+                "connect_timeout": ClientTimeout,
+            });
+            on_exit delete mgr;
+            foreach string path in (paths) {
+                hash<auto> resp = mgr.request(url, "GET", path, NOTHING, NOTHING);
+                assertEq(200, resp.status_code, sprintf("the request of %s succeeded", path));
+                push rv, parse((resp.body ?? binary()).toString());
+            }
+            return rv;
+        }
+        HTTPClient c({"url": url, "ssl_verify_cert": False, "http_version": "2.0", "timeout": ClientTimeout});
+        on_exit c.disconnect();
+        foreach string path in (paths) {
+            push rv, parse(c.get(path));
+        }
+        return rv;
+    }
+
+    #! reads the body of a stream of a raw HTTP/2 client until its end
+    private static string readBody(RawHttp2Client c, int stream_id) {
+        binary body = binary();
+        while (True) {
+            *hash<auto> f = c.readUntil(bool sub (hash<auto> fr) {
+                return fr.stream_id == stream_id
+                    && (fr.type == RawHttp2TestClient::FrameData || fr.type == RawHttp2TestClient::FrameRstStream
+                        || (fr.type == RawHttp2TestClient::FrameHeaders
+                            && (fr.flags & RawHttp2TestClient::FlagEndStream)));
+            }, ClientTimeout);
+            if (!f) {
+                throw "TEST-ERROR", sprintf("the connection closed before the end of stream %d", stream_id);
+            }
+            if (f.type == RawHttp2TestClient::FrameRstStream) {
+                throw "TEST-ERROR", sprintf("stream %d was reset", stream_id);
+            }
+            if (f.type == RawHttp2TestClient::FrameData) {
+                body += f.payload;
+            }
+            if (f.flags & RawHttp2TestClient::FlagEndStream) {
+                return body.toString();
+            }
+        }
+    }
+
+    #! parses the response of a check path of PrecedenceHandler
+    private static hash<auto> parse(string body) {
+        *list<*string> m = (body =~ x/^rate=([0-9]+) verdicts=([0-9]+) session=([0-9]+)$/);
+        if (!m) {
+            throw "TEST-ERROR", sprintf("unexpected response %y", body);
+        }
+        return {
+            "rate": m[0].toInt(),
+            "verdicts": m[1].toInt(),
+            "session": m[2].toInt(),
+        };
+    }
+}
