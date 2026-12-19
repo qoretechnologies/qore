@@ -61,12 +61,14 @@ public class OpenAiFileUploadDataProvider inherits OpenAiDataProviderCommon {
         @param request_options the request options; will be processed by validateRequestOptions()
 
         @return the response to the request
+
+        @throw PART-ERROR the filename or content type of the file contains a NUL, CR or LF character
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        # the part headers are written by the Mime module from checked values: a filename or content type cannot
-        # add a part header or a parameter (qore#9094)
-        string filename = req.file.name ?? "upload";
-        check_line_text(filename, "multipart/form-data part filename", "PART-ERROR");
+        # the part headers are written by the Mime module, which refuses a filename or content type with a NUL, CR
+        # or LF character (PART-ERROR) and escapes the filename, so they cannot add a part header or a parameter
+        # (qore#9094)
+        string filename = req.file.name.val() ? req.file.name : "upload";
         # the FileDataType placeholder "auto" (or a missing value) is resolved from the filename
         string mime_type = (req.file.mime_type.val() && req.file.mime_type != "auto")
             ? req.file.mime_type
@@ -79,8 +81,10 @@ public class OpenAiFileUploadDataProvider inherits OpenAiDataProviderCommon {
         msg.addPart(content, "file", filename, mime_type);
         hash<MessageInfo> mh = msg.getMsgAndHeaders();
 
-        # the body is already serialized, so it is sent as it is; restDoRequest() would serialize it again
-        return doRestRawCommand("POST", "files", mh.body, mh.hdr."Content-Type").body;
+        # the body is already serialized, so it is sent as it is; restDoRequest() would serialize it again.  The
+        # request is not sent again after a socket error: an upload whose connection was closed before the
+        # response arrived may have created the file already
+        return doRestRawCommand("POST", "files", mh.body, mh.hdr."Content-Type", NOTHING, False).body;
     }
 
     #! Returns the description of a successful request message, if any

@@ -255,6 +255,8 @@ public class AnthropicFileUploadDataProvider inherits AnthropicDataProviderCommo
     private *DataProvider::AbstractDataProviderType getResponseTypeImpl() { return ResponseType; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
+    /** @throw PART-ERROR the filename or content type of the file contains a NUL, CR or LF character
+    */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # secret URL path segments of the client are masked in every exception that leaves this method, which sends
         # its request through the connection manager rather than through the request methods of the client
@@ -268,16 +270,19 @@ public class AnthropicFileUploadDataProvider inherits AnthropicDataProviderCommo
             }
         }
         hash<auto> file = req.file;
-        string filename = file.name ?? "upload";
-        string mime_type = file.mime_type ?? "application/octet-stream";
+        string filename = file.name.val() ? file.name : "upload";
+        # the FileDataType placeholder "auto" (or a missing or empty value) is resolved from the filename
+        string mime_type = (file.mime_type.val() && file.mime_type != "auto")
+            ? file.mime_type
+            : get_mime_type_from_ext(filename, MimeTypeOctetStream);
         # decode base64 content to binary
         binary content = file.content.typeCode() == NT_BINARY
             ? file.content
             : binary(parse_base64_string(file.content));
 
-        # the part headers are written by the Mime module from checked values: a filename or content type cannot
-        # add a part header or a parameter (qore#9094)
-        check_line_text(filename, "multipart/form-data part filename", "PART-ERROR");
+        # the part headers are written by the Mime module, which refuses a filename or content type with a NUL, CR
+        # or LF character (PART-ERROR) and escapes the filename, so they cannot add a part header or a parameter
+        # (qore#9094)
         Mime::MultiPartFormDataMessage mpmsg();
         mpmsg.addPart(content, "file", filename, mime_type);
         hash<MessageInfo> mh = mpmsg.getMsgAndHeaders();

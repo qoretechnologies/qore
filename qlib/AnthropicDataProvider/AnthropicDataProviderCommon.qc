@@ -416,11 +416,10 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        # the part headers are written by the Mime module from checked values: a skill name cannot add a part
-        # header or a parameter (qore#9094)
+        # the part headers are written by the Mime module, which refuses a filename with a NUL, CR or LF character
+        # (PART-ERROR) and escapes it, so a skill name cannot add a part header or a parameter (qore#9094)
         # SKILL.md file — filename must include skill name as directory prefix
         string filename = skill_name + "/SKILL.md";
-        check_line_text(filename, "multipart/form-data part filename", "PART-ERROR");
         Mime::MultiPartFormDataMessage mpmsg();
         # display_title form field
         mpmsg.addPart(display_title, "display_title");

@@ -128,8 +128,8 @@ public class FirecrawlParseMultipartHeadersTest inherits QUnit::Test {
         # the end of the part header block in the filename: text before the file content
         assertThrows("PART-ERROR", \prov.doRequest(), (getRequest("x.exe\"\r\n\r\ninjected\r\n.pdf",
             "application/pdf"),));
-        # a filename that ends with a line break after the extension
-        assertThrows("PART-ERROR", \prov.doRequest(), (getRequest("x.pdf\n", "application/pdf"),));
+        # a filename that ends with a line break after the extension: the line break is part of the extension
+        assertThrows("FIRECRAWL-UNSUPPORTED-FILE", \prov.doRequest(), (getRequest("x.pdf\n", "application/pdf"),));
         assertEq(0, handler.requests.size());
     }
 

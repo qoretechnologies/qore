@@ -33,7 +33,8 @@
 %requires(reexport) DataProvider
 %requires(reexport) AnthropicRestClient
 %requires RestClientIo
-%requires Mime
+# Mime 1.10 refuses a form-data part name, filename or content type with a line break (qore#9094)
+%requires Mime >= 1.10
 
 %requires json
 
@@ -668,6 +669,8 @@ if (result.tool_calls) {
       the filename; a filename, content type or skill name with a CR, LF or NUL character raises \c PART-ERROR, so
       that it cannot add a part header or a parameter
       (<a href="https://github.com/qoretechnologies/qore/issues/9094">issue 9094</a>)
+    - the file upload sends a file without a name as \c "upload", and takes an empty content type or \c "auto" from
+      the filename
 
     @subsection anthropicdataprovider_v1_0 AnthropicDataProvider v1.0
     - initial release

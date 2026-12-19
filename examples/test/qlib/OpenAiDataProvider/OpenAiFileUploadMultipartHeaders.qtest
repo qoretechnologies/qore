@@ -33,6 +33,7 @@ class MultipartRecordingHandler inherits AbstractHttpRequestHandler {
         requests += {
             "path": hdr.path,
             "content-type": hdr."content-type",
+            "authorization": hdr.authorization,
             "body": binary(body ?? binary()),
         };
         return <HttpResponseInfo>{
@@ -50,6 +51,22 @@ class MultipartRecordingHandler inherits AbstractHttpRequestHandler {
     }
 }
 
+#! A client whose raw requests fail with a closed socket, which counts them
+class ClosedSocketRestClient inherits OpenAiRestClientIo {
+    public {
+        #! the number of raw requests made
+        int raw_requests = 0;
+    }
+
+    constructor() : OpenAiRestClientIo({"url": "http://127.0.0.1:1/v1", "token": "x"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> restDoRawRequest(string method, string path, *data body, *hash<auto> hdr) {
+        ++raw_requests;
+        throw "SOCKET-CLOSED", "the connection was closed before the response arrived";
+    }
+}
+
 public class OpenAiFileUploadMultipartHeadersTest inherits QUnit::Test {
     private {
         HttpServer server;
@@ -60,6 +77,7 @@ public class OpenAiFileUploadMultipartHeadersTest inherits QUnit::Test {
     constructor() : Test("OpenAiFileUploadMultipartHeadersTest", "1.0") {
         addTestCase("escaped filename", \escapedFilenameTest());
         addTestCase("refused line breaks", \refusedLineBreakTest());
+        addTestCase("no retry", \noRetryTest());
         set_return_value(main());
     }
 
@@ -98,6 +116,8 @@ public class OpenAiFileUploadMultipartHeadersTest inherits QUnit::Test {
         string name = "x.txt\"; filename=\"evil.txt\"; name=\"purpose";
         prov.doRequest(getRequest(name, "text/plain"));
         assertEq(1, handler.requests.size());
+        # the client's authorization is sent with the raw request
+        assertEq("Bearer x", handler.requests[0].authorization);
         list<hash<FormDataMessageInfo>> parts = MultiPartFormDataMessage::parseMessageParts(
             handler.requests[0]."content-type", handler.requests[0].body);
         assertEq(("purpose", "file"), (map $1.name, parts));
@@ -132,5 +152,13 @@ public class OpenAiFileUploadMultipartHeadersTest inherits QUnit::Test {
         # text before the file content: the end of the part header block in the filename
         assertThrows("PART-ERROR", \prov.doRequest(), (getRequest("x.txt\"\r\n\r\ninjected", "text/plain"),));
         assertEq(0, handler.requests.size());
+    }
+
+    #! An upload is not sent again after a socket error, as the file may have been created already
+    noRetryTest() {
+        ClosedSocketRestClient rest();
+        OpenAiFileUploadDataProvider upload(rest);
+        assertThrows("SOCKET-CLOSED", \upload.doRequest(), (getRequest("x.txt", "text/plain"),));
+        assertEq(1, rest.raw_requests);
     }
 }

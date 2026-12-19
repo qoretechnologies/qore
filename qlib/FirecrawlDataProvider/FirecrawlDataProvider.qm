@@ -33,7 +33,8 @@
 %requires(reexport) DataProvider
 %requires(reexport) FirecrawlRestClient
 %requires(reexport) RestClientIo
-%requires Mime
+# Mime 1.10 refuses a form-data part name, filename or content type with a line break (qore#9094)
+%requires Mime >= 1.10
 %requires json
 
 module FirecrawlDataProvider {

@@ -78,6 +78,8 @@ public class FirecrawlParseDataProvider inherits FirecrawlDataProviderBase {
     }
 
     #! Performs the parse request as a multipart upload
+    /** @throw PART-ERROR the filename or content type of the file contains a NUL, CR or LF character
+    */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # secret URL path segments of the client are masked in every exception that leaves this method, which sends
         # its request through the connection manager rather than through the request methods of the client
@@ -97,9 +99,6 @@ public class FirecrawlParseDataProvider inherits FirecrawlDataProviderBase {
         options = map {$1.key: $1.value}, options.pairIterator(), exists $1.value;
 
         string filename = file.name ?? "upload";
-        # a filename with a line break is refused before its extension is checked: a supported extension at its
-        # end would otherwise let text before it that adds part headers or file content through (qore#9094)
-        check_line_text(filename, "multipart/form-data part filename", "PART-ERROR");
         *string ext = FirecrawlParseDataProvider::getExtension(filename);
         if (!ext.val() || !inlist(ext, SupportedExtensions)) {
             throw "FIRECRAWL-UNSUPPORTED-FILE",
@@ -113,8 +112,9 @@ public class FirecrawlParseDataProvider inherits FirecrawlDataProviderBase {
             ? file.content
             : binary(parse_base64_string(file.content));
 
-        # the part headers are written by the Mime module from checked values: a filename or content type cannot
-        # add a part header or a parameter (qore#9094)
+        # the part headers are written by the Mime module, which refuses a filename or content type with a NUL, CR
+        # or LF character (PART-ERROR) and escapes the filename, so they cannot add a part header or a parameter,
+        # also when the filename ends with a supported extension (qore#9094)
         Mime::MultiPartFormDataMessage msg();
         msg.addPart(content, "file", filename, mime_type);
         if (options) {
@@ -178,7 +178,9 @@ public class FirecrawlParseDataProvider inherits FirecrawlDataProviderBase {
     }
 
     #! Returns the extension of the last component of a filename in lower case
-    /** @param filename the filename, which is checked for line breaks before
+    /** @param filename the filename; nothing is trimmed from it, so a filename that ends with a line break or a
+        space has no supported extension (a line break elsewhere in it is refused by the Mime module when the part
+        is built)
 
         @return the lower-case text after the last \c "." of the last component of the filename (after the last
         \c "/" or \c "\\"), or @ref NOTHING if the component has no \c "." or ends with one; no character is

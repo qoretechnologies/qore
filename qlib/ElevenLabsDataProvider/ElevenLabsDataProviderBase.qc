@@ -275,9 +275,8 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        # the part headers are written by the Mime module from checked values: a field name or filename cannot add
-        # a part header or a parameter (qore#9094)
-        check_line_text(filename, "multipart/form-data part filename", "PART-ERROR");
+        # the part headers are written by the Mime module, which refuses a field name or filename with a NUL, CR or
+        # LF character (PART-ERROR) and escapes them, so they cannot add a part header or a parameter (qore#9094)
         Mime::MultiPartFormDataMessage mpmsg();
         foreach hash<auto> field in (fields.pairIterator()) {
             if (!exists field.value) {
@@ -289,9 +288,7 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
             } else if (field.value.typeCode() == NT_BINARY) {
                 mpmsg.addPart(field.value, field.key, filename, MimeTypeOctetStream);
             } else if (field.value.typeCode() == NT_LIST) {
-                # Send list of binary files; the field name is repeated for each file; it is checked here, as
-                # addRepeatedPart() with a hash escapes a line break in the name instead of refusing it
-                check_line_text(field.key, "multipart/form-data part name", "PART-ERROR");
+                # Send list of binary files; the field name is repeated for each file
                 foreach auto item in (field.value) {
                     if (item.typeCode() == NT_BINARY) {
                         mpmsg.addRepeatedPart(<FormDataMessageInfo>{
