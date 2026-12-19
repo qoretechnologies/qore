@@ -34,6 +34,7 @@ public class QoreGuardrailsTest inherits QUnit::Test {
         addTestCase("PiiDetector - selective types", \piiSelectiveTypesTest());
         addTestCase("PiiDetector - invalid action", \piiInvalidActionTest());
         addTestCase("PiiDetector - violations never carry the value found", \piiNoValueInViolationsTest());
+        addTestCase("PiiDetector - a custom pattern that matches the empty string", \piiEmptyMatchPatternTest());
         addTestCase("PiiDetector - redactText()", \piiRedactTextTest());
         addTestCase("PiiDetector - overlapping values are redacted whole", \piiOverlapTest());
         addTestCase("GuardrailEngine - a redacting rule removes what it redacts from earlier violations",
@@ -220,6 +221,19 @@ public class QoreGuardrailsTest inherits QUnit::Test {
         ("type": "uk_nin", "value": "AB 12 34 56 C"),
         ("type": "employee_id", "value": "EMP-123456"),
     );
+
+    # a pattern that can match the empty string matched it again at the same position forever
+    piiEmptyMatchPatternTest() {
+        PiiDetector rule(GS_HIGH, {
+            "types": (),
+            "custom_patterns": ({"name": "zs", "pattern": "z*"}, {"name": "empty", "pattern": ""}),
+        });
+        hash<GuardrailResult> r = rule.evaluate("aazz b z");
+        # the matches of "z*" that are not empty; the empty pattern finds nothing
+        assertEq(2, r.violations.size());
+        assertEq(("zs", "zs"), map $1.metadata.pii_type, r.violations);
+        assertTrue(rule.evaluate("no letter of the pattern").passed);
+    }
 
     piiNoValueInViolationsTest() {
         foreach string action in (("block", "redact", "warn")) {
@@ -1037,6 +1051,68 @@ public class QoreGuardrailsTest inherits QUnit::Test {
                 "validater": bool sub (string s) { return True; }},)}); }},
             {"name": "pii custom pattern not a string", "desc": "has a pattern that is not a string: 123",
              "code": sub () { new PiiDetector(GS_HIGH, {"custom_patterns": ({"name": "num", "pattern": 123},)}); }},
+            # a list as a pattern compiled as several patterns but failed at every evaluation
+            {"name": "pii custom pattern list", "desc": "has a pattern that is not a string: \\[\"EMP\", \"ID\"\\]",
+             "code": sub () { new PiiDetector(GS_HIGH, {"custom_patterns": ({"name": "emp_id", "pattern": ("EMP", "ID")},)});
+             }},
+            # NaN is in no range: every comparison with it is false, so a check for out-of-range values let it through
+            {"name": "prompt_injection pattern_threshold NaN", "desc": "\"pattern_threshold\" has value \\.nan out of range",
+             "code": sub () { new PromptInjectionDetector(GS_HIGH, {"pattern_threshold": @nan@}); }},
+            {"name": "prompt_injection pattern_threshold number NaN", "desc": "\"pattern_threshold\" has value "
+                "\\.nan out of range",
+             "code": sub () { new PromptInjectionDetector(GS_HIGH, {"pattern_threshold": @nan@n}); }},
+            {"name": "toxicity llm_threshold NaN", "desc": "\"llm_threshold\" has value \\.nan out of range",
+             "code": sub () { new ToxicityDetector(GS_HIGH, {"llm_threshold": @nan@}); }},
+            {"name": "task_policy min_confidence NaN", "desc": "\"min_confidence\" has value \\.nan out of range",
+             "code": sub () { new TaskPolicyRule(GS_HIGH, {"min_confidence": @nan@}); }},
+            {"name": "hallucination min_grounding_score NaN", "desc": "\"min_grounding_score\" has value \\.nan",
+             "code": sub () { new HallucinationDetector(GS_HIGH, {"min_grounding_score": @nan@}); }},
+            {"name": "grounding min_grounding_score NaN", "desc": "\"min_grounding_score\" has value \\.nan",
+             "code": sub () { new GroundingRule(GS_HIGH, {"min_grounding_score": @nan@}); }},
+            {"name": "grounding min_citation_coverage NaN", "desc": "\"min_citation_coverage\" has value \\.nan",
+             "code": sub () { new GroundingRule(GS_HIGH, {"min_citation_coverage": @nan@}); }},
+            {"name": "output_format max_length NaN", "desc": "\"max_length\" has value \\.nan out of range",
+             "code": sub () { new OutputFormatEnforcer(GS_HIGH, {"max_length": @nan@}); }},
+            # an infinite value is in no range: every numeric parameter is a score, a threshold or a length
+            {"name": "prompt_injection pattern_threshold inf", "desc": "\"pattern_threshold\" has value \\.inf out of range",
+             "code": sub () { new PromptInjectionDetector(GS_HIGH, {"pattern_threshold": @inf@}); }},
+            {"name": "prompt_injection pattern_threshold -inf", "desc": "\"pattern_threshold\" has value -\\.inf out of range",
+             "code": sub () { new PromptInjectionDetector(GS_HIGH, {"pattern_threshold": -@inf@}); }},
+            {"name": "toxicity llm_threshold inf", "desc": "\"llm_threshold\" has value \\.inf out of range",
+             "code": sub () { new ToxicityDetector(GS_HIGH, {"llm_threshold": @inf@}); }},
+            {"name": "toxicity llm_threshold -inf", "desc": "\"llm_threshold\" has value -\\.inf out of range",
+             "code": sub () { new ToxicityDetector(GS_HIGH, {"llm_threshold": -@inf@}); }},
+            {"name": "task_policy min_confidence inf", "desc": "\"min_confidence\" has value \\.inf out of range",
+             "code": sub () { new TaskPolicyRule(GS_HIGH, {"min_confidence": @inf@}); }},
+            {"name": "task_policy min_confidence -inf", "desc": "\"min_confidence\" has value -\\.inf out of range",
+             "code": sub () { new TaskPolicyRule(GS_HIGH, {"min_confidence": -@inf@}); }},
+            {"name": "hallucination min_grounding_score inf", "desc": "\"min_grounding_score\" has value \\.inf out of range",
+             "code": sub () { new HallucinationDetector(GS_HIGH, {"min_grounding_score": @inf@}); }},
+            {"name": "hallucination min_grounding_score -inf", "desc": "\"min_grounding_score\" has value -\\.inf out of range",
+             "code": sub () { new HallucinationDetector(GS_HIGH, {"min_grounding_score": -@inf@}); }},
+            {"name": "grounding min_grounding_score inf", "desc": "\"min_grounding_score\" has value \\.inf out of range",
+             "code": sub () { new GroundingRule(GS_HIGH, {"min_grounding_score": @inf@}); }},
+            {"name": "grounding min_grounding_score -inf", "desc": "\"min_grounding_score\" has value -\\.inf out of range",
+             "code": sub () { new GroundingRule(GS_HIGH, {"min_grounding_score": -@inf@}); }},
+            {"name": "grounding min_citation_coverage inf", "desc": "\"min_citation_coverage\" has value \\.inf out of range",
+             "code": sub () { new GroundingRule(GS_HIGH, {"min_citation_coverage": @inf@}); }},
+            {"name": "grounding min_citation_coverage -inf", "desc": "\"min_citation_coverage\" has value -\\.inf out of range",
+             "code": sub () { new GroundingRule(GS_HIGH, {"min_citation_coverage": -@inf@}); }},
+            {"name": "output_format max_length inf", "desc": "\"max_length\" has value \\.inf out of range",
+             "code": sub () { new OutputFormatEnforcer(GS_HIGH, {"max_length": @inf@}); }},
+            {"name": "output_format max_length -inf", "desc": "\"max_length\" has value -\\.inf out of range",
+             "code": sub () { new OutputFormatEnforcer(GS_HIGH, {"max_length": -@inf@}); }},
+            {"name": "output_format min_length inf", "desc": "\"min_length\" has value \\.inf out of range",
+             "code": sub () { new OutputFormatEnforcer(GS_HIGH, {"min_length": @inf@}); }},
+            {"name": "output_format min_length -inf", "desc": "\"min_length\" has value -\\.inf out of range",
+             "code": sub () { new OutputFormatEnforcer(GS_HIGH, {"min_length": -@inf@}); }},
+            {"name": "output_format min_length NaN", "desc": "\"min_length\" has value \\.nan out of range",
+             "code": sub () { new OutputFormatEnforcer(GS_HIGH, {"min_length": @nan@}); }},
+            # an empty direction was ignored, leaving the rule's default direction
+            {"name": "engine direction empty", "desc": "unknown direction \"\"",
+             "code": sub () {
+                new GuardrailEngine((<GuardrailRuleConfig>{"type": "pii", "direction": ""},));
+             }},
             {"name": "pii custom pattern validator", "desc": "the validator of custom pattern \"emp_id\" is not a call",
              "code": sub () { new PiiDetector(GS_HIGH, {"custom_patterns": ({"name": "emp_id", "pattern": "EMP-\\d{6}",
                 "validator": "luhn"},)}); }},
@@ -1278,9 +1354,9 @@ public class QoreGuardrailsTest inherits QUnit::Test {
                 }
             }
         }
-        # an empty direction is no override, as before
+        # no direction is no override (an empty direction is rejected: see the bad config rows)
         GuardrailEngine engine((
-            <GuardrailRuleConfig>{"type": "pii", "direction": ""},
+            <GuardrailRuleConfig>{"type": "pii"},
         ));
         assertFalse(engine.evaluateInput("mail me at jane@example.com").passed);
     }

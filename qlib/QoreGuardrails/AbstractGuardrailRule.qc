@@ -35,12 +35,12 @@ public const GD_OUTPUT = "output";
 public const GD_BOTH = "both";
 
 #! The valid severities of rules and violations
-/** @since QoreGuardrails 1.0
+/** @since QoreGuardrails 1.0.0
 */
 public const GuardrailSeverities = (GS_WARNING, GS_HIGH, GS_CRITICAL);
 
 #! The valid rule directions
-/** @since QoreGuardrails 1.0
+/** @since QoreGuardrails 1.0.0
 */
 public const GuardrailDirections = (GD_INPUT, GD_OUTPUT, GD_BOTH);
 
@@ -208,7 +208,7 @@ public class AbstractGuardrailRule {
     /** A rule that redacts gives the text without what it found as the \c modified_text of its result, and gives
         the same text from @ref redactText().  This implementation returns False.
 
-        @since QoreGuardrails 1.0
+        @since QoreGuardrails 1.0.0
     */
     bool redacts() {
         return False;
@@ -226,7 +226,7 @@ public class AbstractGuardrailRule {
 
         @return the text without what this rule redacts; this implementation returns the text unchanged
 
-        @since QoreGuardrails 1.0
+        @since QoreGuardrails 1.0.0
     */
     string redactText(string text, *string source) {
         return text;
@@ -355,11 +355,16 @@ public class AbstractGuardrailRule {
     }
 
     #! Checks a numeric parameter against its range
-    /** @throw GUARDRAIL-CONFIG-ERROR the value is outside the range
+    /** A value that is not a number (NaN) is in no range: every comparison with it is false, so the checks are
+        written as the negation of the comparisons that a value in the range meets.  An infinite value is in no range
+        either: the numeric parameters are scores, thresholds and lengths, for which it has no meaning
+
+        @throw GUARDRAIL-CONFIG-ERROR the value is outside the range, is not a number or is infinite
     */
     private checkRange(string param, auto value, hash<GuardrailParamRange> range) {
-        float v = value;
-        if (v < range.min || (exists range.max && (range.max_exclusive ? v >= range.max : v > range.max))) {
+        float v = float(value);
+        if (!(v >= range.min) || v == @inf@
+            || (exists range.max && !(range.max_exclusive ? v < range.max : v <= range.max))) {
             string expected = exists range.max
                 ? sprintf("from %s to %s%s", range.min, range.max, range.max_exclusive ? " (exclusive)" : "")
                 : sprintf("at least %s", range.min);
@@ -372,13 +377,13 @@ public class AbstractGuardrailRule {
     /** A pattern that does not compile would otherwise be accepted and fail at every evaluation
 
         @param param the name of the parameter (for the error message)
-        @param patterns the patterns
+        @param patterns the patterns: each must be a string
         @param prefix text that the rule puts before each pattern when it uses it
         @param suffix text that the rule puts after each pattern when it uses it
 
         @throw GUARDRAIL-CONFIG-ERROR a pattern is not a string or does not compile
     */
-    private checkPatterns(string param, *softlist<auto> patterns, string prefix = "", string suffix = "") {
+    private checkPatterns(string param, *list<auto> patterns, string prefix = "", string suffix = "") {
         foreach auto pattern in (patterns) {
             if (pattern.typeCode() != NT_STRING) {
                 throw "GUARDRAIL-CONFIG-ERROR", sprintf("%s rule: parameter %y has a pattern that is not a string: %y",

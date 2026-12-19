@@ -118,8 +118,8 @@ public class GuardrailEngine {
             }
             AbstractGuardrailRule rule = createRule(config, global_options);
 
-            # Apply direction override from config
-            if (config.direction.val()) {
+            # Apply direction override from config; an empty direction is not valid either
+            if (exists config.direction) {
                 rule.setDirection(config.direction);
             }
 

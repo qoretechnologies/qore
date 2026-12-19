@@ -208,7 +208,7 @@ public class PiiDetector inherits AbstractGuardrailRule {
                     "reference or closure: %y", cp.name, cp.validator);
             }
             # the rule matches the pattern in a group of its own
-            checkPatterns("custom_patterns", cp.pattern, "(", ")");
+            checkPatterns("custom_patterns", (cp.pattern,), "(", ")");
             custom_types{cp.name} = True;
         }
 
@@ -403,7 +403,7 @@ public class PiiDetector inherits AbstractGuardrailRule {
     }
 
     #! Returns True if the rule redacts the PII that it finds (the \c "redact" action)
-    /** @since QoreGuardrails 1.0
+    /** @since QoreGuardrails 1.0.0
     */
     bool redacts() {
         return action == ACTION_REDACT;
@@ -419,7 +419,7 @@ public class PiiDetector inherits AbstractGuardrailRule {
         the placeholder of its type (\c "[EMAIL_REDACTED]" for example); the text unchanged when it holds none, or
         when the rule does not redact (its action is \c "block" or \c "warn")
 
-        @since QoreGuardrails 1.0
+        @since QoreGuardrails 1.0.0
     */
     string redactText(string text, *string source) {
         if (action != ACTION_REDACT) {
@@ -561,6 +561,12 @@ public class PiiDetector inherits AbstractGuardrailRule {
             *list<string> match = regex_extract(remaining, "(" + pattern + ")");
             if (!match) {
                 break;
+            }
+            # a pattern that can match the empty string (ex: "z*") matches it here and finds nothing; the search
+            # goes on after the next character, as staying at the same position would match it again forever
+            if (match[0] == "") {
+                remaining = remaining.substr(1);
+                continue;
             }
             push findings, {
                 "pii_type": pii_type,
