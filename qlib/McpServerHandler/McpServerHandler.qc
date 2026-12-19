@@ -677,8 +677,12 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
     }
 
     private:internal {
-        #! the test hook of getMaskedClientError() (see dbgSetMaskHook())
-        static *code<nothing(hash<auto>)> mask_hook;
+%ifdef QoreDebug
+        #! @cond nodoc
+        #! the test hook of getMaskedClientError() (see dbgSetMaskHook()); a debug build of the library only
+        static *code<nothing()> mask_hook;
+        #! @endcond
+%endif
 
         #! the summary of a REST error response that throwClientError() made, by thread ID (see getRestResponseSummary())
         static hash<string, string> own_summaries;
@@ -3036,12 +3040,13 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         @see getSafeClientError(), which never throws
     */
     private:internal static hash<auto> getMaskedClientError(hash<auto> ex) {
-        # test hook (honored only with debugging enabled): makes the masking fail, to test the fallback (qore#9390)
-        @debug {
-            if (McpServerHandler::mask_hook) {
-                McpServerHandler::mask_hook(ex);
-            }
+%ifdef QoreDebug
+        # test hook (debug build of the library only): makes the masking fail, to test the fallback (qore#9390); it is
+        # given no part of the exception, which is not masked yet
+        if (McpServerHandler::mask_hook) {
+            McpServerHandler::mask_hook();
         }
+%endif
         # a hash without a type: the error code and the description can have any type (qore#9390)
         hash<auto> rv = {};
         if (ex.err.typeCode() == NT_STRING) {
@@ -3063,27 +3068,33 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
         return rv;
     }
 
-    #! Sets the test hook that getMaskedClientError() calls with the exception that it masks; honored only with
-    #! debugging enabled
+%ifdef QoreDebug
+    #! @cond nodoc
+    #! Sets the test hook that getMaskedClientError() calls before it masks an exception; a debug build of the library
+    #! only
     /** For tests (qore#9390): an exception that the hook raises makes the masking fail, so that the error that the
-        client gets is the fallback error (see @ref getFallbackClientError()).  The hook is process-wide, so only
-        trusted code can set it.
+        client gets is the fallback error (see @ref getFallbackClientError()).  The hook is process-wide (it is called
+        for every error that the handlers of the process mask) and is given no part of the exception, so only trusted
+        code with process control can set it, and the method exists only in a debug build of the library
 
         @param hook the hook, or @ref nothing to remove it
 
-        @return @ref True if the hook is honored, which it is only when the module was parsed with debugging enabled
-
-        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted with @ref Qore::PO_NO_PROCESS_CONTROL
     */
-    static bool dbgSetMaskHook(*code<nothing(hash<auto>)> hook) {
+    static dbgSetMaskHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the masking hook of McpServerHandler", hook);
-        bool honored = False;
-        @debug {
-            mask_hook = hook;
-            honored = True;
+        if ((Program::getCallerCapabilityMask() & PO_NO_PROCESS_CONTROL)
+                || SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the masking hook of McpServerHandler from a context with "
+                "restricted process control";
         }
-        return honored;
+        mask_hook = hook;
     }
+    #! @endcond
+%endif
 
     #! Returns a summary of an HTTP error response for a \c REST-RESPONSE-ERROR exception, without its body
     /** The REST client gives the body of an error response that it cannot deserialize, or a description with the

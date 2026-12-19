@@ -580,6 +580,7 @@ entry never-handed-out+code qlib/JinaDataProvider/JinaDataProvider.qc JinaDataPr
 entry never-handed-out+code qlib/LinkedInDataProvider/LinkedInDataProvider.qc LinkedInDataProvider::registerChild
 entry never-handed-out+code qlib/LinkedInOrganizationsDataProvider/LinkedInOrganizationsDataProvider.qc LinkedInOrganizationsDataProvider::registerChild
 gate - qlib/McpServerHandler/McpServerHandler.qc McpServerHandler::callerIsRestricted
+entry never-handed-out+code qlib/McpServerHandler/McpServerHandler.qc McpServerHandler::dbgSetMaskHook
 gate - qlib/Mapper.qm Mapper::getInputFromHashIntern
 gate - qlib/Mapper.qm Mapper::getOutputFromHashIntern
 gate - qlib/Mapper.qm Mapper::getOutputType

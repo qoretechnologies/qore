@@ -90,6 +90,21 @@ class McpServerHandlerClientErrorFixupsTest inherits QUnit::Test {
             "clientInfo": {"name": "McpServerHandlerClientErrorFixupsClient", "version": "1.0"},
         };
 
+        #! the tenant's code: sets the masking hook, and returns "ok" or the code of the exception raised
+        const HookSource = "%modern
+%requires McpServerHandler
+string sub setHook() {
+    try {
+        call_static_method(\"McpServerHandler::McpServerHandler\", \"dbgSetMaskHook\", sub () {
+            throw \"HOOK-ERROR\", \"the masking fails\";
+        });
+        return \"ok\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
         #! the size of the body of the response that the tools raise
         const BodySize = 4000;
     }
@@ -109,6 +124,8 @@ class McpServerHandlerClientErrorFixupsTest inherits QUnit::Test {
         addTestCase("an upstream body that has the form of a summary", \forgedSummaryTest());
         addTestCase("a REST error response is summarized once with the size of its body", \summarySizeTest());
         addTestCase("the fallback error when the masking fails", \fallbackTest());
+        addTestCase("a sandboxed Program cannot set the masking hook", \sandboxedHookTest());
+        addTestCase("code without process control cannot set the masking hook", \noProcessControlHookTest());
 
         Logger logger("mcp-9390-fixups", LoggerLevel::getLevelInfo());
         capture.open();
@@ -275,15 +292,52 @@ class McpServerHandlerClientErrorFixupsTest inherits QUnit::Test {
         assertEq(1, err.desc.split("response received").size() - 1, "there is one summary");
     }
 
+    sandboxedHookTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the masking hook exists only in a debug build of the library");
+        }
+        takeLog();
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.parse(HookSource, "tenant");
+        SandboxManager sm();
+        p.setSandboxManager(sm);
+        on_exit call_static_method("McpServerHandler::McpServerHandler", "dbgSetMaskHook");
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("setHook"));
+        # the hook was not set: the masked description is given
+        hash<auto> r = post({"jsonrpc": "2.0", "id": 40, "method": "tools/call",
+            "params": {"name": "fail", "arguments": {}}});
+        hash<auto> err = parse_json(r.result.content[0].text);
+        assertTrue(err.desc != FallbackDesc, "the tenant's hook was not set");
+    }
+
+    noProcessControlHookTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the masking hook exists only in a debug build of the library");
+        }
+        takeLog();
+        Program p(PO_NO_PROCESS_CONTROL);
+        p.parse(HookSource, "restricted");
+        on_exit call_static_method("McpServerHandler::McpServerHandler", "dbgSetMaskHook");
+        # the functional domain of the method refuses the call
+        assertEq("INVALID-FUNCTION-ACCESS", p.callFunction("setHook"));
+        hash<auto> r = post({"jsonrpc": "2.0", "id": 41, "method": "tools/call",
+            "params": {"name": "fail", "arguments": {}}});
+        hash<auto> err = parse_json(r.result.content[0].text);
+        assertTrue(err.desc != FallbackDesc, "the restricted code's hook was not set");
+    }
+
     fallbackTest() {
         takeLog();
-        bool honored = McpServerHandler::dbgSetMaskHook(sub (hash<auto> ex) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the masking hook exists only in a debug build of the library");
+        }
+        # the hook is given no argument: the exception is not masked yet, and holds the credential
+        int hook_args = -1;
+        call_static_method("McpServerHandler::McpServerHandler", "dbgSetMaskHook", sub () {
+            hook_args = argv.size();
             throw "HOOK-ERROR", "the masking fails";
         });
-        on_exit McpServerHandler::dbgSetMaskHook();
-        if (!honored) {
-            testSkip("the masking hook is honored only with debugging enabled");
-        }
+        on_exit call_static_method("McpServerHandler::McpServerHandler", "dbgSetMaskHook");
 
         hash<auto> r = post({"jsonrpc": "2.0", "id": 30, "method": "tools/call",
             "params": {"name": "fail", "arguments": {}}});
@@ -292,6 +346,7 @@ class McpServerHandlerClientErrorFixupsTest inherits QUnit::Test {
         assertEq("FIXUP-ERROR", err.err, "the error code is the masked one");
         assertEq(FallbackDesc, err.desc, "the tool gets the fixed description");
         assertFalse(r.result.content[0].text.find(Token) != -1, "the tool error has no credential");
+        assertEq(0, hook_args, "the hook is given no argument");
 
         r = post({"jsonrpc": "2.0", "id": 31, "method": "resources/read", "params": {"uri": "test://fail"}});
         assertTrue(exists r.error, "the resource read fails");
@@ -306,7 +361,7 @@ class McpServerHandlerClientErrorFixupsTest inherits QUnit::Test {
             "the prompt error is the fallback error");
 
         # the hook is removed: the same call gives the masked description again
-        McpServerHandler::dbgSetMaskHook();
+        call_static_method("McpServerHandler::McpServerHandler", "dbgSetMaskHook");
         r = post({"jsonrpc": "2.0", "id": 33, "method": "tools/call",
             "params": {"name": "fail", "arguments": {}}});
         err = parse_json(r.result.content[0].text);
