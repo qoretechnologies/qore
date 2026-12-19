@@ -1204,13 +1204,13 @@ public:
     //! For tests: waits for and takes the compilation mutex, as a compilation does
     /** Release it with releaseCompileLock()
     */
-    void lockCompileForTest() {
+    DLLLOCAL void lockCompileForTest() {
         compile_mutex.lock();
         setHoldsCompileLock(true);
     }
 
     //! For tests: starts the background compilation thread
-    bool startBackgroundCompilerForTest() {
+    DLLLOCAL bool startBackgroundCompilerForTest() {
         return startBackgroundThread();
     }
 

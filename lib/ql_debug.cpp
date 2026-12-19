@@ -58494,8 +58494,11 @@ struct DLLLOCAL QoreDbgProcessEndProbe {
                 std::mutex m;
                 std::condition_variable c;
                 std::unique_lock<std::mutex> l(m);
-                c.wait(l, [] () { return false; });
-                break;
+                // Repeat on spurious wakeups. GCC can export the predicate overload instantiated with a
+                // lambda of this hidden probe in an unoptimized build (qore#9515).
+                for (;;) {
+                    c.wait(l);
+                }
             }
             default:
                 break;
