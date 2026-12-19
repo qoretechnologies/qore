@@ -4116,8 +4116,6 @@ static QORE_INTERN_NOINLINE void cleanupInstantiatedLocalsIntern(const std::vect
 //! out of line: its LValueHelper and QoreBindRetry are not in the frame of QoreIRInterpreter::execute() (qore#7391)
 static QORE_INTERN_NOINLINE QoreValue evalPlusEquals(const QoreValue& lvalue, const QoreValue& right,
         ExceptionSink* xsink);
-QoreValue doPlusEqualsOnLValue(LValueHelper& v, ValueHolder& right, ExceptionSink* xsink);
-QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, ExceptionSink* xsink);
 
 //! Makes the retries of a store to a local whose first round recorded reference elements to bind (qore#7391)
 /** The local holds a reference to a member or to a global or closure-bound variable, or is closure-bound: its lvalue is
@@ -28365,13 +28363,20 @@ static __attribute__((noinline, cold)) QoreValue plusEqualsWeakObject(LValueHelp
     return QoreValue(holder.release());
 }
 
+// Use the parse-time unit only for an integer value. In particular, *timeout can also be NOTHING.
+static int qore_compound_date_operand(DateTime& date, QoreValue value, bool timeout_rhs, ExceptionSink* xsink) {
+    if (timeout_rhs && value.getType() == NT_INT) {
+        int64 ms = value.getAsBigInt();
+        return date.setRelativeDateSeconds(ms / 1000, static_cast<int>((ms % 1000) * 1000), xsink);
+    }
+    return qore_date_private::setRelative(date, value, xsink);
+}
+
 // Inner function: perform += on an already-navigated LValueHelper.
 // Used by both evalPlusEquals (AST path) and LValuePathCompound (path-based).
-// documented in QoreIRInterpreter.h
-
 template <bool Lexical>
 QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, ValueHolder& right_holder,
-        ExceptionSink* xsink, LexicalSemanticPolicy policy) {
+        ExceptionSink* xsink, LexicalSemanticPolicy policy, bool timeout_rhs) {
     auto assign = [&](QoreValue value, const char* description) {
         if constexpr (Lexical) {
             return v.assign(value, description, policy);
@@ -28638,7 +28643,7 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
             // the value added is converted to a relative date, and a result out of range raises INVALID-DATE
             // (qore#6103)
             DateTime date(true);
-            if (qore_date_private::setRelative(date, operand, xsink)) {
+            if (qore_compound_date_operand(date, operand, timeout_rhs, xsink)) {
                 return QoreValue();
             }
             DateTimeNode* sum = v.getValue().get<DateTimeNode>()->add(date, xsink);
@@ -28699,13 +28704,14 @@ QORE_INTERN_ALWAYS_INLINE QoreValue doPlusEqualsOnLValueImpl(LValueHelper& v, Va
     return v.getReferencedValue();
 }
 
-QoreValue doPlusEqualsOnLValue(LValueHelper& v, ValueHolder& right_holder, ExceptionSink* xsink) {
-    return doPlusEqualsOnLValueImpl<false>(v, right_holder, xsink, {});
+QoreValue doPlusEqualsOnLValue(LValueHelper& v, ValueHolder& right_holder, ExceptionSink* xsink,
+        bool timeout_rhs) {
+    return doPlusEqualsOnLValueImpl<false>(v, right_holder, xsink, {}, timeout_rhs);
 }
 
 QoreValue doPlusEqualsOnLValue(LValueHelper& v, ValueHolder& right_holder, ExceptionSink* xsink,
-        LexicalSemanticPolicy policy) {
-    return doPlusEqualsOnLValueImpl<true>(v, right_holder, xsink, policy);
+        LexicalSemanticPolicy policy, bool timeout_rhs) {
+    return doPlusEqualsOnLValueImpl<true>(v, right_holder, xsink, policy, timeout_rhs);
 }
 
 //! Makes a store of the generic IR fallback with the operation \a op on the AST lvalue \a lvalue (qore#7391)
@@ -28888,7 +28894,8 @@ static __attribute__((noinline, cold)) QoreValue minusEqualsWeakObject(LValueHel
     return QoreValue(holder.release());
 }
 
-QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, ExceptionSink* xsink) {
+QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, ExceptionSink* xsink,
+        bool timeout_rhs) {
     if (right.isNothing()) {
         // the value of the operator is the object of a weak reference, as a read of it gives it (qore#7368)
         if (v.getType() == NT_WEAKREF) [[unlikely]] {
@@ -28993,7 +29000,7 @@ QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, Excepti
         } else {
             // the value subtracted is converted to a relative date
             DateTime date(true);
-            if (qore_date_private::setRelative(date, right, xsink)) {
+            if (qore_compound_date_operand(date, right, timeout_rhs, xsink)) {
                 return QoreValue();
             }
             DateTimeNode* diff = v.getValue().get<DateTimeNode>()->subtractBy(date, xsink);

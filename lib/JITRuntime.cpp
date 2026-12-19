@@ -23193,10 +23193,12 @@ QoreValue qore_rt_apply_lvalue_compound(LValueHelper& lvh,
     QoreValue res;
     switch (compound_op) {
         case LVCompoundOp::AddAssign:
-            res = doPlusEqualsOnLValue(lvh, rhs_holder, xsink);
+        case LVCompoundOp::AddAssignTimeout:
+            res = doPlusEqualsOnLValue(lvh, rhs_holder, xsink, compound_op == LVCompoundOp::AddAssignTimeout);
             break;
         case LVCompoundOp::SubAssign:
-            res = doMinusEqualsOnLValue(lvh, rhs, xsink);
+        case LVCompoundOp::SubAssignTimeout:
+            res = doMinusEqualsOnLValue(lvh, rhs, xsink, compound_op == LVCompoundOp::SubAssignTimeout);
             break;
         default: {
             qore_type_t vtype = lvh.getType();
@@ -23338,7 +23340,8 @@ QORE_INTERN_NOINLINE QoreValue qore_rt_lvalue_compound_with_bind_retry(LVCompoun
         }
         // the values that += adds to a container are checked with a probe before it is changed
         std::optional<QoreReferenceBindProbe> probe;
-        if (compound_op == LVCompoundOp::AddAssign && qore_plus_equals_may_bind(lvh, *rhs_holder))
+        if ((compound_op == LVCompoundOp::AddAssign || compound_op == LVCompoundOp::AddAssignTimeout)
+                && qore_plus_equals_may_bind(lvh, *rhs_holder))
                 [[unlikely]] {
             if (qore_container_store_probe(lvh, *rhs_holder, true, nullptr, probe)) {
                 continue;
@@ -23577,7 +23580,7 @@ extern "C" DLLEXPORT QORE_INTERN_NOINLINE uint64_t qore_rt_lv_path_int_list_comp
 static uint64_t qore_rt_self_member_compound_impl(const char* member_name, int32_t compound_op,
         ValueHolder& rhs_holder, ExceptionSink* xsink) {
     if (*xsink || compound_op < static_cast<int32_t>(LVCompoundOp::AddAssign)
-            || compound_op > static_cast<int32_t>(LVCompoundOp::ShrAssign)) {
+            || compound_op > static_cast<int32_t>(LVCompoundOp::SubAssignTimeout)) {
         return toBits(QoreValue());
     }
     // the member is resolved again if the store is made again (qore#7391)
@@ -30810,7 +30813,7 @@ extern "C" DLLEXPORT uint64_t qore_rt_object_member_compound_get_aot(
             || !member_name || !*member_name
             || value_param < 0 || value_param >= nargs
             || compound_op < static_cast<int32_t>(LVCompoundOp::AddAssign)
-            || compound_op > static_cast<int32_t>(LVCompoundOp::ShrAssign)) {
+            || compound_op > static_cast<int32_t>(LVCompoundOp::SubAssignTimeout)) {
         return qore_rt_dot_eval_object_method_direct_aot(
             ctx, slot, base_bits, args, nargs, xsink);
     }

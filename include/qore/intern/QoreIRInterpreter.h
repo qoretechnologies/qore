@@ -134,10 +134,12 @@ DLLLOCAL int64 q_get_ir_innermost_instantiated_local_entries();
     (see design/dgc.md, "The rrefs deferral").  The holder must be declared before the LValueHelper, so that a
     reference that += does not take is released after the lvalue's locks.
 */
-DLLLOCAL QoreValue doPlusEqualsOnLValue(LValueHelper& v, ValueHolder& right, ExceptionSink* xsink);
 DLLLOCAL QoreValue doPlusEqualsOnLValue(LValueHelper& v, ValueHolder& right, ExceptionSink* xsink,
-    LexicalSemanticPolicy policy);
-DLLLOCAL QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, ExceptionSink* xsink);
+    bool timeout_rhs = false);
+DLLLOCAL QoreValue doPlusEqualsOnLValue(LValueHelper& v, ValueHolder& right, ExceptionSink* xsink,
+    LexicalSemanticPolicy policy, bool timeout_rhs);
+DLLLOCAL QoreValue doMinusEqualsOnLValue(LValueHelper& v, const QoreValue& right, ExceptionSink* xsink,
+    bool timeout_rhs = false);
 
 //! Applies a step of a list of selectors for the IR interpreter (QoreIROpcode::ListSelectorStep)
 /** As qore_rt_list_selector_step(), but the selector values are read from the IR value slots \a slots, at the

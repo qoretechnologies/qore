@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+
+    @par Date Compound Assignments Use Timeout Values in Milliseconds
+    For dates, <tt>+=</tt> and <tt>-=</tt> now count a @ref timeout_type "timeout" or \c *timeout in
+    milliseconds, like <tt>+</tt> and <tt>-</tt>. Code relying on the previous seconds behavior can pass
+    an ordinary integer instead (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>).
+
     @par AbstractConnection::post_processing Removed
     The public static member \c AbstractConnection::post_processing of the ConnectionProvider module, which any code
     could set, also sandboxed code, was removed; set the default post-processing code of connections with
@@ -4618,6 +4624,10 @@
     - @ref zohoinvoicerestclientintro "ZohoInvoiceRestClient": REST client for the Zoho Invoice API
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
+
+    - adding or subtracting a @ref timeout_type "timeout" with <tt>+=</tt> or <tt>-=</tt> now changes an
+      absolute or relative date by the same amount as the corresponding binary operator
+      (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>)
 
     - @ref base_class_constructor_args "Base class constructor arguments" can now call <tt>private:hierarchy</tt>
       methods inherited from another parent class (<a href="https://github.com/qoretechnologies/qore/issues/9518">issue 9518</a>)

@@ -123,6 +123,11 @@ int QorePlusEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& 
         }
     }
 
+    // A timeout is stored as an integer. Keep its unit for a date lvalue, as the binary operator does (#9473).
+    timeout_rhs = (QoreTypeInfo::equal(rightTypeInfo, timeoutTypeInfo)
+        || QoreTypeInfo::equal(rightTypeInfo, timeoutOrNothingTypeInfo))
+        && QoreTypeInfo::parseReturns(check_ti, NT_DATE);
+
     // issue #5765 use getReturnComplexListOrNothing to handle or-nothing types (e.g., *list<int>)
     // so that list append operations on nested structures preserve type checking
     // Check if lvalue type returns a list (including *list types)
@@ -205,9 +210,11 @@ int QorePlusEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext& 
     qore_set_result_parse_analysis(parse_context, ti);
     if (getSemanticPolicy().needsFilter()) {
         const QoreTypeInfo* result_type = ti;
+        const bool timeout = timeout_rhs;
         auto* replacement = static_cast<LexicalQorePlusEqualsOperatorNode*>(
             makeSpecialization<LexicalQorePlusEqualsOperatorNode>());
         replacement->ti = result_type;
+        replacement->timeout_rhs = timeout;
         replacement->setParseAnalysis(parse_context.analysis);
         val = replacement;
     }
@@ -255,9 +262,9 @@ QORE_INTERN_ALWAYS_INLINE int QorePlusEqualsOperatorNode::plusEqualsOn(LValueHel
     // the implementation is shared with the other execution modes
     ValueHolder rv(xsink);
     if constexpr (Lexical) {
-        rv = doPlusEqualsOnLValue(v, right_holder, xsink, getSemanticPolicy());
+        rv = doPlusEqualsOnLValue(v, right_holder, xsink, getSemanticPolicy(), timeout_rhs);
     } else {
-        rv = doPlusEqualsOnLValue(v, right_holder, xsink);
+        rv = doPlusEqualsOnLValue(v, right_holder, xsink, timeout_rhs);
     }
     if (may_bind) [[unlikely]] {
         probe.reset();
