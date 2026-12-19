@@ -1,0 +1,136 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Tests that the file upload of the OpenAiDataProvider module writes its multipart part headers from checked and
+# escaped values: a filename or content type cannot add a part header or a parameter (qore#9094)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires json
+%requires HttpServerUtil
+%requires HttpServer
+%requires DataProvider
+%requires RestClientIo
+%requires OpenAiRestClient
+%requires OpenAiDataProvider
+
+%exec-class OpenAiFileUploadMultipartHeadersTest
+
+#! A local OpenAI API server that records the requests it receives
+class MultipartRecordingHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests received
+        list<hash<auto>> requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        requests += {
+            "path": hdr.path,
+            "content-type": hdr."content-type",
+            "body": binary(body ?? binary()),
+        };
+        return <HttpResponseInfo>{
+            "code": 200,
+            "body": make_json({
+                "id": "file-1",
+                "object": "file",
+                "bytes": 3,
+                "created_at": 1,
+                "filename": "x.txt",
+                "purpose": "fine-tune",
+            }),
+            "hdr": {"Content-Type": MimeTypeJson},
+        };
+    }
+}
+
+public class OpenAiFileUploadMultipartHeadersTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        MultipartRecordingHandler handler();
+        OpenAiFileUploadDataProvider prov;
+    }
+
+    constructor() : Test("OpenAiFileUploadMultipartHeadersTest", "1.0") {
+        addTestCase("escaped filename", \escapedFilenameTest());
+        addTestCase("refused line breaks", \refusedLineBreakTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setHandler("openai", "", NOTHING, handler);
+        server.setDefaultHandler("openai", handler);
+        prov = new OpenAiFileUploadDataProvider(new OpenAiRestClientIo({
+            "url": "http://127.0.0.1:" + port + "/v1",
+            "token": "x",
+        }));
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    #! Returns the request for an upload of a file with the given name and content type
+    private static hash<auto> getRequest(string name, string mime_type) {
+        return {
+            "purpose": "fine-tune",
+            "file": {
+                "name": name,
+                "content": make_base64_string("abc"),
+                "mime_type": mime_type,
+            },
+        };
+    }
+
+    #! A filename with a double quote is sent as one escaped quoted-string parameter
+    escapedFilenameTest() {
+        handler.requests = ();
+        string name = "x.txt\"; filename=\"evil.txt\"; name=\"purpose";
+        prov.doRequest(getRequest(name, "text/plain"));
+        assertEq(1, handler.requests.size());
+        list<hash<FormDataMessageInfo>> parts = MultiPartFormDataMessage::parseMessageParts(
+            handler.requests[0]."content-type", handler.requests[0].body);
+        assertEq(("purpose", "file"), (map $1.name, parts));
+        # the filename is received whole, and no parameter was added
+        assertEq(name, parts[1].filename);
+        hash<MimeHeaderValueInfo> cd = mime_parse_header_value(parts[1].hdr."content-disposition");
+        assertEq(("name", "filename"), keys cd.params);
+        assertEq("text/plain", parts[1].hdr."content-type");
+        assertEq("abc", parts[1].body.toString());
+        assertEq("fine-tune", parts[0].body.toString());
+
+        # the content type "auto" is taken from the filename, and binary content is sent as it is
+        handler.requests = ();
+        prov.doRequest({
+            "purpose": "fine-tune",
+            "file": {"name": "doc.pdf", "content": <00ff01>, "mime_type": "auto"},
+        });
+        parts = MultiPartFormDataMessage::parseMessageParts(handler.requests[0]."content-type",
+            handler.requests[0].body);
+        assertEq("doc.pdf", parts[1].filename);
+        assertEq(MimeTypePdf, parts[1].hdr."content-type");
+        assertEq(<00ff01>, binary(parts[1].body));
+    }
+
+    #! A filename or content type with a CR, LF or NUL character is refused, and nothing is sent
+    refusedLineBreakTest() {
+        handler.requests = ();
+        foreach string bad in ("\r\nX-Injected: 1", "\nX-Injected: 1", "\rX-Injected: 1", "x" + chr(0) + "y") {
+            assertThrows("PART-ERROR", \prov.doRequest(), (getRequest("x.txt" + bad, "text/plain"),));
+            assertThrows("PART-ERROR", \prov.doRequest(), (getRequest("x.txt", "text/plain" + bad),));
+        }
+        # text before the file content: the end of the part header block in the filename
+        assertThrows("PART-ERROR", \prov.doRequest(), (getRequest("x.txt\"\r\n\r\ninjected", "text/plain"),));
+        assertEq(0, handler.requests.size());
+    }
+}

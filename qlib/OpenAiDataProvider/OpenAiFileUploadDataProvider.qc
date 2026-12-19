@@ -1,7 +1,7 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 #! Qore OpenAiDataProvider module definition
 
-/** OpenAiFileUploadDataProvider.qc Copyright 2024 Qore Technologies, s.r.o.
+/** OpenAiFileUploadDataProvider.qc Copyright 2024 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -63,22 +63,24 @@ public class OpenAiFileUploadDataProvider inherits OpenAiDataProviderCommon {
         @return the response to the request
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
-        string mpboundary = MultiPartMessage::getBoundary();
-        string ct = sprintf("%s; boundary=%s", MimeTypeMultipartFormData, mpboundary);
-        string msg = sprintf("--%s\r\nContent-Disposition: form-data; name=\"purpose\"\r\n\r\n%s\r\n", mpboundary,
-            req.purpose);
-        msg += sprintf("--%s\r\nContent-Disposition: form-data; name=\"file\"; filename=\"%s\"\r\n"
-            "Content-Type: %s\r\n\r\n", mpboundary, req.file.name,
-            req.file.mime_type);
-        msg += parse_base64_string_to_string(req.file.content);
-        msg += sprintf("\r\n--%s--\r\n", mpboundary);
+        # the part headers are written by the Mime module from checked values: a filename or content type cannot
+        # add a part header or a parameter (qore#9094)
+        string filename = req.file.name ?? "upload";
+        check_line_text(filename, "multipart/form-data part filename", "PART-ERROR");
+        # the FileDataType placeholder "auto" (or a missing value) is resolved from the filename
+        string mime_type = (req.file.mime_type.val() && req.file.mime_type != "auto")
+            ? req.file.mime_type
+            : get_mime_type_from_ext(filename, MimeTypeOctetStream);
+        binary content = req.file.content.typeCode() == NT_BINARY
+            ? req.file.content
+            : parse_base64_string(req.file.content);
+        Mime::MultiPartFormDataMessage msg();
+        msg.addPart(req.purpose, "purpose");
+        msg.addPart(content, "file", filename, mime_type);
+        hash<MessageInfo> mh = msg.getMsgAndHeaders();
 
-        hash<auto> hdr = {
-            "Content-Type": ct,
-        };
-
-        hash<auto> h = rest.restDoRequest("POST", "files", msg, hdr);
-        return h.body;
+        # the body is already serialized, so it is sent as it is; restDoRequest() would serialize it again
+        return doRestRawCommand("POST", "files", mh.body, mh.hdr."Content-Type").body;
     }
 
     #! Returns the description of a successful request message, if any

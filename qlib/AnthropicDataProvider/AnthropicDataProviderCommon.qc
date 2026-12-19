@@ -400,6 +400,8 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
         @param skill_name the directory name used for the uploaded SKILL.md file
 
         @return a hash with the response body
+
+        @throw PART-ERROR the skill name contains a NUL, CR or LF character
     */
     private hash<auto> doMultipartSkillUpload(string method, string path, string skill_md,
             string display_title, string skill_name) {
@@ -414,24 +416,22 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        string mpboundary = MultiPartMessage::getBoundary();
-        # build multipart body with SKILL.md as files[]
-        binary msg = binary();
-        # display_title form field
-        msg += binary(sprintf("--%s\r\nContent-Disposition: form-data; name=\"display_title\"\r\n\r\n%s\r\n",
-            mpboundary, display_title));
+        # the part headers are written by the Mime module from checked values: a skill name cannot add a part
+        # header or a parameter (qore#9094)
         # SKILL.md file — filename must include skill name as directory prefix
-        msg += binary(sprintf("--%s\r\nContent-Disposition: form-data; name=\"files[]\"; "
-            "filename=\"%s/SKILL.md\"\r\nContent-Type: text/markdown\r\n\r\n",
-            mpboundary, skill_name));
-        msg += binary(skill_md);
-        msg += binary("\r\n");
-        msg += binary(sprintf("--%s--\r\n", mpboundary));
+        string filename = skill_name + "/SKILL.md";
+        check_line_text(filename, "multipart/form-data part filename", "PART-ERROR");
+        Mime::MultiPartFormDataMessage mpmsg();
+        # display_title form field
+        mpmsg.addPart(display_title, "display_title");
+        mpmsg.addPart(skill_md, "files[]", filename, "text/markdown");
+        hash<MessageInfo> mh = mpmsg.getMsgAndHeaders();
+        binary msg = mh.body;
 
         # build headers
         hash<auto> hdr = map {$1.key.lwr(): $1.value}, rest.getDefaultHeaders().pairIterator();
         hdr += SkillsBetaHeader;
-        hdr."content-type" = sprintf("%s; boundary=\"%s\"", MimeTypeMultipartFormData, mpboundary);
+        hdr."content-type" = mh.hdr."Content-Type";
 
         # build full path with API version prefix (e.g. /v1/skills)
         *string base = rest.getConnectionPath();

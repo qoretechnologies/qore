@@ -275,20 +275,18 @@ public class AnthropicFileUploadDataProvider inherits AnthropicDataProviderCommo
             ? file.content
             : binary(parse_base64_string(file.content));
 
-        string mpboundary = MultiPartMessage::getBoundary();
-        # build multipart body
-        binary msg = binary();
-        msg += binary(sprintf("--%s\r\nContent-Disposition: form-data; name=\"file\"; "
-            "filename=\"%s\"\r\nContent-Type: %s\r\n\r\n",
-            mpboundary, filename, mime_type));
-        msg += content;
-        msg += binary("\r\n");
-        msg += binary(sprintf("--%s--\r\n", mpboundary));
+        # the part headers are written by the Mime module from checked values: a filename or content type cannot
+        # add a part header or a parameter (qore#9094)
+        check_line_text(filename, "multipart/form-data part filename", "PART-ERROR");
+        Mime::MultiPartFormDataMessage mpmsg();
+        mpmsg.addPart(content, "file", filename, mime_type);
+        hash<MessageInfo> mh = mpmsg.getMsgAndHeaders();
+        binary msg = mh.body;
 
         # build headers
         hash<auto> hdr = map {$1.key.lwr(): $1.value}, rest.getDefaultHeaders().pairIterator();
         hdr += FilesBetaHeader;
-        hdr."content-type" = sprintf("%s; boundary=\"%s\"", MimeTypeMultipartFormData, mpboundary);
+        hdr."content-type" = mh.hdr."Content-Type";
 
         # build full path with API version prefix
         *string base = rest.getConnectionPath();

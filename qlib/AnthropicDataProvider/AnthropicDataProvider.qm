@@ -33,6 +33,7 @@
 %requires(reexport) DataProvider
 %requires(reexport) AnthropicRestClient
 %requires RestClientIo
+%requires Mime
 
 %requires json
 
@@ -40,7 +41,7 @@ module AnthropicDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background thread that produces a streamed response
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing a data provider API for Anthropic Claude services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -661,6 +662,12 @@ if (result.tool_calls) {
     - \c error - stream error
 
     @section anthropicdataprovider_relnotes Release Notes
+
+    @subsection anthropicdataprovider_v1_1 AnthropicDataProvider v1.1
+    - the file and skill uploads write their \c multipart/form-data part headers with the Mime module, which escapes
+      the filename; a filename, content type or skill name with a CR, LF or NUL character raises \c PART-ERROR, so
+      that it cannot add a part header or a parameter
+      (<a href="https://github.com/qoretechnologies/qore/issues/9094">issue 9094</a>)
 
     @subsection anthropicdataprovider_v1_0 AnthropicDataProvider v1.0
     - initial release
