@@ -94,6 +94,11 @@ public class ConnectServerStream {
         *code<nothing()> m_io_wake;
     }
 
+    private:internal {
+        #! True once the sends of the stream are bounded for restricted code (qore#9253)
+        bool m_sends_restricted = False;
+    }
+
     #! Create a server stream
     /** @param socket the client Socket
         @param codec the codec for message serialization
@@ -154,6 +159,8 @@ public class ConnectServerStream {
         have been read
     */
     *auto read(*timeout timeout_ms) {
+        # a method's response after restricted code read the messages is bounded (checkRestrictedSend())
+        checkRestrictedSend();
         if (m_read_pos >= m_messages.size()) {
             return NOTHING;
         }
@@ -167,6 +174,7 @@ public class ConnectServerStream {
         @param message the message data to send
     */
     write(auto message) {
+        # bounds the socket for restricted code first (checkRestrictedSend())
         ensureHeadersSent();
         binary encoded = m_codec.serialize(message);
         int flags = 0;
@@ -182,6 +190,7 @@ public class ConnectServerStream {
     /** @return True if all messages have been read
     */
     bool readsDone() {
+        checkRestrictedSend();
         return m_read_pos >= m_messages.size();
     }
 
@@ -189,6 +198,7 @@ public class ConnectServerStream {
     /** @param metadata the trailing metadata key-value pairs
     */
     setTrailingMetadata(hash<auto> metadata) {
+        checkRestrictedSend();
         map m_trailing_metadata{$1.key} = $1.value, metadata.pairIterator();
     }
 
@@ -204,6 +214,7 @@ public class ConnectServerStream {
         before sending the EndStreamResponse in case the handler wrote nothing.
     */
     ensureHeadersSent() {
+        checkRestrictedSend();
         if (!m_headers_sent) {
             hash<auto> headers = {
                 "content-type": ConnectStreamContentTypePrefix + m_codec.name(),
@@ -220,6 +231,23 @@ public class ConnectServerStream {
                 }
             }
             m_headers_sent = True;
+        }
+    }
+
+    #! Bounds the sends of the socket of the request like those of a method of restricted code when restricted code
+    #! sends through the stream (qore#9253)
+    /** A method that trusted code registered may run code of restricted code with the stream (a closure of a
+        sandboxed Program that it calls): once restricted code reads the stream's messages, sends through the stream
+        or gives it metadata, the socket of the request refuses every send of a response while the server has a
+        response filter, also one that is set later (see @ref ConnectHandler::restrictResponseSends()), and so also
+        the response that the server sends for the method afterwards; the sends of trusted code before are not
+        affected.  Data that trusted code obtains from restricted code otherwise, and writes or returns itself, is
+        the output of trusted code.
+    */
+    private:internal checkRestrictedSend() {
+        if (!m_sends_restricted && SandboxManager::isRestricted()) {
+            ConnectHandler::restrictResponseSends(m_socket, {"header-info": {"http2": !m_http3, "http3": m_http3}});
+            m_sends_restricted = True;
         }
     }
 

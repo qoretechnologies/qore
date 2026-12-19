@@ -563,10 +563,21 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         bool streaming = ct_info ? ct_info.streaming : False;
         bool datagram = ct_info ? (ct_info.datagram ?? False) : False;
 
+        bool restricted = ConnectHandler::methodIsRestricted(method_info);
+        # the socket of the request of a method of restricted code starts or sends no response while the server has a
+        # response filter, as for a handler of restricted code: a unary call returns its response, which the filter
+        # sees; a streaming or datagram call, whose response the method sends itself, is refused then with an error
+        # response, which the filter sees (qore#9253)
+        if (restricted && ConnectHandler::restrictResponseSends(s, cx) && (streaming || datagram)) {
+            return makeErrorResponse(503, CONNECT_ERROR_UNAVAILABLE, sprintf("method %s/%s: the server has a "
+                "response filter, which a streaming or datagram call of a method of restricted code cannot pass",
+                method_info.service, method_info.method));
+        }
+
         # Extract metadata from request headers: restricted code gets them without the credentials of the request
         # (qore#7303)
         hash<auto> metadata = extractMetadata(
-            (ConnectHandler::methodIsRestricted(method_info) || filtersRequestsFor())
+            (restricted || filtersRequestsFor())
                 ? withholdCredentialsForDispatch(cx, hdr).hdr
                 : hdr);
 
@@ -1140,6 +1151,52 @@ handler.registerDatagramBidi("Sensor", "Exchange",
         } catch (hash<ExceptionInfo> ex) {
             return True;
         }
+    }
+
+    #! Makes the socket of a request refuse to start or send a response while the server has a response filter, for a
+    #! method of restricted code (qore#9253)
+    /** The socket that the server gives the handler of a request has \c restrictResponseSends() (see
+        @ref HttpServer::HttpServer::setResponseFilter() "HttpServer::setResponseFilter()"): from then on, for the
+        request, every send of a response through it raises an exception while the server has a filter, also one that
+        is set later.  Fails closed: @ref True if the call fails, and for a socket of an HTTP/2 or HTTP/3 request
+        without the method.  For a socket of an HTTP/1.x request without the method (the server gives a trusted
+        handler of an HTTP/1.x request the request's plain socket) it returns @ref False and bounds nothing: there a
+        Connect streaming or datagram call cannot send through the socket (it needs HTTP/2 or HTTP/3) and fails with
+        an error response, which the filter sees, and a unary call returns its response, which the filter sees.
+
+        The result tells the caller whether the server has a response filter now (not the filter itself); the
+        methods that restricted code registered do not get it, but they learn the same from the refusal of a send.
+
+        A method that trusted code registered may run code of restricted code with its stream (a closure of a
+        sandboxed Program): @ref ConnectServerStream calls this for the socket once restricted code reads the
+        stream's messages (\c read(), \c readsDone()), writes to it or gives it trailing metadata, and
+        @ref ConnectServerDatagramStream once restricted code sends a datagram through it; the response that this
+        handler sends for the method afterwards (also what a client-streaming method returns) is then bounded too.
+        Nothing else is: data that trusted code obtains from restricted code in another way (a callback that does not
+        use the stream) and returns, writes or sends itself is the output of trusted code, which the handler sends as
+        such.  A gRPC call (@ref GrpcProtocolAdapter::handleGrpcRequest()) gives a method no stream: the adapter
+        sends what the method returns through the socket itself, which the filter does not see, also when it comes
+        from restricted code that a method of trusted code called.  Trusted code that runs restricted code for a
+        request and wants the response bounded calls this for the socket first (a gRPC call of a method that
+        restricted code registered is refused while the server has a filter).
+
+        @param s the socket of the request
+        @param cx the request context
+
+        @return @ref True if the server has a response filter now: the method's response must then be returned, which
+        the filter sees, not sent through the socket
+
+        @since Connect 1.4
+    */
+    static bool restrictResponseSends(Socket s, hash<auto> cx) {
+        try {
+            if (s.hasCallableMethod("restrictResponseSends")) {
+                return call_object_method(s, "restrictResponseSends");
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return True;
+        }
+        return (cx."header-info".http2 ?? False) || (cx."header-info".http3 ?? False);
     }
 
     #! Extract metadata from request headers

@@ -107,7 +107,9 @@ module HttpServer {
     |an inline handler (@ref HttpServer::AbstractHttpRequestHandler::canHandleInline() "canHandleInline()" returns \
         @ref True "True")|runs on the async callback dispatcher worker, in the thread that read the request headers; \
         only a handler without an authenticator and without an overridden \c authenticateRequest() or \
-        \c preprocessRequest() is answered inline: any other handler gets the full path, which authenticates|the \
+        \c preprocessRequest() is answered inline, and only while the server has no response filter (see \
+        @ref HttpServer::HttpServer::setResponseFilter() "setResponseFilter()"): any other handler gets the full \
+        path, which authenticates|the \
         hand-off to the handler pool, the request context and logging (authentication does not apply, and \
         \c preprocessRequest() is not called)|about a quarter of the baseline (about 1.9 million instructions)
     |a fast route (@ref HttpServer::HttpServer::addFastRoute() "addFastRoute()")|is answered on the async I/O thread \
@@ -537,6 +539,21 @@ log("started listener on %s", lh.desc);
       @ref Qore::has_callable_method() "has_callable_method()", so a handler class that declares \c uniqueHash(),
       \c className() or \c hasCallableMethod() cannot change which handler a request reaches or which registration
       a removal ends (<a href="https://github.com/qoretechnologies/qore/issues/9099">issue 9099</a>)
+    - a server has a response filter, set with setResponseFilter() (see hasResponseFilter()): every response that the
+      server sends for a handler (also its \c sse_source, and the error response of an exception that the request
+      raised) is handed to it before it is sent, and it fails closed (a 500 response, a stopped event source and an
+      \c after_send called with @ref False when it raises an exception or returns no response); while a filter is
+      set, no request is answered inline, and a handler of restricted code sends no response through the socket of
+      its request and starts none after the server hands it the stream of an accepted response (trusted code that
+      runs restricted code bounds the socket the same way with its \c restrictResponseSends()); only the owner of the
+      server sets it
+      (<a href="https://github.com/qoretechnologies/qore/issues/9253">issue 9253</a>)
+    - only the owner of a server adds or removes its fast routes (addFastRoute(), removeFastRoute()); the error
+      response for a handler's response with a status code that is not valid has nothing of that response in it,
+      and that of an exception of a handler that answers inline has the error and its description only, as on the
+      full path; a handler's \c after_send is called with @ref False when the server replaces its response with an
+      error response of its own (a stopping server's 503, a protocol upgrade or an informational status that is not
+      possible) (<a href="https://github.com/qoretechnologies/qore/issues/9253">issue 9253</a>)
 
     @section http1_9 HttpServer 1.9
     - the server's dispatch marks a request as being authenticated by the server while the authentication of
@@ -1782,7 +1799,6 @@ public class HttpServer inherits HttpServer::AbstractLogger {
 
     #! @cond nodoc
     private {
-
         # quit server flag
         bool exit = False;
 
@@ -1837,7 +1853,8 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         /** @anchor httpserver_lock_pin
             Every method of \c HttpServer, \c HttpListener, \c DynamicHttpHandlerList, \c ResponseAfterSendNotifier,
             \c SseEventSourceRun, \c DedicatedConnectionHolder, and \c ExternalConnectionKeeper that takes a member
-            lock (\c lm, \c fast_routes_lock, \c stop_m, \c m, \c dhl) or waits/broadcasts on a member \c Condition
+            lock (\c lm, \c fast_routes_lock, \c response_filter_lock, \c stop_m, \c m, \c dhl) or waits/broadcasts
+            on a member \c Condition
             (\c stop_cond, \c cond) or \c WaitGroup (\c c, \c cThreads, \c dThreads) pins the synchronization object
             in a local variable first and releases through a scope guard (\c AutoGate, \c AutoLock, \c AutoReadLock,
             \c AutoWriteLock) or through the local pin:
@@ -1922,6 +1939,16 @@ public class HttpServer inherits HttpServer::AbstractLogger {
     }
 
     private:internal {
+        #! the filter of the responses of the handlers, or NOTHING (see setResponseFilter()); read once for a response
+        *code<hash<HttpResponseInfo>(hash<auto>, hash<auto>, hash<HttpResponseInfo>, *HttpServer::AbstractHttpRequestHandler)> response_filter;
+
+        #! whether the server has a response filter, as the sockets of the requests of handlers of restricted code see
+        #! it (see Priv::ResponseFilterGate); changed with \c response_filter under \c response_filter_lock
+        Priv::ResponseFilterGate response_filter_gate();
+
+        #! guards the changes of \c response_filter and \c response_filter_gate together
+        Mutex response_filter_lock();
+
         #! SSE response classification bits used by sendReply() without adding locals to its hot-path frame (qore#8851)
         const SseFlagMediaType = 1;
         const SseFlagWouldStream = 2;
@@ -5664,6 +5691,154 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::NameMasked, "tenant_ref");
         }
     }
 
+    #! Sets the filter that every response of a handler passes before it is sent, or removes it
+    /** The filter is the one place at which a host can scope or refuse what a handler answers, as the server hands
+        it every response that it sends for a handler, on HTTP/1.x, HTTP/2 and HTTP/3:
+        - the response of \c handleRequest(): a message body in memory, a streamed one (\c chunked_body, an
+          @ref Qore::InputStream "InputStream" or a \c send_callback), an \c sse_source, an event stream that a socket
+          handler starts itself, a redirect, an error response, a protocol upgrade (\c 101) and the response to an
+          HTTP/2 or HTTP/3 extended \c CONNECT request
+        - the response of \c handleExpectHeader() that refuses a request, of \c preprocessRequest() and of the
+          authenticator
+        - the error response that the server makes of an exception raised while the handler serves the request (by
+          the handler's code, or by the server, such as an error in the request's body), with the error and its
+          description in the body
+        - the server's own response for a request that no handler matches (501), with \c handler @ref nothing
+
+        While a filter is set, no request is answered inline: a handler that answers its requests inline (see
+        @ref HttpServer::AbstractHttpRequestHandler::canHandleInline() "AbstractHttpRequestHandler::canHandleInline()")
+        gets them in \c handleRequest() on a thread of the handler pool, as any other handler, and its response is
+        filtered; the response of a request that a handler answered inline while the filter was set is not sent (the
+        request gets the 500 response of a refusal, below).
+
+        While a filter is set, a handler of restricted code (see
+        @ref HttpServer::AbstractHttpRequestHandler::handlerCodeIsRestricted() "AbstractHttpRequestHandler::handlerCodeIsRestricted()";
+        a class of a sandboxed %Program, such as a tenant's), or one that runs the code of objects of such a %Program
+        (see @ref HttpServer::AbstractHttpRequestHandler::hostsSandboxedCode() "hostsSandboxedCode()": a
+        @ref RestHandler::RestHandler "RestHandler" with a REST class of a tenant, which gets the socket as
+        \c cx.socketobject), sends no response through the socket of its request (the \c handleRequest() variant with
+        a socket argument, and \c cx."header-info".sock): every method of the socket
+        that starts or sends a response (on HTTP/1.x the methods that send a response or its header, including an
+        interim one, and the bytes of its body; on HTTP/2 and HTTP/3 the methods that submit a response, its headers,
+        its data, its trailers, a push promise, a WebSocket close frame or a datagram, the poll operations that send a
+        response, and \c sendErrorResponse()) raises an exception, from before the handler's first method for the
+        request is called until the server hands it the stream of a response that the filter accepted (a WebSocket
+        connection, an event stream), also in other threads of the handler.  The server hands the stream over only
+        after it sent the header of that response, and after it the socket still starts no response: it sends only
+        the data and the WebSocket close frame of that stream (on HTTP/2 not on a stream that the handler promised),
+        and the methods that submit a response, its headers, its trailers, a push promise, a datagram or an error
+        response, and the poll operations that send a response, still raise an exception.  A stream that the server
+        handed over while it had no filter (no filter saw its response) sends nothing once a filter is set, as a
+        response that the handler started before the filter.  The server decides when the
+        request is dispatched whether a handler is such a handler, also when it has no filter then, and the socket
+        reads at each send whether the server has a filter: a filter that is set while the handler runs bounds the
+        sends that the socket makes afterwards.  The handler's response is the one that it returns, which the filter
+        sees; an exception that the refusal raises gets the error response of a handler's exception, which the filter
+        sees, and \c reply_sent after a send was refused gets an error response unless the response was started
+        before the filter was set.  Such a handler therefore cannot use interactive HTTP/2 or HTTP/3 streaming (see
+        @ref HttpServer::AbstractStreamRequest::wantsInteractiveStreaming() "AbstractStreamRequest::wantsInteractiveStreaming()")
+        while a filter is set.
+
+        A handler of trusted code that runs code that restricted code registered with it as callbacks makes the
+        socket of the request bound the same way for a request that runs such code, with the socket's
+        \c restrictResponseSends() (a method of each socket of a request that the server gives a handler):
+        \c ConnectHandler of the Connect module does it for a method that restricted code registered
+        (\c ConnectHandler::methodIsRestricted()), and refuses a streaming or datagram call of such a method while
+        the server has a filter with an error response, which the filter sees (a unary call returns its response,
+        which the filter sees); the gRPC adapter of the module (\c GrpcProtocolAdapter::handleGrpcRequest()) does
+        the same; the methods of trusted code stream as before.  Their streams (\c ConnectServerStream,
+        \c ConnectServerDatagramStream) bound the socket once restricted code that such a method calls uses them
+        (reads the messages, writes, sends a datagram or gives trailing metadata); data that trusted code obtains
+        from restricted code otherwise, and returns or sends itself, is the output of trusted code, which the
+        server does not bound.
+
+        The filter is called in the thread that sends the response, before anything of it is sent, with:
+        - \c cx: a copy of the request's context
+        - \c hdr: the request's headers
+        - \c rv: the response, as the handler gave it
+        - \c handler: the handler that gave it, if any
+
+        The filter returns the response to send, which may be \c rv itself, one with another \c sse_source (a wrapper
+        of the handler's), or an error response.  It fails closed: when the filter raises an exception or returns
+        anything but a response hash, the server sends a 500 response with a fixed body and the connection closed,
+        stops the \c sse_source of the response it was given, calls its \c after_send with @ref False, deregisters
+        the connection of an event stream that a socket handler started itself, and abandons a protocol upgrade that
+        it asked for (the handler's \c upgradeAbandoned() gets the fixed reason
+        \c "the response filter refused the response"; the filter's error is only logged).
+
+        What the filter's response drops is released by the server: an \c sse_source of the handler's response that
+        the filter's response has none in place of is stopped (and never started), an \c after_send that it has none
+        in place of is called with @ref False, and an event stream that a socket handler started itself and that the
+        filter's response does not continue has its connection deregistered.  An \c sse_source or \c after_send that
+        the filter replaces with one of its own is the filter's: the filter stops the handler's source, or the
+        wrapper that it puts in its place uses that source and stops it when it is stopped itself; likewise the
+        filter, or the callback that it puts in its place, calls the handler's \c after_send.
+
+        The filter is not called, by design, for:
+        - a response that a handler of trusted code (not of restricted code: see above) sent itself through the socket
+          of its request or the stream of its HTTP/2 or HTTP/3 request (\c reply_sent; also an error response sent
+          with sendHttpError() or with the socket's \c sendErrorResponse() on that socket), and what a stream sends
+          after its response: the events that a socket handler sends on its event stream and the frames of a
+          WebSocket connection.  Trusted code decides itself what it sends this way, also when it passes the socket of
+          its request to other code
+        - a fast route (see addFastRoute()): its responses are configured by the owner of the server and answered on
+          the I/O thread without a handler
+        - the interim \c "100 Continue" response of HTTP/1.1, which has no content
+        - a response that the server makes itself before a handler is called: a protocol-level error (a malformed or
+          too large request, a refused connection) and a request that cannot be routed (404, 503)
+        - an error response of the server's own that replaces the filter's response when it cannot be sent as it is
+          (a stopping server's 503, a status code that is not valid, a protocol upgrade or an informational status
+          that is not possible, a refused extended \c CONNECT request); it has nothing of the handler's response
+
+        A filter replaces the one set before it; a response is filtered by the one that is set when the server starts to
+        send it, never by two.
+
+        @par Example
+        @code{.py}
+# refuse the event streams of a client whose access was revoked; pass every other response
+server.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
+        *AbstractHttpRequestHandler handler) {
+    if (rv.sse_source && revoked(cx)) {
+        # the server stops the handler's source, as this response has none in its place
+        return <HttpResponseInfo>{"code": 403, "body": "access revoked", "hdr": {"Content-Type": MimeTypeText}};
+    }
+    return rv;
+});
+        @endcode
+
+        @param filter the filter, or @ref nothing to remove it
+
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to set the filter of
+        a server that its sandbox did not create (see
+        @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()")
+
+        @see hasResponseFilter()
+
+        @since HttpServer 1.10
+    */
+    setResponseFilter(*code<hash<HttpResponseInfo>(hash<auto>, hash<auto>, hash<HttpResponseInfo>,
+            *HttpServer::AbstractHttpRequestHandler)> filter) {
+        # the filter sees and decides every response of the server, with its owner's credentials: only the owner
+        # sets, replaces or removes it
+        SandboxManager::checkObjectOwnedByCaller(self, "set the response filter of");
+        # the sockets of the requests of handlers of restricted code refuse to send a response while there is a filter
+        # (see Priv::ResponseFilterGate): changed together, so that the two never disagree
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Mutex response_filter_lock_pin = response_filter_lock;
+        AutoLock al(response_filter_lock_pin);
+        response_filter = filter;
+        response_filter_gate.set(exists filter);
+    }
+
+    #! Returns whether the server has a response filter
+    /** @return @ref True if a filter was set with setResponseFilter() and not removed
+
+        @since HttpServer 1.10
+    */
+    bool hasResponseFilter() {
+        return exists response_filter;
+    }
+
     #! Returns how the query values of the request targets that the server logs are masked
     /** @return the masking mode and the names added to the defaults
 
@@ -5877,6 +6052,9 @@ ready.set(1);
         @endcode
 
         @throw HTTP-FAST-ROUTE-ERROR the route is not valid
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to add a route to a
+        server that its sandbox did not create (see
+        @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()")
 
         @see
         - @ref Qore::FastCell "FastCell"
@@ -5887,6 +6065,8 @@ ready.set(1);
         @since HttpServer 1.7
     */
     addFastRoute(string path, hash<auto> info) {
+        # a route answers requests without a handler, and so without the response filter: only the owner adds one
+        SandboxManager::checkObjectOwnedByCaller(self, "add a fast route to");
         getOrCreateFastRoutes().addRoute(path, addServerHeadersToFastRoute(info));
     }
 
@@ -5905,9 +6085,14 @@ if (hs.removeFastRoute("/ready")) {
 }
         @endcode
 
+        @throw SANDBOX-OBJECT-ACCESS-ERROR code that is sandboxed or acts for sandboxed code tried to remove a route of
+        a server that its sandbox did not create (see
+        @ref Qore::SandboxManager::checkObjectOwnedByCaller() "SandboxManager::checkObjectOwnedByCaller()")
+
         @since HttpServer 1.7
     */
     bool removeFastRoute(string path) {
+        SandboxManager::checkObjectOwnedByCaller(self, "remove a fast route of");
         *HttpFastRoutes routes = getFastRoutes();
         return routes ? routes.removeRoute(path) : False;
     }
@@ -7809,9 +7994,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # that runs for sandboxed code (qore#7338, qore#6843)
             # restricted code only: code that a sandbox governs only for its resource limits, interrupts or I/O policy,
             # and that may use uncontrolled APIs, is trusted and gets the connection's socket (qore#7577)
+            # decided once for the request: it also bounds the sends of the socket of the request (qore#9253)
+            bool hosts_sandboxed = hosts_code && handler && handler.hostsSandboxedCode();
             if (!handler_socket_view && handler && !is_multiplexed) {
                 handler_socket_view = SandboxManager::isFromRestrictedProgram(handler)
-                    || (hosts_code && handler.hostsSandboxedCode())
+                    || hosts_sandboxed
                     || SandboxManager::isRestricted();
             }
             if (handler_socket_view && !is_multiplexed && !request_helper.handler_sock) {
@@ -7834,6 +8021,19 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # the methods of a handler of restricted code get the request without its credentials (qore#7303)
             bool restricted_handler = handler && handler.handlerCodeIsRestricted();
             request_helper.restricted_handler = restricted_handler;
+            # the socket of the request of a handler of restricted code, or of one that runs the code of objects of a
+            # restricted Program (a RestHandler with a REST class of a tenant, which gets the socket), starts or sends
+            # no response while the server has a response filter: the handler returns its response, which the filter
+            # sees; its methods that start or send a response raise an exception until the server hands the handler
+            # the stream of a response that the filter accepted, and then only send on that stream (qore#9253); such a
+            # handler always gets a socket of its own with this state (an Http1HandlerSocket, as decided above, an
+            # Http3HandlerSocket or an Http2HandlerSocket); the gate is given whether or not the server has a filter
+            # now, and read at each send, so that a filter that is set while the handler runs bounds its later sends
+            if (request_helper.hs_state) {
+                request_helper.hs_state.setResponseSendGate((restricted_handler || hosts_sandboxed)
+                    ? response_filter_gate
+                    : NOTHING, response_filter_gate);
+            }
             # the helper of a persistent connection serves each of its requests: no earlier request's changes are
             # kept (qore#7303)
             remove request_helper.platform_changes;
@@ -8249,7 +8449,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # model.  It signals completion with reply_sent; mark response-sent so the block
             # below tells the controller to leave the now-half-closed stream alone.
             if (want_streaming && rv.reply_sent
-                    && (cx."header-info".http2 || cx."header-info".http3)) {
+                    && (cx."header-info".http2 || cx."header-info".http3)
+                    && !request_helper.handlerResponseSendsRefused()) {
                 cx."response-sent" = True;
             }
 
@@ -8272,7 +8473,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     after_send.notify(!is_multiplexed && rv."code" >= 200);
                 }
                 if (is_multiplexed && async_response_out) {
-                    if (rv.streaming) {
+                    # a handler whose socket refused to send a response (qore#9253) has sent none: it is answered
+                    # with an error below
+                    if (rv.streaming && !request_helper.handlerResponseSendsRefused()) {
                         # Streaming handler already sent response directly via protocol-specific
                         # APIs (e.g., HTTP/3 QUIC submitQuicResponseStreaming + submitQuicStreamData
                         # for SSE).  Signal the controller to acknowledge and continue.
@@ -8410,7 +8613,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # the response gives the client the error and its description; the location of the exception in the
             # server's code and its call stack only with debugging enabled; the log message has them (qore#6780)
             string body = debug ? str : sprintf("%s: %s", ex.err, ex.desc);
-            if (async_response_out) {
+            if (response_filter) {
+                # the body has the handler's error and its description: the response passes the response filter as
+                # any other response of the handler (qore#9253)
+                sendFilteredRequestError(request_helper, listener, s, handler, \cx, hdr, head, err_code, body,
+                    err_hdr, \async_response_out);
+            } else if (async_response_out) {
                 # Capture the error response for the async I/O controller to send
                 # Sending synchronously from the handler thread races with the
                 # I/O controller on multiplexed (HTTP/2, HTTP/3) connections
@@ -8420,6 +8628,28 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 sendRequestError(listener, \cx, s, err_code, body, NOTHING, err_hdr, cx."response-encoding", head);
             }
             logHandlerException(listener, cx, ex, str);
+        }
+    }
+
+    #! Sends the error response of an exception that a request of handleRequest() raised through the response filter
+    /** The response is sent by sendReply(), which hands it to the response filter (see setResponseFilter()), and is
+        sent as an error response of the server is: the message as an HTML page or as plain text, as the request
+        prefers, and the connection closed afterwards (an HTTP/1.x connection); an error in sending it is logged
+    */
+    private:internal sendFilteredRequestError(RequestHelper request_helper, HttpListener listener, Socket s,
+            *HttpServer::AbstractHttpRequestHandler handler, reference<hash<auto>> cx, hash<auto> hdr, bool head,
+            int err_code, string body, *hash<auto> err_hdr,
+            *reference<hash<HttpAsyncResponseInfo>> async_response_out) {
+        try {
+            sendReply(request_helper, listener, s, handler, <HttpResponseInfo>{
+                "code": err_code,
+                "body": body,
+                "hdr": err_hdr ?? {},
+                "close": True,
+            }, \cx, hdr, head, \async_response_out);
+        } catch (hash<ExceptionInfo> ex) {
+            logErrorToListener(listener, "cid %d: the error response for handler %y could not be sent: %s: %s",
+                cx.id, cx.handler_name, ex.err, ex.desc);
         }
     }
 
@@ -8563,15 +8793,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         if (!(stopping || listener.isDraining())) {
             return False;
         }
-        hash<auto> conf_hdr = self.hdr;
-        *hash<Priv::ConfiguredHeaderInfo> info = self.hdr_info;
-        if (!info || info.hdr !== conf_hdr) {
-            info = getConfiguredHeaderInfo(conf_hdr);
-        }
-        hash<auto> merged_hdr = getMergedResponseHeaders(conf_hdr, info, cx."listener-id",
-            http_canonicalize_reply_header_names(rv.hdr));
-        bool is_sse_stream = boolean(classifySseResponse(rv, merged_hdr."Content-Type", hdr.method == "HEAD")
-            & SseFlagStream);
+        bool is_sse_stream = isSseStreamResponse(rv, cx, hdr);
         if (rv."code" == 101 || hdr.method == "CONNECT" || is_sse_stream) {
             # stop a refused event source before sendReply() discards rv for the 503 response (qore#8881)
             if (rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource) {
@@ -8593,16 +8815,120 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         return False;
     }
 
+    #! Returns @ref True if a response would be sent as an event stream (see classifySseResponse())
+    /** With the \c Content-Type that the response has after the server's configured headers are merged
+    */
+    private:internal bool isSseStreamResponse(hash<auto> rv, hash<auto> cx, hash<auto> hdr) {
+        hash<auto> conf_hdr = self.hdr;
+        *hash<Priv::ConfiguredHeaderInfo> info = self.hdr_info;
+        if (!info || info.hdr !== conf_hdr) {
+            info = getConfiguredHeaderInfo(conf_hdr);
+        }
+        hash<auto> merged_hdr = getMergedResponseHeaders(conf_hdr, info, cx."listener-id",
+            http_canonicalize_reply_header_names(rv.hdr));
+        return boolean(classifySseResponse(rv, merged_hdr."Content-Type", hdr.method == "HEAD") & SseFlagStream);
+    }
+
+    #! Calls the \c after_send callback of a response that is not sent with @ref False
+    /** Called when the server replaces a response with one of its own (see
+        @ref HttpServer::HttpResponseInfo::after_send "HttpResponseInfo::after_send")
+    */
+    private:internal static notifyResponseNotSent(hash<auto> rv, hash<auto> cx,
+            *HttpServer::AbstractHttpRequestHandler handler, HttpListener listener) {
+        if (rv.after_send) {
+            ResponseAfterSendNotifier after_send(rv.after_send, cx, handler, listener);
+            after_send.notify(False);
+        }
+    }
+
+    #! Returns the response that the response filter gives for a response (see setResponseFilter())
+    /** Fails closed: a filter that raises an exception or returns anything but a response hash gives a 500 response
+        with a fixed body that closes the connection, and a protocol upgrade that the response asked for is abandoned
+        with a fixed reason (the filter's error is only logged: the handler's upgradeAbandoned() can be code of a
+        tenant).  What the response that is sent drops of the handler's response is released (see
+        releaseDroppedResponse())
+    */
+    private:internal hash<auto> applyResponseFilter(RequestHelper request_helper, HttpListener listener,
+            *HttpServer::AbstractHttpRequestHandler handler, hash<auto> rv, hash<auto> cx, hash<auto> hdr) {
+        # one filter for the whole response, whatever setResponseFilter() does meanwhile
+        *code<hash<HttpResponseInfo>(hash<auto>, hash<auto>, hash<HttpResponseInfo>, *HttpServer::AbstractHttpRequestHandler)> filter
+            = response_filter;
+        if (!filter) {
+            return rv;
+        }
+        *hash<auto> frv;
+        try {
+            auto result = filter(cx, hdr, cast<hash<HttpResponseInfo>>(rv), handler);
+            if (result.typeCode() == NT_HASH) {
+                frv = result;
+            } else {
+                logErrorToListener(listener, "cid %d: handler %y: the response filter returned a value of type %y; "
+                    "expecting a response hash", cx.id, cx.handler_name, result.type());
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            logErrorToListener(listener, "cid %d: handler %y: the response filter failed: %s", cx.id,
+                cx.handler_name, get_exception_string(ex));
+        }
+        if (!frv) {
+            # the filter did not give a response: the one it was given is not sent
+            if (rv."code" == 101) {
+                request_helper.noteUpgradeAbandoned("the response filter refused the response");
+            }
+            frv = <HttpResponseInfo>{
+                "code": 500,
+                "body": "the response could not be sent",
+                "hdr": {"Content-Type": "text/plain", "Connection": "close"},
+                "close": True,
+            };
+        }
+        # a stream that the server hands over for this response was seen by a filter (see
+        # HandlerSocketState::handOverResponseStream())
+        request_helper.noteResponseFiltered();
+        releaseDroppedResponse(listener, handler, rv, frv, cx, hdr);
+        return frv;
+    }
+
+    #! Releases what the response that is sent drops of the response that a handler gave (see setResponseFilter())
+    /** An event source that the response that is sent has none in place of is stopped, an \c after_send callback that
+        it has none in place of is called with @ref False, and the connection of an event stream that it does not
+        continue is deregistered from the handler (as for a stream that a stopping server refuses).  What the response
+        that is sent has in place of the handler's is the filter's: it may wrap the handler's
+    */
+    private:internal releaseDroppedResponse(HttpListener listener, *HttpServer::AbstractHttpRequestHandler handler,
+            hash<auto> rv, hash<auto> frv, hash<auto> cx, hash<auto> hdr) {
+        if ((rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource) && !exists frv.sse_source) {
+            try {
+                rv.sse_source.stop();
+            } catch (hash<ExceptionInfo> ex) {
+                logErrorToListener(listener, "cid %d: the SSE event source of handler %y could not be stopped: %s",
+                    cx.id, cx.handler_name, get_exception_string(ex));
+            }
+        }
+        if (!frv.after_send) {
+            notifyResponseNotSent(rv, cx, handler, listener);
+        }
+        if ((handler instanceof HttpServer::AbstractHttpSocketHandlerInterface) && isSseStreamResponse(rv, cx, hdr)
+                && !isSseStreamResponse(frv, cx, hdr)) {
+            deregisterSseConnection(listener, handler, cx, getSseCid(cx));
+        }
+    }
+
     # sends a reply to a request
     # If async_response_out is provided, capture response info instead of sending
     private sendReply(RequestHelper request_helper, HttpListener listener, Socket s,
             *HttpServer::AbstractHttpRequestHandler handler, hash<auto> rv, reference<hash> cx, hash<auto> hdr,
             bool head, *reference<hash<HttpAsyncResponseInfo>> async_response_out) {
+        # the response filter (see setResponseFilter()) sees every response of a handler before anything is sent; no
+        # local is declared here: each costs every call of this method
+        if (response_filter) {
+            rv = applyResponseFilter(request_helper, listener, handler, rv, cx, hdr);
+        }
         # a stopping server, or a draining listener, takes no new long-lived connection (see refuseLongLived())
         # no local is declared and no reference is taken here: each costs every call of this method
         if ((stopping || listeners_draining) && refusesLongLived(listener, handler, rv, cx, hdr)) {
             cx.close = True;
             request_helper.noteUpgradeAbandoned("the server is stopping or the listener is draining");
+            notifyResponseNotSent(rv, cx, handler, listener);
             rv = <HttpResponseInfo>{
                 "code": 503,
                 "body": "the server is stopping",
@@ -8621,6 +8947,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             logErrorToListener(listener, "cid %d: %s", cx.id, err);
             request_helper.noteUpgradeAbandoned(err);
             logViaHandlerIfPossible(handler, cx.id, err);
+            notifyResponseNotSent(rv, cx, handler, listener);
             rv = <HttpResponseInfo>{
                 "code": 500,
                 "body": "a protocol upgrade is not possible on this connection",
@@ -8635,6 +8962,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             logErrorToListener(listener, "cid %d: %s", cx.id, err);
             request_helper.noteUpgradeAbandoned(err);
             logViaHandlerIfPossible(handler, cx.id, err);
+            notifyResponseNotSent(rv, cx, handler, listener);
             rv = <HttpResponseInfo>{
                 "code": 500,
                 "body": "the request does not ask for a protocol upgrade",
@@ -8648,6 +8976,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 rv."code", cx.handler_name);
             logErrorToListener(listener, "cid %d: %s", cx.id, err);
             logViaHandlerIfPossible(handler, cx.id, err);
+            notifyResponseNotSent(rv, cx, handler, listener);
             rv = <HttpResponseInfo>{
                 "code": 500,
                 "body": "an informational status is not a final response",
@@ -8696,13 +9025,16 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 }
             }
 
+            # the response is logged (str), but not sent: it can hold anything (qore#9253)
             if (async_response_out) {
                 # the async I/O controller sends the error response; sending it here as well sent a second error
                 # response, as sendHttpError() cannot mark the caller's context as having sent a response
                 bool is_multiplexed = (cx."header-info".http2 ?? False) || (cx."header-info".http3 ?? False);
-                async_response_out = buildAsyncErrorResponse(500, str, cx, listener, s, !is_multiplexed);
+                async_response_out = buildAsyncErrorResponse(500, sprintf("handler %y returned an invalid response",
+                    cx.handler_name), cx, listener, s, !is_multiplexed);
             } else {
-                sendHttpError(listener, cx, s, 500, str, NOTHING, NOTHING, cx."response-encoding", head);
+                sendHttpError(listener, cx, s, 500, sprintf("handler %y returned an invalid response",
+                    cx.handler_name), NOTHING, NOTHING, cx."response-encoding", head);
                 cx."response-sent" = True;
             }
             logErrorIntern("%s", str);
@@ -9524,6 +9856,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     */
     private:internal auto startSocketHandler(AbstractHttpRequestHandler handler, RequestHelper request_helper,
             hash<auto> cx, code start) {
+        # the handler is responsible for the stream of the response that the filter accepted from here on, whose
+        # header each caller sent before (the 101 response, the response to an extended CONNECT): the socket of its
+        # request sends on it, and still starts no response (qore#9253)
+        request_helper.handOverResponseStream(True);
         if (!request_helper.restricted_handler) {
             return start(cx);
         }
@@ -9767,6 +10103,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     s.submitQuicResponseStreaming(session_id, stream_id,
                         rv."code" ?? 200, resp_hdr);
                     headers_submitted = True;
+                    # the event stream of the response that the filter accepted is sent through the socket of the
+                    # request from here on, by the handler or by the server's stream for its event source: only after
+                    # the server's header of the response, and the socket still starts no response (qore#9253)
+                    request_helper.handOverResponseStream(headers_submitted);
                     # the handler and its event source get the socket of the request, which acts on its own
                     # session only; the listener's socket stays in the server's wake callback (qore#6953)
                     Socket handler_sock = request_helper.handler_sock ?? s;
@@ -9781,6 +10121,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     s.submitHttp2StreamingResponseHeaders(stream_id,
                         rv."code" ?? 200, resp_hdr);
                     headers_submitted = True;
+                    # the event stream of the response that the filter accepted is sent through the socket of the
+                    # request from here on, by the handler or by the server's stream for its event source: only after
+                    # the server's header of the response, and the socket still starts no response (qore#9253)
+                    request_helper.handOverResponseStream(headers_submitted);
                     # the handler's socket of the stream ends it gracefully from now on (qore#7214)
                     request_helper.markStreamResponseStarted();
                     if (wake_cb) {
@@ -11029,6 +11373,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             hash<auto> header_info) {
         *hash<HttpServerAsyncIo::HttpRequestResultInfo> rv;
         *HttpServer server_hold = serv;
+        # while the server has a response filter, every request takes the full path, whose response the filter sees:
+        # the inline path does not send its response through sendReply() (qore#9253)
+        if (server_hold && server_hold.hasResponseFilter()) {
+            return NOTHING;
+        }
         *AbstractHttpRequestHandler handler = findHandlerForInlineCheck(hdr, header_info);
         # the authenticator that the request starts with is read once for canHandleInline() and the request (the
         # request is processed on this thread)
@@ -11096,6 +11445,11 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             if (!serv) {
                 return <HttpServerAsyncIo::HttpRequestResultInfo>{"close": True};
             }
+            # a response filter that was set while the handler answered: the inline path does not hand its response
+            # to the filter, so it is not sent (qore#9253)
+            if (serv.hasResponseFilter()) {
+                return inlineResponseRefused(cx, hdr, handler, resp);
+            }
             if ((resp.body instanceof InputStream) || resp.chunked_body || resp.send_callback) {
                 throw "INLINE-HANDLER-ERROR", "the handler returned a streamed message body; an inline handler must "
                     "return the message body as a string or binary value";
@@ -11138,8 +11492,14 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 "request_hold": serv,
             };
         } catch (hash<ExceptionInfo> ex) {
-            string err = sprintf("inline handler %s: %s: %s", (handler ? get_class_name(handler) : "NOTHING"), ex.err, ex.desc);
-            logErrorIntern("%s", err);
+            logErrorIntern("inline handler %s: %s: %s: %s", (handler ? get_class_name(handler) : "NOTHING"), get_ex_pos(ex), ex.err, ex.desc);
+            # the error response has the handler's error and its description: not sent without the filter when a
+            # response filter was set while the handler answered (qore#9253)
+            if (serv && serv.hasResponseFilter()) {
+                return inlineResponseRefused(cx, hdr, handler);
+            }
+            # the response gives the client the error and its description, as for a handler on the full path; the
+            # class of the handler and the location of the error are only logged (qore#6780, qore#9253)
             return <HttpServerAsyncIo::HttpRequestResultInfo>{
                 "code": 500,
                 "status_message": HttpCodes{500},
@@ -11147,10 +11507,41 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                     "Content-Type": MimeTypeText,
                     "Connection": "close",
                 },
-                "body": hdr.method == "HEAD" ? NOTHING : err,
+                "body": hdr.method == "HEAD" ? NOTHING : sprintf("%s: %s", ex.err, ex.desc),
                 "close": True,
             };
         }
+    }
+
+    #! Returns the response of an inline request whose server got a response filter while the handler answered it
+    /** The inline path does not hand its response to the filter (see HttpServer::setResponseFilter()), so the
+        handler's response is not sent (fails closed): the request gets a 500 response with a fixed body and the
+        connection closed, as for a response that the filter refuses, and the response's \c after_send is called
+        with @ref False (qore#9253)
+
+        @param cx the connection context
+        @param hdr the request header
+        @param handler the handler that answered the request
+        @param resp the handler's response, if it gave one
+    */
+    private:internal hash<HttpServerAsyncIo::HttpRequestResultInfo> inlineResponseRefused(hash<auto> cx,
+            hash<auto> hdr, AbstractHttpRequestHandler handler, *hash<HttpResponseInfo> resp) {
+        logErrorIntern("inline handler %s: a response filter was set while the handler answered the request; its "
+            "response is not sent", get_class_name(handler));
+        if (resp.after_send) {
+            ResponseAfterSendNotifier notifier(resp.after_send, cx, handler, self);
+            notifier.notify(False);
+        }
+        return <HttpServerAsyncIo::HttpRequestResultInfo>{
+            "code": 500,
+            "status_message": HttpCodes{500},
+            "hdr": {
+                "Content-Type": MimeTypeText,
+                "Connection": "close",
+            },
+            "body": hdr.method == "HEAD" ? NOTHING : "the response could not be sent",
+            "close": True,
+        };
     }
 
     #! stop listeners if there are no handlers
@@ -15143,8 +15534,31 @@ class Http3HandlerSocket inherits Qore::Socket {
         self.send_error = send_error;
     }
 
+    #! Makes this socket refuse to start or send a response while the server has a response filter, as the socket
+    #! of the request of a handler of restricted code does (qore#9253)
+    /** For trusted code that runs restricted code for the request of this socket (such as
+        \c ConnectHandler of the Connect module for a method that restricted code registered): from now on, for
+        the current request, every method of the socket that starts or sends a response raises an exception while the
+        server has a response filter (see
+        @ref HttpServer::HttpServer::setResponseFilter() "HttpServer::setResponseFilter()").  It cannot be undone
+        for the request; code that only restricts what it sends may call it.
+
+        @return @ref True "True" if the server has a response filter now (the code should then return its response
+        instead, which the filter sees); also @ref True "True" if this cannot be decided
+
+        @note the result tells the caller, also restricted code that calls it on the socket of its own request, whether
+        the server has a response filter now (not the filter itself); restricted code learns the same from the
+        refusal of a send
+
+        @since HttpServer 1.10
+    */
+    bool restrictResponseSends() {
+        return rh ? rh.restrictResponseSends() : True;
+    }
+
     #! Sends the error through the controller on this socket's stream
     final sendErrorResponse(int status, hash<auto> hdr, *data body, *InputStream input_stream) {
+        checkSend("sendErrorResponse");
         send_error(self, status, hdr, body, input_stream);
     }
 
@@ -15254,6 +15668,7 @@ class Http3HandlerSocket inherits Qore::Socket {
     AbstractPollOperation<auto> startPollQuicSendResponse(int session_id, int stream_id, int status_code,
             *hash<auto> headers, *data body) {
         checkStream(session_id, stream_id);
+        checkSend("startPollQuicSendResponse");
         # the poll operation submits the response when it runs, which the handler socket does not see: the
         # response is not recorded as started (qoretechnologies/qore#7212)
         return real.startPollQuicSendResponse(session_id, stream_id, status_code, headers, body);
@@ -15271,6 +15686,7 @@ class Http3HandlerSocket inherits Qore::Socket {
 
     nothing submitQuicResponse(int session_id, int stream_id, int status_code, *hash<auto> headers, *data body) {
         checkStream(session_id, stream_id);
+        checkSend("submitQuicResponse");
         real.submitQuicResponse(session_id, stream_id, status_code, headers, body);
         # the response is started once the call has succeeded (qoretechnologies/qore#7212)
         if (session_id == self.session_id && stream_id == self.stream_id) {
@@ -15323,6 +15739,7 @@ class Http3HandlerSocket inherits Qore::Socket {
     AbstractPollOperation<auto> startPollQuicSendStreamingResponse(int session_id, int stream_id, int status_code,
             *hash<auto> headers, InputStream body, *int chunk_size) {
         checkStream(session_id, stream_id);
+        checkSend("startPollQuicSendStreamingResponse");
         # the poll operation submits the response when it runs, which the handler socket does not see: the
         # response is not recorded as started (qoretechnologies/qore#7212)
         return real.startPollQuicSendStreamingResponse(session_id, stream_id, status_code, headers, body, chunk_size);
@@ -15330,6 +15747,7 @@ class Http3HandlerSocket inherits Qore::Socket {
 
     nothing submitQuicResponseStreaming(int session_id, int stream_id, int status_code, *hash<auto> headers) {
         checkStream(session_id, stream_id);
+        checkSend("submitQuicResponseStreaming");
         real.submitQuicResponseStreaming(session_id, stream_id, status_code, headers);
         # the response is started once the call has succeeded (qoretechnologies/qore#7212)
         if (session_id == self.session_id && stream_id == self.stream_id) {
@@ -15339,6 +15757,7 @@ class Http3HandlerSocket inherits Qore::Socket {
 
     int submitQuicStreamWebSocketClose(int session_id, int stream_id, binary frame, softbool end_stream = False) {
         checkStream(session_id, stream_id);
+        checkSend("submitQuicStreamWebSocketClose", False);
         return real.submitQuicStreamWebSocketClose(session_id, stream_id, frame, end_stream);
     }
 
@@ -15349,6 +15768,10 @@ class Http3HandlerSocket inherits Qore::Socket {
 
     int submitQuicStreamData(int session_id, int stream_id, *data body, softbool end_stream = False) {
         checkStream(session_id, stream_id);
+        # the end of the stream without data sends nothing of a response (qore#9253)
+        if (exists body && body.size()) {
+            checkSend("submitQuicStreamData", False);
+        }
         return real.submitQuicStreamData(session_id, stream_id, body, end_stream);
     }
 
@@ -15360,6 +15783,7 @@ class Http3HandlerSocket inherits Qore::Socket {
     int submitQuicStreamingResponseWithStream(int session_id, int stream_id, int status_code, *hash<auto> headers,
             InputStream body) {
         checkStream(session_id, stream_id);
+        checkSend("submitQuicStreamingResponseWithStream");
         auto rv = real.submitQuicStreamingResponseWithStream(session_id, stream_id, status_code, headers, body);
         # the response is started once the call has succeeded and taken the response (0); with 1, nothing was
         # submitted (qoretechnologies/qore#7212)
@@ -15391,6 +15815,7 @@ class Http3HandlerSocket inherits Qore::Socket {
 
     nothing submitQuicConnectResponse(int session_id, int stream_id, int status_code, *hash<auto> headers) {
         checkStream(session_id, stream_id);
+        checkSend("submitQuicConnectResponse");
         real.submitQuicConnectResponse(session_id, stream_id, status_code, headers);
         # the response is started once the call has succeeded (qoretechnologies/qore#7212)
         if (session_id == self.session_id && stream_id == self.stream_id) {
@@ -15455,6 +15880,7 @@ class Http3HandlerSocket inherits Qore::Socket {
 
     nothing submitQuicDatagram(int session_id, int stream_id, binary data) {
         checkStream(session_id, stream_id);
+        checkSend("submitQuicDatagram");
         real.submitQuicDatagram(session_id, stream_id, data);
     }
 
@@ -15536,6 +15962,21 @@ class Http3HandlerSocket inherits Qore::Socket {
         }
         ended = False;
         return False;
+    }
+
+    #! Raises an exception if the handler may not start or send a response through this object (qore#9253)
+    /** While the server has a response filter, a handler of restricted code sends no response through the socket of
+        its request: it returns it, and the filter sees it (see HandlerSocketState::setResponseSendGate()); after the
+        server handed it the stream of the response that the filter accepted, it sends on that stream only and starts
+        no response
+
+        @param method the method
+        @param starts False for a method that sends on the started stream of the request (data, the end of the stream)
+    */
+    private:internal checkSend(string method, bool starts = True) {
+        if (rh) {
+            rh.checkResponseSend("HTTP3-HANDLER-SOCKET-ERROR", method, starts);
+        }
     }
 
     #! Raises an exception for a method that ends the whole session of the handler's request (qore#7215)
@@ -15634,8 +16075,31 @@ class Http2HandlerSocket inherits Qore::Socket {
         self.send_error = send_error;
     }
 
+    #! Makes this socket refuse to start or send a response while the server has a response filter, as the socket
+    #! of the request of a handler of restricted code does (qore#9253)
+    /** For trusted code that runs restricted code for the request of this socket (such as
+        \c ConnectHandler of the Connect module for a method that restricted code registered): from now on, for
+        the current request, every method of the socket that starts or sends a response raises an exception while the
+        server has a response filter (see
+        @ref HttpServer::HttpServer::setResponseFilter() "HttpServer::setResponseFilter()").  It cannot be undone
+        for the request; code that only restricts what it sends may call it.
+
+        @return @ref True "True" if the server has a response filter now (the code should then return its response
+        instead, which the filter sees); also @ref True "True" if this cannot be decided
+
+        @note the result tells the caller, also restricted code that calls it on the socket of its own request, whether
+        the server has a response filter now (not the filter itself); restricted code learns the same from the
+        refusal of a send
+
+        @since HttpServer 1.10
+    */
+    bool restrictResponseSends() {
+        return rh ? rh.restrictResponseSends() : True;
+    }
+
     #! Sends the error through the controller on this socket's stream
     final sendErrorResponse(int status, hash<auto> hdr, *data body, *InputStream input_stream) {
+        checkSend("sendErrorResponse");
         send_error(self, status, hdr, body, input_stream);
     }
 
@@ -15810,6 +16274,28 @@ class Http2HandlerSocket inherits Qore::Socket {
         refuseHttp1("sendHTTPChunkedBodyTrailer");
     }
 
+    #! Raises an exception if the handler may not start or send a response through this object (qore#9253)
+    /** While the server has a response filter, a handler of restricted code sends no response through the socket of
+        its request: it returns it, and the filter sees it (see HandlerSocketState::setResponseSendGate()); after the
+        server handed it the stream of the response that the filter accepted, it sends on that stream only and starts
+        no response (also no promised stream)
+
+        @param method the method
+        @param starts False for a method that sends on the started stream of the request (data, trailers, the end of
+        a WebSocket stream)
+        @param stream_id the stream of a method that sends on a stream
+    */
+    private:internal checkSend(string method, bool starts = True, *int stream_id) {
+        if (rh) {
+            rh.checkResponseSend("HTTP2-HANDLER-SOCKET-ERROR", method, starts);
+            # after the hand-over, the data of a stream that the handler promised before the server had a filter is
+            # another response
+            if (!starts && exists stream_id && stream_id != self.stream_id && rh.responseSendsOwnStreamOnly()) {
+                rh.checkResponseSend("HTTP2-HANDLER-SOCKET-ERROR", method, True);
+            }
+        }
+    }
+
     #! Raises the error of the connection's socket for an HTTP/1 message method
     private:internal static refuseHttp1(string method) {
         throw "HTTP2-ERROR", sprintf("HTTP/1 message attempted on HTTP/2 connection (Socket::%s)", method);
@@ -15819,6 +16305,7 @@ class Http2HandlerSocket inherits Qore::Socket {
     AbstractPollOperation<auto> startPollSendHttp2Response(int stream_id, int status_code, *hash<auto> headers,
             *data body) {
         checkStream(stream_id);
+        checkSend("startPollSendHttp2Response");
         # the poll operation submits the response when it runs, which the handler socket does not see: the
         # response is not recorded as started (qoretechnologies/qore#7212)
         return real.startPollSendHttp2Response(stream_id, status_code, headers, body);
@@ -15827,6 +16314,7 @@ class Http2HandlerSocket inherits Qore::Socket {
     AbstractPollOperation<auto> startPollSendHttp2StreamingResponse(int stream_id, int status_code,
             *hash<auto> headers, InputStream body, *int chunk_size) {
         checkStream(stream_id);
+        checkSend("startPollSendHttp2StreamingResponse");
         # the poll operation submits the response when it runs, which the handler socket does not see: the
         # response is not recorded as started (qoretechnologies/qore#7212)
         return real.startPollSendHttp2StreamingResponse(stream_id, status_code, headers, body, chunk_size);
@@ -15834,6 +16322,7 @@ class Http2HandlerSocket inherits Qore::Socket {
 
     int submitHttp2PushPromise(int stream_id, string path, *hash<auto> headers) {
         checkStream(stream_id);
+        checkSend("submitHttp2PushPromise");
         int promised = real.submitHttp2PushPromise(stream_id, path, headers);
         # the promised stream is the handler's own as well
         addPromisedStream(promised);
@@ -15842,6 +16331,7 @@ class Http2HandlerSocket inherits Qore::Socket {
 
     nothing submitHttp2Response(int stream_id, int status_code, *hash<auto> headers, *data body) {
         checkStream(stream_id);
+        checkSend("submitHttp2Response");
         real.submitHttp2Response(stream_id, status_code, headers, body);
         # the response is started once the call has succeeded: a refused response leaves the stream to be
         # reset by close() (qoretechnologies/qore#7212)
@@ -15852,6 +16342,7 @@ class Http2HandlerSocket inherits Qore::Socket {
 
     nothing submitHttp2ConnectResponse(int stream_id, int status_code, *hash<auto> headers) {
         checkStream(stream_id);
+        checkSend("submitHttp2ConnectResponse");
         real.submitHttp2ConnectResponse(stream_id, status_code, headers);
         # the response is started once the call has succeeded: a refused response leaves the stream to be
         # reset by close() (qoretechnologies/qore#7212)
@@ -15862,6 +16353,7 @@ class Http2HandlerSocket inherits Qore::Socket {
 
     AbstractPollOperation<auto> startPollSendHttp2ConnectResponse(int stream_id, int status_code, *hash<auto> headers) {
         checkStream(stream_id);
+        checkSend("startPollSendHttp2ConnectResponse");
         # the poll operation submits the response when it runs, which the handler socket does not see: the
         # response is not recorded as started (qoretechnologies/qore#7212)
         return real.startPollSendHttp2ConnectResponse(stream_id, status_code, headers);
@@ -15879,6 +16371,7 @@ class Http2HandlerSocket inherits Qore::Socket {
 
     nothing submitHttp2StreamingResponseHeaders(int stream_id, int status_code, *hash<auto> headers) {
         checkStream(stream_id);
+        checkSend("submitHttp2StreamingResponseHeaders");
         real.submitHttp2StreamingResponseHeaders(stream_id, status_code, headers);
         # the response is started once the call has succeeded: a refused response leaves the stream to be
         # reset by close() (qoretechnologies/qore#7212)
@@ -15889,11 +16382,16 @@ class Http2HandlerSocket inherits Qore::Socket {
 
     nothing sendHttp2StreamData(int stream_id, *binary data, softbool end_stream = False) {
         checkStream(stream_id);
+        # the end of the stream without data sends nothing of a response (qore#9253)
+        if (exists data && data.size()) {
+            checkSend("sendHttp2StreamData", False, stream_id);
+        }
         real.sendHttp2StreamData(stream_id, data, end_stream);
     }
 
     int sendHttp2StreamWebSocketClose(int stream_id, binary frame, softbool end_stream = False) {
         checkStream(stream_id);
+        checkSend("sendHttp2StreamWebSocketClose", False, stream_id);
         return real.sendHttp2StreamWebSocketClose(stream_id, frame, end_stream);
     }
 
@@ -15904,6 +16402,7 @@ class Http2HandlerSocket inherits Qore::Socket {
 
     nothing sendHttp2Trailers(int stream_id, hash<string, string> trailers) {
         checkStream(stream_id);
+        checkSend("sendHttp2Trailers");
         real.sendHttp2Trailers(stream_id, trailers);
     }
 
@@ -15928,6 +16427,7 @@ class Http2HandlerSocket inherits Qore::Socket {
 
     int submitHttp2StreamingResponseWithStream(int stream_id, int status_code, *hash<auto> headers, InputStream body) {
         checkStream(stream_id);
+        checkSend("submitHttp2StreamingResponseWithStream");
         auto rv = real.submitHttp2StreamingResponseWithStream(stream_id, status_code, headers, body);
         # the response is started once the call has succeeded and taken the response (0): a refused response, or
         # one that was not submitted (1), leaves the stream to be reset by close() (qoretechnologies/qore#7212)
@@ -16215,6 +16715,28 @@ class Http1HandlerSocket inherits Qore::Socket {
         self.gen = gen;
         self.max_to = max_to;
         self.stream_max_body = stream_max_body;
+    }
+
+    #! Makes this socket refuse to start or send a response while the server has a response filter, as the socket
+    #! of the request of a handler of restricted code does (qore#9253)
+    /** For trusted code that runs restricted code for the request of this socket (such as
+        \c ConnectHandler of the Connect module for a method that restricted code registered): from now on, for
+        the current request, every method of the socket that starts or sends a response raises an exception while the
+        server has a response filter (see
+        @ref HttpServer::HttpServer::setResponseFilter() "HttpServer::setResponseFilter()").  It cannot be undone
+        for the request; code that only restricts what it sends may call it.
+
+        @return @ref True "True" if the server has a response filter now (the code should then return its response
+        instead, which the filter sees); also @ref True "True" if this cannot be decided
+
+        @note the result tells the caller, also restricted code that calls it on the socket of its own request, whether
+        the server has a response filter now (not the filter itself); restricted code learns the same from the
+        refusal of a send
+
+        @since HttpServer 1.10
+    */
+    bool restrictResponseSends() {
+        return rh.restrictResponseSends();
     }
 
     #! Returns the object's own character encoding: the connection's until setEncoding() is called
@@ -19273,6 +19795,37 @@ class RequestHelper {
         }
     }
 
+    #! Lets the socket of the request send on the stream of the response that the response filter accepted (see
+    #! HandlerSocketState::handOverResponseStream())
+    /** Called when the server hands the handler that stream, after the server sent the header of its response
+        (qore#9253)
+
+        @param header_sent True if the server sent the header of the response on the stream; the stream is not
+        handed over otherwise (fails closed: the socket then sends nothing while the server has a filter)
+    */
+    handOverResponseStream(bool header_sent) {
+        if (header_sent && hs_state) {
+            hs_state.handOverResponseStream();
+        }
+    }
+
+    #! Returns True if the socket of the request refused to start or send a response for the request (qore#9253)
+    /** While the server has a response filter, the socket of the request of a handler of restricted code sends no
+        response (see HandlerSocketState::setResponseSendGate()): a handler that returns \c reply_sent after a send
+        of its socket was refused has not sent its response; one that sent its response before the server had a
+        filter has
+    */
+    bool handlerResponseSendsRefused() {
+        return hs_state && hs_state.responseSendsRefused();
+    }
+
+    #! Records that the response filter saw the response that the server sends for the request (qore#9253)
+    noteResponseFiltered() {
+        if (hs_state) {
+            hs_state.noteResponseFiltered();
+        }
+    }
+
     #! Records that the server started the response of the request of an HTTP/2 or HTTP/3 stream
     markStreamResponseStarted() {
         HandlerSocketState st = hs_state ?? (hs_state = new HandlerSocketState());
@@ -19405,6 +19958,31 @@ class RequestHelper {
     }
 }
 
+#! Whether a server has a response filter (see HttpServer::setResponseFilter()), as the sockets of the requests of
+#! its handlers of restricted code see it (qore#9253)
+/** The server keeps one object, which it updates when its filter is set or removed, and gives it to the state of the
+    socket of each request of a handler of restricted code (see HandlerSocketState::setResponseSendGate()): the
+    socket refuses to start or send a response while the object reports a filter, so that a filter that is set while
+    the handler runs bounds what it sends afterwards.  The object refers to nothing else, so that a socket that a
+    handler keeps does not keep the server.
+*/
+class ResponseFilterGate {
+    private:internal {
+        #! True while the server has a response filter
+        bool active = False;
+    }
+
+    #! Records whether the server has a response filter
+    set(bool active) {
+        self.active = active;
+    }
+
+    #! Returns True while the server has a response filter
+    bool isActive() {
+        return active;
+    }
+}
+
 #! The state of the socket that the handler of a request gets (qore#7305)
 /** Held by the server's per-request object (RequestHelper) and referenced by the handler's socket of the request
     (Http1HandlerSocket, Http2HandlerSocket, Http3HandlerSocket) in a private:internal member: only the server's code
@@ -19452,6 +20030,19 @@ class HandlerSocketState {
         int h1_max_to = 30000;
         #! the connection's socket of the current request, which the server keeps; never given to handler code
         *Socket h1_real;
+        #! the server's response filter state for a request of a handler of restricted code: while it reports a
+        #! filter, the sends that start or send a response are refused (see setResponseSendGate(); qore#9253)
+        *ResponseFilterGate send_gate;
+        #! True once the server handed the handler the stream of a response that the filter accepted: while the gate
+        #! reports a filter, the socket then sends on that stream only and starts no response (qore#9253)
+        bool send_handed_over = False;
+        #! True once a send of the socket was refused for the request (see checkResponseSend(); qore#9253)
+        bool send_refused = False;
+        #! the server's response filter state, for every request: restrictResponseSends() makes it bound the sends
+        #! of the socket (qore#9253)
+        *ResponseFilterGate server_gate;
+        #! True once a response filter saw the response that the server sends for the request (qore#9253)
+        bool response_filtered = False;
     }
 
 
@@ -19467,6 +20058,89 @@ class HandlerSocketState {
         h1_head = head;
         h1_http10 = http10;
         h1_gen = 1;
+    }
+
+    #! Sets the response filter state that bounds the sends of the request's socket, or removes it (qore#9253)
+    /** The server sets it for each request: the state of its response filter for a request of a handler of restricted
+        code (see AbstractHttpRequestHandler::handlerCodeIsRestricted()), @ref nothing for any other request; and
+        removes it when it hands the stream of a response that the filter accepted to the handler (a WebSocket
+        connection, an event stream).  While it is set and reports a filter, every method of the socket that starts or
+        sends a response raises an exception (see checkResponseSend()): the handler's response is the one that it
+        returns, which the filter sees.  It stays set after the handler returns, so that a thread of the handler that
+        keeps the socket cannot send a response before the server sends the filter's, and after the server hands the
+        handler the stream of the response (see handOverResponseStream()).  The gate is read at each send, so that a
+        filter that is set while the handler runs bounds its later sends
+    */
+    setResponseSendGate(*ResponseFilterGate gate, *ResponseFilterGate server_gate) {
+        send_gate = gate;
+        self.server_gate = server_gate;
+        send_handed_over = False;
+        send_refused = False;
+        response_filtered = False;
+    }
+
+    #! Makes the server's response filter state bound the sends of the socket for the current request, as for a
+    #! handler of restricted code (see setResponseSendGate()); returns True if the server has a filter now
+    /** Called through the socket's restrictResponseSends() by trusted code that runs restricted code for the request
+        (qore#9253); fails closed: True if the state of the server is not known
+    */
+    bool restrictResponseSends() {
+        if (!send_gate) {
+            if (!server_gate) {
+                return True;
+            }
+            send_gate = server_gate;
+        }
+        return send_gate.isActive();
+    }
+
+    #! Records that the response filter saw the response that the server sends for the request
+    noteResponseFiltered() {
+        response_filtered = True;
+    }
+
+    #! Records that the server handed the handler the stream of a response that the filter accepted (qore#9253)
+    /** Called after the server sent the header of the response (the 101 response, the response to an extended
+        CONNECT, the header of an event stream): while the gate reports a filter, the socket then sends the data, the
+        WebSocket close frame and the end of that stream only, and still starts no response (no response, interim
+        response, trailers, datagram, promised stream or error response).  Only for a response that a filter saw (see
+        noteResponseFiltered()): a stream that was handed over when the server had no filter sends nothing once a
+        filter is set
+    */
+    handOverResponseStream() {
+        # only the stream of a response that a filter saw: a stream that the server handed over when it had no filter
+        # sends nothing once a filter is set, as a response that was started before the filter
+        send_handed_over = response_filtered;
+    }
+
+    #! Raises an exception if the request's socket may not start or send a response (see setResponseSendGate())
+    /** @param err the error code of the exception
+        @param method the method of the socket
+        @param starts True for a method that starts a response (or an interim response, a promised stream or an
+        error response), which stays refused after the server handed the handler the stream of its response; False
+        for one that sends on the started stream of the request (its data, its trailers, its end)
+    */
+    checkResponseSend(string err, string method, bool starts = True) {
+        *ResponseFilterGate gate = send_gate;
+        if (gate && gate.isActive() && (starts || !send_handed_over)) {
+            send_refused = True;
+            throw err, sprintf("Socket::%s(): the server has a response filter: a handler of restricted code gives "
+                "its response as the return value of handleRequest(), which the filter sees, and sends none through "
+                "the socket of its request%s", method, send_handed_over
+                    ? "; it sends only on the stream of the response that the filter accepted"
+                    : "");
+        }
+    }
+
+    #! Returns True if the socket refused a send for the current request (see checkResponseSend())
+    bool responseSendsRefused() {
+        return send_refused;
+    }
+
+    #! Returns True if the socket may send only on the stream of the request's response (see handOverResponseStream())
+    bool responseSendsOwnStreamOnly() {
+        *ResponseFilterGate gate = send_gate;
+        return send_handed_over && gate && gate.isActive();
     }
 
     #! Ends the socket of the current HTTP/1.x request when no send or read of it is in progress (qore#7305)
@@ -19619,6 +20293,7 @@ class HandlerSocketState {
 
     #! Takes the given number of bytes of the body of a response with a Content-Length that the handler sends
     synchronized h1TakeSend(string method, int size) {
+        checkResponseSend("HTTP-HANDLER-SOCKET-ERROR", method, False);
         if (h1_resp != Http1ResponseState::Length) {
             throw "HTTP-HANDLER-SOCKET-ERROR", sprintf("Socket::%s(): %s", method,
                 (h1_resp == Http1ResponseState::None)
@@ -19640,6 +20315,7 @@ class HandlerSocketState {
 
     #! Ends a chunked body that the handler sends after a header with chunked framing
     synchronized h1EndChunked(string method) {
+        checkResponseSend("HTTP-HANDLER-SOCKET-ERROR", method, False);
         if (h1_resp != Http1ResponseState::Chunked) {
             throw "HTTP-HANDLER-SOCKET-ERROR", sprintf("Socket::%s(): a chunked body is sent after a header with "
                 "chunked framing (Socket::sendHTTPResponseHeader())", method);
@@ -19660,6 +20336,7 @@ class HandlerSocketState {
         @throw HTTP-HANDLER-SOCKET-ERROR a response was sent or started; the response or its framing is not valid
     */
     synchronized bool h1StartResponse(string method, int status, hash<auto> headers, int kind, *int body_size) {
+        checkResponseSend("HTTP-HANDLER-SOCKET-ERROR", method);
         if (h1_resp != Http1ResponseState::None) {
             h1Refuse(method, h1_resp == Http1ResponseState::Length || h1_resp == Http1ResponseState::Chunked
                 ? "the response to the HTTP/1.x request of this socket has been started"
