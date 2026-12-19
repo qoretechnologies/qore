@@ -18,6 +18,7 @@
 %requires HttpServer
 
 %requires json
+%requires ../../RefusedQuicPort.qm
 
 %exec-class Main
 
@@ -123,9 +124,10 @@ public class Main inherits QUnit::Test {
             ConnectionProvider::ConnectionSchemeCache::getScheme("sap4hanarests").display_name);
         # a hard-coded port encodes an assumption about the machine that the test cannot verify; ports in
         # common use (8080 above all) are occupied on many developer machines, and connecting to whatever is
-        # listening there produces an unrelated error.  Reserve an unused one instead
-        int port = get_free_port();
-        string url = sprintf("http://localhost:%d", port);
+        # listening there produces an unrelated error.  Hold a refused port instead
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        string url = sprintf("http://127.0.0.1:%d", refused.port);
         Sap4HanaRestConnection swsc("test", "test", url, {}, ("apikey": "x"));
         assertEq(True, swsc instanceof Sap4HanaRestConnection);
 
@@ -144,7 +146,9 @@ public class Main inherits QUnit::Test {
     */
     oauth2FeatureTest() {
         checkModule();
-        string url = sprintf("http://localhost:%d", get_free_port());
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        string url = sprintf("http://127.0.0.1:%d", refused.port);
 
         Sap4HanaRestConnection oauth2("test", "test", url, {}, {
             "client_id": "client-id",

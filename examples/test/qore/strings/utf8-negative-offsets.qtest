@@ -1,0 +1,589 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class Utf8NegativeOffsetsTest
+
+#! Differential, invalid-UTF-8, boundary, and scan-byte regression tests for negative UTF-8 offsets
+#! in index(), splice()/extract(), substr()/compute_substr_range(), and ord()/getUnicodePoint() (qore#8918).
+class Utf8NegativeOffsetsTest inherits QUnit::Test {
+    constructor() : Test("Utf8NegativeOffsetsTest", "1.0", \ARGV) {
+        addTestCase("negative offset parity: index/find", \indexNegParityTest());
+        addTestCase("negative offset parity: splice/extract (all 3 overloads)", \spliceNegParityTest());
+        addTestCase("negative offset parity: substr (1-arg and 2-arg)", \substrNegParityTest());
+        addTestCase("negative offset parity: getUnicodePoint()", \getUnicodePointNegParityTest());
+        addTestCase("invalid UTF-8 detection (prefix, middle, suffix, and no mutation)", \invalidUtf8NegTest());
+        addTestCase("scan-byte budget: negative index()", \scanBytesNegIndexTest());
+        addTestCase("scan-byte budget: negative splice() 1/2/3-arg", \scanBytesNegSpliceTest());
+        addTestCase("scan-byte budget: negative substr() 1/2-arg", \scanBytesNegSubstrTest());
+        addTestCase("scan-byte budget: negative getUnicodePoint()", \scanBytesNegGetUnicodePointTest());
+        addTestCase("SWAR boundary and large negative offset parity/validation", \swarBoundaryTest());
+        addTestCase("uncached ASCII-prefix negative offset parity", \uncachedNegParityTest());
+        addTestCase("dense and mixed multibyte UTF-8 adaptive fallback parity", \denseMultibyteAdaptiveFallbackTest());
+        set_return_value(main());
+    }
+
+    indexNegParityTest() {
+        # Empty string
+        string empty = "";
+        assertEq(-1, empty.find(";", -1));
+        assertEq(-1, empty.find(";", -100));
+        assertEq(0, empty.find("", -1));
+
+        # Multi-byte UTF-8: 0:é 1:a 2:; 3:€ 4:b 5:; 6:😀 7:c 8:; 9:d (len 10)
+        string u = "éa;€b;😀c;d";
+        assertEq(10, u.length());
+        assertEq(-1, u.find(";", -1));
+        assertEq(8, u.find(";", -2));
+        assertEq(8, u.find(";", -3));
+        assertEq(8, u.find(";", -4));
+        assertEq(5, u.find(";", -5));
+        assertEq(5, u.find(";", -7));
+        assertEq(2, u.find(";", -8));
+        assertEq(2, u.find(";", -10));
+        assertEq(2, u.find(";", -11));
+        assertEq(2, u.find(";", -1000000));
+        assertEq(2, u.find(";", -9223372036854775807 - 1));
+        assertEq(6, u.find("😀", -4));
+        assertEq(-1, u.find("😀", -3));
+        assertEq(-1, u.find("Z", -5));
+        assertEq(-1, u.find("Z", -100));
+
+        # Pure-ASCII UTF-8
+        string a = "ab;cd;ef;g";
+        assertEq(8, a.find(";", -2));
+        assertEq(-1, a.find(";", -1));
+        assertEq(2, a.find(";", -100));
+
+        # Non-UTF-8 multibyte (UTF-16BE)
+        string u16 = convert_encoding("éa;€b;c", "UTF-16BE");
+        assertEq(5, index(u16, ";", -2));
+        assertEq(2, index(u16, ";", -5));
+        assertEq(2, index(u16, ";", -100));
+    }
+
+    spliceNegParityTest() {
+        # 1-arg splice/extract: offset < 0
+        # 0:é 1:a 2:€ 3:b 4:😀 5:c (len 6)
+        foreach hash<auto> tc in ((
+            {"off": -1, "rem": "éa€b😀", "ext": "c"},
+            {"off": -2, "rem": "éa€b", "ext": "😀c"},
+            {"off": -6, "rem": "", "ext": "éa€b😀c"},
+            {"off": -7, "rem": "", "ext": "éa€b😀c"},
+            {"off": -9223372036854775807 - 1, "rem": "", "ext": "éa€b😀c"},
+        )) {
+            string s = "éa€b😀c";
+            assertEq(tc.ext, extract s, tc.off);
+            assertEq(tc.rem, s);
+        }
+
+        # Empty string 1/2/3-arg splice
+        string e1 = "";
+        assertEq("", extract e1, -1);
+        assertEq("", e1);
+        string e2 = "";
+        assertEq("", extract e2, -1, -1);
+        assertEq("", e2);
+        string e3 = "";
+        assertEq("", extract e3, -1, 1, "X");
+        assertEq("X", e3);
+
+        # 2-arg splice/extract: (offset < 0, num >= 0), (offset < 0, num < 0), (offset >= 0, num < 0)
+        foreach hash<auto> tc in ((
+            {"off": -4, "num": 2, "rem": "éa😀c", "ext": "€b"},
+            {"off": -4, "num": 0, "rem": "éa€b😀c", "ext": ""},
+            {"off": -4, "num": 100, "rem": "éa", "ext": "€b😀c"},
+            {"off": -10, "num": 2, "rem": "€b😀c", "ext": "éa"},
+            {"off": -5, "num": -2, "rem": "é😀c", "ext": "a€b"},
+            {"off": -2, "num": -2, "rem": "éa€b😀c", "ext": ""},
+            {"off": -2, "num": -5, "rem": "éa€b😀c", "ext": ""},
+            {"off": -10, "num": -2, "rem": "😀c", "ext": "éa€b"},
+            {"off": -10, "num": -10, "rem": "éa€b😀c", "ext": ""},
+            {"off": 1, "num": -2, "rem": "é😀c", "ext": "a€b"},
+            {"off": 0, "num": -1, "rem": "c", "ext": "éa€b😀"},
+            {"off": 4, "num": -2, "rem": "éa€b😀c", "ext": ""},
+            {"off": 4, "num": -5, "rem": "éa€b😀c", "ext": ""},
+            {"off": 10, "num": -2, "rem": "éa€b😀c", "ext": ""},
+        )) {
+            string s = "éa€b😀c";
+            assertEq(tc.ext, (extract s, tc.off, tc.num), sprintf("2-arg off=%d num=%d", tc.off, tc.num));
+            assertEq(tc.rem, s, sprintf("2-arg rem off=%d num=%d", tc.off, tc.num));
+        }
+
+        # 3-arg splice/extract: all negative combinations + grow/shrink/append
+        foreach hash<auto> tc in ((
+            {"off": -4, "num": 2, "repl": "XYZ", "rem": "éaXYZ😀c", "ext": "€b"},
+            {"off": -4, "num": 2, "repl": "!", "rem": "éa!😀c", "ext": "€b"},
+            {"off": -5, "num": -2, "repl": "Q", "rem": "éQ😀c", "ext": "a€b"},
+            {"off": -2, "num": -5, "repl": "Q", "rem": "éa€bQ😀c", "ext": ""},
+            {"off": 1, "num": -2, "repl": "Q", "rem": "éQ😀c", "ext": "a€b"},
+            {"off": 4, "num": -5, "repl": "Q", "rem": "éa€bQ😀c", "ext": ""},
+            {"off": 10, "num": -2, "repl": "Q", "rem": "éa€b😀cQ", "ext": ""},
+            {"off": -10, "num": -2, "repl": "Q", "rem": "Q😀c", "ext": "éa€b"},
+            {"off": -10, "num": -10, "repl": "Q", "rem": "Qéa€b😀c", "ext": ""},
+        )) {
+            string s = "éa€b😀c";
+            assertEq(tc.ext, (extract s, tc.off, tc.num, tc.repl), sprintf("3-arg off=%d num=%d", tc.off, tc.num));
+            assertEq(tc.rem, s, sprintf("3-arg rem off=%d num=%d", tc.off, tc.num));
+        }
+    }
+
+    substrNegParityTest() {
+        # 0:é 1:a 2:€ 3:b 4:😀 5:c (len 6)
+        string u = "éa€b😀c";
+
+        # 1-arg substr (hits QoreStringNode::substr -> compute_substr_range and substr_complex)
+        assertEq("c", u.substr(-1));
+        assertEq("😀c", u.substr(-2));
+        assertEq("éa€b😀c", u.substr(-6));
+        assertEq("", u.substr(-7));
+        assertEq("", u.substr(-9223372036854775807 - 1));
+        assertEq("", "".substr(-1));
+
+        # 2-arg substr: (offset < 0, len >= 0), (offset < 0, len < 0), (offset >= 0, len < 0)
+        assertEq("€b", u.substr(-4, 2));
+        assertEq("€b😀c", u.substr(-4, 100));
+        assertEq("", u.substr(-4, 0));
+        assertEq("", u.substr(-7, 2));
+        assertEq("a€b", u.substr(-5, -2));
+        assertEq("", u.substr(-2, -2));
+        assertEq("", u.substr(-2, -5));
+        assertEq("", u.substr(-7, -2));
+        assertEq("a€b", u.substr(1, -2));
+        assertEq("éa€b😀", u.substr(0, -1));
+        assertEq("", u.substr(4, -2));
+        assertEq("", u.substr(4, -5));
+        assertEq("", u.substr(10, -2));
+
+        # Pure-ASCII UTF-8 substr
+        string a = "abcdef";
+        assertEq("ef", a.substr(-2));
+        assertEq("cd", a.substr(-4, 2));
+        assertEq("bcd", a.substr(-5, -2));
+        assertEq("bcd", a.substr(1, -2));
+        assertEq("", a.substr(-7));
+    }
+
+    getUnicodePointNegParityTest() {
+        # 0:é(0xe9) 1:a(0x61) 2:€(0x20ac) 3:b(0x62) 4:😀(0x1f600) 5:c(0x63)
+        string u = "éa€b😀c";
+        assertEq(0x63, u.getUnicode(-1));
+        assertEq(0x1f600, u.getUnicode(-2));
+        assertEq(0x62, u.getUnicode(-3));
+        assertEq(0x20ac, u.getUnicode(-4));
+        assertEq(0x61, u.getUnicode(-5));
+        assertEq(0xe9, u.getUnicode(-6));
+        assertEq(0xe9, u.getUnicode(-7));
+        assertEq(0xe9, u.getUnicode(-9223372036854775807 - 1));
+        assertEq(0, "".getUnicode(-1));
+
+        # Pure-ASCII UTF-8
+        string a = "abcdef";
+        assertEq(0x66, a.getUnicode(-1));
+        assertEq(0x61, a.getUnicode(-6));
+        assertEq(0x61, a.getUnicode(-100));
+    }
+
+    invalidUtf8NegTest() {
+        list<hash<auto>> bad_cases = (
+            # Invalid bytes in prefix BEFORE negative offset (-2)
+            {"name": "prefix stray 0x80", "raw": ("éa").toBinary() + <80> + ("b;cd").toBinary()},
+            {"name": "prefix 0xff", "raw": <ff> + ("a;bcde").toBinary()},
+            {"name": "prefix overlong", "raw": <c0af> + ("a;bcde").toBinary()},
+            # Invalid bytes in suffix AT/AFTER negative offset (-2)
+            {"name": "suffix stray continuation", "raw": ("éa;b").toBinary() + <80>},
+            {"name": "suffix stray lead", "raw": ("éa;b").toBinary() + <c3>},
+            {"name": "suffix truncated 3-byte", "raw": ("éa;b").toBinary() + <e282>},
+            {"name": "suffix overlong", "raw": ("éa;b").toBinary() + <c0af>},
+            {"name": "suffix surrogate", "raw": ("éa;b").toBinary() + <eda080>},
+            {"name": "suffix >U+10FFFF", "raw": ("éa;b").toBinary() + <f4908080>},
+            {"name": "suffix 4 continuation bytes", "raw": ("éa;b").toBinary() + <80808080>},
+            {"name": "only continuation byte", "raw": <80>},
+        );
+
+        foreach hash<auto> tc in (bad_cases) {
+            binary orig = tc.raw;
+            string s = orig.toString("UTF-8");
+
+            # index() with negative pos
+            assertThrows("INVALID-ENCODING", sub () { s.find(";", -2); }, NOTHING, tc.name + ": find(-2)");
+            assertThrows("INVALID-ENCODING", sub () { s.find("Z", -2); }, NOTHING, tc.name + ": find-miss(-2)");
+
+            # substr() 1-arg and 2-arg with negative offset
+            assertThrows("INVALID-ENCODING", sub () { s.substr(-2); }, NOTHING, tc.name + ": substr(-2)");
+            assertThrows("INVALID-ENCODING", sub () { s.substr(-2, 1); }, NOTHING, tc.name + ": substr(-2, 1)");
+            assertThrows("INVALID-ENCODING", sub () { s.substr(-3, -1); }, NOTHING, tc.name + ": substr(-3, -1)");
+
+            # getUnicodePoint() with negative offset
+            assertThrows("INVALID-ENCODING", sub () { int cp = s.getUnicode(-2); assertEq(-1, cp); }, NOTHING,
+                tc.name + ": getUnicodePoint(-2)");
+
+            # splice/extract 1/2/3-arg: must throw INVALID-ENCODING and NOT mutate
+            string s1 = orig.toString("UTF-8");
+            assertThrows("INVALID-ENCODING", sub () { splice s1, -2; }, NOTHING, tc.name + ": splice(-2)");
+            assertEq(orig, s1.toBinary(), tc.name + ": splice(-2) no mutation");
+
+            string s2 = orig.toString("UTF-8");
+            assertThrows("INVALID-ENCODING", sub () { splice s2, -2, 1; }, NOTHING, tc.name + ": splice(-2, 1)");
+            assertEq(orig, s2.toBinary(), tc.name + ": splice(-2, 1) no mutation");
+
+            string s2n = orig.toString("UTF-8");
+            assertThrows("INVALID-ENCODING", sub () { splice s2n, -3, -1; }, NOTHING, tc.name + ": splice(-3, -1)");
+            assertEq(orig, s2n.toBinary(), tc.name + ": splice(-3, -1) no mutation");
+
+            string s3 = orig.toString("UTF-8");
+            assertThrows("INVALID-ENCODING", sub () { splice s3, -2, 1, "X"; }, NOTHING, tc.name + ": splice(-2, 1, X)");
+            assertEq(orig, s3.toBinary(), tc.name + ": splice(-2, 1, X) no mutation");
+        }
+
+        # Invalid bytes in middle [offset, end_byte) for (offset >= 0, num < 0)
+        binary mid_bad = ("éa").toBinary() + <80> + ("bcde").toBinary();
+        string ms = mid_bad.toString("UTF-8");
+        assertThrows("INVALID-ENCODING", sub () { ms.substr(1, -2); }, NOTHING, "mid-bad substr(1, -2)");
+        string ms2 = mid_bad.toString("UTF-8");
+        assertThrows("INVALID-ENCODING", sub () { splice ms2, 1, -2; }, NOTHING, "mid-bad splice(1, -2)");
+        assertEq(mid_bad, ms2.toBinary(), "mid-bad splice(1, -2) no mutation");
+        string ms3 = mid_bad.toString("UTF-8");
+        assertThrows("INVALID-ENCODING", sub () { splice ms3, 1, -2, "X"; }, NOTHING, "mid-bad splice(1, -2, X)");
+        assertEq(mid_bad, ms3.toBinary(), "mid-bad splice(1, -2, X) no mutation");
+    }
+
+    private code<int()> requireScanCounter() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_get_string_scan_bytes() requires a debug build");
+        }
+        return int sub () {
+            return call_function("dbg_get_string_scan_bytes");
+        };
+    }
+
+    scanBytesNegIndexTest() {
+        code<int()> scanned = requireScanCounter();
+        int n = 200000;
+        string mb = "é" + strmul("a", n) + ";abcd";
+        # Hit case
+        int b1 = scanned();
+        int idx = mb.find(";", -5);
+        int d1 = scanned() - b1;
+        assertEq(n + 1, idx);
+        assertTrue(d1 <= n + 64, sprintf("mb.find(';', -5) scanned %d bytes (expected <= %d, 1 walk)", d1, n + 64));
+
+        # Miss case
+        int b2 = scanned();
+        int miss = mb.find("Z", -5);
+        int d2 = scanned() - b2;
+        assertEq(-1, miss);
+        assertTrue(d2 <= n + 64, sprintf("mb.find('Z', -5) scanned %d bytes (expected <= %d, 1 walk)", d2, n + 64));
+    }
+
+    scanBytesNegSpliceTest() {
+        code<int()> scanned = requireScanCounter();
+        int n = 200000;
+
+        # 1-arg splice(s, -3)
+        string s1 = "é" + strmul("a", n) + ";abcd";
+        int b1 = scanned();
+        splice s1, -3;
+        int d1 = scanned() - b1;
+        assertEq(n + 3, s1.length());
+        assertTrue(d1 <= n + 64, sprintf("splice(s, -3) scanned %d bytes (expected <= %d, 1 walk)", d1, n + 64));
+
+        # 2-arg splice(s, -4, 2)
+        string s2 = "é" + strmul("a", n) + ";abcd";
+        int b2 = scanned();
+        splice s2, -4, 2;
+        int d2 = scanned() - b2;
+        assertEq(n + 4, s2.length());
+        assertTrue(d2 <= n + 64, sprintf("splice(s, -4, 2) scanned %d bytes (expected <= %d, 1 walk)", d2, n + 64));
+
+        # 2-arg splice(s, -5, -2)
+        string s2b = "é" + strmul("a", n) + ";abcd";
+        int b2b = scanned();
+        splice s2b, -5, -2;
+        int d2b = scanned() - b2b;
+        assertEq(n + 3, s2b.length());
+        assertTrue(d2b <= n + 64, sprintf("splice(s, -5, -2) scanned %d bytes (expected <= %d, 1 walk)", d2b, n + 64));
+
+        # 2-arg splice(s, 5, -2)
+        string s2c = "é" + strmul("a", n) + ";abcd";
+        int b2c = scanned();
+        splice s2c, 5, -2;
+        int d2c = scanned() - b2c;
+        assertEq(7, s2c.length());
+        assertTrue(d2c <= n + 64, sprintf("splice(s, 5, -2) scanned %d bytes (expected <= %d, 1 walk)", d2c, n + 64));
+
+        # 3-arg splice(s, -4, 2, "Z")
+        string s3 = "é" + strmul("a", n) + ";abcd";
+        int b3 = scanned();
+        splice s3, -4, 2, "Z";
+        int d3 = scanned() - b3;
+        assertEq(n + 5, s3.length());
+        assertTrue(d3 <= n + 64, sprintf("splice(s, -4, 2, 'Z') scanned %d bytes (expected <= %d, 1 walk)", d3, n + 64));
+    }
+
+    scanBytesNegSubstrTest() {
+        code<int()> scanned = requireScanCounter();
+        int n = 200000;
+        string mb = "é" + strmul("a", n) + ";abcd";
+
+        # 1-arg substr(-4)
+        int b1 = scanned();
+        string r1 = mb.substr(-4);
+        int d1 = scanned() - b1;
+        assertEq("abcd", r1);
+        assertTrue(d1 <= n + 64, sprintf("mb.substr(-4) scanned %d bytes (expected <= %d, 1 walk)", d1, n + 64));
+
+        # 2-arg substr(-5, 3)
+        int b2 = scanned();
+        string r2 = mb.substr(-5, 3);
+        int d2 = scanned() - b2;
+        assertEq(";ab", r2);
+        assertTrue(d2 <= n + 64, sprintf("mb.substr(-5, 3) scanned %d bytes (expected <= %d, 1 walk)", d2, n + 64));
+
+        # 2-arg substr(-5, -2)
+        int b3 = scanned();
+        string r3 = mb.substr(-5, -2);
+        int d3 = scanned() - b3;
+        assertEq(";ab", r3);
+        assertTrue(d3 <= n + 64, sprintf("mb.substr(-5, -2) scanned %d bytes (expected <= %d, 1 walk)", d3, n + 64));
+
+        # 2-arg substr(5, -2)
+        int b4 = scanned();
+        string r4 = mb.substr(5, -2);
+        int d4 = scanned() - b4;
+        assertEq(n - 1, r4.length());
+        assertTrue(d4 <= n + 64, sprintf("mb.substr(5, -2) scanned %d bytes (expected <= %d, 1 walk)", d4, n + 64));
+    }
+
+    scanBytesNegGetUnicodePointTest() {
+        code<int()> scanned = requireScanCounter();
+        int n = 200000;
+        string mb = "é" + strmul("a", n) + ";abcd";
+
+        int b1 = scanned();
+        int cp = mb.getUnicode(-5);
+        int d1 = scanned() - b1;
+        assertEq(0x3b, cp);
+        assertTrue(d1 <= n + 64,
+            sprintf("mb.getUnicode(-5) scanned %d bytes (expected <= %d, 1 walk)", d1, n + 64));
+    }
+
+    swarBoundaryTest() {
+        # Exercise 8-byte and 32-byte SWAR backward ASCII run boundaries, exact -clen, -clen-1,
+        # beyond-start, middle, and large negative lengths across mixed UTF-8/ASCII strings
+        int n = 200;
+        string s = "é" + strmul("a", n) + "€" + strmul("b", n) + ";😀cd";
+        # clen = 1 + 200 + 1 + 200 + 4 = 406
+        int clen = s.length();
+        assertEq(406, clen);
+        assertEq(402, s.find(";", -4));
+        assertEq(402, s.find(";", -200));
+        assertEq(402, s.find(";", -clen));
+        assertEq(402, s.find(";", -clen - 1));
+        assertEq(402, s.find(";", -10000));
+        assertEq(s, s.substr(-clen));
+        assertEq("", s.substr(-clen - 1));
+        assertEq("", s.substr(-10000));
+        assertEq("é", s.substr(0, -(clen - 1)));
+        assertEq("", s.substr(0, -clen));
+        assertEq("", s.substr(0, -10000));
+        assertEq(0xe9, s.getUnicode(-clen));
+        assertEq(0xe9, s.getUnicode(-clen - 1));
+        assertEq(0x20ac, s.getUnicode(-(n + 5)));
+        string sp = s;
+        splice sp, 1, -(n + 5);
+        assertEq("é€" + strmul("b", n) + ";😀cd", sp);
+
+        # Invalid UTF-8 byte placed at every offset 1..40 from the end (crossing 8-byte and 32-byte SWAR boundaries)
+        for (int d = 1; d <= 40; ++d) {
+            binary raw = ("é" + strmul("a", 64)).toBinary() + <80> + strmul("b", d - 1).toBinary();
+            string bad = raw.toString("UTF-8");
+            assertThrows("INVALID-ENCODING", sub () { bad.substr(-d); }, NOTHING, sprintf("SWAR bad at -%d", d));
+            assertThrows("INVALID-ENCODING", sub () { bad.substr(-d - 16); }, NOTHING,
+                sprintf("SWAR bad at -%d (walk past)", d));
+            assertThrows("INVALID-ENCODING", sub () { bad.find(";", -500); }, NOTHING,
+                sprintf("SWAR bad at -%d (beyond-start)", d));
+        }
+    }
+
+    uncachedNegParityTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("dbg_set_ascii_prefix_cache() requires a debug build");
+        }
+        bool prev = call_function("dbg_set_ascii_prefix_cache", False);
+        on_exit call_function("dbg_set_ascii_prefix_cache", prev);
+
+        string s = "é" + strmul("a", 500) + ";😀b;cd";
+        assertEq(504, s.find(";", -3));
+        assertEq(501, s.find(";", -6));
+        assertEq("b;cd", s.substr(-4));
+        assertEq("😀b", s.substr(-5, 2));
+        assertEq("😀b", s.substr(-5, -3));
+        assertEq(0x1f600, s.getUnicode(-5));
+        string sc = s;
+        splice sc, -5, 2, "X";
+        assertEq("é" + strmul("a", 500) + ";X;cd", sc);
+    }
+
+    denseMultibyteAdaptiveFallbackTest() {
+        foreach string v in (strmul("é", 32), strmul("é", 200), strmul("é", 255) + "a",
+                strmul("é", 256), strmul("é", 256) + "b", strmul("漢x", 100), strmul("😀", 100),
+                "é" + strmul("a", 398), strmul("a", 398) + "é") {
+            int n = v.length();
+            foreach int k in (1, 5, 31, 32, 33, 99, 100, 101, 127, 128, 129, n - 1, n, n + 1) {
+                assertEq(k > n ? "" : v.substr(n - k), v.substr(-k));
+                assertEq(v.getUnicode(k > n ? 0 : n - k), v.getUnicode(-k));
+            }
+            assertEq("", v.substr(-9223372036854775807 - 1));
+            assertEq(v.getUnicode(0), v.getUnicode(-9223372036854775807 - 1));
+        }
+        foreach int m in (199, 1000) {
+            binary chunk = strmul("é", m).toBinary();
+            foreach binary data in (<ff> + chunk, chunk + <80>, chunk + <e2> + chunk) {
+                string broken = data.toString("UTF-8");
+                foreach int k in (5, m - 1, m + 1) {
+                    assertThrows("INVALID-ENCODING", sub () { broken.substr(-k); }, NOTHING, "bad substr");
+                    assertThrows("INVALID-ENCODING", sub () { broken.getUnicode(-k); }, NOTHING, "bad Unicode");
+                }
+            }
+        }
+
+        # Invalid byte just before the 16 trailing multibyte characters. At -31 the
+        # reverse walk reaches it, while at -32 getLength validates the remaining span.
+        binary boundary_bytes = strmul("a", 63).toBinary() + <ff> + strmul("é", 16).toBinary();
+        string boundary_bad = boundary_bytes.toString("UTF-8");
+        foreach int k in (31, 32) {
+            assertThrows("INVALID-ENCODING", sub () { boundary_bad.substr(-k); }, NOTHING, "boundary substr");
+            assertThrows("INVALID-ENCODING", sub () { boundary_bad.getUnicode(-k); }, NOTHING, "boundary Unicode");
+        }
+
+        # Exercise both fallback thresholds (16/16 for reads reusing validation and 64/256 for other
+        # operations) and the 8-byte SWAR boundaries.
+        list<hash<auto>> cases = (
+            {"name": "dense-2b", "s": strmul("é", 1000), "u": 0xe9},
+            {"name": "mix-3b", "s": strmul("漢a", 500), "u": 0x6f22},
+            {"name": "mix-4b", "s": strmul("😀x", 500), "u": 0x1f600},
+        );
+        foreach hash<auto> tc in (cases) {
+            string s = tc.s;
+            int clen = s.length();
+            assertEq(1000, clen, tc.name + " length");
+            foreach int off in (-5, -63, -64, -65, -319, -320, -321, -500, -501, -999, -clen, -clen - 1) {
+                string got = s.substr(off);
+                if (off < -clen) {
+                    assertEq("", got, sprintf("%s substr(%d)", tc.name, off));
+                } else {
+                    int expected_len = -off;
+                    assertEq(expected_len, got.length(), sprintf("%s substr(%d) len", tc.name, off));
+                    assertEq(s.substr(clen + off), got, sprintf("%s substr(%d) vs positive", tc.name, off));
+                }
+            }
+            # Both splice forms at -len and deep middle offsets
+            string sp1 = s;
+            splice sp1, -clen, 1, "Z";
+            assertEq("Z" + s.substr(1), sp1, tc.name + " splice -len,1,Z");
+            string sp2 = s;
+            splice sp2, 0, -clen + 1;
+            assertEq(s.substr(1), sp2, tc.name + " splice 0,-len+1");
+            string sp3 = s;
+            splice sp3, -500, 2, "Z";
+            assertEq(s.substr(0, 500) + "Z" + s.substr(502), sp3, tc.name + " splice -500,2,Z");
+            # find() and getUnicode() at -len and -500
+            assertEq(-1, s.find("z", -clen), tc.name + " find missing -len");
+            assertEq(0, s.find(s.substr(0, 1), -clen), tc.name + " find first -len");
+            assertEq(tc.u, s.getUnicode(-clen), tc.name + " getUnicode -len");
+            assertEq(tc.u, s.getUnicode(-500), tc.name + " getUnicode -500");
+        }
+        # Malformed UTF-8 in prefix of a dense multibyte string must still raise INVALID-ENCODING
+        binary bad_prefix = <ff> + strmul("é", 600).toBinary();
+        string bad_s = bad_prefix.toString("UTF-8");
+        assertThrows("INVALID-ENCODING", sub () { bad_s.substr(-500); }, NOTHING, "dense bad prefix substr(-500)");
+        assertThrows("INVALID-ENCODING", sub () { bad_s.substr(-600); }, NOTHING, "dense bad prefix substr(-600)");
+        assertThrows("INVALID-ENCODING", sub () { bad_s.find("z", -600); }, NOTHING, "dense bad prefix find(-600)");
+
+        # Exact Debug scan-byte accounting across adaptive fallback threshold, forward/backward steps,
+        # and malformed prefix/suffix early returns (qore#8918)
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            code<int()> get_scan = int sub () { return call_function("dbg_get_string_scan_bytes"); };
+            string d = strmul("é", 1000); # 2000 bytes, no ASCII prefix
+            int baseline = get_scan();
+            string middle = d.substr(-500);
+            int charged = get_scan() - baseline;
+            assertEq(strmul("é", 500), middle);
+            assertEq(2968, charged, "dense substr midpoint: full validation plus 484 two-byte steps");
+            foreach int depth in (31, 32, 33, 199) {
+                baseline = get_scan();
+                int u = d.getUnicode(-depth);
+                charged = get_scan() - baseline;
+                assertEq(0xe9, u);
+                assertEq(depth < 32 ? 2000 : 2000 + 2 * (depth - 16), charged);
+            }
+            # At 15 trailing multibyte characters the walk stays scalar. At 16 and 17
+            # the positioning pass steps over 16 and 17 bytes of the validated prefix.
+            foreach int m in (15, 16, 17) {
+                string edge = "é" + strmul("a", 63) + strmul("é", m);
+                baseline = get_scan();
+                int value = edge.getUnicode(-32);
+                charged = get_scan() - baseline;
+                assertEq(97, value);
+                assertEq(m == 15 ? 95 : (m == 16 ? 113 : 116), charged);
+            }
+            # Exactly 16 multibyte characters walked, 16 still requested. At 32 remaining bytes
+            # the validated forward step skips all but the last 16 ASCII bytes of the prefix.
+            foreach int remaining in (31, 32, 33) {
+                string edge = "é" + strmul("a", remaining - 2) + strmul("é", 16);
+                baseline = get_scan();
+                int value = edge.getUnicode(-32);
+                charged = get_scan() - baseline;
+                assertEq(97, value);
+                assertEq(remaining + 32 + (remaining < 32 ? 0 : remaining - 16), charged);
+            }
+            string short_dense = strmul("é", 200);
+            baseline = get_scan();
+            string deep = short_dense.substr(-199);
+            charged = get_scan() - baseline;
+            assertEq(strmul("é", 199), deep);
+            assertEq(402, charged, "short dense: 400 validated plus one two-byte step");
+            string mixed = strmul("漢a", 500);
+            foreach int depth in (47, 48, 49) {
+                baseline = get_scan();
+                string tail = mixed.substr(-depth);
+                charged = get_scan() - baseline;
+                assertEq(mixed.substr(1000 - depth), tail);
+                assertEq(depth == 47 ? 2000 : (depth == 48 ? 2032 : 2033), charged);
+            }
+            # -319: 2000 validated plus 303 backward two-byte steps
+            int s0 = get_scan();
+            assertEq(0xe9, d.getUnicode(-319));
+            assertEq(2606, get_scan() - s0, "dense -319 exact fallback scan bytes");
+            # -320: fallback backward branch: 32 suffix + 1968 getLength + 608 bwd step = 2608
+            s0 = get_scan();
+            assertEq(0xe9, d.getUnicode(-320));
+            assertEq(2608, get_scan() - s0, "dense -320 fallback backward branch exact scan bytes");
+            # -700: fallback forward branch: 32 suffix + 1968 getLength + 600 fwd step = 2600
+            s0 = get_scan();
+            assertEq(0xe9, d.getUnicode(-700));
+            assertEq(2600, get_scan() - s0, "dense -700 fallback forward branch exact scan bytes");
+            # -1000: fallback prefix_chars <= need: 32 suffix + 1968 getLength + 0 caller validate = 2000
+            s0 = get_scan();
+            assertEq(0xe9, d.getUnicode(-1000));
+            assertEq(2000, get_scan() - s0, "dense -1000 fallback full-prefix exact scan bytes");
+            # Malformed prefix hitting fallback getLength early return: 32 suffix + 1169 getLength range = 1201
+            s0 = get_scan();
+            assertThrows("INVALID-ENCODING", sub () { bad_s.getUnicode(-320); }, NOTHING,
+                "dense malformed prefix getUnicode(-320)");
+            assertEq(1201, get_scan() - s0, "dense malformed prefix fallback charged scan bytes");
+            # Malformed suffix hitting backward early return: 10 completed 2-byte chars = 20 bytes
+            binary bad_suffix = strmul("é", 100).toBinary() + <80> + strmul("é", 10).toBinary();
+            string bad_suf_s = bad_suffix.toString("UTF-8");
+            s0 = get_scan();
+            assertThrows("INVALID-ENCODING", sub () { bad_suf_s.getUnicode(-50); }, NOTHING,
+                "dense malformed suffix getUnicode(-50)");
+            assertEq(20, get_scan() - s0, "dense malformed suffix completed-suffix charged scan bytes");
+        }
+    }
+}

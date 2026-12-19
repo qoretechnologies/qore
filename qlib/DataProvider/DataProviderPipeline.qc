@@ -112,6 +112,8 @@ public hashdecl PipelineElementMetrics {
     *int max_queue_depth;
 
     #! Number of times queue was full (backpressure events)
+    /** For a queue: the number of submissions to the queue that found it full and waited for it
+    */
     int queue_full_count = 0;
 
     #! Timestamp of first record processed by this element
@@ -121,6 +123,10 @@ public hashdecl PipelineElementMetrics {
     *date last_record_time;
 
     #! Number of errors encountered by this element
+    /** The errors raised by the element when it processes a record or is flushed; the errors of a queue outside of
+        its processors (such as an error of the
+        @ref DataProvider::PipelineOptionInfo::output_callback "output callback") are counted for the queue's ID
+    */
     int error_count = 0;
 }
 
@@ -222,6 +228,9 @@ public hashdecl PipelineMetricsSnapshot {
     bool bulk_mode;
 
     #! Total number of errors across all elements
+    /** The sum of the \c error_count of the elements and of the queues; a submission that a queue refuses because the
+        pipeline has aborted after an error is not an error of its own
+    */
     int total_errors = 0;
 
     #! Optional context data passed through from pipeline options
@@ -235,6 +244,10 @@ public hashdecl PipelineMetricsSnapshot {
 public hashdecl PipelineOptionInfo {
     #! a closure or call reference for debug logging
     /** it must take a single format string and then optional arguments corresponding to the placeholders in the format string
+
+        @note the arguments, such as the records that the pipeline processes, are masked before the callback is called
+        (see @ref Logger::log_mask_value() "log_mask_value()"); as the pipeline has no log level to check, each record
+        costs that masking whenever this option is set, so set it only when the debug messages are wanted
     */
     *code<nothing(string, ...)> debug_log;
 
@@ -275,6 +288,9 @@ public hashdecl PipelineOptionInfo {
     /** Called synchronously in the pipeline worker thread for each record
         output by the last processor in each terminal queue.  The pipeline
         blocks until the callback returns, throttling throughput.
+
+        The callback is called without the pipeline's lock; in a pipeline with more than one terminal queue it can be
+        called by the threads of different queues at the same time (see @ref dataprovider_pipeline_threads).
 
         If the callback throws, the pipeline aborts via reportError().
 
@@ -395,11 +411,16 @@ class PipelineSharedState {
     }
 
     #! Logs to the debug log, if set
+    /** The arguments, such as the records that the pipeline processes, are masked (see
+        @ref Logger::log_mask_value() "log_mask_value()"), as they can carry credentials (qore#9272); the pipeline
+        has no log level to check, so the masking is done for every message, and every record, whenever a debug log
+        is set, also if the callback then discards the message
+    */
     logDebug(string fmt, ...) {
         if (debug_log) {
             softlist<auto> args += ("PIPELINE " + name + " DEBUG: " + fmt);
             if (argv) {
-                args += argv;
+                args += map log_mask_value($1), argv;
             }
             call_function_args(debug_log, args);
         }
@@ -560,6 +581,19 @@ class PipelineQueue {
     }
 
     private:internal {
+        #! The number of record units after which the queue's thread reports its metrics, so that the collector
+        #! reaches its record interval (see flushMetricsBatch())
+        /** Used only by the queue's thread (see runIntern())
+        */
+        int record_flush_units = 0;
+
+        #! The monotonic time in microseconds when the collector's time interval falls due, or 0 if it has none
+        /** Read from the collector when the queue's thread reports its metrics, as the collector's report time does
+            not change when a report of the queue does not make it report (see flushMetricsBatch()); used only by the
+            queue's thread (see runIntern())
+        */
+        int report_due_us = 0;
+
         #! The queue thread's reference to the pipeline for its calls of the pipeline (see getPipeline())
         /** Released only when the queue thread does not hold the pipeline's lock (see releasePipeline()): a release
             that destroys the pipeline runs its destructor, which takes the lock and waits for the other queue threads,
@@ -794,7 +828,7 @@ class PipelineQueue {
         # the error is recorded, and the pipeline aborted, first: logging it runs code that can raise an error, which
         # is logged here and does not end the error path
         shared.recordError(ex);
-        string exstr = get_exception_string(ex);
+        string exstr = log_get_masked_exception_string(ex);
         string msg = sprintf("pipeline %d: %s", id, exstr);
         try {
             *DataProviderPipeline p = getPipeline();
@@ -811,7 +845,7 @@ class PipelineQueue {
             shared.logError("%s", msg);
         } catch (hash<ExceptionInfo> ex1) {
             try {
-                shared.logError("%s; the error could not be logged: %s", msg, get_exception_string(ex1));
+                shared.logError("%s; the error could not be logged: %s", msg, log_get_masked_exception_string(ex1));
             } catch () {
                 # the error has been recorded; the shared state's log raised an error as well
             }
@@ -903,7 +937,8 @@ class PipelineQueue {
             remove thread_hold;
         } catch (hash<ExceptionInfo> ex) {
             try {
-                shared.logError("error destroying the pipeline in queue %d: %s", id, get_exception_string(ex));
+                shared.logError("error destroying the pipeline in queue %d: %s", id,
+                    log_get_masked_exception_string(ex));
             } catch () {
             }
         }
@@ -1173,15 +1208,24 @@ class PipelineQueue {
         }
     }
 
-    /** @note Called in the pipeline lock
+    #! Processes the records of the queue until it is stopped
+    /** @note Called with the pipeline lock held; the lock is released while the queue's processors process a record
+        or are flushed, so that the queues of the pipeline process their records at the same time (qore#9476), and
+        while the thread waits
     */
     private runIntern() {
         # cnt.add()/cnt.done() is managed in run() (the caller); see run() for
         # the rationale on why cnt's scope must coincide with the entire thread.
 
-        # Metrics batch state — flushed at threshold or when the queue goes idle
+        # Metrics batch state — flushed when the queue goes idle and while it is busy: every 100 queue items, and at
+        # the collector's record and time intervals, as a queue that is kept busy (by blocks, which are one item each,
+        # by back-pressure from a child queue, or by a slow source) may not go idle until the end of the run
+        # (qore#9484)
         int batch_count = 0;
         int metrics_batch_size = 100;
+        int metrics_record_interval = mc_cache ? mc_cache.getRecordInterval() : 0;
+        record_flush_units = metrics_record_interval;
+        report_due_us = mc_cache ? mc_cache.getReportDueMonoUs() : 0;
         # Per-element accumulators (initialized on first record when metrics enabled)
         list<int> acc_in();
         list<int> acc_out();
@@ -1200,7 +1244,7 @@ class PipelineQueue {
                 }
 
                 if (do_flush) {
-                    flushIntern();
+                    flushIntern(True);
                     do_flush = False;
                     if (flush_waiting) {
                         flush_cond.broadcast();
@@ -1264,6 +1308,14 @@ class PipelineQueue {
             push data_recs, qdata;
 
             int elem_count = elems.size();
+            # the processor elements precede the list of child queues, which can only be the last element
+            int proc_count = (elem_count && elems.last().typeCode() == NT_LIST) ? elem_count - 1 : elem_count;
+            # the index of the element that processes the record, whose error is recorded in its metrics; -1 outside
+            # of a processor (the output callback, the submissions to the child queues), whose errors are recorded in
+            # the metrics of the queue (qore#9477)
+            int error_elem = -1;
+            # True while the record is submitted to the child queues
+            bool fan_out = False;
 
             try {
                 # Initialize per-element accumulators on first record
@@ -1278,12 +1330,19 @@ class PipelineQueue {
                     acc_initialized = True;
                 }
 
-                # iterate each element in the queue
-                int elem_index = 0;
-                foreach auto elem in (elems) {
-                    softlist<auto> new_recs;
-                    if (elem instanceof AbstractDataProcessor) {
-                        AbstractDataProcessor processor = cast<AbstractDataProcessor>(elem);
+                if (proc_count) {
+                    # the processors run without the pipeline lock, so that the queues of the pipeline process their
+                    # records at the same time (qore#9476); they use only the state of this thread: the elements of
+                    # the queue, which do not change while the pipeline processes data, and local variables; the
+                    # queue's shared state is changed only with the lock held, and the record is still marked as being
+                    # processed (processing), so that the end of the run waits for it
+                    lck.unlock();
+                    on_exit lck.lock();
+
+                    for (int elem_index = 0; elem_index < proc_count; ++elem_index) {
+                        AbstractDataProcessor processor = cast<AbstractDataProcessor>(elems[elem_index]);
+                        error_elem = elem_index;
+                        softlist<auto> new_recs;
                         # Measure per-element processing time
                         int elem_start_us;
                         if (has_metrics) {
@@ -1294,7 +1353,7 @@ class PipelineQueue {
                             softlist<auto> new_elem_recs = processShapedData(processor, data_elem);
                             new_recs += new_elem_recs;
                             logDebugToPipeline("queue %d data processor %y output: %y", id,
-                                elem.className(), new_elem_recs);
+                                processor.className(), new_elem_recs);
                         }
 
                         # Per-element accounting
@@ -1312,29 +1371,47 @@ class PipelineQueue {
                             }
                         }
 
+                        error_elem = -1;
+
                         # Invoke output callback for terminal processor output records
                         if (output_callback && elem_index == elem_count - 1) {
                             emitOutputRecords(new_recs);
                         }
-                    } else {
-                        # Fan-out to child queues
-                        # Queue 0 tracks acc_in so flushMetricsBatch can compute submitted
-                        if (has_metrics && !id) {
-                            acc_in[elem_index] += countShapedRecords(data_recs);
-                        }
-                        foreach auto data_elem in (data_recs) {
-                            map $1.submit(data_elem), elem;
-                        }
+                        data_recs = new_recs;
                     }
-                    data_recs = new_recs;
-                    ++elem_index;
+                }
+
+                if (proc_count < elem_count) {
+                    # Fan-out to child queues, with the lock held
+                    # Queue 0 tracks acc_in so flushMetricsBatch can compute submitted
+                    if (has_metrics && !id) {
+                        acc_in[proc_count] += countShapedRecords(data_recs);
+                    }
+                    # the pipeline can have been stopped or aborted while the processors ran without the lock; the
+                    # records are then dropped, as the records in the queues are
+                    if (!queue_stop && !queue_abort) {
+                        list<auto> children = elems[proc_count];
+                        fan_out = True;
+                        foreach auto data_elem in (data_recs) {
+                            map $1.submit(data_elem), children;
+                        }
+                        fan_out = False;
+                    }
                 }
 
                 # Increment batch counter; flush at threshold
                 if (has_metrics) {
                     # Attribute queue wait time to the first processing element
                     acc_queue_wait_us[0] += record_queue_wait_us;
-                    if (++batch_count >= metrics_batch_size) {
+                    # the records that the batch counts toward the collector's record interval: the collector counts a
+                    # record once for each element that it enters (see PipelineMetricsCollector::recordBatchFlush())
+                    int batch_units = 0;
+                    if (metrics_record_interval > 0) {
+                        map batch_units += $1, acc_in;
+                    }
+                    if (++batch_count >= metrics_batch_size
+                        || (metrics_record_interval > 0 && batch_units >= record_flush_units)
+                        || (report_due_us > 0 && clock_get_monotonic_us() >= report_due_us)) {
                         flushMetricsBatch(\batch_count, \acc_in, \acc_out,
                             \acc_completed, \acc_processing_us, \acc_queue_wait_us);
                     }
@@ -1345,8 +1422,20 @@ class PipelineQueue {
                     flushMetricsBatch(\batch_count, \acc_in, \acc_out,
                         \acc_completed, \acc_processing_us, \acc_queue_wait_us);
                 }
+                # a child queue refuses the record because the pipeline has aborted after an error of another queue
+                # (or abort()): the record is dropped, as the records in the queues are, and the refusal is not an error
+                # of its own (qore#9477); the pipeline's abort flag is checked as well as the queue's, as abort() sets
+                # them without the lock (to interrupt iterators that submit data), the pipeline's before any queue's,
+                # so a child queue can refuse the record before the flag of this queue is set
+                if (fan_out && ex.err == "PIPELINE-SUBMISSION-ABORTED" && (queue_abort || shared.abort_flag)) {
+                    processing = False;
+                    if (queue_waiting) {
+                        cond.broadcast();
+                    }
+                    continue;
+                }
                 if (mc_cache) {
-                    mc_cache.recordError(id_str);
+                    mc_cache.recordError(error_elem >= 0 ? elem_ids[error_elem] : id_str);
                 }
                 reportErrorToPipeline(ex);
             }
@@ -1357,12 +1446,19 @@ class PipelineQueue {
                 cond.broadcast();
             }
         }
+
+        # the queue has been stopped: the metrics of the records that it processed since its last flush are reported
+        # (the pipeline can be stopped while the processors run without the lock, qore#9476)
+        if (batch_count > 0) {
+            flushMetricsBatch(\batch_count, \acc_in, \acc_out,
+                \acc_completed, \acc_processing_us, \acc_queue_wait_us);
+        }
     }
 
     #! Flushes accumulated metrics batch to the collector
     /** Reports per-element processing metrics for all accumulated records and resets
-        the batch counter and accumulators.  Called at batch threshold, on idle, and
-        on error.
+        the batch counter and accumulators.  Called at batch threshold, at the collector's record and time
+        intervals, on idle, on error, and when the queue is stopped; called with the pipeline lock held.
 
         @param batch_count reference to batch counter (reset to 0)
         @param acc_in per-element input record accumulators (reset to 0)
@@ -1386,8 +1482,15 @@ class PipelineQueue {
             int submitted = (!id && acc_in && acc_in[0] > 0) ? acc_in[0] : 0;
 
             # Atomically update all metrics and trigger at most one snapshot
-            mc_cache.recordBatchFlush(submitted, elem_ids, acc_processing_us, acc_queue_wait_us,
+            int since_report = mc_cache.recordBatchFlush(submitted, elem_ids, acc_processing_us, acc_queue_wait_us,
                 acc_in, acc_out, acc_completed, now);
+            # the next report is due when the collector reaches its record interval, which the other queues' reports
+            # count toward too, so that a report covers about the record interval and not up to twice it
+            int ri = mc_cache.getRecordInterval();
+            record_flush_units = ri > since_report ? ri - since_report : 1;
+            # the next report is due when the collector's time interval has passed since its last report, which a
+            # report of the queue that did not make the collector report does not change
+            report_due_us = mc_cache.getReportDueMonoUs();
 
             # Flush local queue metrics (depth + backpressure) in batch
             if (local_max_queue_depth || local_backpressure_count) {
@@ -1409,22 +1512,48 @@ class PipelineQueue {
         batch_count = 0;
     }
 
-    private flushIntern() {
+    #! Flushes the elements of the queue
+    /** @param unlocked @ref True if the processors are flushed without the pipeline lock (in the queue's thread, so
+        that the queues flush at the same time, qore#9476), @ref False if the lock is kept (a synchronous pipeline
+        flushes on the caller's thread)
+
+        @note Called with the pipeline lock held
+    */
+    private flushIntern(bool unlocked = False) {
         # Use cached collector reference (avoids weak-ref deref per call)
         *PipelineMetricsCollector mc = mc_cache;
 
         int elem_count = elems.size();
+        # the processor elements precede the list of child queues, which can only be the last element
+        int proc_count = (elem_count && elems.last().typeCode() == NT_LIST) ? elem_count - 1 : elem_count;
+        # the index of the element that is flushed or processes the flushed records, whose error is recorded in its
+        # metrics; -1 outside of a processor, whose errors are recorded in the metrics of the queue (qore#9477)
+        int error_elem = -1;
+        # the metrics of the flush, recorded once the lock is held again, so that the metrics collector is called with
+        # the lock held, as the queue threads report their metrics (see flushMetricsBatch()); also when the flush fails
+        list<list<auto>> elem_metrics();
 
         try {
-            int elem_index = 0;
-            foreach auto elem in (elems) {
-                if (elem instanceof AbstractDataProcessor) {
+            for (int elem_index = 0; elem_index < proc_count; ++elem_index) {
+                # the flushed records, after the processors that follow the flushed element
+                softlist<auto> data_recs;
+                {
+                    if (unlocked) {
+                        lck.unlock();
+                    }
+                    on_exit if (unlocked) {
+                        lck.lock();
+                    }
+
+                    AbstractDataProcessor elem = cast<AbstractDataProcessor>(elems[elem_index]);
                     # Measure flush processing time (conditional)
                     int start_us;
                     if (mc) {
                         start_us = clock_get_monotonic_us();
                     }
+                    error_elem = elem_index;
                     *list<auto> flush_results = elem.flushAndCollect();
+                    error_elem = -1;
                     int processing_us = 0;
                     *date end_time;
                     if (mc) {
@@ -1433,91 +1562,102 @@ class PipelineQueue {
                     }
 
                     if (!flush_results) {
-                        ++elem_index;
                         continue;
-                    }
-                    if (!data_flushed) {
-                        data_flushed = True;
                     }
 
                     # Record flush metrics for the element that produced records
                     if (mc) {
-                        string element_id = elem_ids[elem_index];
                         int records_out = countShapedRecords(flush_results);
                         # Flush produces records without input, so records_in = 0.
-                        int completed = 0;
-                        if (elem_index == elem_count - 1) {
-                            completed = records_out;
-                        }
-                        mc.recordElementProcessing(element_id, processing_us, 0, records_out,
-                            0, completed, end_time);
+                        push elem_metrics, (elem_ids[elem_index], processing_us, 0, records_out,
+                            elem_index == elem_count - 1 ? records_out : 0, end_time);
                     }
 
-                    softlist<auto> data_recs = flush_results;
+                    data_recs = flush_results;
                     logDebugToPipeline("queue %d data processor %y flush output: %y", id, elem.className(),
                         flush_results);
-                    int elem_size = elems.size();
                     # iterate subsequent processor elements in the queue
-                    for (int i = $# + 1; i < elem_size; ++i) {
+                    for (int i = elem_index + 1; i < proc_count; ++i) {
                         softlist<auto> new_recs;
+                        AbstractDataProcessor elem2 = cast<AbstractDataProcessor>(elems[i]);
+                        error_elem = i;
                         # iterate each data element in the current data set and submit it to processors
                         foreach auto data_elem in (data_recs) {
-                            if (elems[i] instanceof AbstractDataProcessor) {
-                                AbstractDataProcessor elem2 = cast<AbstractDataProcessor>(elems[i]);
+                            # Measure processing time (conditional)
+                            if (mc) {
+                                start_us = clock_get_monotonic_us();
+                            }
+                            softlist<auto> new_elem_recs = processShapedData(elem2, data_elem);
+                            processing_us = 0;
+                            if (mc) {
+                                processing_us = clock_get_monotonic_us() - start_us;
+                                end_time = now_us();
+                            }
 
-                                # Measure processing time (conditional)
-                                if (mc) {
-                                    start_us = clock_get_monotonic_us();
-                                }
-                                softlist<auto> new_elem_recs = processShapedData(elem2, data_elem);
-                                processing_us = 0;
-                                if (mc) {
-                                    processing_us = clock_get_monotonic_us() - start_us;
-                                    end_time = now_us();
-                                }
+                            new_recs += new_elem_recs;
+                            logDebugToPipeline("queue %d data processor %y processing flushed output: %y", id,
+                                elem2.className(), new_elem_recs);
 
-                                new_recs += new_elem_recs;
-                                logDebugToPipeline("queue %d data processor %y processing flushed output: %y", id,
-                                    elem2.className(), new_elem_recs);
-
-                                # Record metrics for processing flushed data
-                                if (mc) {
-                                    string element_id = elem_ids[i];
-                                    int records_in = AbstractDataProcessor::shapeRecordCount(data_elem);
-                                    int records_out = countShapedRecords(new_elem_recs);
-                                    int completed = 0;
-                                    if (i == elem_size - 1) {
-                                        completed = records_out;
-                                    }
-                                    mc.recordElementProcessing(element_id, processing_us, records_in, records_out,
-                                        0, completed, end_time);
-                                }
-                            } else {
-                                # must be the last entry in the list - submitting to child queues
-                                map $1.submit(data_elem), elems[i];
+                            # Record metrics for processing flushed data
+                            if (mc) {
+                                int records_out = countShapedRecords(new_elem_recs);
+                                push elem_metrics, (elem_ids[i], processing_us,
+                                    AbstractDataProcessor::shapeRecordCount(data_elem), records_out,
+                                    i == elem_count - 1 ? records_out : 0, end_time);
                             }
                         }
                         data_recs = new_recs;
                     }
+                    error_elem = -1;
 
                     # Invoke output callback for terminal flushed output records
-                    if (output_callback && data_recs) {
+                    if (output_callback && proc_count == elem_count && data_recs) {
                         emitOutputRecords(data_recs);
                     }
-                } else {
-                    # must be the last entry in the list - propagate flush to child queues
-                    # Signal each child queue to flush in its own worker thread, ensuring
-                    # thread-affine resources (e.g. OutputStreamWrapper) are accessed from the
-                    # same thread that executed submit/processRecord
-                    map $1.requestFlush(), elem;
-                    map $1.awaitFlush(), elem;
                 }
-                ++elem_index;
+
+                # the flag is read by the threads that wait for the flush, with the lock held
+                if (!data_flushed) {
+                    data_flushed = True;
+                }
+                map mc.recordElementProcessing($1[0], $1[1], $1[2], $1[3], 0, $1[4], $1[5]), elem_metrics;
+                elem_metrics = ();
+
+                # submit the flushed records to the child queues; the pipeline can have been stopped while the
+                # processors ran without the lock, and the records are then dropped, as the records in the queues are
+                if (proc_count < elem_count && data_recs && !queue_stop && !queue_abort) {
+                    list<auto> children = elems[proc_count];
+                    try {
+                        foreach auto data_elem in (data_recs) {
+                            map $1.submit(data_elem), children;
+                        }
+                    } catch (hash<ExceptionInfo> ex) {
+                        # a child queue refuses the records because the pipeline has aborted after an error of another
+                        # queue (or abort()): they are dropped, and the refusal is not an error of its own (qore#9477); the
+                        # flush of the queue's later processors ends, as their records would be refused too; the
+                        # pipeline's abort flag is checked as in runIntern()
+                        if (ex.err != "PIPELINE-SUBMISSION-ABORTED" || !(queue_abort || shared.abort_flag)) {
+                            rethrow;
+                        }
+                        break;
+                    }
+                }
+            }
+
+            if (proc_count < elem_count) {
+                # the last element is the list of child queues: propagate the flush to them
+                # Signal each child queue to flush in its own worker thread, ensuring
+                # thread-affine resources (e.g. OutputStreamWrapper) are accessed from the
+                # same thread that executed submit/processRecord
+                list<auto> children = elems[proc_count];
+                map $1.requestFlush(), children;
+                map $1.awaitFlush(), children;
             }
         } catch (hash<ExceptionInfo> ex) {
             # Record error for flush operations
             if (mc) {
-                mc.recordError(id_str);
+                map mc.recordElementProcessing($1[0], $1[1], $1[2], $1[3], 0, $1[4], $1[5]), elem_metrics;
+                mc.recordError(error_elem >= 0 ? elem_ids[error_elem] : id_str);
             }
             reportErrorToPipeline(ex);
         }
@@ -1631,7 +1771,8 @@ public class PipelineMetricsCollector {
             cached_record_interval = collector.getRecordInterval();
             cached_interval_ms = collector.getIntervalMs();
         } catch (hash<ExceptionInfo> ex) {
-            parent.logError("metrics collector error reading thresholds: %s: %s", ex.err, ex.desc);
+            parent.logError("metrics collector error reading thresholds: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex));
             cached_record_interval = 0;
             cached_interval_ms = 0;
         }
@@ -1641,8 +1782,8 @@ public class PipelineMetricsCollector {
     /** @param element_id the unique element identifier (format: "queue_id:element_index")
         @param element_type the element type: "processor", "mapper", or "queue"
         @param class_name optional class name for processor/mapper elements
-        @param display_id optional display identifier; when set, getSnapshot() uses this key
-               instead of element_id in the output (e.g. an FSM state key)
+        @param display_id optional display identifier; when set to a non-empty string (any one, including
+               \c "0"), getSnapshot() uses this key instead of element_id in the output (e.g. an FSM state key)
     */
     initElement(string element_id, string element_type, *string class_name, *string display_id) {
         metrics_lock.lock();
@@ -1655,7 +1796,8 @@ public class PipelineMetricsCollector {
                 "class_name": class_name,
             };
         }
-        if (display_id) {
+        # a presence check: an ID such as "0" is a valid display ID, although it converts to boolean False
+        if (exists display_id && display_id != "") {
             element_id_alias{element_id} = display_id;
         }
     }
@@ -1776,7 +1918,7 @@ public class PipelineMetricsCollector {
             try {
                 collector.reportMetrics(snapshot);
             } catch (hash<ExceptionInfo> ex) {
-                logError("metrics collector error: %s: %s", ex.err, ex.desc);
+                logError("metrics collector error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             }
         }
     }
@@ -1795,13 +1937,17 @@ public class PipelineMetricsCollector {
         @param records_out per-element output record counts
         @param records_completed per-element completed record counts (only last element normally > 0)
         @param timestamp caller-provided timestamp to avoid redundant now_us() calls
+
+        @return the number of records counted toward the collector's record interval since its last report, after
+        this batch (0 if this batch triggered a report)
     */
-    recordBatchFlush(int submitted_count, list<string> element_ids, list<int> processing_us,
+    int recordBatchFlush(int submitted_count, list<string> element_ids, list<int> processing_us,
             list<int> queue_wait_us,
             list<int> records_in, list<int> records_out, list<int> records_completed,
             date timestamp) {
         int ri = cached_record_interval;
         int ims = cached_interval_ms;
+        int since_report;
 
         *hash<PipelineMetricsSnapshot> snapshot;
         {
@@ -1811,7 +1957,7 @@ public class PipelineMetricsCollector {
             # Update total_submitted and source element metrics
             if (submitted_count > 0) {
                 total_submitted += submitted_count;
-                if (source_element_id) {
+                if (exists source_element_id) {
                     reference<hash<PipelineElementMetrics>> sem = \element_metrics{source_element_id};
                     if (!sem.first_record_time) {
                         sem.first_record_time = timestamp;
@@ -1837,7 +1983,7 @@ public class PipelineMetricsCollector {
                     # Skip record count updates for the source element — its records_processed
                     # and records_output were already updated from submitted_count above.
                     # Processing time and other metrics still need updating here.
-                    bool is_source = (source_element_id && element_ids[i] == source_element_id);
+                    bool is_source = (exists source_element_id && element_ids[i] == source_element_id);
 
                     # Update timestamps
                     if (!em.first_record_time) {
@@ -1873,6 +2019,7 @@ public class PipelineMetricsCollector {
 
             # Trigger at most one snapshot after all updates are applied
             snapshot = maybeGetSnapshot(ri, ims);
+            since_report = records_since_callback;
         }
 
         # Call collector outside the lock
@@ -1880,9 +2027,10 @@ public class PipelineMetricsCollector {
             try {
                 collector.reportMetrics(snapshot);
             } catch (hash<ExceptionInfo> ex) {
-                logError("metrics collector error: %s: %s", ex.err, ex.desc);
+                logError("metrics collector error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             }
         }
+        return since_report;
     }
 
     #! Records records entering the pipeline (internal use only)
@@ -1898,7 +2046,7 @@ public class PipelineMetricsCollector {
         # lock must be held by caller
         total_submitted += count;
 
-        if (source_element_id) {
+        if (exists source_element_id) {
             reference<hash<PipelineElementMetrics>> em = \element_metrics{source_element_id};
             date ts = now_us();
             if (!em.first_record_time) {
@@ -1997,6 +2145,48 @@ public class PipelineMetricsCollector {
         element_metrics{queue_id}.queue_full_count += backpressure_count;
     }
 
+    #! Returns the collector's record interval, read when the metrics collector was created
+    /** @return the number of records after which the collector reports its metrics, or 0 if it reports them by time
+        only
+
+        The queues of the pipeline report the metrics of the records that they process at least at this interval
+
+        @since DataProvider 3.21
+    */
+    int getRecordInterval() {
+        return cached_record_interval;
+    }
+
+    #! Returns the collector's time interval in milliseconds, read when the metrics collector was created
+    /** @return the interval in milliseconds after which the collector reports its metrics, or 0 if it reports them by
+        record count only
+
+        The queues of the pipeline report the metrics of the records that they process at least at this interval while
+        they are processing records
+
+        @since DataProvider 3.21
+    */
+    int getIntervalMs() {
+        return cached_interval_ms;
+    }
+
+    #! Returns the monotonic time when the collector's time interval falls due
+    /** @return the monotonic time in microseconds (see @ref Qore::clock_get_monotonic_us() "clock_get_monotonic_us()")
+        when the collector's time interval has passed since its last report (or since the start of the collection),
+        after which the next metrics that the pipeline's queues report make it report, or 0 if the collector reports
+        by record count only
+
+        @since DataProvider 3.21
+    */
+    int getReportDueMonoUs() {
+        if (cached_interval_ms <= 0) {
+            return 0;
+        }
+        metrics_lock.lock();
+        on_exit metrics_lock.unlock();
+        return (last_callback_mono_us ?? collection_start_mono_us) + cached_interval_ms * 1000;
+    }
+
     #! Records an error for an element
     /** @param element_id the element identifier
     */
@@ -2054,7 +2244,7 @@ public class PipelineMetricsCollector {
         try {
             collector.reportMetrics(snapshot);
         } catch (hash<ExceptionInfo> ex) {
-            logError("metrics collector error: %s: %s", ex.err, ex.desc);
+            logError("metrics collector error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -2077,7 +2267,7 @@ public class PipelineMetricsCollector {
         try {
             collector.shutdown();
         } catch (hash<ExceptionInfo> ex) {
-            logError("metrics collector shutdown error: %s: %s", ex.err, ex.desc);
+            logError("metrics collector shutdown error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -2140,7 +2330,7 @@ public class PipelineMetricsCollector {
         try {
             collector.reset();
         } catch (hash<ExceptionInfo> ex) {
-            logError("metrics collector reset error: %s: %s", ex.err, ex.desc);
+            logError("metrics collector reset error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -2196,14 +2386,14 @@ public class PipelineMetricsCollector {
         # When element_id_alias contains an entry for a key, the output uses the alias (e.g. FSM state key).
         # Queue elements (element_type == "queue") and mapper elements (element_type == "mapper") are
         # always filtered out — they are infrastructure, not meaningful FSM states.
-        hash<string, hash<PipelineElementMetrics>> out_metrics;
+        hash<string, hash<PipelineElementMetrics>> out_metrics();
         foreach string k in (keys element_metrics) {
             hash<PipelineElementMetrics> em = element_metrics{k};
             if (em.element_type == "queue" || em.element_type == "mapper") {
                 continue;
             }
             *string display_id = element_id_alias{k};
-            if (display_id) {
+            if (exists display_id) {
                 # Copy the metrics and update just the element_id field to the display alias.
                 # (Using hashdecl merge via + would reset un-specified numeric fields to 0.)
                 hash<PipelineElementMetrics> remapped = em;
@@ -2215,8 +2405,9 @@ public class PipelineMetricsCollector {
         }
 
         # Calculate average latency across reported (non-queue) elements.
-        # Note: total_errors is computed from ALL element_metrics (including queues) because
-        # recordError() is called with the queue ID, which may have element_type "queue" if
+        # Note: total_errors is computed from ALL element_metrics (including queues): the error of a processor is
+        # recorded for the processor's element, and an error outside of a processor (the output callback, a
+        # submission to a child queue) for the queue's ID, whose entry may have element_type "queue" if
         # recordQueueDepth() created the entry first.
         float total_latency = 0.0;
         int latency_samples = 0;
@@ -2291,7 +2482,7 @@ public class PipelineMetricsCollector {
         prev_submitted = total_submitted;
         prev_completed = total_completed;
         # Only snapshot elements that appear in delta output (non-queue, non-mapper)
-        hash<string, hash<auto>> new_prev;
+        hash<string, hash<auto>> new_prev();
         foreach string k in (keys element_metrics) {
             hash<PipelineElementMetrics> em = element_metrics{k};
             if (em.element_type == "queue" || em.element_type == "mapper") {
@@ -2331,6 +2522,9 @@ public class PipelineMetricsCollector {
 #! Defines a class for passing data through record processors
 /** Record processing pipelines run in background threads.  Each queue has an integer queue ID; a queue with
     ID 0 is created by default as the initial queue.
+
+    Each queue processes its records in a thread of its own, and the processors of different queues run at the same
+    time (see @ref dataprovider_pipeline_threads).
 
     The queue threads run only while the pipeline processes data: they are started when data is first submitted, and
     end when waitDone() or abort() ends the run, so that a pipeline that is not processing data, also one in a global
@@ -2563,7 +2757,8 @@ public class DataProviderPipeline {
     #! Appends a data processor to a queue
     /** @param id the queue ID as returned from appendQueue()
         @param processor the data processor to append to the pipeline queue
-        @param custom_element_id optional custom element ID for metrics; when provided this ID is used
+        @param custom_element_id optional custom element ID for metrics; when provided as a non-empty string (any
+               one, including \c "0") this ID is used
                instead of the auto-generated "queue_id:element_index" format, allowing callers to
                associate pipeline elements with meaningful external identifiers (e.g. FSM state keys)
         @param element_type element type for metrics; elements with type "mapper" or "queue" are
@@ -2948,13 +3143,13 @@ public class DataProviderPipeline {
     reportError(PipelineQueue queue, hash<ExceptionInfo> ex) {
         # the error is recorded, and the pipeline aborted, before it is logged, whose code can raise an error
         shared.recordError(ex);
-        string exstr = get_exception_string(ex);
+        string exstr = log_get_masked_exception_string(ex);
         string msg = sprintf("pipeline %d: %s", queue.getId(), exstr);
         try {
             logError("pipeline %d: %s", queue.getId(), exstr);
         } catch (hash<ExceptionInfo> ex1) {
             try {
-                shared.logError("%s; the error could not be logged: %s", msg, get_exception_string(ex1));
+                shared.logError("%s; the error could not be logged: %s", msg, log_get_masked_exception_string(ex1));
             } catch () {
             }
         }
@@ -2983,11 +3178,16 @@ public class DataProviderPipeline {
     }
 
     #! Logs to the debug log, if set
+    /** The arguments, such as the records that the pipeline processes, are masked (see
+        @ref Logger::log_mask_value() "log_mask_value()"), as they can carry credentials (qore#9272); the pipeline
+        has no log level to check, so the masking is done for every message, and every record, whenever a debug log
+        is set, also if the callback then discards the message
+    */
     logDebug(string fmt, ...) {
         if (debug_log) {
             softlist<auto> args += ("PIPELINE " + name + " DEBUG: " + fmt);
             if (argv) {
-                args += argv;
+                args += map log_mask_value($1), argv;
             }
             call_function_args(debug_log, args);
         }
@@ -3191,7 +3391,7 @@ public class DataProviderPipeline {
                     # a thread callback raised an error: the run does not start, and the error is raised to the
                     # caller (qore#7777); the run is ended before the error is logged, as the log can raise an error
                     endRunIntern();
-                    logError("pipeline %y: cannot start a queue thread: %s", name, get_exception_string(ex));
+                    logError("pipeline %y: cannot start a queue thread: %s", name, log_get_masked_exception_string(ex));
                     rethrow;
                 }
             }

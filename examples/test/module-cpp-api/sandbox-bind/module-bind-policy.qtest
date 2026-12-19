@@ -1,0 +1,225 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the bind policy of the sandbox, checked through the public C++ API of a binary module
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+
+    qore#9158: a binary module that opens a listener checks the bind with the public API of the sandbox that governs the
+    calling code (QoreNetworkSecurityManager::checkBind() of QoreSandboxManager::network(), with or without the kind of
+    bind; QoreSandboxManager::checkNetworkBind() is the check of the library's own listeners).  The native side is
+    cc_bind_check() of the cppapiuser test module (ql_cppapiuser_callctx.qpp).  Every check must give the answer that
+    the sandbox's own checks give: a sandbox of the enforcement level QSEL_TENANT_ISOLATION denies a bind unless its
+    bind policy was set, whichever overload the module calls and whichever kind it passes, and an allow-all tenant
+    sandbox counts as restricting the network until its bind policy is set (uncontrolled APIs, raw datasources).
+*/
+
+%modern
+%no-child-restrictions
+
+# the "cppapiuser" test module is built into the build tree (see CMakeLists.txt) and is not installed, so
+# QORE_MODULE_DIR must include the build tree (run_tests.sh does this)
+%requires cppapiuser
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ModuleBindPolicyTest
+
+class ModuleBindPolicyTest inherits QUnit::Test {
+    public {
+        #! the checks of a module: the overload that does not name the kind, BK_LISTENER, BK_LISTENER_TENANT, and the
+        #! check of the manager
+        const Modes = (
+            "unnamed kind": 0,
+            "BK_LISTENER": 1,
+            "BK_LISTENER_TENANT": 2,
+            "checkNetworkBind()": 3,
+            );
+
+        const Source = "%modern
+%requires cppapiuser
+
+string sub bind_check(string addr, int port, int mode) {
+    try {
+        return cc_bind_check(addr, port, mode);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+# the check of a module in a Program that the governed code makes with another manager: both managers govern it
+string sub nested_bind_check(SandboxManager inner, string addr, int port, int mode) {
+    Program p(PO_NEW_STYLE);
+    p.setSandboxManager(inner);
+    p.parse(\"%modern\\n%requires cppapiuser\\nstring sub f(string a, int port, int mode) { try { return cc_bind_check(a, port, mode); } catch (hash<ExceptionInfo> ex) { return ex.err; } }\", \"nested-bind-check\");
+    return p.callFunction(\"f\", addr, port, mode);
+}
+";
+    }
+
+    constructor() : QUnit::Test("ModuleBindPolicy", "1.0", \ARGV) {
+        addTestCase("a tenant sandbox denies the bind of a module unless its bind policy was set", \tenantTest());
+        addTestCase("a sandbox that allows connections does not allow binds", \connectionsTest());
+        addTestCase("the bind policy decides for every check, and ranges and ports still apply", \policyTest());
+        addTestCase("a sandbox of the code safety level follows the rules of connections", \codeSafetyTest());
+        addTestCase("a composition applies the kind that the module names to every member", \compositionTest());
+        addTestCase("trusted code is not restricted", \trustedTest());
+        set_return_value(main());
+    }
+
+    #! returns a Program governed by the sandbox
+    static Program governed(SandboxManager sm) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("cppapiuser");
+        p.parse(Source, "module-bind-policy");
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    #! returns the answer of every check of a module for a bind to an address
+    static hash<string, string> checks(SandboxManager sm, string addr = "127.0.0.1", int port = 0) {
+        Program p = governed(sm);
+        hash<string, string> rv;
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            rv{i.key} = p.callFunction("bind_check", addr, port, i.value);
+        }
+        return rv;
+    }
+
+    static SandboxManager openManager() {
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        return sm;
+    }
+
+    private assertAll(string expected, SandboxManager sm, string what, string addr = "127.0.0.1", int port = 0) {
+        foreach hash<auto> i in (checks(sm, addr, port).pairIterator()) {
+            assertEq(expected, i.value, what + ": " + i.key);
+        }
+    }
+
+    tenantTest() {
+        # a sandbox with no policy at all, at the default enforcement level
+        SandboxManager sm();
+        assertEq(QSEL_TENANT_ISOLATION, sm.getEnforcementLevel());
+        assertFalse(sm.getNetworkBindDefaultPolicy());
+        assertAll("NETWORK-ACCESS-DENIED", sm, "no bind policy");
+        # BK_LISTENER does not skip the default of a tenant manager (the stricter of the kind and the level applies)
+        assertAll("NETWORK-ACCESS-DENIED", sm, "no bind policy, IPv6", "::1");
+        assertAll("NETWORK-ACCESS-DENIED", sm, "no bind policy, a wildcard", "0.0.0.0");
+        sm.setNetworkBindDefaultPolicy(True);
+        assertAll("allowed", sm, "an explicit bind policy");
+        assertAll("allowed", sm, "an explicit bind policy, IPv6", "::1");
+    }
+
+    connectionsTest() {
+        SandboxManager sm = openManager();
+        assertTrue(sm.getNetworkDefaultPolicy());
+        assertFalse(sm.getNetworkBindDefaultPolicy());
+        assertAll("NETWORK-ACCESS-DENIED", sm, "connections allowed by default are not binds");
+        # the bind policy counts as part of the network restriction
+        assertTrue(sm.networkRestricts());
+        sm.setNetworkBindDefaultPolicy(True);
+        assertFalse(sm.networkRestricts());
+        assertAll("allowed", sm, "connections and binds allowed");
+    }
+
+    policyTest() {
+        SandboxManager deny = openManager();
+        deny.setNetworkBindDefaultPolicy(False);
+        assertAll("NETWORK-ACCESS-DENIED", deny, "an explicit denial");
+        # a port rule still applies to an allowed bind policy
+        SandboxManager ports = openManager();
+        ports.setNetworkBindDefaultPolicy(True);
+        ports.addNetworkAllowedPort(port: 8080);
+        assertAll("allowed", ports, "the allowed port", "127.0.0.1", 8080);
+        assertAll("NETWORK-ACCESS-DENIED", ports, "another port", "127.0.0.1", 9090);
+        # a denied range does not apply to a loopback bind, but does to another address
+        SandboxManager ranges = openManager();
+        ranges.setNetworkBindDefaultPolicy(True);
+        ranges.addNetworkDeniedIPRange(cidr: "10.0.0.0/8");
+        assertAll("allowed", ranges, "loopback is not a denied range");
+        assertAll("NETWORK-ACCESS-DENIED", ranges, "a denied range", "10.1.2.3");
+    }
+
+    codeSafetyTest() {
+        # at the code safety level a bind policy that was not set follows the rules of connections: BK_LISTENER, the
+        # kind of a library listener there, is the one that does that, and so is the unnamed kind of a module
+        SandboxManager sm = openManager();
+        sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        # the effective policy that is not set follows the connections' default, which this manager allows
+        assertTrue(sm.getNetworkBindDefaultPolicy());
+        foreach string mode in ("unnamed kind", "BK_LISTENER", "checkNetworkBind()") {
+            assertEq("allowed", governed(sm).callFunction("bind_check", "127.0.0.1", 0, Modes{mode}),
+                "code safety follows connections: " + mode);
+        }
+        # a module can ask for the stricter kind
+        assertEq("NETWORK-ACCESS-DENIED", governed(sm).callFunction("bind_check", "127.0.0.1", 0,
+            Modes."BK_LISTENER_TENANT"), "the tenant kind at the code safety level");
+        # connections denied by default
+        SandboxManager closed();
+        closed.setEnforcementLevel(QSEL_CODE_SAFETY);
+        closed.setNetworkDefaultPolicy(False);
+        foreach string mode in ("unnamed kind", "BK_LISTENER", "checkNetworkBind()") {
+            assertEq("NETWORK-ACCESS-DENIED", governed(closed).callFunction("bind_check", "127.0.0.1", 0, Modes{mode}),
+                "code safety, connections denied: " + mode);
+        }
+    }
+
+    compositionTest() {
+        # two managers of the code safety level govern the nested Program: a bind policy that was not set follows the
+        # connections, which both allow, unless the module asks for the tenant kind, which every member applies
+        SandboxManager outer = openManager();
+        outer.setEnforcementLevel(QSEL_CODE_SAFETY);
+        SandboxManager inner = openManager();
+        inner.setEnforcementLevel(QSEL_CODE_SAFETY);
+        Program p = governed(outer);
+        foreach string mode in ("unnamed kind", "BK_LISTENER", "checkNetworkBind()") {
+            assertEq("allowed", p.callFunction("nested_bind_check", inner, "127.0.0.1", 0, Modes{mode}),
+                "composition, code safety: " + mode);
+        }
+        assertEq("NETWORK-ACCESS-DENIED", p.callFunction("nested_bind_check", inner, "127.0.0.1", 0,
+            Modes."BK_LISTENER_TENANT"), "composition, code safety, the tenant kind");
+        # a member of the tenant level denies whichever kind the module names
+        SandboxManager tenant = openManager();
+        foreach string mode in ("unnamed kind", "BK_LISTENER", "BK_LISTENER_TENANT", "checkNetworkBind()") {
+            assertEq("NETWORK-ACCESS-DENIED", p.callFunction("nested_bind_check", tenant, "127.0.0.1", 0, Modes{mode}),
+                "composition with a tenant member: " + mode);
+        }
+        # and allows when the tenant member's bind policy was set
+        tenant.setNetworkBindDefaultPolicy(True);
+        foreach string mode in ("unnamed kind", "BK_LISTENER", "checkNetworkBind()") {
+            assertEq("allowed", p.callFunction("nested_bind_check", tenant, "127.0.0.1", 0, Modes{mode}),
+                "composition with an allowing tenant member: " + mode);
+        }
+    }
+
+    trustedTest() {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.loadModule("cppapiuser");
+        p.parse(Source, "module-bind-policy-trusted");
+        foreach hash<auto> i in (Modes.pairIterator()) {
+            assertEq("allowed", p.callFunction("bind_check", "127.0.0.1", 0, i.value), "no sandbox: " + i.key);
+        }
+    }
+}

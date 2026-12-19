@@ -25,11 +25,22 @@ code sub own() {
     return string sub () { return \"ran\"; };
 }
 
-# a closure of this tenant's code that creates a sandbox and returns its isolation domain
+# a closure of this tenant's code that creates a sandbox with the constructor, createLockdown() and createWebSafe()
+# and returns the isolation domain of each, or its exception
 code sub mk_manager() {
     return string sub () {
-        SandboxManager m();
-        return m.getIsolationDomain() ?? \"none\";
+        list<string> l = ();
+        foreach code create in ((SandboxManager sub () { return new SandboxManager(); },
+                SandboxManager sub () { return SandboxManager::createLockdown(); },
+                SandboxManager sub () { return SandboxManager::createWebSafe(); })) {
+            try {
+                SandboxManager m = create();
+                l += m.getIsolationDomain() ?? \"none\";
+            } catch (hash<ExceptionInfo> ex) {
+                l += ex.err;
+            }
+        }
+        return join(\"/\", l);
     };
 }
 

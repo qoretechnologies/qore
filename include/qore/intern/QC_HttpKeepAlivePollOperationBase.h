@@ -33,6 +33,7 @@
 
 #define _QORE_CLASS_HTTPKEEPALIVEPOLLOPERATIONBASE_H
 
+#include <qore/Qore.h>
 #include "qore/SocketPollOperationBase.h"
 #include "qore/SocketPollOperation.h"
 #include "qore/QoreSocketObject.h"

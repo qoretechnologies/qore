@@ -203,7 +203,7 @@ public class UnleashedWatchDataProviderBase inherits UnleashedDataProviderBase,
 
     #! Called when a polling error occurs
     private logPollError(hash<ExceptionInfo> ex) {
-        @debug(log(LoggerLevel::ERROR, "pollLoop error: %s: %s", ex.err, ex.desc));
+        @debug(log(LoggerLevel::ERROR, "pollLoop error: %s: %s", ex.err, log_get_masked_exception_desc(ex)));
     }
 
     #! Poll once and return any new records - override in subclasses

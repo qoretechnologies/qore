@@ -1,0 +1,61 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# InheritedRef.qm - test module: the module's init and del are call references to static methods that a class inherits,
+# named through the class: init through a specialization of a generic class, del through a class in a nested
+# namespace (qore#9237)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module InheritedRef {
+    version = "1.0";
+    desc = "test module whose init and del are call references to inherited static methods";
+    author = "Qore Technologies, s.r.o.";
+    license = "MIT";
+    init = \InheritedRef::Specialized::init();
+    del = \InheritedRef::Inner::Derived::del();
+}
+
+#! The public definitions of the test module
+public namespace InheritedRef {
+#! A generic class whose static init() takes a call reference to a private static method of the class
+public class Generic<T> {
+    #! The module's initialization: prints the type of a list of its type argument, directly and from a private method
+    static init() {
+        printf("init: %s\n", (new list<T>()).fullType());
+        # a call reference to a private static method of the class can only be taken in the context of the class
+        code c = \Generic::listType();
+        printf("init ref: %s\n", c());
+    }
+
+    private static string listType() {
+        return (new list<T>()).fullType();
+    }
+}
+
+#! A generic intermediate class
+public class Intermediate<U> inherits Generic<U> {}
+
+#! The specialization that names the module's init
+public class Specialized inherits Intermediate<float> {}
+
+#! A class whose static del() takes a call reference to a private:internal static method of the class
+public class Base {
+    #! The module's deletion
+    static del() {
+        # a call reference to a private:internal static method of the class can only be taken in the context of the
+        # class
+        code c = \Base::target();
+        printf("%s\n", c("del"));
+    }
+
+    private:internal static string target(string what) {
+        return what + ": private:internal";
+    }
+}
+
+#! A nested namespace with the class that names the module's del
+public namespace Inner {
+    public class Derived inherits Base {}
+}
+}

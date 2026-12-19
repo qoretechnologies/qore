@@ -31,6 +31,7 @@
 #include <qore/Qore.h>
 #include "qore/intern/QC_Scanner.h"
 #include "qore/intern/qore_string_private.h"
+#include "qore/intern/qore_encoding_private.h"
 
 #include <cstring>
 
@@ -226,7 +227,12 @@ QoreStringNode* QoreScanner::extractRange(size_t start_byte, size_t len_bytes) c
     if (start_byte > src_size || start_byte + len_bytes > src_size) {
         return nullptr;
     }
-    return new QoreStringNode(src_buf + start_byte, len_bytes, src->getEncoding());
+    const QoreEncoding* enc = src->getEncoding();
+    // the part is tagged by the rule of a part of a string, so that a U+FEFF or U+FFFE at its start is not taken for
+    // a byte order mark (qore#8762, qore#9024)
+    enc = qore_encoding_private::get(*enc)->getPartEncoding(enc, src_buf, src_size, src_buf + start_byte, len_bytes,
+        !start_byte);
+    return new QoreStringNode(src_buf + start_byte, len_bytes, enc);
 }
 
 void QoreScanner::reset() {
@@ -422,7 +428,8 @@ bool Scanner::match(string literal) [flags=NAMED_ARGS] {
 
 //! Extracts a substring from the source at @a [byte_offset, byte_offset + byte_length).
 /** @return the substring as a new @ref string in the source's encoding,
-    or @ref NOTHING if the range is out of bounds.
+    or @ref NOTHING if the range is out of bounds; a range of a source in the byte-order-neutral \c "UTF-16" or
+    \c "UTF-32" encoding is tagged by the rule of every part of such a string (see @ref generic_unicode_string_parts)
  */
 *string Scanner::extractRange(int byte_offset, int byte_length) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     if (byte_offset < 0 || byte_length < 0) {

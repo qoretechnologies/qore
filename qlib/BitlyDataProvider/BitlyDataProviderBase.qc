@@ -346,7 +346,7 @@ public class BitlyDataProviderBase inherits DataProvider::AbstractDataProvider {
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch bitlinks reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -368,7 +368,7 @@ public class BitlyDataProviderBase inherits DataProvider::AbstractDataProvider {
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch groups reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -391,7 +391,7 @@ public class BitlyDataProviderBase inherits DataProvider::AbstractDataProvider {
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch organizations reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -418,7 +418,7 @@ public class BitlyDataProviderBase inherits DataProvider::AbstractDataProvider {
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch campaigns reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -452,7 +452,7 @@ public class BitlyDataProviderBase inherits DataProvider::AbstractDataProvider {
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch QR codes reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }

@@ -1,0 +1,584 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS exporter values and connection waits of HTTP/1.1 connections, sandboxed callers
+
+/*  HttpClientIoConnectionReady.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The API of HttpClientIo that lets a caller act on the connection of a request once it is established and before
+    the request is sent (qore#9155): HttpClientStreamHandle::waitForConnection() and its errors, the TLS accessors of
+    a stream (which code that a sandbox restricts and that does not own the connection manager may use only while the
+    stream holds the connection for its own request), the connection_ready callback of
+    HttpClientConnectionManager::acquireAndStartStreaming(), called again for each retried attempt, whose exception is
+    final and whose header fields are merged into the request, and HttpClientConnectionManager::mergeHeaderFields().
+*/
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../TestCertificates.qm
+
+%exec-class HttpClientIoConnectionReadyTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 30s;
+
+#! the label of the RFC 9266 channel binding
+const Label = "EXPORTER-Channel-Binding";
+
+#! the code of a sandboxed borrower of a connection manager that the test owns
+const BorrowerCode = "%modern
+%requires HttpClientIo
+our HttpClientStreamHandle kept;
+#! acquires a stream and keeps it; returns the ID of its connection
+int sub acquire(HttpClientConnectionManager mgr, string url) {
+    kept = mgr.acquireStream(url);
+    return kept.getConnectionView().getConnectionId();
+}
+#! waits for the connection of the kept stream; returns the error, or \"ready\"
+string sub wait(*int deadline_us) {
+    if (deadline_us) {
+        kept.setRequestDeadline(deadline_us, 1);
+    }
+    try {
+        kept.waitForConnection();
+        return \"ready\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+#! calls each TLS accessor of the kept stream; returns the value or the error of each
+hash<auto> sub tls() {
+    hash<auto> rv;
+    foreach string m in (\"getTlsExporter\", \"isSecure\", \"getSSLCipherName\", \"getSSLCipherVersion\") {
+        try {
+            switch (m) {
+                case \"getTlsExporter\": rv{m} = kept.getTlsExporter(\"EXPORTER-Channel-Binding\", 32, binary()).toHex(); break;
+                case \"isSecure\": rv{m} = kept.isSecure(); break;
+                case \"getSSLCipherName\": rv{m} = kept.getSSLCipherName(); break;
+                case \"getSSLCipherVersion\": rv{m} = kept.getSSLCipherVersion(); break;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            rv{m} = ex.err;
+        }
+    }
+    return rv;
+}
+#! sends a request on the kept stream and waits for its response; returns the status code
+int sub request() {
+    hash<auto> r = kept.submitAsync(\"GET\", \"/borrower\");
+    return r.future.get(30s).status_code;
+}
+";
+
+#! A logger that can hold the thread that logs a message until the test releases it
+class HoldLog inherits Logger {
+    private {
+        Mutex m();
+        *string pattern;
+        Counter held(1);
+        Counter release_hold(1);
+    }
+
+    constructor() : Logger("connection-ready", LoggerLevel::getLevelDebug()) {
+    }
+
+    #! holds the thread that logs the next message that matches the pattern; returns a counter that is zero then
+    Counter holdOn(string p) {
+        AutoLock al(m);
+        pattern = p;
+        return held;
+    }
+
+    #! releases the held thread, or the one that is held later
+    release() {
+        if (release_hold.getCount()) {
+            release_hold.dec();
+        }
+    }
+
+    log(int level, string message, ...) {
+        string formatted = argv ? vsprintf(message, argv) : message;
+        bool hold;
+        {
+            AutoLock al(m);
+            if (pattern && regex(formatted, pattern)) {
+                remove pattern;
+                held.dec();
+                hold = True;
+            }
+        }
+        # a bounded hold: the test releases the thread when it is done with it
+        if (hold) {
+            release_hold.waitForZero(HangGuard);
+        }
+    }
+}
+
+#! A TLS server on a raw socket: it accepts connections, makes their TLS handshake once its gate is open, and answers
+#! each request with 200
+class HeldTlsServer {
+    public {
+        #! the port of the server
+        int port;
+        #! the TLS handshakes are made once this counter is zero
+        Counter gate(1);
+        #! zero once the server thread ended
+        Counter done(1);
+        #! the path of each request
+        Queue requests();
+    }
+
+    private {
+        Socket listener();
+        int conns;
+    }
+
+    constructor(int conns = 1) {
+        self.conns = conns;
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background run();
+    }
+
+    string getUrl() {
+        return sprintf("https://127.0.0.1:%d", port);
+    }
+
+    #! opens the gate if it is closed, and waits for the server thread, which ends once its clients closed
+    stop() {
+        if (gate.getCount()) {
+            gate.dec();
+        }
+        done.waitForZero(HangGuard);
+        listener.close();
+    }
+
+    private run() {
+        on_exit done.dec();
+        for (int i = 0; i < conns; ++i) {
+            Socket s;
+            try {
+                s = TestConnectionCount::acceptOwn(listener, HangGuard);
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            on_exit s.close();
+            if (gate.waitForZero(HangGuard)) {
+                return;
+            }
+            try {
+                s.setCertificate(TestCertificates::CertPem);
+                s.setPrivateKey(TestCertificates::KeyPem);
+                s.upgradeServerToSSL(HangGuard);
+                # the requests of the connection, until the client closes it
+                while (True) {
+                    hash<auto> h = s.readHTTPHeader(HangGuard);
+                    requests.push(h.path);
+                    s.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\n\r\nok");
+                }
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+    }
+}
+
+#! A plain HTTP server on a raw socket that records what its first connection receives until the client closes it, and
+#! answers the request of its second connection with 200, recording its header fields
+class RetryServer {
+    public {
+        #! The callback must keep the first client open until the server can identify its socket
+        Counter verified(1);
+        int port;
+        #! the header fields of each request, or the error of the server
+        Queue requests();
+        Counter done(1);
+    }
+
+    private {
+        Socket listener();
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background run();
+    }
+
+    string getUrl() {
+        return sprintf("http://127.0.0.1:%d", port);
+    }
+
+    stop() {
+        done.waitForZero(HangGuard);
+        listener.close();
+    }
+
+    private run() {
+        on_exit done.dec();
+        for (int i = 1; i <= 2; ++i) {
+            Socket s;
+            try {
+                s = TestConnectionCount::acceptOwn(listener, HangGuard);
+                if (i == 1) {
+                    verified.dec();
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                requests.push(ex.err);
+                return;
+            }
+            on_exit s.close();
+            try {
+                if (i == 1) {
+                    # until the client closes the connection
+                    requests.push(s.recv(-1, HangGuard));
+                    continue;
+                }
+                hash<auto> h = s.readHTTPHeader(HangGuard);
+                requests.push(h.headers);
+                if (i == 2) {
+                    s.send("HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nContent-Length: 2\r\nConnection: close\r\n\r\n"
+                        "ok");
+                    # until the client closes the connection
+                    s.recv(-1, HangGuard);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+    }
+}
+
+#! A plain server on a raw socket that accepts one connection and records what it receives on it until it is closed
+class OneConnectionServer {
+    public {
+        #! The callback must keep the first client open until the server can identify its socket
+        Counter verified(1);
+        int port;
+        #! what the connection received, or the error of the server
+        Queue received();
+        Counter done(1);
+    }
+
+    private {
+        Socket listener();
+    }
+
+    constructor() {
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background run();
+    }
+
+    string getUrl() {
+        return sprintf("http://127.0.0.1:%d", port);
+    }
+
+    stop() {
+        done.waitForZero(HangGuard);
+        listener.close();
+    }
+
+    private run() {
+        on_exit done.dec();
+        Socket s;
+        try {
+            s = TestConnectionCount::acceptOwn(listener, HangGuard);
+            verified.dec();
+        } catch (hash<ExceptionInfo> ex) {
+            received.push(ex.err);
+            return;
+        }
+        on_exit s.close();
+        string data = "";
+        try {
+            while (True) {
+                string chunk = s.recv(-1, HangGuard);
+                if (chunk == "") {
+                    break;
+                }
+                data += chunk;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        received.push(data);
+    }
+}
+
+#! answers every request with 200
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+class HttpClientIoConnectionReadyTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HttpClientIoConnectionReady", "1.0") {
+        addTestCase("waitForConnection(): a stream whose request was started", \waitStateTest());
+        addTestCase("waitForConnection(): a stream cancelled while it waits", \waitCancelledTest());
+        addTestCase("TLS accessors: the owner and a sandboxed borrower during and after its request",
+            \tlsAccessTest());
+        addTestCase("TLS accessors: a sandboxed borrower's stream whose wait for its connection expired",
+            \tlsExpiredWaitTest());
+        addTestCase("connection_ready: called again for a retried attempt, its fields merged", \readyRetryTest());
+        addTestCase("connection_ready: its exception is final", \readyErrorTest());
+        addTestCase("mergeHeaderFields(): fields are replaced whatever their case", \mergeTest());
+        set_return_value(main());
+    }
+
+    #! a manager of the test
+    private HttpClientConnectionManager getManager(*hash<auto> opts) {
+        return new HttpClientConnectionManager(cast<hash<HttpClientConnectionManagerOptions>>({
+            "protocol": "h1",
+            "accept_all_certs": True,
+            "max_request_retries": 0,
+            "request_timeout": HangGuard,
+        } + opts));
+    }
+
+    #! a sandboxed borrower that may reach the server
+    private Program getBorrower(int port) {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(False);
+        sm.addNetworkAllowedIPRange("127.0.0.1/32");
+        sm.addNetworkAllowedPort(port);
+        p.setSandboxManager(sm);
+        p.parse(BorrowerCode, "borrower");
+        return p;
+    }
+
+    #! returns the record of the close of a connection in the manager's stats, if any
+    private *hash<auto> getClose(HttpClientConnectionManager mgr, int id) {
+        foreach hash<auto> e in (mgr.getStats().recent_closes) {
+            if (e.connection_id == id) {
+                return e;
+            }
+        }
+    }
+
+    #! a TLS HTTP/1.1 server that answers every request with 200
+    private hash<auto> startServer() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("ok", new OkHandler());
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "http_version": "1.1",
+        }).port;
+        server.waitForAsyncIo();
+        return {
+            "server": server,
+            "port": port,
+            "url": sprintf("https://127.0.0.1:%d", port),
+        };
+    }
+
+    waitStateTest() {
+        hash<auto> srv = startServer();
+        on_exit srv.server.stop();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle sh = mgr.acquireStream(srv.url);
+        sh.waitForConnection();
+        # the connection is ready: the request finds it so
+        hash<auto> r = sh.submitAsync("GET", "/ok");
+        assertEq(200, r.future.get(HangGuard).status_code, "the request after the wait");
+        assertThrows("HTTPCLIENT-STATE-ERROR", "started already", \sh.waitForConnection());
+    }
+
+    waitCancelledTest() {
+        HeldTlsServer srv();
+        on_exit srv.stop();
+        HoldLog log();
+        HttpClientConnectionManager mgr = getManager({"logger": log});
+        on_exit mgr.closeAll();
+
+        HttpClientStreamHandle sh = mgr.acquireStream(srv.getUrl());
+        # the thread that waits for the connection is held when it starts its wait; the connection cannot be ready, as
+        # the server makes no TLS handshake before its gate is open
+        Counter held = log.holdOn("waitForReady\\(\\) timeout");
+        on_exit log.release();
+        Queue result();
+        background sub () {
+            try {
+                sh.waitForConnection();
+                result.push("returned");
+            } catch (hash<ExceptionInfo> ex) {
+                result.push(ex.err);
+            }
+        }();
+        assertEq(0, held.waitForZero(HangGuard), "the wait started");
+        sh.cancel();
+        # the connection becomes ready, and the wait then ends at once, also if the waiter has not started it yet
+        srv.gate.dec();
+        assertTrue(sh.getConnectionView().waitForReady(HangGuard), "the connection is ready");
+        log.release();
+        assertEq("HTTPCLIENT-CANCELLED", result.get(HangGuard), "the cancelled wait");
+    }
+
+    tlsAccessTest() {
+        hash<auto> srv = startServer();
+        on_exit srv.server.stop();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        Program p = getBorrower(srv.port);
+
+        # the borrower reads the TLS information of its own connection before its request and while its stream holds
+        # it
+        p.callFunction("acquire", mgr, srv.url);
+        assertEq("ready", p.callFunction("wait"), "the borrower's wait");
+        hash<auto> during = p.callFunction("tls");
+        assertRegex("^[0-9a-f]{64}$", during.getTlsExporter, "the borrower's exporter value before its request");
+        assertTrue(during.isSecure, "the borrower's connection is secure");
+        assertEq(Type::String, during.getSSLCipherName.type(), "the borrower's cipher");
+        assertRegex("^TLS", during.getSSLCipherVersion, "the borrower's TLS version");
+
+        # after its request ended, the connection may serve other requests
+        assertEq(200, p.callFunction("request"), "the borrower's request");
+        hash<auto> after = p.callFunction("tls");
+        map assertEq("PERMISSION-DENIED", after{$1}, "after the borrower's request: " + $1), keys after;
+
+        # the code that owns the manager is not restricted
+        HttpClientStreamHandle sh = mgr.acquireStream(srv.url);
+        hash<auto> r = sh.submitAsync("GET", "/owner");
+        assertEq(200, r.future.get(HangGuard).status_code, "the owner's request");
+        assertRegex("^[0-9a-f]{64}$", sh.getTlsExporter(Label, 32, binary()).toHex(),
+            "the owner reads the exporter value after its request");
+        assertTrue(sh.isSecure(), "the owner's connection is secure");
+    }
+
+    tlsExpiredWaitTest() {
+        HeldTlsServer srv();
+        on_exit srv.stop();
+        HttpClientConnectionManager mgr = getManager({"max_connections_per_host": 1});
+        on_exit mgr.closeAll();
+        Program p = getBorrower(srv.port);
+
+        int borrowed = p.callFunction("acquire", mgr, srv.getUrl());
+        # the borrower's wait for its connection expires: its stream releases its reservation and keeps no claim to
+        # the connection, which keeps connecting for the manager's other requests
+        assertEq("HTTPCLIENT-TIMEOUT", p.callFunction("wait", clock_get_monotonic_us()), "the borrower's wait");
+
+        # the connection is established and serves the owner's request
+        srv.gate.dec();
+        HttpClientStreamHandle sh = mgr.acquireStream(srv.getUrl());
+        hash<auto> r = sh.submitAsync("GET", "/owner");
+        assertEq(200, r.future.get(HangGuard).status_code, "the owner's request");
+        assertEq(borrowed, sh.getConnection().getConnectionId(), "the owner's request used the same connection");
+
+        # the borrower's stream does not reach the connection of another request
+        hash<auto> after = p.callFunction("tls");
+        map assertEq("PERMISSION-DENIED", after{$1}, "the expired stream of the borrower: " + $1), keys after;
+    }
+
+    readyRetryTest() {
+        RetryServer srv();
+        on_exit srv.stop();
+        HttpClientConnectionManager mgr = getManager({"max_request_retries": 2});
+        on_exit mgr.closeAll();
+
+        list<HttpClientStreamHandle> streams = ();
+        list<string> secure = ();
+        HttpClientStreamHandle sh = mgr.acquireAndStartStreaming(srv.getUrl(), "GET", "/retry",
+            {"X-App": "from-caller", "X-Keep": "kept"}, False, NOTHING, NOTHING,
+            *hash<auto> sub (HttpClientStreamHandle stream) {
+                push streams, stream;
+                push secure, stream.isSecure() ? "secure" : "plain";
+                # the connection of the first attempt is closed after the callback: the request cannot be sent on it,
+                # and the attempt is retried on a new connection
+                if (streams.size() == 1) {
+                    if (srv.verified.waitForZero(HangGuard)) {
+                        throw "TEST-ACCEPT-TIMEOUT", "server did not verify the connection";
+                    }
+                    stream.getConnection().close();
+                }
+                return {"x-app": "from-ready", "X-Attempt": streams.size()};
+            });
+        assertEq(2, streams.size(), "connection_ready is called for each attempt");
+        assertTrue(streams[0] != streams[1], "each attempt has a stream of its own");
+        assertEq(sh, streams[1], "the stream of the attempt that was sent is returned");
+        assertEq(("plain", "plain"), secure, "the callback reads the connection of its attempt");
+
+        assertEq("", srv.requests.get(HangGuard), "the first connection got no request");
+        hash<auto> h = srv.requests.get(HangGuard);
+        assertEq("2", h."x-attempt", "the retried attempt's field is that of its own call");
+        assertEq("from-ready", h."x-app", "the callback's field replaces the caller's field of another case");
+        assertEq("kept", h."x-keep", "the caller's other field is sent");
+        sh.cancel();
+    }
+
+    readyErrorTest() {
+        OneConnectionServer srv();
+        on_exit srv.stop();
+        HttpClientConnectionManager mgr = getManager({"max_request_retries": 3});
+        on_exit mgr.closeAll();
+        int calls = 0;
+        int id;
+        try {
+            mgr.acquireAndStartStreaming(srv.getUrl(), "GET", "/error", NOTHING, False, NOTHING, NOTHING,
+                *hash<auto> sub (HttpClientStreamHandle stream) {
+                    ++calls;
+                    id = stream.getConnection().getConnectionId();
+                    if (srv.verified.waitForZero(HangGuard)) {
+                        throw "TEST-ACCEPT-TIMEOUT", "server did not verify the connection";
+                    }
+                    throw "TEST-READY-ERROR", "the callback failed", {"n": calls};
+                });
+            fail("acquireAndStartStreaming() succeeded with a callback that fails");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("TEST-READY-ERROR", ex.err, "the callback's error is raised as it is");
+            assertEq({"n": 1}, ex.arg, "with its argument");
+        }
+        assertEq(1, calls, "the attempt is not retried");
+        # the connection that the callback refused is closed at once, not pooled: the manager recorded its close, and
+        # the server sees the end of the connection, on which it got no request, while the manager is still open
+        assertEq("the connection_ready callback raised an exception: TEST-READY-ERROR", getClose(mgr, id).reason,
+            "the manager closed the connection of the failed callback");
+        assertEq(0, mgr.getStats().total_usable_connections, "the pool has no usable connection");
+        assertEq("", srv.received.get(HangGuard), "no request was sent, and the connection was closed");
+    }
+
+    mergeTest() {
+        assertEq(NOTHING, HttpClientConnectionManager::mergeHeaderFields(NOTHING, NOTHING), "nothing");
+        assertEq({"A": "1"}, HttpClientConnectionManager::mergeHeaderFields({"A": "1"}, NOTHING), "no extra fields");
+        assertEq({"b": "2"}, HttpClientConnectionManager::mergeHeaderFields(NOTHING, {"b": "2"}), "no fields");
+        assertEq({"Keep": "k", "x-app": "new"},
+            HttpClientConnectionManager::mergeHeaderFields({"X-App": "old", "Keep": "k"}, {"x-app": "new"}),
+            "a field is replaced whatever its case");
+        assertEq({"X-APP": "new"},
+            HttpClientConnectionManager::mergeHeaderFields({"X-App": "a", "x-app": "b"}, {"X-APP": "new"}),
+            "every field of the name is replaced");
+        assertEq({"A": "1", "B": "2"}, HttpClientConnectionManager::mergeHeaderFields({"A": "1"}, {"B": "2"}),
+            "other fields are added");
+    }
+}

@@ -35,10 +35,25 @@ const CloseTimeout = 400ms;
 #! Reason sent by the server when closing with 1001
 const ServerCloseReason = "server going away";
 
+#! Returns once disconnect() of the client has taken its connection, with whether the client still reports it open
+/** The client sends its close frame while disconnect() holds its lock, and before it releases the lock to wait for the
+    end of the close handshake, it takes the connection, which captures the close code and reason as they are then
+    (WebSocketClient::claimConnectionUnlocked()).  The close frame is written by the I/O thread of the client, so
+    without this call the answer of the server could be recorded before that capture, and the test would pass without
+    the refresh of the close code and reason after the close handshake (qore#9049).  isOpen() takes the same lock, so
+    it returns only after the capture; the server sends its answer after it.  It blocks once, on the lock: it does
+    not poll.
+*/
+bool sub sync_with_disconnect(WebSocketClient c) {
+    return c.isOpen();
+}
+
 #! Minimal HTTP/1.1 WebSocket server that waits for the client's close frame and answers with 1001 and ServerCloseReason
 class RawClosePeer {
     public {
         int port;
+        #! what sync_with_disconnect() returned before the server answered the close frame of the client
+        Queue answer_sync();
     }
 
     private {
@@ -80,18 +95,13 @@ class RawClosePeer {
             hash<auto> h = s.readHTTPHeader(HangGuard);
             s.send(sprintf("HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
                 "Sec-WebSocket-Accept: %s\r\n\r\n", ws_get_response_key(h."sec-websocket-key")));
-            # Wait for the client's close frame first, then synchronize with client.isOpen() (which acquires the
-            # client's mutex and sees !conn only after claimConnectionUnlocked()/detachAsyncIo() has taken its
-            # pre-handshake snapshot and released the mutex for waitCloseHandshake()) so 1001 + reason arrives
-            # strictly during waitCloseHandshake()
+            # answers the close frame of the client once disconnect() has taken the connection; see
+            # sync_with_disconnect()
             while (True) {
                 hash<WsMsgInfo> f = ws_read_message(s, HangGuard);
                 if (f.op == WSOP_Close) {
                     if (wait_client) {
-                        date deadline = now_us() + HangGuard;
-                        while (wait_client.isOpen() && now_us() < deadline) {
-                            usleep(1ms);
-                        }
+                        answer_sync.push(sync_with_disconnect(wait_client));
                     }
                     binary body = close_code.encodeMsb(2) + close_reason.toBinary();
                     s.send(ws_encode_message(body, WSOP_Close));
@@ -104,6 +114,11 @@ class RawClosePeer {
 }
 
 class CloseCodeServerConnection inherits WebSocketConnection {
+    public {
+        #! what sync_with_disconnect() returned before the server answered the close frame of the client
+        Queue answer_sync();
+    }
+
     private {
         CloseCodeServerHandler test_handler;
         bool answer_with_1001 = False;
@@ -122,15 +137,12 @@ class CloseCodeServerConnection inherits WebSocketConnection {
         test_handler.registered_queue.push(self);
     }
 
-    #! On HTTP/2 and HTTP/3, when armed, answers the client's close frame with 1001 + ServerCloseReason after
-    #! disconnect() has taken its pre-handshake snapshot and entered waitCloseHandshake()
+    #! On HTTP/2 and HTTP/3, when armed, answers the client's close frame with 1001 + ServerCloseReason once
+    #! disconnect() has taken the connection; see sync_with_disconnect()
     bool answerStreamClose(AsyncSocketIo::AbstractStreamContext ctx, int code) {
         if (answer_with_1001) {
             if (wait_client) {
-                date deadline = now_us() + HangGuard;
-                while (wait_client.isOpen() && now_us() < deadline) {
-                    usleep(1ms);
-                }
+                answer_sync.push(sync_with_disconnect(wait_client));
             }
             ctx.sendWebSocketClose(ws_encode_message(WSCC_GoingAway.encodeMsb(2) + ServerCloseReason.toBinary(),
                 WSOP_Close), True);
@@ -261,10 +273,10 @@ public class WebSocketClientDisconnectCloseCodeTest inherits QUnit::Test {
         return opts;
     }
 
-    #! Server answers the client's disconnect(1000) close frame with 1001 + ServerCloseReason so the server's close
-    #! deterministically arrives during waitCloseHandshake() (after detachAsyncIo()'s pre-handshake snapshot): closing
-    #! callback and post-disconnect getCloseCode()/getCloseReason() must both return 1001 and the server's reason on
-    #! HTTP/1.1, HTTP/2, and HTTP/3
+    #! Server answers the client's disconnect(1000) close frame with 1001 + ServerCloseReason after disconnect() has
+    #! taken the connection (see sync_with_disconnect()), so the answer arrives while disconnect() waits for the end of
+    #! the close handshake: closing callback and post-disconnect getCloseCode()/getCloseReason() must both return 1001
+    #! and the server's reason on HTTP/1.1, HTTP/2, and HTTP/3
     testServerClose1001WithDisconnect(string ver) {
         *RawClosePeer peer;
         string url;
@@ -296,19 +308,24 @@ public class WebSocketClientDisconnectCloseCodeTest inherits QUnit::Test {
         wsc.connect();
         assertEq(ver == "2.0", wsc.isHttp2(), "HTTP/2 negotiation for " + ver);
         assertEq(ver == "3.0", wsc.isHttp3(), "HTTP/3 negotiation for " + ver);
+        *CloseCodeServerConnection sconn;
         if (ver == "1.1") {
             peer.setWaitClient(wsc);
         } else {
-            CloseCodeServerConnection sconn = handler.registered_queue.get(HangGuard);
+            sconn = handler.registered_queue.get(HangGuard);
             sconn.setWaitClient(wsc);
             # Arm the server to answer the client's close frame with 1001 + ServerCloseReason, and wait for the
-            # server's confirmation before disconnecting so the close answer arrives strictly after disconnect() sends
+            # server's confirmation before disconnecting; the server answers after disconnect() has taken the
+            # connection (see sync_with_disconnect())
             wsc.send("arm-1001");
             assertEq("ARMED", msgs.get(HangGuard), "server armed to answer close with 1001 on HTTP/" + ver);
         }
 
         # Client sends Close(1000); server sends Close(1001, ServerCloseReason) only after reading the client's close
+        # and after disconnect() has taken the connection
         wsc.disconnect(WSCC_NormalClosure);
+        assertEq(False, (peer ? peer.answer_sync : sconn.answer_sync).get(HangGuard),
+            "the server answered after disconnect() took the connection on HTTP/" + ver);
 
         hash<auto> sub_evt = wsc.closing_events.get(HangGuard);
         assertEq(WSCC_GoingAway, sub_evt.code, "closingConnection() getCloseCode() is 1001 on HTTP/" + ver);

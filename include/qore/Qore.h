@@ -238,11 +238,15 @@ DLLEXPORT void qore_init(qore_license_t license = QL_GPL, const char* default_en
 //! frees all memory allocated by the library
 /** @note The openssl library is cleaned up as well
     @note This function can only be called once and should be called when a program using the Qore library terminates
-    @note The data of a Program that still exists once the modules have been deleted (ex: a Program that a module
-    keeps in an object with static storage duration) is cleared here, so its objects are destroyed and their
-    destructors run while the library can still run Qore code (but cannot start threads: \c THREAD-CREATION-FAILURE
-    is raised then); the Program itself is freed when its owner releases it, and no Qore code can be run after this
-    function returns
+    @note The data of a Program that is still registered (one that still has a reference) once the modules have been
+    deleted (ex: a Program that a module keeps in an object with static storage duration) is cleared here, so its
+    objects are destroyed and their destructors run while the library can still run Qore code (but cannot start
+    threads: \c THREAD-CREATION-FAILURE is raised then); the Program itself is freed once its owner has released it
+    and nothing else depends on it, and no
+    Qore code can be run after this function returns
+    @note A Program whose last reference was already released with QoreProgram::deref() without an exception sink,
+    without being cleared, is not cleared or freed here: its data's destructors do not run, and it stays allocated
+    (see QoreProgram::deref())
     @note If the module cleanup stopped waiting for work that it handed over to other threads (once the grace period
     after its deadline had passed, see qore_set_module_cleanup_handover_grace()), or a Program was left to a
     foreign thread, this function leaves the library allocated, as those threads can still run in it, and
@@ -312,6 +316,11 @@ DLLEXPORT int64 qore_get_module_cleanup_timeout();
 //! without a destructor can stay with an object until all the destructors of the object have run (since %Qore 3.0;
 //! qore#8753)
 #define _QORE_HAS_RELEASE_PRIVATE_DATA_AFTER_DESTRUCTORS 1
+
+//! defined when QoreClass::setConstructorRunsBaseClassConstructors() and QoreObject::execBaseClassConstructors() are
+//! available: the builtin constructor of a class can run the constructors of its base classes itself, with arguments
+//! (since %Qore 3.0; qore#8874)
+#define _QORE_HAS_BUILTIN_BASE_CLASS_CONSTRUCTOR_ARGS 1
 
 //! the least default grace period of the work that the module cleanup hands over to other threads, in milliseconds
 #define QORE_DEFAULT_MODULE_CLEANUP_HANDOVER_GRACE_MS 5000

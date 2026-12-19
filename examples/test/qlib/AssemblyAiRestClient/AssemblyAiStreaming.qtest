@@ -290,9 +290,11 @@ class AssemblyAiStreamingTest inherits QUnit::Test {
         hash<auto> opts = client.wsOptions("streaming");
         assertEq(NOTHING, opts.ssl_pinned_cert, "shared pinned manager: no pin");
         assertEq(True, opts.ssl_verify_cert, "shared pinned manager: no opt-out; the other server is verified");
-        # an unpinned client's opt-out is its choice, and is given as before
+        # an unpinned client's opt-out applies only to its own server: the WebSocket of another server is verified
+        # (qore#9124)
         client = new AssemblyAiWsOptionsClient(base + {"ssl_verify_cert": False});
-        assertEq(False, client.wsOptions("streaming").ssl_verify_cert, "unpinned client: the opt-out");
+        assertEq(True, client.wsOptions("streaming").ssl_verify_cert, "unpinned client: no opt-out for another "
+            "server");
     }
 
     #! Returns the options of the WebSocket of the streaming service of a client with the given options

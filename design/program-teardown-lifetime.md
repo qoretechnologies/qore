@@ -54,14 +54,22 @@ told:
   that object has been deleted, so the deletion is repeated until no object is found (`teardown.q`'s
   `PairOuter`).  The destructors that a deletion runs can store an object found with it elsewhere, such as in a
   variable, before it is deleted: an object whose reference count has risen since it was found is not deleted, and
-  the next search looks at it again (`teardown.q`'s `HandA`).  The count does not see an object moved out of a holder
-  in the constants' values into a variable, such as out of a captured variable of a constant's closure: its count
-  stays the same, and it is deleted with the others (qore#8792).  An object being destroyed is not found, so that the
-  searches end.  An object that only the constants hold through a strong holder that the finder does not visit (a
-  pseudo-method call reference such as `\l.size()`, which holds its list or hash, or a reference to an lvalue) is
-  destroyed when the constants are released, after the variables; a method call reference (`\o.m()`) holds its object
-  only weakly.  The destructor of a variable's object that reads an object that only a constant holds finds it
-  deleted (`OBJECT-ALREADY-DELETED`), where it could crash the process before qore#8590.
+  the next search looks at it again (`teardown.q`'s `HandA`).  The constants and the containers that they hold do
+  not change meanwhile: a constant is not an lvalue, and an lvalue that takes a copy of a constant's list or hash
+  shares it, so that a write to it copies it first; the count is therefore exact for an object that only they hold.
+  A captured variable of a constant's closure can change, and a destructor can move an object out of it into a
+  variable, which leaves the object's count as it was.  An object that a captured variable holds, directly or through
+  other nodes, is therefore deleted only while no destructor has run since the search (`teardown.q`'s `Mover`;
+  qore#8792): the thread counts the destructors that it starts (`qore_thread_destructor_runs()`), and deleting an
+  object runs no other code, so a search deletes all such objects whose deletions run no destructor, and the
+  teardown takes as many searches as the deletions that run one (`constant-teardown-scaling.qtest`).  An object
+  being destroyed is not found, so that the searches end.  A pseudo-method call reference (`\l.size()`) holds its
+  list or hash, and is visited (`teardown.q`'s `SizeRef`; qore#8792).  An object that only the constants hold through
+  a holder that the finder does not visit (an opaque value, or a reference to an lvalue) is destroyed when the
+  constants are released, after the variables; a method call reference (`\o.m()`) holds its object only weakly.  The
+  objects that a search finds are deleted in the order of their first visit.  The destructor of a variable's object
+  that reads an object that only a constant holds finds it deleted (`OBJECT-ALREADY-DELETED`), where it could
+  crash the process before qore#8590.
 The deleted objects stay in the constants until the constants are released.  `del()` keeps the same order for a
 Program that never ran `waitForTerminationAndClear()`.
 
@@ -104,6 +112,27 @@ The debug build calls `qore_program_private_base::dbg_teardown_hook` after step 
 after `ptid` is set (under `plock`; it must not wait).  `dbg_hold_program_teardown()`,
 `dbg_wait_program_teardown_held()` and `dbg_continue_program_teardown()` use it to enter a Program from another
 thread exactly between steps 2 and 3 (`examples/test/qore/classes/Program/program-teardown-entry.qtest`).
+
+## The namespaces keep the Program allocated
+
+The `QoreProgram` object is freed with its last dependency reference (`qore_program_private::depDeref()`).  Its root
+namespace points to it (`qore_root_ns_private::pgm`), and every declaration in the namespace tree finds its Program
+through it (`TypedHashDecl::getProgram()`, `getProgramDepRef()`, `QoreEnumDecl::getProgram()`,
+`QoreNamespace::getProgram()`).  The namespaces are destroyed only by `qore_program_private::del()`, when the Program
+is cleared.  So the namespace tree holds a dependency reference of its own: the constructor takes it once `RootNS`
+exists, and `del()` releases it right after it has deleted `RootNS` (qore#8902).  A caller of `del()` always holds
+another dependency reference there (a reference to the Program, which keeps its own dependency reference, or that
+dependency reference itself while `clear()` runs), so this release never frees the Program in the middle of `del()`.
+`~qore_program_private()` asserts that `RootNS` is gone.
+
+`QoreProgram::deref()` without an exception sink releases the last reference without clearing the Program: it runs
+none of the Program's code (it is called with locks held and from threads that must not wait for the Program's
+threads, such as the release of a temporary reference) and so cannot raise an exception.  Such a Program keeps its
+namespaces, and they keep it allocated: it is never destroyed, as a Program whose code (user variants, classes) holds
+dependency references is not.  Without the namespaces' reference, a Program with no such code (nothing parsed, only
+declarations, or parsed in a thread that has ended, whose record of the Program held the last dependency reference, see
+`ThreadProgramData::saveProgram()`) would be freed while its namespaces still point to it.
+`examples/test/qore/classes/Program/program-deref-no-sink.qtest` runs the embedding test that checks this.
 
 ## Code of a class called from another Program
 

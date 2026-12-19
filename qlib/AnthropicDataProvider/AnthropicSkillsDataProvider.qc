@@ -264,6 +264,8 @@ public class AnthropicSkillCreateDataProvider inherits AnthropicDataProviderComm
     private *DataProvider::AbstractDataProviderType getResponseTypeImpl() { return ResponseType; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
+    /** @throw PART-ERROR the skill name contains a NUL, CR or LF character
+    */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # generate SKILL.md content from request fields
         string skill_md = generateSkillMd(req);
@@ -367,6 +369,8 @@ public class AnthropicSkillUpdateDataProvider inherits AnthropicDataProviderComm
     private *DataProvider::AbstractDataProviderType getResponseTypeImpl() { return ResponseType; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
+    /** @throw PART-ERROR the skill name contains a NUL, CR or LF character
+    */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string skill_id = remove req.skill_id;
         string skill_md = generateSkillMd(req);

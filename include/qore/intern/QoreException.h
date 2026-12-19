@@ -34,7 +34,28 @@
 #define _QORE_QOREEXCEPTION_H
 
 #include <cstdarg>
+#include <memory>
 #include <string>
+#include <vector>
+
+//! The IDs of the Programs that decide whether restricted code sees the call-site location of a call stack frame
+/** The rule of get_all_thread_call_stacks() for the caller's own thread (qore#9219), also used by
+    get_thread_call_stack(), get_parent_caller_location() and the call stacks of the exceptions that code catches
+    (qore#9255): the location is kept only if both \a loc_caller_pid and \a loc_next_pid are visible to the code
+    (see QoreCallStackLocationView); a frame whose location is redacted reports \a callee_pid as its \c programid
+    only if that Program is visible.  0 is an unknown Program, which no code sees (fails closed)
+*/
+struct QoreCallStackFramePids {
+    //! the Program that compiled the code of the frame (QoreInternalStackLocation::getCodeProgram())
+    qore_program_id_t callee_pid = 0;
+    //! the recorded Program of the call site (QoreStackLocation::getProgram())
+    qore_program_id_t loc_caller_pid = 0;
+    //! the Program that compiled the code of the next outer frame, in which the call site is (or \a callee_pid for
+    //! the outermost frame)
+    qore_program_id_t loc_next_pid = 0;
+};
+
+class QoreCallStackLocationView;
 
 // Forward declaration for loc_builtin fallback
 DLLLOCAL extern const class QoreProgramLocation loc_builtin;
@@ -140,6 +161,9 @@ struct QoreExceptionBase {
     //! the ID of the sandboxed Program whose code raised the exception or for which it was raised (see
     //! qore_caller_is_sandboxed()), or 0 if it is not known (see \a sandboxed)
     qore_program_id_t sandboxed_pgm_id = 0;
+    //! the Program whose catch block or on_error handler handles the exception while it runs (never dereferenced;
+    //! compared only with the Program of the code that calls Qore::set_exception_chain(), qore#8755)
+    const QoreProgram* handler_pgm = nullptr;
     //! true if code that is sandboxed or acts for sandboxed code raised the exception; copies (rethrows) keep it, and
     //! every report of the exception is then marked and has the text of the code's choosing escaped (qore#7139)
     bool sandboxed = false;
@@ -152,6 +176,12 @@ struct QoreExceptionBase {
     //! QoreException::rethrow() and cleared on other copies (such as stored static-init or chain copies) and on
     //! replaceTop() so a stale copy cannot carry a freed object's address (qore#9112)
     const void* deleted_obj = nullptr;
+    //! the Programs of each entry of \a callStack, in the same order, which decide whether code with a restricted
+    //! view of the process sees its location (qore#9255); if the sizes differ, every entry is unknown (fails closed)
+    std::vector<QoreCallStackFramePids> frame_pids;
+    //! the Programs of the location of the exception, which is in the code that raised it, as if it were the
+    //! call-site location of a frame made there (see qore_get_runtime_location_pids(); qore#9255)
+    QoreCallStackFramePids loc_pids;
 
     //! Takes the values given; if the construction fails, it releases them and the call stack made so far
     DLLLOCAL QoreExceptionBase(QoreValue n_err, QoreValue n_desc, QoreValue n_arg = QoreValue(),
@@ -165,6 +195,14 @@ struct QoreExceptionBase {
     //! Takes references to the values of \a old and copies its call stack; if the copy fails, it releases them
     //! (qore#8452)
     DLLLOCAL QoreExceptionBase(const QoreExceptionBase& old);
+
+    //! Takes the values and the call stack given, made from an ExceptionInfo hash, with the Programs of its entries
+    //! and of the location; cannot fail (qore#8755, qore#9255)
+    DLLLOCAL QoreExceptionBase(qore_call_t n_type, QoreValue n_err, QoreValue n_desc, QoreValue n_arg,
+            QoreListNode* n_callStack, std::vector<QoreCallStackFramePids>&& n_frame_pids,
+            const QoreCallStackFramePids& n_loc_pids) noexcept : type(n_type), callStack(n_callStack), err(n_err),
+            desc(n_desc), arg(n_arg), frame_pids(std::move(n_frame_pids)), loc_pids(n_loc_pids) {
+    }
 
     //! returns true if code that is sandboxed or acts for sandboxed code raised the exception (qore#7139)
     DLLLOCAL bool isSandboxed() const {
@@ -248,6 +286,18 @@ class QoreException : public QoreExceptionBase, public QoreExceptionLocation {
     //! Selects the constructor that copies an exception without the exceptions chained to it
     enum CopyOneTag { CopyOne };
 
+    //! Selects the constructor that makes an exception from the values of an ExceptionInfo hash (qore#8755)
+    enum FromInfoTag { FromInfo };
+
+    //! Makes an exception from the values of an ExceptionInfo hash, taking the values, the call stack and the strings
+    //! of the location given; cannot fail (qore#8755)
+    DLLLOCAL QoreException(FromInfoTag, qore_call_t n_type, QoreValue n_err, QoreValue n_desc, QoreValue n_arg,
+            QoreListNode* n_callStack, std::vector<QoreCallStackFramePids>&& n_frame_pids,
+            const QoreCallStackFramePids& n_loc_pids, QoreExceptionLocation& loc) noexcept
+            : QoreExceptionBase(n_type, n_err, n_desc, n_arg, n_callStack, std::move(n_frame_pids), n_loc_pids) {
+        take(loc);
+    }
+
     DLLLOCAL QoreException(const QoreException& old, CopyOneTag) : QoreExceptionBase(old) {
         copyLocation(old);
     }
@@ -263,23 +313,46 @@ class QoreException : public QoreExceptionBase, public QoreExceptionLocation {
 public:
     QoreException* next = nullptr;
 
+    //! Makes an exception from an ExceptionInfo hash \a info, without the exceptions chained to it (qore#8755)
+    /** @param info the exception, as an ExceptionInfo hash
+        @param path the name of \a info for the messages of the errors (ex: \c "next.next")
+        @param no_external_info if true, the paths of the location and of the call stack are reduced to the file names
+        of the sources, as code restricted from external information is given them (qore#7507)
+        @param xsink an invalid value in \a info is raised here as \c SET-EXCEPTION-CHAIN-ERROR
+
+        @return the new exception, which the caller owns, or nullptr if an exception was raised in \a xsink
+
+        @throw std::bad_alloc if memory cannot be allocated; nothing is left allocated then
+    */
+    DLLLOCAL static QoreException* makeFromInfo(const QoreHashNode& info, const char* path, bool no_external_info,
+            ExceptionSink* xsink);
+
     // called for generic exceptions
     DLLLOCAL QoreHashNode* makeExceptionObjectAndDelete(ExceptionSink *xsink);
     //! Returns a hash<ExceptionInfo> of this exception for the code running on the thread
     /** The code running on the thread receives the exception (a catch block, for example): code restricted from
         external information (see runtime_no_external_info()) is given the locations with the file names of the
-        sources only (qore#7507)
+        sources only (qore#7507), and code with a restricted view of the process (see QoreCallStackLocationView) is
+        given the locations of the exception and of the frames of its call stack that are in the code of
+        Programs it does not see redacted to \c <builtin>:-1, as in get_thread_call_stack() (qore#9255)
+
+        @throw std::bad_alloc if memory cannot be allocated
     */
     DLLLOCAL QoreHashNode* makeExceptionObject(int level = 0) const;
-    //! Returns a hash<ExceptionInfo> of this exception for code restricted from external information or not
-    /** @param no_external_info if true, the locations (\c file, \c source, the \c callstack, those of the chained
+    //! Returns a hash<ExceptionInfo> of this exception with all locations, for code restricted from external
+    //! information or not
+    /** For code that sees every location (the debugger); no location is redacted for a restricted view
+
+        @param no_external_info if true, the locations (\c file, \c source, the \c callstack, those of the chained
         exceptions) are given with the file names of the sources only (qore#7507)
         @param level the level of the exception in the chain
     */
     DLLLOCAL QoreHashNode* makeExceptionObjectFor(bool no_external_info, int level = 0) const;
     //! Returns a hash<ExceptionInfo> of this exception, for code restricted from external information or not
+    /** @param view the view of the receiving code if it is restricted (qore#9255), or nullptr for every location
+    */
     template <bool no_external_info>
-    DLLLOCAL QoreHashNode* makeExceptionObjectImpl(int level) const;
+    DLLLOCAL QoreHashNode* makeExceptionObjectImpl(int level, QoreCallStackLocationView* view) const;
     //! Returns a hash<ExceptionInfo> of this exception without the exceptions chained to it
     DLLLOCAL QoreHashNode* makeExceptionObjectWithoutChain() const;
 
@@ -314,6 +387,97 @@ public:
             releaseValues();
             throw;
         }
+    }
+
+    //! Copies at most \a max_count exceptions from \a old, appending a single summary note if more were omitted;
+    //! the summary note inherits the sandboxed-origin mark of any omitted exception (qore#9179).
+    /** Releasing copied nodes with a \c nullptr sink on error is safe because \a old still holds references to all
+        copied values, so no user value can drop to refcount 0 here.
+    */
+    DLLLOCAL static QoreException* copyBounded(const QoreException& old, size_t max_count) {
+        assert(max_count > 0);
+        QoreException* head = new QoreException(old, CopyOne);
+        QoreException* tail = head;
+        try {
+            size_t count = 1;
+            const QoreException* w = old.next;
+            while (w && count < max_count) {
+                tail->next = new QoreException(*w, CopyOne);
+                tail = tail->next;
+                w = w->next;
+                ++count;
+            }
+            if (w) {
+                const QoreException* first_omitted = w;
+                size_t omitted = 0;
+                bool dropped_sandboxed = false;
+                qore_program_id_t dropped_pgm_id = 0;
+                for (; w; w = w->next) {
+                    ++omitted;
+                    if (w->sandboxed && !dropped_sandboxed) {
+                        dropped_sandboxed = true;
+                        dropped_pgm_id = w->sandboxed_pgm_id;
+                    }
+                }
+                QoreStringValueHelper head_err(old.err);
+                const char* err_code = (head_err && !head_err->empty())
+                    ? head_err->c_str() : "LOAD-MODULE-ERROR";
+                SimpleRefHolder<QoreStringNode> note_desc(
+                    new QoreStringNodeMaker("... %zu further exception%s suppressed",
+                        omitted, omitted == 1 ? "" : "s"));
+                struct NoteDeleter {
+                    void operator()(QoreException* e) const noexcept {
+                        if (e) {
+                            e->del(nullptr);
+                        }
+                    }
+                };
+                // Allocate note with empty desc first so operator new failure cannot leak note_desc,
+                // then transfer note_desc and copyLocation under RAII NoteDeleter until linked (qore#9179)
+                std::unique_ptr<QoreException, NoteDeleter> note(new QoreException(err_code, QoreValue()));
+                note->desc = note_desc.release();
+                // Copy the first omitted exception's location so the summary note points where suppression begins (qore#9179).
+                note->copyLocation(*first_omitted);
+                // and so its location is seen by the code that sees that exception's (qore#9255)
+                note->loc_pids = first_omitted->loc_pids;
+                if (dropped_sandboxed) {
+                    note->sandboxed = true;
+                    note->sandboxed_pgm_id = dropped_pgm_id;
+                }
+                tail->next = note.release();
+            }
+        } catch (...) {
+            head->del(nullptr);
+            throw;
+        }
+        return head;
+    }
+
+    //! Copies only the head exception of \a old (keeping err, desc, arg, location, call stack, and sandbox mark)
+    //! and appends \a suffix to its description if not already present (qore#9179).
+    /** Releasing copied values with a \c nullptr sink is safe because \a old still holds references to them,
+        so no user value can drop to refcount 0 here.
+    */
+    DLLLOCAL static QoreException* copyOneWithDescSuffix(const QoreException& old, const char* suffix) {
+        struct ExcDeleter {
+            void operator()(QoreException* e) const noexcept {
+                if (e) {
+                    e->del(nullptr);
+                }
+            }
+        };
+        std::unique_ptr<QoreException, ExcDeleter> copy(new QoreException(old, CopyOne));
+        if (suffix && *suffix) {
+            QoreStringValueHelper cur(copy->desc);
+            if (!cur || !strstr(cur->c_str(), suffix)) {
+                QoreStringNode* next_desc = cur
+                    ? new QoreStringNodeMaker("%s%s", cur->c_str(), suffix)
+                    : new QoreStringNode(suffix);
+                copy->desc.discard(nullptr);
+                copy->desc = next_desc;
+            }
+        }
+        return copy.release();
     }
 
     // called for user exceptions
@@ -501,6 +665,13 @@ struct qore_es_private {
         rethrown = true;
     }
 
+    //! Replaces the exceptions chained to the first exception of the sink with \a new_next, which can be nullptr;
+    //! returns the exceptions replaced, which the caller deletes (qore#8755)
+    /** The exception that an @ref on_error handler handles is the first exception of the sink of the block, whose
+        chain is the rest of the exceptions of the sink: its last exception and its count change with the chain
+    */
+    DLLLOCAL QoreException* replaceChain(QoreException* new_next) noexcept;
+
     DLLLOCAL static qore_es_private* get(ExceptionSink& xsink) {
         return xsink.priv;
     }
@@ -647,5 +818,15 @@ DLLLOCAL QoreListNode* qore_restrict_call_stack_paths(const QoreListNode& stack)
 //! Replaces the paths of the call stack \a stack, whose list and hashes the caller owns alone, with the file names of
 //! the sources, for code restricted from external information (qore#7507)
 DLLLOCAL void qore_restrict_call_stack_paths_in_place(QoreListNode& stack);
+
+//! Replaces the exceptions chained to the exception being handled on the current thread (by the innermost catch block
+//! or on_error handler) with the exceptions of the ExceptionInfo hash \a next, or removes them if \a next is nullptr;
+//! implements Qore::set_exception_chain() (qore#8755)
+/** The new chain is made whole before it replaces the old one, which an error (also a failure to allocate memory)
+    therefore leaves unchanged.
+
+    @throw std::bad_alloc if memory cannot be allocated; the chain is unchanged then
+*/
+DLLLOCAL void qore_set_exception_chain(const QoreHashNode* next, ExceptionSink* xsink);
 
 #endif

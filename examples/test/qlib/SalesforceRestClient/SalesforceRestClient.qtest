@@ -22,6 +22,7 @@
 %requires json
 
 %requires qore >= 0.9
+%requires ../../RefusedQuicPort.qm
 
 %modern
 
@@ -621,6 +622,10 @@ class SalesforceTest inherits QUnit::Test {
 
         # a URL with no org ID element
         assertNothing(SalesforceRestClientBase::getOrgId("id"));
+        # a URL that starts with a query string or a fragment has an empty path, and so no org ID (the empty capture
+        # of the path is an empty string, not NOTHING; qore#8957)
+        assertNothing(SalesforceRestClientBase::getOrgId("?a=b/c/d"));
+        assertNothing(SalesforceRestClientBase::getOrgId("#x/y/z"));
 
         # an unauthenticated client reports no instance URL, ID service URL or org ID
         SalesforceRestClient c({
@@ -730,9 +735,11 @@ class SalesforceTest inherits QUnit::Test {
             "oauth2_client_secret": "secret",
         }).url);
 
-        # a token and an instance URL but no URL: the org's instance, not the login host --
-        # without this a directly-constructed tokened client would talk to the wrong host
-        assertEq(Instance, SalesforceRestClientBase::getOptions({
+        # a token and an instance URL but no URL: the login host too; the instance URL is given by
+        # the login server and is another origin, which the client reaches as one (setApi(),
+        # getApiClient()): as its URL, an opt-out added to the options later would apply to it
+        # (qore#9124)
+        assertEq(Login, SalesforceRestClientBase::getOptions({
             "oauth2_client_id": "id",
             "oauth2_client_secret": "secret",
             "token": "tok",
@@ -922,9 +929,10 @@ class SalesforceTest inherits QUnit::Test {
         };
         # a hard-coded port encodes an assumption about the machine that the test cannot verify; ports in
         # common use (8080 above all) are occupied on many developer machines, and connecting to whatever is
-        # listening there produces an unrelated error.  Reserve an unused one instead
-        int port = get_free_port();
-        string url = sprintf("http://%s:%s@localhost:%d", opts.username, opts.password, port);
+        # listening there produces an unrelated error.  Hold a refused port instead
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        string url = sprintf("http://%s:%s@127.0.0.1:%d", opts.username, opts.password, refused.port);
         remove opts{"username", "password"};
 
         SalesforceRestConnection swsc("test", "test", url, {}, opts);

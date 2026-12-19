@@ -6,6 +6,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../TestCpuTime.qm
 
 %modern
 %enable-all-warnings
@@ -15,6 +16,8 @@
 public class UriQueryTest inherits QUnit::Test {
     constructor() : Test ("UriQueryTest", "1.0") {
         addTestCase ("Tests for uri query functionality", \testUriQuery());
+        addTestCase ("the parameters of a query string", \testUriQueryParams());
+        addTestCase ("the work is linear in the size of the query", \testLinear());
         set_return_value(main());
     }
 
@@ -37,8 +40,16 @@ public class UriQueryTest inherits QUnit::Test {
             parse_uri_query("path?a%26b=1&flag%3Dkey"));
         assertEq(("method": "path", "params": ("category": "Compliance ", " Audit": True, "limit": "100")),
             parse_uri_query("path?category=Compliance & Audit&limit=100"));
-        assertEq(("method": "path", "params": ("x": "a", "b&y": "z")),
+        # "&" and ";" both separate parameters, also mixed in one query (qore#9161)
+        assertEq(("method": "path", "params": ("x": "a", "b": True, "y": "z")),
             parse_uri_query("path?x=a;b&y=z"));
+        assertEq(("method": "path", "params": ("x": "1", "token": "s", "y": "2")),
+            parse_uri_query("path?x=1&token=s;y=2"));
+        assertEq(("method": "path", "params": ("k": ("1", "2", "3"))), parse_uri_query("path?k=1;k=2&k=3"));
+        assertEq(("method": "path", "params": ("k": "1")), parse_uri_query("path?;;k=1&&"));
+        # the name is the text before the first "=" (2.x read "token" from "=token=x")
+        assertEq(("method": "path", "params": ("": "token=x", "keep": "1")), parse_uri_query("path?=token=x&keep=1"));
+        assertEq(("method": "path", "params": ("": "x")), parse_uri_query("path?=x"));
 
         assertEq("path?k=1;k=2", make_uri_query(parse_uri_query("path?k=1;k=2")));
         assertEq("path?k=1;k=2", make_uri_query(parse_uri_query("path?k=1&k=2")));
@@ -59,5 +70,75 @@ public class UriQueryTest inherits QUnit::Test {
         assertThrows("URI-QUERY-ERROR", "contains a NUL character", \parse_uri_query(), "path?x=1;a%00b");
         assertThrows("URI-QUERY-ERROR", "contains a NUL character", \parse_uri_query(), "path?x=1&a\x00b=2");
         assertEq(("method": "path", "params": ("k": "a\x00b")), parse_uri_query("path?k=a%00b"));
+    }
+
+    testUriQueryParams() {
+        assertEq((), parse_uri_query_params(""));
+        assertEq((), parse_uri_query_params("&;&"));
+        list<hash<UriQueryParamInfo>> l = parse_uri_query_params("a=1&b=x%20y;c;;d%3Be=%26");
+        assertEq(("a=1", "b=x%20y", "c", "d%3Be=%26"), (map $1.raw, l));
+        assertEq(("", "&", ";", ";"), (map $1.separator, l));
+        assertEq(("a", "b", "c", "d;e"), (map $1.name, l));
+        assertEq(("1", "x y", NOTHING, "&"), (map $1.value, l));
+        # an empty value is a value; the name is the text before the first "=", also when it is empty
+        l = parse_uri_query_params("a=&=b&=token=x");
+        assertEq(("a", "", ""), (map $1.name, l));
+        assertEq(("", "b", "token=x"), (map $1.value, l));
+        # the value has every "=" after the first one
+        assertEq("x=y", parse_uri_query_params("a=x=y")[0].value);
+        # a name or a value that cannot be decoded raises the error of decode_url()
+        # a value with a line break and an "=", an empty value and a parameter without one
+        assertEq(("method": "p", "params": ("a": "x\ny=z", "b": "", "c": True)), parse_uri_query("p?a=x\ny=z&b=;c"));
+        # a "#" is data: a query string has no fragment (qore#9161)
+        assertEq(("method": "p", "params": ("keep": "1#", "token": "S")), parse_uri_query("p?keep=1#&token=S"));
+        l = parse_uri_query_params("#&a=1;#b=2");
+        assertEq(("#", "a", "#b"), (map $1.name, l));
+        assertEq(("", "&", ";"), (map $1.separator, l));
+        assertThrows("URL-ENCODING-ERROR", \parse_uri_query_params(), "a=%ff");
+        assertThrows("URL-ENCODING-ERROR", \parse_uri_query_params(), "%ff=1");
+
+        # names and values are given in UTF-8, as decode_url() gives them, also from a query without a "%" in
+        # another encoding; a query in UTF-8 without a "%" is given as it is
+        string iso = convert_encoding("p?ä=ö&b=x=y;c", "ISO-8859-1");
+        hash<UriQueryInfo> h = parse_uri_query(iso);
+        assertEq(("ä": "ö", "b": "x=y", "c": True), h.params);
+        assertEq(("UTF-8", "UTF-8", "UTF-8"), (map $1.encoding(), keys h.params));
+        assertEq(("UTF-8", "UTF-8"), (map $1.value.encoding(), h.params.pairIterator(), $1.value.typeCode() == NT_STRING));
+        l = parse_uri_query_params(iso.substr(2));
+        assertEq(("ä", "b", "c"), (map $1.name, l));
+        assertEq(("UTF-8", "UTF-8", "UTF-8"), (map $1.name.encoding(), l));
+        assertEq(("ö", "x=y", NOTHING), (map $1.value, l));
+        assertEq(("ä=ö", "b=x=y", "c"), (map $1.raw, l));
+        l = parse_uri_query_params("ä=ö&=&==;a=");
+        assertEq(("ä=ö", "=", "==", "a="), (map $1.raw, l));
+        assertEq(("ä", "", "", "a"), (map $1.name, l));
+        assertEq(("ö", "", "=", ""), (map $1.value, l));
+        assertEq(("method": "p", "params": ("": ("", "="), "a": "")), parse_uri_query("p?=&==;a="));
+        # a query that is not valid in its encoding is refused, with or without a "%"
+        assertThrows("INVALID-ENCODING", \parse_uri_query(), force_encoding("p?a=\xe9", "UTF-8"));
+        assertThrows("INVALID-ENCODING", \parse_uri_query_params(), force_encoding("a=\xe9&b=%41", "UTF-8"));
+    }
+
+    #! the work is linear in the size of the query (qore#9161, qore#9358): an input 8 times larger, with characters
+    #! that are encoded in more than one byte, takes less than 20 times as much thread CPU time (linear: about 8 times;
+    #! quadratic: about 64 times), taking the median of interleaved paired ratios so scheduler preemptions under CI
+    #! load and mid-run tier-up or frequency shifts do not inflate the ratio
+    testLinear() {
+        hash<string, int> units = {
+            "k=v&": 1,
+            "kä=vää;": 1,
+            "ääääää&k=v;": 2,
+        };
+        foreach hash<auto> i in (units.pairIterator()) {
+            string unit = i.key;
+            string small = strmul(unit, 500);
+            string large = strmul(unit, 4000);
+            assertEq(500 * i.value, parse_uri_query_params(small).size(), unit);
+            assertEq(4000 * i.value, parse_uri_query_params(large).size(), unit + " (large)");
+            float ratio = TestCpuTime::medianCpuTimeRatio(\parse_uri_query_params(), small, large, 15);
+            assertTrue(ratio < 20.0, sprintf("parse_uri_query_params() %y: ratio %.2f", unit, ratio));
+            ratio = TestCpuTime::medianCpuTimeRatio(\parse_uri_query(), "p?" + small, "p?" + large, 15);
+            assertTrue(ratio < 20.0, sprintf("parse_uri_query() %y: ratio %.2f", unit, ratio));
+        }
     }
 }

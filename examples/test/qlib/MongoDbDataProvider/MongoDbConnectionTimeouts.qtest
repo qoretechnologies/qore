@@ -45,6 +45,7 @@ public class MongoDbConnectionTimeoutsTest inherits QUnit::Test {
 
     constructor() : Test("MongoDbConnectionTimeoutsTest", "1.0") {
 %ifndef NoMongoDB
+        addTestCase("URL and option user information", \userinfoTest());
         addTestCase("socket timeout is always emitted", \socketTimeoutEmitted());
         addTestCase("socket timeout option is honoured", \socketTimeoutOption());
         addTestCase("url wins for data operations", \urlWinsForData());
@@ -58,6 +59,15 @@ public class MongoDbConnectionTimeoutsTest inherits QUnit::Test {
     }
 
 %ifndef NoMongoDB
+    userinfoTest() {
+        string encoded = "mongodb://fixture%40:sample%252F@127.0.0.1/db";
+        MongoDbDataProvider::MongoDbConnection c("probe", "test", encoded, {}, {});
+        MongoDbDataProvider::MongoDbConnection d("probe", "test", "mongodb://127.0.0.1/db", {},
+            {"username": "fixture@", "password": "sample%2F"});
+        assertTrue(c.getUri() == d.getUri());
+        assertTrue(c.getUri().find("fixture%40:sample%252F@") >= 0);
+    }
+
     #! returns the query options of a MongoDB URI as a hash
     private static hash<string, string> query(string uri) {
         hash<string, string> rv = {};

@@ -26,16 +26,16 @@
 %requires qore >= 3.0
 
 %requires Mime >= 1.7
-%requires Util
+%requires Util >= 3.1
 %requires(reexport) MailMessage >= 1.5.1
-%requires(reexport) ConnectionProvider >= 1.4
-%requires(reexport) Logger
+%requires(reexport) ConnectionProvider >= 3.5
+%requires(reexport) Logger >= 1.3
 
 # assume local var scope, do not use "$" for vars, members, and method calls
 %modern
 
 module ImapClient {
-    version = "1.0";
+    version = "1.1";
     desc = "IMAP4rev1 client support module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -120,6 +120,11 @@ foreach int uid in (imap.uidSearch("UNSEEN FROM \"boss@example.com\"")) {
     @ref connectionproviderintro "ConnectionProvider" infrastructure.
 
     @section imapclient_relnotes ImapClient Release Notes
+
+    @subsection imapclient_v1_1 ImapClient 1.1
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection imapclient_v1_0 ImapClient 1.0
     - initial release

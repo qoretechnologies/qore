@@ -15,11 +15,13 @@
 
 %exec-class AsyncIoDeletedPollOpInlineCleanupTest
 
-#! Verifies the AsyncIoControllerPriv::doCancelIntern(..., inline_on_complete=true) guards during module cleanup
-#! (qore#9112):
-#! - pre-call isCurrent() drop + result->deref() when abort() deleted the operation
-#! - post-call self OBJECT-ALREADY-DELETED suppression when onComplete() deletes self before member access
-#! - negative control: non-deleted exception in inline onComplete() is still reported
+#! Verifies deleted-poll-operation stderr reporting guards in child processes with no logger installed (qore#9112):
+#! - AsyncIoControllerPriv::doCancelIntern(..., inline_on_complete=true) during module cleanup:
+#!   - pre-call isCurrent() drop + result->deref() when abort() deleted the operation
+#!   - post-call self OBJECT-ALREADY-DELETED suppression when onComplete() deletes self before member access
+#!   - negative control: non-deleted exception in inline onComplete() is still reported
+#! - Worker DT_ABORT path (testMixedAbortErrorAndOnCompleteSelfOadNoLogger):
+#!   - separate work_xsink and task_xsink self OBJECT-ALREADY-DELETED filtering before assimilation with no logger
 class AsyncIoDeletedPollOpInlineCleanupTest inherits QUnit::Test {
     public {
         const ExecModes = ("ast", "ir", "jit");

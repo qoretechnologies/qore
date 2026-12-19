@@ -202,6 +202,10 @@ QoreValue QoreHashMapSelectOperatorNode::evalCommon(bool& needs_deref, Exception
     ValueEvalOptimizedRefHolder arg_lst(e[2], xsink);
     if (*xsink || arg_lst->isNothing())
         return QoreValue();
+    // a list or an iterator object read from a variable is borrowed, and the code of an element can assign the
+    // variable, which would free the list or the iterator being iterated: it gets a reference of its own, as the map
+    // operator takes one; a single value is taken with a reference anyway (qore#8997)
+    arg_lst.ensureReferencedValue();
 
     // try to find a common value type, if any
     bool vcommon = false;
@@ -238,6 +242,8 @@ QoreValue QoreHashMapSelectOperatorNode::evalCommon(bool& needs_deref, Exception
         QoreScopedEvalHolder arg_key(e[0], elementScope(0), xsink);
         if (*xsink)
             return QoreValue();
+        // a key read from a variable is borrowed, and the value can assign the variable (qore#8997)
+        QoreBorrowedValuePin key_pin(arg_key, e[1].needsEval());
 
         QoreScopedEvalHolder arg_val(e[1], elementScope(1), xsink);
         if (*xsink)
@@ -286,6 +292,8 @@ QoreValue QoreHashMapSelectOperatorNode::evalCommon(bool& needs_deref, Exception
                 QoreScopedEvalHolder ekey(e[0], elementScope(0), xsink);
                 if (*xsink)
                     return QoreValue();
+                // a key read from a variable is borrowed, and the value can assign the variable (qore#8997)
+                QoreBorrowedValuePin key_pin(ekey, e[1].needsEval());
 
                 // we have to convert to a string in the default encoding to use a hash key
                 QoreHashKeyHelper key(*ekey, xsink);

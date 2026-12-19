@@ -250,19 +250,120 @@ public:
     }
 };
 
-//! for simple c-string case-insensitive less-than comparisons
+//! lowers an ASCII letter whatever the locale of the process; any other byte is returned as it is
+/** The C library's tolower() and strcasecmp() depend on the locale (LC_CTYPE), which an embedding application or a
+    module can set: in tr_TR.ISO-8859-9, for example, \c 'I' lowers to a byte that is not ASCII, so that a protocol
+    token such as an HTTP header name would not match its spelling in another case.  Protocol tokens are compared with
+    the ASCII functions below.
+
+    @since %Qore 3.0
+*/
+static inline unsigned char qore_ascii_tolower(unsigned char c) {
+    return static_cast<unsigned char>(c - 'A') < 26 ? static_cast<unsigned char>(c + ('a' - 'A')) : c;
+}
+
+//! raises an ASCII letter whatever the locale of the process; any other byte is returned as it is
+/** @since %Qore 3.0
+*/
+static inline unsigned char qore_ascii_toupper(unsigned char c) {
+    return static_cast<unsigned char>(c - 'a') < 26 ? static_cast<unsigned char>(c - ('a' - 'A')) : c;
+}
+
+//! compares two strings as ASCII without regard to case, whatever the locale of the process
+/** @return less than, equal to or greater than 0 as strcasecmp() in the C locale
+
+    @since %Qore 3.0
+*/
+static inline int qore_ascii_strcasecmp(const char* s1, const char* s2) {
+    const unsigned char* p1 = reinterpret_cast<const unsigned char*>(s1);
+    const unsigned char* p2 = reinterpret_cast<const unsigned char*>(s2);
+    while (true) {
+        unsigned char c1 = *p1++;
+        unsigned char c2 = *p2++;
+        if (c1 != c2) {
+            c1 = qore_ascii_tolower(c1);
+            c2 = qore_ascii_tolower(c2);
+            if (c1 != c2) {
+                return static_cast<int>(c1) - static_cast<int>(c2);
+            }
+        }
+        if (!c1) {
+            return 0;
+        }
+    }
+}
+
+//! compares at most \a n bytes of two strings as ASCII without regard to case, whatever the locale of the process
+/** @return less than, equal to or greater than 0 as strncasecmp() in the C locale
+
+    @since %Qore 3.0
+*/
+static inline int qore_ascii_strncasecmp(const char* s1, const char* s2, size_t n) {
+    const unsigned char* p1 = reinterpret_cast<const unsigned char*>(s1);
+    const unsigned char* p2 = reinterpret_cast<const unsigned char*>(s2);
+    for (; n; --n) {
+        unsigned char c1 = *p1++;
+        unsigned char c2 = *p2++;
+        if (c1 != c2) {
+            c1 = qore_ascii_tolower(c1);
+            c2 = qore_ascii_tolower(c2);
+            if (c1 != c2) {
+                return static_cast<int>(c1) - static_cast<int>(c2);
+            }
+        }
+        if (!c1) {
+            return 0;
+        }
+    }
+    return 0;
+}
+
+//! compares two byte strings of known lengths as ASCII without regard to case, whatever the locale of the process
+/** The common prefix is skipped eight bytes at a time (bytes that are equal are equal without regard to case), so
+    that keys with a long common prefix, such as header names, compare quickly.
+
+    @return less than, equal to or greater than 0 as qore_ascii_strcasecmp() for strings without NUL bytes
+
+    @since %Qore 3.0
+*/
+static inline int qore_ascii_casecmp_sized(const char* s1, size_t len1, const char* s2, size_t len2) {
+    size_t n = len1 < len2 ? len1 : len2;
+    size_t i = 0;
+    for (; i + 8 <= n; i += 8) {
+        uint64_t w1, w2;
+        memcpy(&w1, s1 + i, 8);
+        memcpy(&w2, s2 + i, 8);
+        if (w1 != w2) {
+            break;
+        }
+    }
+    for (; i < n; ++i) {
+        unsigned char c1 = static_cast<unsigned char>(s1[i]);
+        unsigned char c2 = static_cast<unsigned char>(s2[i]);
+        if (c1 != c2) {
+            c1 = qore_ascii_tolower(c1);
+            c2 = qore_ascii_tolower(c2);
+            if (c1 != c2) {
+                return static_cast<int>(c1) - static_cast<int>(c2);
+            }
+        }
+    }
+    return len1 < len2 ? -1 : (len1 > len2 ? 1 : 0);
+}
+
+//! for simple c-string case-insensitive less-than comparisons (ASCII case, whatever the locale since %Qore 3.0)
 class ltcstrcase {
 public:
     DLLLOCAL bool operator()(const char* s1, const char* s2) const {
-        return strcasecmp(s1, s2) < 0;
+        return qore_ascii_strcasecmp(s1, s2) < 0;
     }
 };
 
-//! for std::string case-insensitive less-than comparisons
+//! for std::string case-insensitive less-than comparisons (ASCII case, whatever the locale since %Qore 3.0)
 class ltstrcase {
 public:
     DLLLOCAL bool operator()(const std::string& s1, const std::string& s2) const {
-        return strcasecmp(s1.c_str(), s2.c_str()) < 0;
+        return qore_ascii_casecmp_sized(s1.data(), s1.size(), s2.data(), s2.size()) < 0;
     }
 };
 
@@ -297,7 +398,7 @@ public:
 class eqstrcase {
 public:
     DLLLOCAL bool operator()(const char* s1, const char* s2) const {
-        return !strcasecmp(s1, s2);
+        return !qore_ascii_strcasecmp(s1, s2);
     }
 };
 

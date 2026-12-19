@@ -15,9 +15,9 @@
     
     @section qore_cmake_build_type Build Type Handling
     
-    CMake allows to set various \c CMAKE_BUILD_TYPE build types.
-    Qore package sets \c CMAKE_BUILD_TYPE to \c debug if it's not defined
-    on input.
+    When \c CMAKE_BUILD_TYPE is unset or empty, <tt>find_package(Qore)</tt> sets it to \c release.
+    If the build type contains \c debug (case-insensitive), the package adds \c -DDEBUG.
+    For all other build types, including the default, it adds \c -DNDEBUG.
     
     Qore files are located in \c CMAKE_PREFIX/lib[LIB_SUFFIX]/cmake/Qore directory.
 

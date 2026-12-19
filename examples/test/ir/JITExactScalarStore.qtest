@@ -21,7 +21,7 @@
     qore_rt_take_store_value() call for it, so that the code of such a store does not grow with a coercion per level.
     A store whose value the local's type converts (an int stored to a float, number or softint local, a float stored
     to a number local, an int stored to a *float local) keeps its coercion.  The compiled code grows linearly with
-    the number of stores, and a top-level function of 500 such stores stays on the IR tier as it did before the
+    the number of stores, and a top-level function of 700 such stores stays on the IR tier as it did before the
     stores lost their coercion: the native compilation budget measures the code with the coercion, also in a function
     whose only size reduction is its stores, which the lowering reports (QoreIRToLLVM::getSizeReductions()).
 */
@@ -192,10 +192,10 @@ class JITExactScalarStoreTest inherits QUnit::Test {
     }
 
     testTierNeutral() {
-        # 500 int stores at top level: over the default LLVM budget (52000 at -O3) with the coercion, under it without;
+        # 700 int stores at top level: over the default LLVM budget (112000 at -O3) with the coercion, under it without;
         # assert the premise from the size-reference trace (lowered <= limit < reference) so that a future budget or
         # lowering change cannot turn this into a vacuous check
-        string code = getFlatCode("int", "int", "-7", 500, False);
+        string code = getFlatCode("int", "int", "-7", 700, False);
         hash<ExecModeHarness::ModeRunResult> r = runJit(code, ExecModeHarness::TraceEnv);
         *list<*string> ref_m;
         *list<*string> skip_m;

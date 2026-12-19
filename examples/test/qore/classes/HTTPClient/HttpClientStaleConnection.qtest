@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 
 %exec-class HttpClientStaleConnectionTest
@@ -60,6 +61,9 @@ class ClosingServer {
             Socket s = listener.accept();
             if (quit) {
                 break;
+            }
+            if (TestConnectionCount::rejectForeign(s)) {
+                continue;
             }
             try {
                 string head;
@@ -123,10 +127,7 @@ class HoldingServer {
 
     shutdown() {
         if (accepted.getCount()) {
-            # no connection was made; wakes the listener up
-            Socket s();
-            s.connectINET("127.0.0.1", port, 1s);
-            s.close();
+            listener.close();
         }
         running.waitForZero();
         if (client) {
@@ -139,7 +140,7 @@ class HoldingServer {
         on_exit running.dec();
         on_exit accepted.dec();
         try {
-            client = listener.accept();
+            client = TestConnectionCount::acceptOwn(listener, 30s);
         } catch (hash<ExceptionInfo> ex) {
             error = ex;
         }

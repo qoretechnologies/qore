@@ -49,6 +49,7 @@ class SandboxRestrictsCompositionTest inherits QUnit::Test {
         addTestCase("each limit alone makes a composition restrict", \testEachLimit());
         addTestCase("port rules and a sandbox root alone make a composition restrict", \testPortAndRoot());
         addTestCase("members that restrict in different dimensions", \testDifferentDimensions());
+        addTestCase("a bind policy that was not set counts as a network restriction", \testBindPolicy());
         addTestCase("a composition of three", \testThree());
         addTestCase("a member changed after the composition exists is seen", \testMutatedAfter());
         addTestCase("the Policy purpose resolves the same predicates", \testPolicyPurpose());
@@ -58,9 +59,12 @@ class SandboxRestrictsCompositionTest inherits QUnit::Test {
         set_return_value(main());
     }
 
+    #! a sandbox that restricts nothing: connections and binds (a bind policy that was not set counts as a network
+    #! restriction at the tenant level, see testBindPolicy()) and the file system are allowed
     private SandboxManager allowAll() {
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.setFilesystemDefaultPolicy(True);
         return sm;
     }
@@ -100,6 +104,24 @@ class SandboxRestrictsCompositionTest inherits QUnit::Test {
     testUnsandboxed() {
         assertEq({"sandboxed": False}, sb_governing_restricts());
         assertEq({"sandboxed": False}, new Probe().get());
+    }
+
+    testBindPolicy() {
+        # connections are allowed, binds are not decided: a tenant sandbox restricts the network until its bind
+        # policy is set (qore#9158); an explicit denial restricts as well
+        SandboxManager sm();
+        sm.setNetworkDefaultPolicy(True);
+        sm.setFilesystemDefaultPolicy(True);
+        assertEq(expected(True, False, False), makeProgram(sm).callFunction("here"));
+        sm.setNetworkBindDefaultPolicy(False);
+        assertEq(expected(True, False, False), makeProgram(sm).callFunction("here"));
+        sm.setNetworkBindDefaultPolicy(True);
+        assertEq(expected(False, False, False), makeProgram(sm).callFunction("here"));
+        # a composition restricts if one member does not decide its binds
+        SandboxManager undecided();
+        undecided.setNetworkDefaultPolicy(True);
+        undecided.setFilesystemDefaultPolicy(True);
+        assertEq(expected(True, False, False), both(makeProgram(undecided), makeProgram(allowAll())));
     }
 
     testSingle() {

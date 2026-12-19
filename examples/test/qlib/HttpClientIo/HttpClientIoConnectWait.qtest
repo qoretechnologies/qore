@@ -879,16 +879,20 @@ class HttpClientIoConnectWaitTest inherits QUnit::Test {
         HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
         on_exit server.stop();
         server.setDefaultHandler("test", new StallHandler());
-        string url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+        # an HTTP/2 connection: a request that creates an HTTP/1.1 connection takes no claim (qore#8933)
+        string url = sprintf("https://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1", "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
         }).port);
         ConnectWaitLog log();
         # the waiter's wait is bounded by the connect timeout (and its grace), far beyond the waits of the case
         HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
-            "protocol": "h1", "connect_timeout": 60s, "logger": log, "max_request_retries": 0,
+            "protocol": "h2", "accept_all_certs": True, "connect_timeout": 60s, "logger": log,
+            "max_request_retries": 0,
         });
         on_exit mgr.closeAll();
-        string creating = "creating new HTTP/1.1 connection";
+        string creating = "creating new HTTP/2 connection";
         Counter creator_held = log.holdOn(creating, "creator");
         Counter creator_done(1);
         *hash<ExceptionInfo> creator_err;
@@ -929,16 +933,20 @@ class HttpClientIoConnectWaitTest inherits QUnit::Test {
         HttpServer server(<HttpServerOptionInfo>{"logger": new Logger("server", LoggerLevel::getLevelError())});
         on_exit server.stop();
         server.setDefaultHandler("test", new StallHandler());
-        string url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
+        # an HTTP/2 connection: a request that creates an HTTP/1.1 connection takes no claim (qore#8933)
+        string url = sprintf("https://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1", "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
         }).port);
         foreach int connect_timeout in ((-1, 0, 1)) {
             ConnectWaitLog log();
             HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
-                "protocol": "h1", "connect_timeout": connect_timeout, "logger": log, "max_request_retries": 0,
+                "protocol": "h2", "accept_all_certs": True, "connect_timeout": connect_timeout, "logger": log,
+                "max_request_retries": 0,
             });
             on_exit mgr.closeAll();
-            string creating = "creating new HTTP/1.1 connection";
+            string creating = "creating new HTTP/2 connection";
             Counter held = log.holdOn(creating);
             Counter creator_done(1);
             Counter waiter_done(1);

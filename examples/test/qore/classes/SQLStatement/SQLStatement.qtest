@@ -30,9 +30,15 @@ class SQLStatementTest inherits QUnit::Test {
 
     constructor() : Test("SQLStatementTest", "1.0", \ARGV, MyOpts) {
         try {
-            dsp = getDatasourcePool();
-            ds = new Datasource(dsp.getConfigHash());
-            ds.open();
+            # Without a configured database there is nothing to serialize on this host (#9122).
+            if (!m_options.connstr) {
+                m_options.connstr = ENV.QORE_DB_CONNSTR_ORACLE;
+            }
+            if (m_options.connstr) {
+                dsp = getDatasourcePool();
+                ds = new Datasource(dsp.getConfigHash());
+                ds.open();
+            }
         }
         catch (hash ex) {
             if (m_options.verbose)
@@ -80,8 +86,6 @@ class SQLStatementTest inherits QUnit::Test {
     }
 
     DatasourcePool getDatasourcePool() {
-        if (!m_options.connstr)
-            m_options.connstr = ENV.QORE_DB_CONNSTR_ORACLE ?? "oracle:omquser/omquser@xbox";
         # the run's own schema: tests that run at the same time do not share the objects of this one
         m_options.connstr = OracleRunSchema::getConnectionString(m_options.connstr, "SQLStatement");
         DatasourcePool dsp(m_options.connstr);

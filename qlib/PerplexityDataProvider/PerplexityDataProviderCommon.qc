@@ -104,7 +104,10 @@ public class PerplexityDataProviderCommon inherits DataProvider::AbstractDataPro
         int retries = 0;
         while (True) {
             try {
-                debug("REST %y %y (%y) body: %y", method, rest.getSafeUrl(), path, body);
+                if (isDebugEnabled()) {
+                    debug("REST %y %y (%y) body: %s", method, http_mask_url(rest.getSafeUrl()), http_mask_url(path),
+                        http_get_value_summary(body));
+                }
                 return rest.restDoRequest(method, path, body, hdr);
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
@@ -123,7 +126,7 @@ public class PerplexityDataProviderCommon inherits DataProvider::AbstractDataPro
                 LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
                 return False;
             }
-            warn("Technical error making REST call: %s: %s; retrying", ex.err, ex.desc);
+            warn("Technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
             return True;
         }
         return False;

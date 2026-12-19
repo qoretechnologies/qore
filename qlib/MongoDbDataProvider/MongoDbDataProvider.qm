@@ -30,6 +30,7 @@
 # strict argument handling
 # enable all warnings
 
+%requires Util >= 3.1
 %requires(reexport) ConnectionProvider
 %requires(reexport) DataProvider
 %requires mongodb
@@ -229,6 +230,9 @@ module MongoDbDataProvider {
     The %MongoDbDataProvider module provides a @ref dataproviderintro "data provider" API for
     MongoDB servers. It uses the builtin \c mongodb module which wraps libmongoc for efficient
     communication and provides full CRUD operations, aggregation pipelines, and bulk operations.
+
+    The \c mongodb module, and so this module, are built and installed only when %Qore is built with libmongoc
+    (mongo-c-driver 1.x or 2.x).
 
     This data provider provides MongoDB API access to:
     - databases: <b><tt>databases/{@ref MongoDbDataProvider::MongoDbDatabaseDataProvider "database_name"}</tt></b>

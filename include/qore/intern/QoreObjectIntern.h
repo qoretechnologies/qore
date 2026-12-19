@@ -600,6 +600,15 @@ DLLLOCAL bool qore_removed_object_needs_scan(RObject* o, RObject* root);
 */
 DLLLOCAL int qore_check_object_delete(const QoreObject& obj, const char* action, ExceptionSink* xsink);
 
+//! Checks the functional domains that deleting an object of its class needs (the qpp class property delete_dom)
+/** Raises \c INVALID-FUNCTION-ACCESS if the current code is restricted from one of them (qore#9125); the check of
+    qore_check_object_delete() and of the delete operator, for the other paths that delete an object for the calling
+    code (qore_check_caller_deletes_object())
+
+    @return 0 if the deletion is allowed, -1 if not (exception raised)
+*/
+DLLLOCAL int qore_check_object_delete_domain(const QoreObject& obj, const char* action, ExceptionSink* xsink);
+
 //! Deletes an object for the delete operator: refused for sandboxed code if its sandbox does not own it (qore#6842)
 /** Code that is restricted or acts for restricted code cannot delete a shared object (\c SHARED-OBJECT-ERROR,
     qore#6843), checked first; then sandboxed code (the code of a sandboxed Program or of a class that sandboxed code
@@ -690,6 +699,10 @@ public:
     //! its bound object for it (see
     //! QoreRegisteredGraphMarker::skipsBoundObject()); immutable after the construction
     bool created_detached = false;
+    //! true if the code of a sandboxed Program (by its flag) that no sandbox manager governed created the object, which
+    //! records no provenance then (see qore_capture_sandbox_provenance()), or the object is a copy of such an object
+    //! (qore#9328): it is not the host's own (see qore_object_is_sandbox_governed()); immutable after the construction
+    bool created_unmanaged_sandboxed = false;
     //! The sandboxes that governed the code that created the object in a detached call (the context that its creation
     //! would have recorded without it), or for a copy that \c created_detached marks: those of the copying code if a
     //! sandbox governs it, else those of the source; referenced, or nullptr (qore#8574)
@@ -735,6 +748,8 @@ public:
     //! set when the object's destruction has started; read without the object's locks as status is
     std::atomic<bool> in_destructor;
     bool recursive_ref_found;
+    //! A constructor failed. Even if it published self, deletion must skip the whole destructor chain (#9100).
+    std::atomic<bool> construction_failed{false};
     //! Set when trusted code marks the object as shared by every Program of the process (qore#6843)
     /** Code that a sandbox governs cannot then change the object's members or delete it, except for the code of a
         class of the object that runs in an update scope for it (see SandboxManager::updateSharedObject()); see
@@ -785,7 +800,8 @@ public:
           it as done, as the first one may still fail;
         - a walk that fails (and so the change that it was made for is not made) leaves the objects that it marked and
           did not read with it (over-marking): the next walk that reaches one of them reads it.
-        Code that a sandbox governs cannot change an object with the bit.
+        A change by code that a sandbox governs does not read the object's contents; a value that it stores while
+        the bit is set is judged by the data, attach and drop rules only (qore#8153).
     */
     static constexpr uint8_t WG_REGISTERED_PENDING = 16;
     //! write_gate: the bits for which a member write leaves its fast path (see hasMemberWriteGate()); a constant of
@@ -928,17 +944,18 @@ public:
     */
     DLLLOCAL int registeredCallerDecision() const;
 
-    //! Raises SANDBOX-REGISTRATION-ERROR for a change of code that a sandbox governs of a registered object whose
-    //! contents are still to be read (WG_REGISTERED_PENDING; qore#7882)
-    DLLLOCAL void raiseRegisteredPendingError(const char* what, ExceptionSink* xsink) const;
-
-    //! For a governed check of the object \a o (this object): if its contents are still to be read
-    //! (WG_REGISTERED_PENDING), reads them with a walk that the governed caller's sandbox limits stop; returns 0 if
-    //! the object is done then, or raises SANDBOX-REGISTRATION-ERROR (with \a what; nothing raised if it is nullptr)
-    //! and returns -1 if that walk cannot finish (qore#7882)
-    /** Called with no lock held, as the walk waits for the locks of the objects that it reads
+    //! For a governed check of the object \a o (this object) as a value of a change of another registered object
+    //! (\a parent): if its contents are still to be read (WG_REGISTERED_PENDING), reads them with a checked walk that
+    //! the governed caller's sandbox limits stop; returns 0 if the object is done then, or raises
+    //! SANDBOX-REGISTRATION-ERROR for the change \a what of \a parent with the reason (a cancellation or a limit of
+    //! the walk is one) and returns -1 if that walk cannot finish; returns -1 also if the walk raised an exception when
+    //! it released what it kept (qore#7882)
+    /** Only a value is read so: a registered object that governed code changes is not read for the change, whose
+        values and drops the rules of a registered object judge (qore#8153).  Called with no lock held, as the walk
+        waits for the locks of the objects that it reads
     */
-    DLLLOCAL int completePendingForGoverned(const QoreObject* o, const char* what, ExceptionSink* xsink) const;
+    DLLLOCAL int completePendingForGoverned(const QoreObject* o, const qore_object_private* parent, const char* what,
+            ExceptionSink* xsink) const;
 
 
     //! Raises the SANDBOX-REGISTRATION-ERROR of a refused change of the object, which is registered
@@ -960,11 +977,7 @@ public:
     //! Returns 0 if the calling code can merge \a h into the members of the object, which is shared, 1 if it can and
     //! is code that no sandbox governs merging into a registered object (whose merge marks what it adds before it
     //! stores it, see mergeImpl()), or raises an exception and returns -1 (qore#6843, qore#7882)
-    /** \a may_walk: no lock of an lvalue is held, so that the contents of an object that are still to be read can be
-        read first (completePendingForGoverned())
-    */
-    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink,
-            bool may_walk = false) const;
+    DLLLOCAL QORE_INTERN_NOINLINE int checkSharedMergeChange(const QoreHashNode* h, ExceptionSink* xsink) const;
 
     //! Checks the values of \a h as a governed merge against the members that they replace, with the object's lock
     //! held (qore#7882)
@@ -2162,28 +2175,11 @@ public:
     */
     DLLLOCAL void obliterateMembers(ExceptionSink* xsink);
 
-    // this method is called when there is an exception in a constructor and the object should be deleted
+    //! Consume the failed construction's reference, including the usual cycle check.
     DLLLOCAL void obliterate(ExceptionSink* xsink) {
-        printd(5, "qore_object_private::obliterate() obj: %p class: %s %d->%d\n", obj, theclass->getName(),
-            obj->references.load(), obj->references.load() - 1);
-
-#ifdef QORE_DEBUG_OBJ_REFS
-        printd(QORE_DEBUG_OBJ_REFS, "qore_object_private::obliterate() this: %p class: %s: references %d->%d\n", this,
-            theclass->getName(), obj->references.load(), obj->references.load() - 1);
-#endif
-
-        {
-            AutoLocker slr(rlck);
-            if (--obj->references) {
-                return;
-            }
-        }
-
-        obliterateMembers(xsink);
-#ifdef DEBUG
-        dbgReleaseZeroCountWeakRef();
-#endif
-        tDeref();
+        // Another owner of self can perform the eventual deletion, including an explicit delete.
+        construction_failed.store(true, std::memory_order_release);
+        obj->deref(xsink);
     }
 
     DLLLOCAL void doPrivateException(const char* mem, ExceptionSink* xsink) const {

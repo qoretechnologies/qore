@@ -32,6 +32,7 @@
 #include <qore/Qore.h>
 
 #include <algorithm>
+#include <cmath>
 #include <unordered_set>
 #include <memory>
 #include <mutex>
@@ -53,6 +54,7 @@
 #include "qore/intern/QoreRegex.h"
 #include "qore/intern/qore_aot_deps.h"
 #include "qore/intern/QoreNeverDestroyed.h"
+#include "qore/intern/QoreProgramObjectLockOps.h"
 
 // include files for default object classes
 #include "qore/intern/QC_Socket.h"
@@ -543,6 +545,10 @@ void QoreNamespace::addSystemHashDecl(TypedHashDecl* hd) {
         typed_hash_decl_private::get(*hd)->setProgramLocal(rmh.marked_types, rmh.marked_owners);
     }
     typed_hash_decl_private::get(*hd)->setNamespace(priv);
+    if (priv->hasLocation()) {
+        const std::string& loc = priv->getPathString();
+        typed_hash_decl_private::get(*hd)->setLocationPath(loc);
+    }
 #ifdef DEBUG
     if (priv->hashDeclList.add(hd))
         assert(false);
@@ -579,6 +585,9 @@ void QoreNamespace::addSystemEnum(QoreEnumDecl* enumdecl) {
         enum_priv->setSystemPublic();
     }
     enum_priv->setNamespace(priv);
+    if (priv->hasLocation()) {
+        enum_priv->setLocationPath(priv->getPathString());
+    }
     // an enum added to a namespace that a Program owns is owned by that Program (qore#7540)
     RuntimeMarkingHelper rmh(*priv);
     if (rmh) {
@@ -1478,10 +1487,14 @@ static void visit_namespace_tree(qore_ns_private& tree, F visit) {
     }
 }
 
-//! Clears the namespace of the classes declared in the namespace tree \a ns, including the namespaces that it retains;
-//! allocates nothing, as it is called by a destructor (see qore_root_ns_private::clearClassNamespaces())
+//! Clears the namespace of the classes, hashdecls and enums declared in the namespace tree \a ns, including the
+//! namespaces that it retains; allocates nothing, as it is called by a destructor (see
+//! qore_root_ns_private::clearClassNamespaces())
 static void clear_class_namespaces(qore_ns_private& ns) {
     ns.classList.namespaceDeleted(&ns);
+    // and those of its hashdecls and enums, which other threads read under their locks too (qore#8591)
+    ns.hashDeclList.namespaceDeleted(&ns);
+    ns.enumList.namespaceDeleted(&ns);
     for (QoreNamespace* rns : ns.retained_ns) {
         clear_class_namespaces(*qore_ns_private::get(*rns));
     }
@@ -1492,6 +1505,92 @@ static void clear_class_namespaces(qore_ns_private& ns) {
 
 void qore_root_ns_private::clearClassNamespaces() {
     clear_class_namespaces(*this);
+}
+
+qore_ns_private* QoreNamespaceEntry::enterDeclNamespace(std::mutex& m,
+        const std::atomic<qore_ns_private*>& decl_ns, [[maybe_unused]] const char* name) {
+    // the entry holds nothing yet (it is released before a retry)
+    assert(!state);
+    while (true) {
+        qore_ns_private* n;
+        QoreRuntimeNamespaceLock* l;
+        {
+            // the namespace and the Program that owns it, read together under the lock of the declaration, which the
+            // root namespace takes to clear the namespace before it is destroyed: the runtime namespace lock of the
+            // root is referenced while the declaration has the namespace (see QoreRuntimeNamespaceLock)
+            std::lock_guard<std::mutex> al(m);
+            n = decl_ns.load(std::memory_order_relaxed);
+            if (!n) {
+                return nullptr;
+            }
+            const qore_root_ns_private* root = n->getRoot();
+            // no Program destroys a namespace that no Program owns
+            if (!root || !root->pgm) {
+                return n;
+            }
+            // a thread unknown to Qore can neither be in the Program nor take the runtime namespace lock; tested before
+            // the current Program, which only a thread known to Qore has
+            if (!is_valid_qore_thread()) {
+                return nullptr;
+            }
+            // a Program destroys its namespaces only once no thread is in it
+            if (root->pgm == ::getProgram()) {
+                return n;
+            }
+            l = root->runtime_ns_lock;
+            l->ref();
+        }
+        // released by the entry, also if this fails
+        state = reinterpret_cast<uintptr_t>(l) | REFERENCED;
+#ifdef DEBUG
+        // the lock is referenced and its read lock is taken next (qore#8591)
+        qore_decl_path_test_hook(name, 15);
+#endif
+        // the read lock, which waits for a writer of the runtime namespace, as for a reader in the Program; the root
+        // namespace waits for it before it is destroyed
+        if (qore_root_ns_private::runtimeNamespaceReadLock(l)) {
+            state |= LOCKED;
+#ifdef DEBUG
+            // the read lock is held (qore#8591)
+            qore_decl_path_test_hook(name, 16);
+#endif
+        }
+        if (l->dead) {
+            // the root namespace has been destroyed: its namespaces with it
+            release();
+            return nullptr;
+        }
+        // the namespace is used under the read lock if it is still that of the declaration: a declaration moved to
+        // another namespace meanwhile is looked up again
+        {
+            std::lock_guard<std::mutex> al(m);
+            if (decl_ns.load(std::memory_order_relaxed) == n) {
+                return n;
+            }
+        }
+        release();
+    }
+}
+
+void QoreRuntimeNamespaceLock::fixupAfterFork(int tid) noexcept {
+    qore_rwlock_ops(rwl).reinitAfterFork();
+    if (tid >= 0 && writer_tid.load(std::memory_order_relaxed) == tid) {
+        assert(writer_depth > 0);
+        [[maybe_unused]] int rc = rwl.wrlock();
+        assert(!rc);
+    } else {
+        writer_tid.store(-1, std::memory_order_relaxed);
+        writer_depth = 0;
+    }
+}
+
+void qore_root_ns_private::fixupAfterFork(int tid) noexcept {
+#ifdef DEBUG
+    // no read-lock scope (RuntimeNamespaceReadLocker, QoreNamespaceEntry, RuntimeNamespaceMergeLocker) calls user
+    // code or fork(), so the forking thread cannot hold a runtime namespace read lock across fork()
+    assert(!threadHoldsRuntimeNamespaceReadLock());
+#endif
+    runtime_ns_lock->fixupAfterFork(tid);
 }
 
 #ifdef DEBUG
@@ -1643,6 +1742,8 @@ void qore_ns_private::addNamespace(qore_ns_private* nns) {
             // a caller that does this is a bug: it trips in Debug builds (and so in CI) (qore#8665)
             assert(!"a copy of a namespace is added at a second location outside a module's namespace initialization");
         }
+        // update type-info paths of hashdecls and enums in the newly attached tree (qore#8847)
+        nns->updateDeclLocationPathsRecursive();
     }
 
     if (qmc) {
@@ -1691,18 +1792,41 @@ int qore_ns_private::setLocation(const std::string& loc, std::string& err) const
     }
     // made before the lock is taken: an allocation that fails leaves the namespace without a location
     std::unique_ptr<std::string> nloc(new std::string(loc));
-    std::lock_guard<std::mutex> lck(ns_location_lock);
-    // another thread can have set it since it was read above
-    if (const std::string* cur = location.load(std::memory_order_relaxed)) {
-        if (*cur == loc) {
-            return 0;
+    {
+        std::lock_guard<std::mutex> lck(ns_location_lock);
+        // another thread can have set it since it was read above
+        if (const std::string* cur = location.load(std::memory_order_relaxed)) {
+            if (*cur == loc) {
+                return 0;
+            }
+            ns_location_error(path, loc, *cur, err);
+            return -1;
         }
-        ns_location_error(path, loc, *cur, err);
-        return -1;
+        // update the hashdecl and enum type-info paths before publishing location (lock-free, qore#8847)
+        updateDeclLocationPaths(loc);
+        // published once complete: readers load it with acquire semantics
+        location.store(nloc.release(), std::memory_order_release);
     }
-    // published once complete: readers load it with acquire semantics
-    location.store(nloc.release(), std::memory_order_release);
     return 0;
+}
+
+void qore_ns_private::updateDeclLocationPaths(const std::string& loc) const {
+    ConstHashDeclListIterator hli(hashDeclList);
+    while (hli.next()) {
+        typed_hash_decl_private::get(*const_cast<TypedHashDecl*>(hli.get()))->setLocationPath(loc);
+    }
+    ConstEnumListIterator eli(enumList);
+    while (eli.next()) {
+        qore_enum_decl_private::get(*const_cast<QoreEnumDecl*>(eli.get()))->setLocationPath(loc);
+    }
+}
+
+void qore_ns_private::updateDeclLocationPathsRecursive() const {
+    const std::string& loc = getPathString();
+    updateDeclLocationPaths(loc);
+    for (auto& i : nsl.nsmap) {
+        i.second->priv->updateDeclLocationPathsRecursive();
+    }
 }
 
 int qore_ns_private::claimLocations(std::string& err) const {
@@ -2079,38 +2203,58 @@ QoreNamespaceList::QoreNamespaceList(const QoreNamespaceList& old, const QorePar
 
     //printd(5, "QoreNamespaceList::QoreNamespaceList(old: %p) this: %p po: %lld size: %ld\n", &old, this, po,
     //    nsmap.size());
-    nsmap_t::iterator last = nsmap.begin();
-    for (nsmap_t::const_iterator i = old.nsmap.begin(), e = old.nsmap.end(); i != e; ++i) {
-        // issue #3504: do not copy namespaces if API should not be imported
-        if ((!qore_ns_private::isPublic(*i->second) && !q_inherit_all_user_code)
-            || (skip_builtin && i->second->priv->builtin)
-            || (skip_user && !i->second->priv->builtin)) {
-            continue;
+    // the destructor does not run if the constructor throws: the namespaces already copied, which the map holds as
+    // raw pointers, are deleted here
+    try {
+        nsmap_t::iterator last = nsmap.begin();
+        for (nsmap_t::const_iterator i = old.nsmap.begin(), e = old.nsmap.end(); i != e; ++i) {
+            // issue #3504: do not copy namespaces if API should not be imported
+            if ((!qore_ns_private::isPublic(*i->second) && !q_inherit_all_user_code)
+                || (skip_builtin && i->second->priv->builtin)
+                || (skip_user && !i->second->priv->builtin)) {
+                continue;
+            }
+            // the namespace of the members of an enum (Enum::Member) is made like a namespace of a binary module, so
+            // it is not skipped above as a user namespace; it goes with its user enum, which the enum list of the copy
+            // has already left out when the user enums are not inherited (qore#8910); the namespace of a system enum
+            // is left alone, as is a real namespace of a binary module that has the name of one of its enums
+            if (const qore_ns_private* old_parent = i->second->priv->parent) {
+                const QoreEnumDecl* old_enum = old_parent->enumList.find(i->first.c_str());
+                if (old_enum && !old_enum->isSystem() && !parent.enumList.find(i->first.c_str())) {
+                    continue;
+                }
+            }
+            QORE_CLASS_COPY_FAULT_POINT();
+            std::unique_ptr<QoreNamespace> ns(i->second->copy(po));
+            ns->priv->parent = &parent;
+            assert(!ns->priv->root);
+            // do not assert() ns->priv->depth > 0 here; we may be in an unattached namespace tree
+
+            // Drop empty stubs that originated from a module: when a parent
+            // namespace tree is copied into a child Program under parse
+            // options that strip user content (e.g. PO_NO_INHERIT_USER_CLASSES),
+            // namespaces tagged with `from_module` can end up fully empty
+            // after the copy.  Such empty stubs would otherwise shadow the
+            // real module namespace later (e.g. during get_module_root_ns
+            // probing) and cause Java/Kotlin compiles to resolve `qoremod.<X>`
+            // to the empty stub instead of the loaded module.  PO_NO_INHERIT_*
+            // controls *parent* inheritance — it must not impact namespaces
+            // re-introduced by an explicit `%requires` in the child.
+            if (i->second->priv->getModuleName() && ns->priv->isEmpty()) {
+                continue;
+            }
+
+            // the map holds the namespace once it is inserted; one that cannot be inserted is deleted by the holder
+            QORE_CLASS_COPY_FAULT_POINT();
+            last = nsmap.insert(last, nsmap_t::value_type(i->first, ns.get()));
+            ns.release();
+
+            //printd(5, "QoreNamespaceList::QoreNamespaceList(old: %p) this: %p po: %lld copied '%s'\n", &old, this,
+            //    po, i->second->getName());
         }
-        QoreNamespace* ns = i->second->copy(po);
-        ns->priv->parent = &parent;
-        assert(!ns->priv->root);
-        // do not assert() ns->priv->depth > 0 here; we may be in an unattached namespace tree
-
-        // Drop empty stubs that originated from a module: when a parent
-        // namespace tree is copied into a child Program under parse
-        // options that strip user content (e.g. PO_NO_INHERIT_USER_CLASSES),
-        // namespaces tagged with `from_module` can end up fully empty
-        // after the copy.  Such empty stubs would otherwise shadow the
-        // real module namespace later (e.g. during get_module_root_ns
-        // probing) and cause Java/Kotlin compiles to resolve `qoremod.<X>`
-        // to the empty stub instead of the loaded module.  PO_NO_INHERIT_*
-        // controls *parent* inheritance — it must not impact namespaces
-        // re-introduced by an explicit `%requires` in the child.
-        if (i->second->priv->getModuleName() && ns->priv->isEmpty()) {
-            delete ns;
-            continue;
-        }
-
-        last = nsmap.insert(last, nsmap_t::value_type(i->first, ns));
-
-        //printd(5, "QoreNamespaceList::QoreNamespaceList(old: %p) this: %p po: %lld copied '%s'\n", &old, this, po,
-        //    ns->getName());
+    } catch (...) {
+        deleteAll();
+        throw;
     }
 }
 
@@ -2144,6 +2288,16 @@ void QoreNamespaceList::collectConstantValues(std::vector<QoreValue>& l) const {
 void QoreNamespaceList::clearData(ExceptionSink* xsink) {
     for (nsmap_t::iterator i = nsmap.begin(), e = nsmap.end(); i != e; ++i)
         i->second->priv->clearData(xsink);
+}
+
+int QoreNamespaceList::parseInitEnums() {
+    int err = 0;
+    for (nsmap_t::iterator i = nsmap.begin(), e = nsmap.end(); i != e; ++i) {
+        if (i->second->priv->parseInitEnums() && !err) {
+            err = -1;
+        }
+    }
+    return err;
 }
 
 int QoreNamespaceList::parseInitConstants() {
@@ -2680,6 +2834,8 @@ static void mark_static_system_namespace_decls(QoreNamespace& ns) {
 
 // sets up the root namespace
 StaticSystemNamespace::StaticSystemNamespace() : RootQoreNamespace(new qore_root_ns_private(this)) {
+    // the library's own builtins run no foreign code: they enforce every restriction class (qore#7832)
+    QoreModuleEnforcementDefaultHelper enforcement(QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS);
     // every write to a root namespace holds its runtime namespace write lock; no other thread exists yet, so it is
     // never contended here
     RuntimeNamespaceWriteLocker init_lock(*this);
@@ -4511,8 +4667,9 @@ AbstractCallReferenceNode* qore_root_ns_private::parseResolveCallReferenceIntern
             parseWarnAmbiguousFunctionCall(fr->loc, fname, fe);
         }
         // check parse options to see if access is allowed
-        QoreParseOptions denied = qore_program_private::parseDeniedDomains(getProgram(),
-            fe->getFunction()->parseGetUniqueFunctionality(), fe->getFunction()->parseGetUniqueDeclaredDomain());
+        const int64 fdom = fe->getFunction()->parseGetUniqueFunctionality();
+        QoreParseOptions denied = qore_program_private::parseDeniedDomains(getProgram(), fdom,
+            fe->getFunction()->parseGetUniqueDeclaredDomain(), fe->getFunction()->parseGetUniqueImpliedDomain());
         if (!denied) {
             ResolvedCallReferenceNode* ref = fe->makeCallReference(fr->loc);
             // the explicit type arguments of \f<T>() instantiate the function when the reference is called
@@ -4526,8 +4683,9 @@ AbstractCallReferenceNode* qore_root_ns_private::parseResolveCallReferenceIntern
             }
             return ref;
         }
-        parse_error(*fr->loc, "parse options do not allow access to function '%s'; functional domain: %s", fname,
-            qore_describe_source_domains(denied.getLo()).c_str());
+        parse_error(*fr->loc, "parse options do not allow access to function '%s'; functional domain: %s%s", fname,
+            qore_describe_source_domains(denied.getLo()).c_str(),
+            qore_uncontrolled_api_denial_note(denied.getLo() & ~fdom).c_str());
     } else { // cannot find function, throw exception
         parse_error(*fr->loc, "reference to function '%s()' cannot be resolved", fname);
     }
@@ -4902,8 +5060,25 @@ int qore_root_ns_private::parseInitDeclarationTypes() {
 
 int qore_root_ns_private::parseInit() {
     // the typedefs and the types of the global variables have been resolved by parseInitDeclarationTypes()
-    int err = qore_ns_private::parseInitConstants();
+    // the values and base types of the enums are set before any constant is initialized, as the type checks of the
+    // initializers can read the base type of an enum; a constant that an enum value references is initialized when
+    // it is (qore#9207)
+    int err = qore_ns_private::parseInitEnums();
+    // a redeclaration of an enum of another module must have its members and values, or the code of the parse would
+    // use other values than the ones that it declares (qore#9159); its values are initialized and compared once the
+    // enums of the parse are initialized, so that they are resolved with the declarations of the whole parse
+    if (parseCheckEnumRedeclarationTree() && !err) {
+        err = -1;
+    }
+    if (qore_ns_private::parseInitConstants() && !err) {
+        err = -1;
+    }
     if (qore_ns_private::parseInit() && !err) {
+        err = -1;
+    }
+    // a redeclaration of a constant of another module must have its value, or the code of the parse would use another
+    // value than the one that it declares (qore#9159); compared once every constant of the parse is initialized
+    if (parseCheckConstantRedeclarationTree() && !err) {
         err = -1;
     }
     qore_ns_private::parseResolveAbstract();
@@ -4976,6 +5151,33 @@ Var* qore_root_ns_private::parseAddResolvedGlobalVarDefIntern(const QoreProgramL
 
     checkGlobalVarDecl(v, vname);
     return v;
+}
+
+void qore_root_ns_private::parseCheckDiscardedGlobalVarDefIntern(const QoreProgramLocation* loc,
+        const NamedScope& vname, bool has_type, qore_var_t type, bool pub, bool check_decl) {
+    // a variable that is only checked: it is not added to the namespace and is released here; only whether it has a
+    // type matters for the checks, so a declared type is given as "any"
+    struct VarHolder {
+        Var* v;
+        ~VarHolder() {
+            v->deref(nullptr);
+        }
+    } holder{new Var(loc, vname.getIdentifier(), has_type ? anyTypeInfo : nullptr, false,
+        type == VT_THREAD_LOCAL)};
+    Var* v = holder.v;
+    if (check_decl) {
+        if (vname.size() == 1) {
+            parseCheckGlobalVarShadowedByQore(loc, vname.getIdentifier(), this);
+        }
+        checkGlobalVarDecl(v, vname);
+    }
+    // as when a declaration is made public (VarRefNode::setPublic())
+    if (pub) {
+        v->setPublic();
+        if (type == VT_THREAD_LOCAL) {
+            checkPublicThreadLocalDecl(*v);
+        }
+    }
 }
 
 Var* qore_root_ns_private::parseAddGlobalVarDefIntern(const QoreProgramLocation* loc, const NamedScope& vname,
@@ -5068,22 +5270,390 @@ void qore_root_ns_private::parseAddNamespaceIntern(QoreNamespace* nns) {
     }
 }
 
+int qore_ns_private::parseInitEnums() {
+    NamespaceParseContextHelper nspch(this);
+    int err = enumList.parseInit();
+    if (nsl.parseInitEnums() && !err) {
+        err = -1;
+    }
+    return err;
+}
+
 int qore_ns_private::parseInitConstants() {
    printd(5, "qore_ns_private::parseInitConstants() %s\n", name.c_str());
 
    NamespaceParseContextHelper nspch(this);
 
-   // resolve enum member expressions (e.g. -1) before constant init
-   int err = enumList.parseInit();
+   // the enums have been initialized by parseInitEnums(), before any constant (qore#9207)
 
    // do 2nd stage parse initialization on new constants
-   if (constant.parseInit() && !err) {
-       err = -1;
-   }
+   int err = constant.parseInit();
    if (nsl.parseInitConstants() && !err) {
        err = -1;
    }
    return err;
+}
+
+//! Returns the value of a constant that a parse can compare with another one, or nothing if it has no such value
+/** @param ce the constant, initialized
+    @param val the value, which the caller must release with \a xsink
+    @param xsink for the release of the value; an exception that evaluating the constant raises is not left in it
+    @param kept true for the constant that the namespace keeps (of a committed Program, or of an AOT module), whose
+    value can be read by evaluating its reference; false for the redeclaration, whose value is accepted only if it
+    needs no evaluation: its initializer is never run here, as it can have side effects
+
+    @return true if \a val is the value of the constant
+*/
+static bool q_get_comparable_constant_value(const ConstantEntry& ce, QoreValue& val, ExceptionSink* xsink,
+        bool kept) {
+    // a constant whose initializer runs when the parse is committed has no value yet; its initializer must not run
+    // here, as it can have side effects (it is not run at all if the redeclaration is refused)
+    if (ce.delayed_eval) {
+        return false;
+    }
+    if (!ce.val.needsEval()) {
+        // a placeholder of an AOT constant whose initializer has not run is not its value
+        if (!ce.hasValue()) {
+            return false;
+        }
+        val = ce.val.refSelf();
+        return true;
+    }
+    // the value of a redeclaration that is still an expression (ex: when the parse has failed, its initializer is
+    // not prepared for a delayed evaluation) is never evaluated here (qore#9159)
+    if (!kept) {
+        return false;
+    }
+    // a constant of a committed Program refers to its value; reading it does not run any initializer of the parse.
+    // Reading the kept constant of an AOT module whose initializer has not run yet runs it, as any reference to the
+    // constant at parse time does (RuntimeConstantRefNode::evalImpl())
+    ExceptionSink eval_xsink;
+    ValueEvalOptimizedRefHolder v(ce.val, &eval_xsink);
+    if (eval_xsink) {
+        // the value cannot be read now (ex: an AOT constant whose initializer has not run)
+        eval_xsink.clear();
+        return false;
+    }
+    val = v.takeReferencedValue();
+    if (val.needsEval()) {
+        val.discard(xsink);
+        val.clear();
+        return false;
+    }
+    return true;
+}
+
+//! How the values of a constant and of its redeclaration compare
+enum class QoreConstantComparison {
+    SAME,           //!< the same value
+    OTHER,          //!< another value
+    TOO_DEEP,       //!< the containers are nested too deeply to be compared
+};
+
+//! Maximum nesting of the containers of the values of a constant and of its redeclaration that are compared
+static constexpr unsigned QORE_CONSTANT_COMPARISON_MAX_DEPTH = 256;
+
+//! Compares the values of a constant and of its redeclaration
+/** As the \c === operator compares them (the same type and value: the keys of a hash in any order, a date the same
+    instant in any time zone, a string the same characters in any encoding, 0.0 and -0.0 the same), except that a
+    float or a number that is not a number (\@nan\@) is the same as another one, also in a list or a hash, as the same
+    declaration gives the same value (qore#9159)
+
+    @param depth the nesting of the containers compared, which is bounded (QORE_CONSTANT_COMPARISON_MAX_DEPTH): deeper
+    containers are not compared (QoreConstantComparison::TOO_DEEP)
+*/
+static QoreConstantComparison q_compare_constant_value(const QoreValue& l, const QoreValue& r, unsigned depth = 0) {
+    qore_type_t t = l.getType();
+    if (t != r.getType()) {
+        return QoreConstantComparison::OTHER;
+    }
+    switch (t) {
+        case NT_FLOAT: {
+            double ld = l.getAsFloat();
+            double rd = r.getAsFloat();
+            if (std::isnan(ld) || std::isnan(rd)) {
+                return std::isnan(ld) && std::isnan(rd) ? QoreConstantComparison::SAME : QoreConstantComparison::OTHER;
+            }
+            break;
+        }
+        case NT_NUMBER: {
+            bool ln = l.get<const QoreNumberNode>()->nan();
+            bool rn = r.get<const QoreNumberNode>()->nan();
+            if (ln || rn) {
+                return ln && rn ? QoreConstantComparison::SAME : QoreConstantComparison::OTHER;
+            }
+            break;
+        }
+        case NT_LIST: {
+            if (depth >= QORE_CONSTANT_COMPARISON_MAX_DEPTH) {
+                return QoreConstantComparison::TOO_DEEP;
+            }
+            const QoreListNode* ll = l.get<const QoreListNode>();
+            const QoreListNode* rl = r.get<const QoreListNode>();
+            if (ll->size() != rl->size()) {
+                return QoreConstantComparison::OTHER;
+            }
+            for (size_t i = 0, e = ll->size(); i < e; ++i) {
+                QoreConstantComparison rc = q_compare_constant_value(ll->retrieveEntry(i), rl->retrieveEntry(i),
+                    depth + 1);
+                if (rc != QoreConstantComparison::SAME) {
+                    return rc;
+                }
+            }
+            return QoreConstantComparison::SAME;
+        }
+        case NT_HASH: {
+            if (depth >= QORE_CONSTANT_COMPARISON_MAX_DEPTH) {
+                return QoreConstantComparison::TOO_DEEP;
+            }
+            const QoreHashNode* lh = l.get<const QoreHashNode>();
+            const QoreHashNode* rh = r.get<const QoreHashNode>();
+            if (lh->size() != rh->size()) {
+                return QoreConstantComparison::OTHER;
+            }
+            ConstHashIterator i(lh);
+            while (i.next()) {
+                bool exists;
+                QoreValue rv = rh->getKeyValueExistence(i.getKey(), exists);
+                if (!exists) {
+                    return QoreConstantComparison::OTHER;
+                }
+                QoreConstantComparison rc = q_compare_constant_value(i.get(), rv, depth + 1);
+                if (rc != QoreConstantComparison::SAME) {
+                    return rc;
+                }
+            }
+            return QoreConstantComparison::SAME;
+        }
+        default:
+            break;
+    }
+    return l.isEqualHard(r) ? QoreConstantComparison::SAME : QoreConstantComparison::OTHER;
+}
+
+bool qore_redeclaration_values_same(const QoreValue& l, const QoreValue& r) {
+    // the values of an enum are scalars, so the depth limit is not reached; a value that could not be compared is not
+    // the same (fail closed)
+    return q_compare_constant_value(l, r) == QoreConstantComparison::SAME;
+}
+
+static thread_local unsigned qore_redeclaration_fold_depth = 0;
+
+bool qore_parse_redeclaration_fold_active() {
+    return qore_redeclaration_fold_depth > 0;
+}
+
+QoreRedeclarationFoldHelper::QoreRedeclarationFoldHelper() {
+    ++qore_redeclaration_fold_depth;
+}
+
+QoreRedeclarationFoldHelper::~QoreRedeclarationFoldHelper() {
+    assert(qore_redeclaration_fold_depth);
+    --qore_redeclaration_fold_depth;
+}
+
+int qore_ns_private::parseCheckEnumRedeclarationTree() {
+    int err = 0;
+    if (!pending_enum_redecls.empty() && parseCheckEnumRedeclarations()) {
+        err = -1;
+    }
+    for (nsmap_t::iterator i = nsl.nsmap.begin(), e = nsl.nsmap.end(); i != e; ++i) {
+        if (i->second->priv->parseCheckEnumRedeclarationTree() && !err) {
+            err = -1;
+        }
+    }
+    return err;
+}
+
+int qore_ns_private::parseCheckEnumRedeclarations() {
+    int err = 0;
+    QoreProgram* pgm = getProgram();
+    for (QoreEnumDecl* ed : pending_enum_redecls) {
+        // a parse that has failed is not committed: its redeclarations are only released, and their values are not
+        // evaluated, as the redeclarations of constants are not (fail closed; qore#9159)
+        if (qore_program_ops(pgm).parseExceptionRaised()) {
+            err = -1;
+            break;
+        }
+        qore_enum_decl_private* redecl = qore_enum_decl_private::get(*ed);
+        QoreEnumDecl* existing = enumList.find(ed->getName());
+        // the enum is kept in place of the redeclaration until the parse is committed or rolled back
+        assert(existing);
+        if (!existing) {
+            continue;
+        }
+        qore_enum_decl_private* existing_priv = qore_enum_decl_private::get(*existing);
+        // the values of the redeclaration are resolved and evaluated as those of any enum of the parse (qore#9207),
+        // and its references to the members of the enum are to its own members, as for an enum declared new; a
+        // redeclaration whose initialization fails has reported its errors and is not compared
+        int init_err;
+        {
+            NamespaceParseContextHelper nspch(this);
+            init_err = redecl->parseInitRedeclaration(*existing_priv);
+        }
+        if (init_err || qore_program_ops(pgm).parseExceptionRaised()) {
+            err = -1;
+            break;
+        }
+        if (redecl->parseEqual(*existing_priv, true)) {
+            continue;
+        }
+        const char* existing_module = existing_priv->getModuleName();
+        // only the enum of a module is compared (q_inherited_api_redeclaration())
+        assert(existing_module);
+        const char* new_module = redecl->getModuleName();
+        std::string by(new_module ? std::string("module \"") + new_module + "\"" : "code outside a module");
+        std::string nspath;
+        getPath(nspath, true);
+        parse_error(*redecl->getParseLocation(), "enum \"%s\" has already been defined in namespace \"%s\" by module "
+            "\"%s\"; %s cannot declare it again with another base type or other members or values", ed->getName(),
+            nspath.c_str(), existing_module, by.c_str());
+        err = -1;
+    }
+    // the redeclarations are no longer needed
+    pending_enum_redecls.clear();
+    return err;
+}
+
+int qore_ns_private::parseCheckConstantRedeclarationTree() {
+    int err = 0;
+    if (!pending_const_redecls.empty() && parseCheckConstantRedeclarations()) {
+        err = -1;
+    }
+    for (nsmap_t::iterator i = nsl.nsmap.begin(), e = nsl.nsmap.end(); i != e; ++i) {
+        if (i->second->priv->parseCheckConstantRedeclarationTree() && !err) {
+            err = -1;
+        }
+    }
+    return err;
+}
+
+int qore_ns_private::parseCheckConstantRedeclarations() {
+    int err = 0;
+    QoreProgram* pgm = getProgram();
+    for (ConstantEntry* redecl : pending_const_redecls) {
+        // a parse that has failed is not committed: its redeclarations are only released, as the initializers of a
+        // failed parse are not prepared for a delayed evaluation and must not be evaluated (fail closed; qore#9159)
+        if (qore_program_ops(pgm).parseExceptionRaised()) {
+            break;
+        }
+        assert(redecl);
+        const char* cname = redecl->getName();
+        ConstantEntry* existing = constant.findEntry(cname);
+        // the constant is kept in place of the redeclaration until the parse is committed or rolled back
+        assert(existing);
+        if (!existing) {
+            continue;
+        }
+        // the redeclaration is initialized in this namespace, as the namespace that the parse declared it in is
+        // deleted with the parse; pure builtin calls on values in it are folded, to compare its value (its parse tree
+        // is dropped afterwards)
+        int init_err;
+        {
+            NamespaceParseContextHelper nspch(this);
+            QoreRedeclarationFoldHelper fold_helper;
+            init_err = redecl->parseInit(ClassNs(this));
+        }
+        if (init_err || qore_program_ops(pgm).parseExceptionRaised()) {
+            // the error has been raised; the parse is not committed
+            err = -1;
+            break;
+        }
+        ExceptionSink xsink;
+        QoreValue existing_val, redecl_val;
+        bool comparable = q_get_comparable_constant_value(*existing, existing_val, &xsink, true)
+            && q_get_comparable_constant_value(*redecl, redecl_val, &xsink, false);
+        QoreConstantComparison cmp = comparable ? q_compare_constant_value(existing_val, redecl_val)
+            : QoreConstantComparison::OTHER;
+        if (cmp == QoreConstantComparison::TOO_DEEP) {
+            // containers nested too deeply are not compared
+            comparable = false;
+        }
+        bool equal = comparable && cmp == QoreConstantComparison::SAME;
+        existing_val.discard(&xsink);
+        redecl_val.discard(&xsink);
+        if (xsink) {
+            qore_program_private::addParseException(pgm, xsink);
+            err = -1;
+        }
+        if (equal) {
+            continue;
+        }
+        std::string nspath;
+        getPath(nspath, true);
+        const char* existing_module = existing->getModuleName();
+        // only the constant of a module is compared (q_inherited_api_redeclaration())
+        assert(existing_module);
+        const char* redecl_module = redecl->getModuleName();
+        std::string by(redecl_module ? std::string("module \"") + redecl_module + "\"" : "code outside a module");
+        parse_error(*redecl->loc, "constant \"%s\" has already been defined in namespace \"%s\" by module \"%s\"; %s "
+            "cannot declare it again with %s", cname, nspath.c_str(), existing_module, by.c_str(),
+            comparable ? "another value"
+                : "a value that cannot be compared at parse time");
+        err = -1;
+    }
+    // the redeclarations are no longer needed
+    ExceptionSink xsink;
+    pending_const_redecls.clear(&xsink);
+    if (xsink) {
+        qore_program_private::addParseException(getProgram(), xsink);
+        err = -1;
+    }
+    return err;
+}
+
+int qore_ns_private::parseCheckTypedefRedeclarations() {
+    int err = 0;
+    for (const auto& i : pending_typedef_redecls) {
+        const char* tdname = i.first.c_str();
+        TypedefEntry* redecl = i.second.get();
+        assert(redecl);
+        typedef_map_t::iterator ti = typedefMap.find(i.first);
+        // the inherited typedef is kept in place of the redeclaration until the parse is committed or rolled back
+        assert(ti != typedefMap.end());
+        if (ti == typedefMap.end()) {
+            continue;
+        }
+        int terr = 0;
+        const QoreTypeInfo* redecl_type = redecl->parseResolve(tdname, terr);
+        if (terr) {
+            // the error has been raised
+            err = -1;
+            continue;
+        }
+        const QoreTypeInfo* type = ti->second->parseResolve(tdname, terr);
+        if (terr) {
+            err = -1;
+            continue;
+        }
+        // the kept typedef can be a copy of the Program's parent, whose enums are copies of the parent's (EnumList's
+        // copy constructor), while the redeclaration names this Program's enum: copies of the same enum are the same
+        // type here
+        bool same;
+        {
+            QoreEnumCopyIdentityHelper enum_identity;
+            same = QoreTypeInfo::equal(type, redecl_type);
+        }
+        if (!same) {
+            std::string nspath;
+            getPath(nspath, true);
+            // types that have the same name, such as those of two enums of the same name in other namespaces, are
+            // named with the paths of the declarations that they name, which show what differs (qore#8975)
+            const char* type_name = QoreTypeInfo::getName(type);
+            const char* redecl_type_name = QoreTypeInfo::getName(redecl_type);
+            if (!strcmp(type_name, redecl_type_name)) {
+                type_name = QoreTypeInfo::getPath(type);
+                redecl_type_name = QoreTypeInfo::getPath(redecl_type);
+            }
+            parse_error(redecl->loc ? *redecl->loc : get_runtime_location_safe(),
+                "typedef '%s' has already been defined in '%s' as '%s' and cannot be declared again as '%s'", tdname,
+                nspath.c_str(), type_name, redecl_type_name);
+            err = -1;
+        }
+    }
+    // the redeclarations are no longer needed
+    pending_typedef_redecls.clear();
+    return err;
 }
 
 int qore_ns_private::parseInitTypedefs() {
@@ -5107,6 +5677,11 @@ int qore_ns_private::parseInitTypedefs() {
         if (terr) {
             err = -1;
         }
+    }
+    // a redeclaration of an inherited typedef that the typedef is kept in place of must have its type, or the code
+    // of the parse would use another type than the one that it declares (qore#8975)
+    if (!pending_typedef_redecls.empty() && parseCheckTypedefRedeclarations() && !err) {
+        err = -1;
     }
     if (nsl.parseInitTypedefs() && !err) {
         err = -1;
@@ -5179,6 +5754,15 @@ void qore_ns_private::parseCommit() {
     pending_const_exports.clear();
     pending_enum_exports.clear();
     pending_typedef_exports.clear();
+    // compared and released when the constants were initialized (qore#9159)
+    assert(pending_const_redecls.empty());
+    pending_const_redecls.clear(nullptr);
+    // compared and released when the enums were initialized (qore#9159)
+    assert(pending_enum_redecls.empty());
+    pending_enum_redecls.clear();
+    // compared and released when the typedefs were resolved (qore#8975)
+    assert(pending_typedef_redecls.empty());
+    pending_typedef_redecls.clear();
 }
 
 void qore_ns_private::parseCommitRuntimeInit(ExceptionSink* xsink) {
@@ -5199,6 +5783,13 @@ void qore_ns_private::parseRollback(ExceptionSink* xsink, bool atomic_rollback) 
 
     // delete pending global variable declarations
     pend_gvblist.clear();
+
+    // the redeclarations of constants of other modules that were not compared with them (qore#9159)
+    pending_const_redecls.clear(xsink);
+    // the redeclarations of enums of other modules that were not compared with them (qore#9159)
+    pending_enum_redecls.clear();
+    // the redeclarations of inherited typedefs that were not compared with them (qore#8975)
+    pending_typedef_redecls.clear();
 
     if (atomic_rollback) {
         // Atomic rollback: only remove items tracked in pending_*_names (items committed in prior transactions are
@@ -6448,14 +7039,11 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
         EnumListIterator eli(pns->enumList);
         while (eli.next()) {
             QoreEnumDecl* existing = enumList.find(eli.getName());
-            if (!existing || !qore_enum_decl_private::get(*existing)->isPublic() || !eli.isPublic()) {
-                continue;
-            }
-            // only an enum that EnumList::assimilate() keeps in place of the parsed one; a duplicate is an error
-            // there (q_inherited_redeclaration(), qore#8948)
-            if (q_inherited_redeclaration(qore_enum_decl_private::get(*existing)->getModuleName(),
-                    qore_enum_decl_private::get(*eli.get())->getModuleName())
-                    != QoreInheritedRedeclaration::DUPLICATE) {
+            // EnumList::assimilate() keeps a public enum of an imported namespace in place of a public one that the
+            // parse declares again, or refuses the redeclaration of another module's enum with other members or
+            // values (q_inherited_api_redeclaration(), qore#8948, qore#9136, qore#9159): either way the parsed enum's
+            // value namespace is dropped
+            if (existing && qore_enum_decl_private::get(*existing)->isPublic() && eli.isPublic()) {
                 pns->nsl.parseRemove(eli.getName(), nullptr);
             }
         }
@@ -6472,8 +7060,10 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
             TypedefEntry* existing = ti->second;
             // a child Program can parse a user module that redeclares a public typedef inherited from the parent
             // Program: the inherited typedef is kept and the parsed one dropped, as given by
-            // q_inherited_redeclaration() (qore#8975), as for classes, constants and enums (#5331, qore#8948); a
-            // typedef that the Program's own source declared is a duplicate
+            // q_inherited_redeclaration() (qore#8975), which only typedefs use: a typedef of another module, or of code
+            // outside a module redeclaring a module's typedef, is a duplicate (classes, constants and enums use
+            // q_inherited_api_redeclaration(), qore#9136, qore#9159); a typedef that the Program's own source declared
+            // is a duplicate
             QoreInheritedRedeclaration redecl = (imported && (existing->inherited || existing->mod_imported)
                     && existing->pub && i->second->pub)
                 ? q_inherited_redeclaration(existing->getModuleName(), i->second->getModuleName())
@@ -6483,15 +7073,27 @@ void qore_ns_private::parseAssimilate(QoreNamespace* ans) {
                 getPath(nspath, true);
                 parse_error(*i->second->loc, "typedef '%s' has already been defined in '%s'", i->first.c_str(),
                     nspath.c_str());
-            } else if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT && !existing->redeclared_export) {
+                delete i->second;
+                i = pns->typedefMap.erase(i);
+                continue;
+            }
+            // the redeclaration is compared with the inherited typedef once its type is resolved in this namespace
+            // (parseCheckTypedefRedeclarations()); the record is made before the export is changed and the entry
+            // moved, so that nothing can fail afterwards
+            std::string redecl_name(i->first);
+            q_reserve_one(pending_typedef_redecls);
+            if (redecl == QoreInheritedRedeclaration::KEEP_EXPORT && !existing->redeclared_export) {
                 // the Program declares the typedef, so it exports the inherited one as its own from now on; the
                 // record for the rollback is made before the setting is changed, so that the change is always
                 // recorded
                 pending_typedef_exports.push_back(i->first);
                 existing->redeclared_export = true;
             }
-            delete i->second;
+            std::unique_ptr<TypedefEntry> redecl_entry(i->second);
             i = pns->typedefMap.erase(i);
+            // resolved in this namespace, as the namespace that the parse declared it in is deleted with the parse
+            redecl_entry->parse_ns = this;
+            pending_typedef_redecls.emplace_back(std::move(redecl_name), std::move(redecl_entry));
             continue;
         }
         // check for conflict with class name

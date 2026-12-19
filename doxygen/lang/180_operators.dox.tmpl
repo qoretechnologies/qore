@@ -1419,9 +1419,9 @@ foreach string key in (keys hash)
 
     <b>Arguments Processed by keys</b>
     |!Argument|!Processing
-    |\a hash_expression|Returns a list of strings giving the keys in \a hash_expression, which must evaluate to a hash. If not, then no value is returned.
+    |\a hash_expression|Returns a list of strings giving the keys in \a hash_expression, which must evaluate to a hash or an object. If not, then no value is returned.
 
-    This operator does not throw any exceptions.
+    @throw OBJECT-ALREADY-DELETED the operand is an already-deleted object
 
     @see
     - @ref <hash>::keys()
@@ -1617,6 +1617,7 @@ h = add(<Child>{}, <Other>{});
     @ref relative_dates "relative date" does not fit a signed 32-bit integer (ex:
     <tt>hours(2147483647) + hours(1)</tt>), or the year of an @ref absolute_dates "absolute date" is not from
     -2147483647 to 2147483646; or a number added to a date gives a relative date out of range
+    @throw OBJECT-ALREADY-DELETED adding a hash and an already-deleted object (in either order)
 
     <hr>
     @subsection minus_operator Minus Operator (-)
@@ -2121,14 +2122,13 @@ str =~ s{http://old\.example\.com}{https://new.example.com}g;
     |!err|!desc
     |\c INVALID-ENCODING|the \a lvalue string is not valid in its encoding: such a string cannot be matched, and the operator does not leave it unchanged as if nothing in it matched, so that a substitution that escapes or removes text cannot let it through unprocessed; the \a lvalue is not changed
     |\c ENCODING-CONVERSION-ERROR|the \a lvalue string is not in UTF-8 and cannot be converted to it
-    |\c REGEX-SUBST-ERROR|infinite recursion detected: an empty pattern matched with the global option
-    |\c REGEX-ERROR|the regular expression engine gave up before it could determine a result (match, depth or heap limit)
+    |\c REGEX-ERROR|the regular expression engine gave up before it could determine a result (match, depth or heap limit), or, with PCRE2 before 10.38 only, \c \\K in a lookaround assertion set the start of a match after its end or before the position at which the search found it (see @ref qore_regex_global_matches)
 
     <hr>
     @subsection regex_extract_operator Regular Expression Pattern Extraction Operator
 
     @par Synopsis
-    Matches regular expression patterns (enclosed in parentheses) in a string and returns a list giving the text matched for each pattern. If the regular expression does not match, then no value (@ref nothing) is returned. See @ref qore_regex_options for the meaning of the \c i, \c s, \c x, and \c m options after the regular expression.\n<br>
+    Matches regular expression patterns (enclosed in parentheses) in a string and returns a list giving the text matched for each pattern; a pattern that matches no text gives an empty string. If the regular expression does not match, then no value (@ref nothing) is returned. With the \c g option, the list has an element for every pattern of every match, @ref nothing for a pattern that a match does not use (see @ref qore_regex_global_matches). See @ref qore_regex_options for the meaning of the \c i, \c s, \c x, and \c m options after the regular expression.\n<br>
     See @ref qore_regex for more information about regular expression support in %Qore.
 
     @par Syntax
@@ -2142,6 +2142,8 @@ str =~ s{http://old\.example\.com}{https://new.example.com}g;
     @code{.py}
 list =~ x/(\w+):(\w+)/;
 list =~ x/(.*)\.(.*)/;
+# returns ("ab", "", "cd", "")
+"ab cd" =~ x/(\w*)/g;
     @endcode
 
     <b>Arguments Processed by =~ x//</b>
@@ -2821,7 +2823,7 @@ if (x || y)
     |\a lvalue (@ref number_type "number")|the \a expression will be evaluated and converted to a number if necessary and added to the \a lvalue.
     |\a lvalue (@ref float_type "float")|the \a expression will be evaluated and converted to a float if necessary and added to the \a lvalue.
     |\a lvalue (@ref binary_type "binary")|the \a expression will be evaluated and converted to a binary if necessary and added to the \a lvalue.
-    |\a lvalue (@ref date_type "date")|the \a expression will be evaluated and converted to a date if necessary and added to the \a lvalue; \c INVALID-DATE is raised if the result is out of range (see @ref plus_operator "+")
+    |\a lvalue (@ref date_type "date")|the \a expression will be evaluated and converted to a date if necessary and added to the \a lvalue. A @ref timeout_type "timeout" or \c *timeout counts milliseconds. An ordinary integer counts seconds. \c INVALID-DATE is raised if the result is out of range (see @ref plus_operator "+")
     |\a lvalue (@ref nothing)|if the \a lvalue's type has a default value (ex: @ref int_type "int", @ref string_type "string"), the \a lvalue first takes that value and is processed as above; an or-nothing lvalue (ex: \c *string) takes the default value of its plain type, unless \a expression has no value, which leaves it with no value; otherwise the \a lvalue will be assigned to the value of \a expression.
     |\a lvalue (all other types)|the \a lvalue's type will be converted to an integer, and the \a expression will be evaluated and converted to an integer if necessary, and then the result will be added to the \a lvalue.
 
@@ -2876,7 +2878,7 @@ if (x || y)
     |!Argument|!Processing
     |\a lvalue (@ref number_type "number")|the \a expression will be evaluated and converted to a number if necessary and subtracted from the \a lvalue
     |\a lvalue (@ref float_type "float")|the \a expression will be evaluated and converted to a float if necessary and subtracted from the \a lvalue
-    |\a lvalue (@ref date_type "date")|the \a expression will be evaluated and converted to a date if necessary and subtracted from the \a lvalue; \c INVALID-DATE is raised if the result is out of range (see @ref minus_operator "-")
+    |\a lvalue (@ref date_type "date")|the \a expression will be evaluated and converted to a date if necessary and subtracted from the \a lvalue. A @ref timeout_type "timeout" or \c *timeout counts milliseconds. An ordinary integer counts seconds. \c INVALID-DATE is raised if the result is out of range (see @ref minus_operator "-")
     |\a lvalue (@ref hash_type "hash" or (@ref object_type "object"), \a expression (@ref string_type "string")|the hash key represented by \a expression will be removed from the \a lvalue
     |\a lvalue (@ref hash_type "hash" or (@ref object_type "object"), \a expression (@ref list_type "list")|each element in the list will be converted to a string (if necessary) and the key represented by each string will be removed from the hash or object
     |\a lvalue (@ref nothing), \a expression (any type)|a hash lvalue is left with no value; otherwise, if the \a lvalue's type, or for an or-nothing lvalue (ex: \c *int) its plain type, has a default value, the \a lvalue first takes that value and is processed as above (ex: <tt>int i; i -= 0;</tt> gives 0); otherwise the negated \a expression will be assigned to \a lvalue; an \a expression with no value leaves the \a lvalue unchanged

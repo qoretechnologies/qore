@@ -1,10 +1,12 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof before handling client connections
 
 %modern
 %allow-injection
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires Logger
@@ -67,7 +69,7 @@ class FakeRespServer {
     private serve() {
         on_exit done.dec();
         try {
-            *Socket conn = listener.accept(30s);
+            *Socket conn = TestConnectionCount::acceptOwn(listener, 30s);
             if (!conn) {
                 throw "FAKE-RESP-SERVER-ERROR", "no client connected";
             }

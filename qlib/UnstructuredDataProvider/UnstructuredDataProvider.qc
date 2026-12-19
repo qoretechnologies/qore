@@ -314,6 +314,25 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
                     NOTHING, {DTT_ClientOnly: True}),
                 "desc": "The Unstructured Platform API REST client to use",
             },
+            "tls_options": <DataProviderOptionInfo>{
+                "display_name": "TLS options",
+                "short_desc": "The TLS client options of the REST clients that the data provider creates",
+                "type": AbstractDataProviderTypeMap."*hash",
+                "desc": "The TLS client options of the REST clients that the data provider creates: "
+                    "`ssl_verify_cert`, `ssl_verify_mode`, `accept_all_certs`, `ssl_ca_file`, `ssl_ca_path`, "
+                    "`ssl_trust_store`, `ssl_pinned_cert`, `ssl_cert_path`, `ssl_cert_data`, `ssl_cert_der`, "
+                    "`ssl_key_path`, `ssl_key_data`, `ssl_key_der` and `ssl_key_password` (see "
+                    "`HttpClientIo::HttpClientTlsOptions`); other keys are ignored, and an option with a value of "
+                    "the wrong type raises `HTTPCLIENT-OPTION-ERROR`, which names the option but not its value.  "
+                    "The settings apply to the origin of the partition API URL (`url`, or the URL of a given "
+                    "`restclient`): the partition client takes them when no `restclient` is given, and the Platform "
+                    "API client, when no `platformclient` is given, takes them for a Platform API URL of that origin, "
+                    "and the trust options only for another origin, whose server it verifies; a request to another "
+                    "origin (ex: a redirect) verifies its server with the trust options only; without a verification "
+                    "setting, the server's TLS certificate and host name are verified as the process-wide TLS "
+                    "verification mode says, which verifies them by default",
+                "sensitive": True,
+            },
         };
     }
 
@@ -333,6 +352,11 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
         *hash<auto> platform_opts;
     }
 
+    private:internal {
+        #! The TLS client options of the \c tls_options option for the Platform API client, checked
+        *hash<auto> platform_tls;
+    }
+
     constructor(UnstructuredRestClient::UnstructuredRestClientIo rest) {
         self.rest = rest;
     }
@@ -347,10 +371,12 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
                     "missing required 'apikey' argument for Unstructured API "
                     "communication";
             }
+            # the TLS client options of the tls_options option; the server's TLS certificate and host name are
+            # verified unless they opt out (qore#9130)
             rest = new UnstructuredRestClient::UnstructuredRestClientIo({
                 "url": copts.url,
                 "apikey": copts.apikey,
-            });
+            } + HttpClientIo::http_client_tls_client_options(copts.tls_options));
         }
         if (copts.platformclient) {
             platform_rest = copts.platformclient;
@@ -364,6 +390,9 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
                 "url": eff_url,
                 "platform_url": copts.platform_url,
             };
+            # the TLS client options of the tls_options option, which apply to the origin of the partition API
+            # (qore#9130)
+            platform_tls = HttpClientIo::http_client_tls_client_options(copts.tls_options);
         }
     }
 
@@ -392,7 +421,21 @@ public class UnstructuredDataProviderCommon inherits DataProvider::AbstractDataP
                     "client alone, which carries no credentials for the Unstructured Platform API; "
                     "create it from a connection, or pass 'apikey' or 'platformclient'";
             }
-            platform_rest = new UnstructuredRestClient::UnstructuredPlatformRestClientIo(platform_opts);
+            # the options may be narrowed (ex: hash<string, string>), and TLS options of other types are added
+            hash<auto!> opts = platform_opts;
+            if (platform_tls) {
+                # the TLS client options of the tls_options option apply to the origin of the partition API: a
+                # Platform API URL of another origin takes the trust options only, and its server is verified without
+                # the verification opt-out, the pin and the client certificate (qore#9124, qore#9130)
+                # the URL of the partition API that the Platform API URL is derived from (see the constructor)
+                string partition_url = platform_opts.url ?? "";
+                string platform_url = UnstructuredRestClient::UnstructuredPlatformRestClientIo::getPlatformOptions(
+                    platform_opts).url;
+                opts += HttpRedirectFollower::isSameOrigin(partition_url, platform_url)
+                    ? platform_tls
+                    : RestClient::rest_tls_options_for_url(platform_tls, partition_url, platform_url);
+            }
+            platform_rest = new UnstructuredRestClient::UnstructuredPlatformRestClientIo(opts);
         }
         return platform_rest;
     }

@@ -276,23 +276,6 @@ private:
 DLLLOCAL int qore_socket_bind_family_sockaddr_direct(QoreSocket* s, int family, const struct sockaddr* addr, int size,
     int sock_type, int protocol, QoreSandboxManager* sandbox_manager, ExceptionSink* xsink);
 
-//! Binds an open socket descriptor to a numeric address, with the network policy check of any bind
-/** The descriptor variant of qore_socket_bind_family_sockaddr_direct() for a descriptor that no socket owns yet, such
-    as a connection attempt of the address family race of a QUIC client connection; it neither resolves nor waits.
-
-    @param fd the open socket descriptor
-    @param addr the address to bind to
-    @param size the size of the address
-    @param sock_type the socket type (ex: \c SOCK_DGRAM)
-    @param sandbox_manager the sandbox manager whose network policy governs the bind, if any
-    @param xsink raises \c NETWORK-ACCESS-DENIED if the policy denies the bind
-
-    @return 0 for success, -1 for error; a failed bind leaves its error number in errno without raising an exception,
-    and the caller closes the descriptor
-*/
-DLLLOCAL int qore_socket_bind_descriptor_checked(int fd, const struct sockaddr* addr, int size, int sock_type,
-    QoreSandboxManager* sandbox_manager, ExceptionSink* xsink);
-
 //! Binds a socket descriptor so that, on macOS, a socket on all interfaces never shares its port with an IPv4 socket
 /** A socket on all interfaces shares its port with any socket bound to a more specific address of the same port,
     which receives the clients of that address instead.  Linux refuses a bind on all interfaces of a port that another
@@ -2517,6 +2500,15 @@ struct qore_socket_private : public QoreReferenceCounter {
     //! QoreSocketObject::dbgForceSslReadRefused()
     std::atomic<bool> dbg_force_ssl_read_refused{false};
 
+    //! Debug-only: the next accept() on the listening socket fails with this error before it takes a connection from
+    //! the queue (0 = none); one-shot, set with dbg_force_accept_error() (qore#9470)
+    std::atomic<int> dbg_accept_errno{0};
+
+    //! Debug-only: the number of connections accepted from the listening socket whose setup by an HTTP accept
+    //! operation fails next, as when the peer reset the connection right after it was accepted (qore#9470); set with
+    //! dbg_force_accept_setup_error()
+    std::atomic<int> dbg_accept_setup_failures{0};
+
     //! Debug-only: the next TLS write that can stage its ciphertext finds the socket buffer full, stages it, and the
     //! drain of the staged ciphertext then fails as when the peer reset the connection; one-shot, set with
     //! dbg_force_staged_write_failure()
@@ -2675,6 +2667,82 @@ struct qore_socket_private : public QoreReferenceCounter {
     mutable QoreThreadLock event_queue_m;
     //! protects warning queue pointer and callback argument lifetime
     mutable QoreThreadLock warning_queue_m;
+
+    //! tracks nested active socket operation scopes (connect, send, recv) so composite poll ops emit once
+    struct ActiveOpScope {
+        static constexpr unsigned MAX_DEPTH = 4;
+        const void* owners[MAX_DEPTH] = {nullptr, nullptr, nullptr, nullptr};
+        unsigned depth = 0;
+        int64 start_us = 0;
+        int64 bytes = 0;
+
+        DLLLOCAL bool begin(const void* owner) {
+            for (unsigned i = 0; i < depth; ++i) {
+                if (owners[i] == owner) {
+                    return false;
+                }
+            }
+            if (depth == 0) {
+                start_us = q_get_monotonic_us();
+                bytes = 0;
+            }
+            if (depth < MAX_DEPTH) {
+                owners[depth++] = owner;
+            }
+            return depth == 1;
+        }
+
+        DLLLOCAL bool finish(const void* owner, int64 extra_bytes, int64& out_bytes, int64& out_dt) {
+            int idx = -1;
+            for (unsigned i = 0; i < depth; ++i) {
+                if (owners[i] == owner) {
+                    idx = (int)i;
+                    break;
+                }
+            }
+            if (idx < 0) {
+                return false;
+            }
+            if (extra_bytes > 0) {
+                bytes += extra_bytes;
+            }
+            for (unsigned i = (unsigned)idx; i + 1 < depth; ++i) {
+                owners[i] = owners[i + 1];
+            }
+            owners[--depth] = nullptr;
+            if (depth == 0) {
+                out_bytes = bytes;
+                int64 dt = q_get_monotonic_us() - start_us;
+                out_dt = dt > 0 ? dt : 0;
+                start_us = 0;
+                bytes = 0;
+                return true;
+            }
+            return false;
+        }
+
+        DLLLOCAL void cancel(const void* owner) {
+            for (unsigned i = 0; i < depth; ++i) {
+                if (owners[i] == owner) {
+                    for (unsigned j = i; j + 1 < depth; ++j) {
+                        owners[j] = owners[j + 1];
+                    }
+                    owners[--depth] = nullptr;
+                    if (depth == 0) {
+                        start_us = 0;
+                        bytes = 0;
+                    }
+                    return;
+                }
+            }
+        }
+    };
+
+    //! leaf lock protecting active_connect_op, active_send_op, and active_recv_op
+    mutable QoreThreadLock op_scope_m;
+    ActiveOpScope active_connect_op;
+    ActiveOpScope active_send_op;
+    ActiveOpScope active_recv_op;
 
     // issue #3633: HTTP encoding to assume
     std::string assume_http_encoding = "ISO-8859-1";
@@ -3341,6 +3409,7 @@ public:
     DLLLOCAL int shutdown_direct() {
         if (std::shared_ptr<Http2Session> h2 = getH2SessionForClose()) {
             h2->markClosed();
+            h2->cleanupStreamInputStreams();
         }
         CloseLockHelper cl(*this);
         if (sock == QORE_INVALID_SOCKET) {
@@ -3852,8 +3921,12 @@ public:
                 }
                 old_quic_sessions.swap(quic_sessions);
             }
-            // a thread waiting for the peer's SETTINGS (Socket::waitForQuicSettings()) is woken by the close
+            // a thread waiting for the peer's SETTINGS (Socket::waitForQuicSettings()) is woken by the close;
+            // release half-read body InputStream thread assignments immediately so a foreign shared_ptr
+            // cannot keep them assigned to the I/O thread past socket close (qore#9115)
             for (auto& [id, session] : old_quic_sessions) {
+                session->markClosed();
+                session->cleanupStreamInputStreams();
                 session->releaseSettingsWaiters();
             }
         }
@@ -3951,8 +4024,14 @@ public:
         }
 
         // the records of the session's WebSocket streams outlive it: h2_session kept them when it was taken (#6077,
-        // qore#8476)
-        old_h2_session.reset();
+        // qore#8476).  Release half-read body InputStream thread assignments now rather than relying on
+        // ~Http2Session() so a foreign shared_ptr (e.g. a poll operation or in-flight io_uring completion) cannot
+        // leave them assigned to the I/O thread past socket close (qore#9115).
+        if (old_h2_session) {
+            old_h2_session->markClosed();
+            old_h2_session->cleanupStreamInputStreams();
+            old_h2_session.reset();
+        }
         old_h2_stream_complete_callback = nullptr;
         if (old_remote_cert) {
             old_remote_cert->deref(nullptr);
@@ -4087,7 +4166,7 @@ public:
         while (*ct == ' ' || *ct == '\t') {
             ++ct;
         }
-        if (strncasecmp(ct, event_stream, event_stream_len)) {
+        if (qore_ascii_strncasecmp(ct, event_stream, event_stream_len)) {
             return false;
         }
         ct += event_stream_len;
@@ -4111,10 +4190,10 @@ public:
                 const QoreValue v = hi.get();
                 const char* key = hi.getKey();
                 if (!size && (addsize || add_chunked)) {
-                    if (!strcasecmp(key, "transfer-encoding")) {
+                    if (!qore_ascii_strcasecmp(key, "transfer-encoding")) {
                         addsize = false;
                         add_chunked = false;
-                    } else if (!strcasecmp(key, "content-type")
+                    } else if (!qore_ascii_strcasecmp(key, "content-type")
                         && (v.getType() == NT_STRING)) {
                         QoreStringValueHelper str(v);
                         // an event stream is delimited by the end of the connection; the media type is compared
@@ -4125,7 +4204,7 @@ public:
                         }
                     }
                 }
-                if ((addsize || size) && !strcasecmp(key, "content-length")) {
+                if ((addsize || size) && !qore_ascii_strcasecmp(key, "content-length")) {
                     // ignore Content-Length given manually
                     continue;
                 }
@@ -4176,6 +4255,48 @@ public:
 #endif
     }
 
+    //! returns true if a failed accept() with error \a err consumed a connection that failed, for example one that
+    //! its peer reset or aborted while it was queued
+    /** The listening socket is in order after such an error: it is not a listener error, and the caller waits for the
+        next connection as after \c EAGAIN (qore#9470).
+    */
+    DLLLOCAL static bool accept_connection_aborted(int err) {
+        switch (err) {
+#ifdef ECONNABORTED
+            case ECONNABORTED:
+#endif
+#ifdef EPROTO
+            case EPROTO:
+#endif
+#ifdef __linux__
+            // Linux passes the network errors already pending on the new socket as errors of accept(), which are to be
+            // handled like EAGAIN (accept(2)); EOPNOTSUPP is not one of them here, as it is also the error for a
+            // listening socket that is not a stream socket
+#ifdef ENETDOWN
+            case ENETDOWN:
+#endif
+#ifdef ENOPROTOOPT
+            case ENOPROTOOPT:
+#endif
+#ifdef EHOSTDOWN
+            case EHOSTDOWN:
+#endif
+#ifdef ENONET
+            case ENONET:
+#endif
+#ifdef EHOSTUNREACH
+            case EHOSTUNREACH:
+#endif
+#ifdef ENETUNREACH
+            case ENETUNREACH:
+#endif
+#endif
+                return true;
+            default:
+                return false;
+        }
+    }
+
     DLLLOCAL int accept_intern(ExceptionSink* xsink, struct sockaddr *addr, socklen_t *size) {
         assert(xsink);
 
@@ -4186,15 +4307,25 @@ public:
         }
 
         while (true) {
-            int rc = qore_accept_nonblock(io_use.getDescriptor(), addr, size);
-            if (rc != QORE_INVALID_SOCKET) {
-                // the accepted socket is non-blocking, as every socket of the library is (see
-                // qore_socket_cloexec_nonblock()); the TLS handshake of an accepted socket is a non-blocking poll
-                // operation step, which handles SSL_ERROR_WANT_READ / SSL_ERROR_WANT_WRITE
-                return rc;
+            int err;
+#ifdef DEBUG
+            // test hook: this accept() fails with the given error, without taking a connection from the queue; the
+            // error is handled below as one that accept() returned
+            if (int dbg_err = dbg_accept_errno.exchange(0)) {
+                errno = dbg_err;
+                err = dbg_err;
+            } else
+#endif
+            {
+                int rc = qore_accept_nonblock(io_use.getDescriptor(), addr, size);
+                if (rc != QORE_INVALID_SOCKET) {
+                    // the accepted socket is non-blocking, as every socket of the library is (see
+                    // qore_socket_cloexec_nonblock()); the TLS handshake of an accepted socket is a non-blocking poll
+                    // operation step, which handles SSL_ERROR_WANT_READ / SSL_ERROR_WANT_WRITE
+                    return rc;
+                }
+                err = sock_get_error();
             }
-
-            int err = sock_get_error();
             if (err == EINTR) {
                 continue;
             }
@@ -4203,6 +4334,13 @@ public:
                     || err == EWOULDBLOCK
 #endif
                     ) {
+                return QSE_TIMEOUT;
+            }
+            // the peer of a queued connection reset or aborted it before it was accepted: accept() took the
+            // connection from the queue and failed, but the listening socket is in order (BSD and macOS report
+            // ECONNABORTED, some systems EPROTO); the caller waits for the next connection as after EAGAIN, and as
+            // the poll is level-triggered, a connection still queued is accepted at once (qore#9470)
+            if (accept_connection_aborted(err)) {
                 return QSE_TIMEOUT;
             }
 
@@ -5639,12 +5777,12 @@ public:
         }
 
         bool all_chunked = !codings.empty() && std::all_of(codings.begin(), codings.end(),
-            [](const std::string& c) { return !strcasecmp(c.c_str(), "chunked"); });
+            [](const std::string& c) { return !qore_ascii_strcasecmp(c.c_str(), "chunked"); });
         if (only_chunked) {
             *only_chunked = all_chunked;
         }
         if (response) {
-            if (!codings.empty() && !strcasecmp(codings.back().c_str(), "chunked")) {
+            if (!codings.empty() && !qore_ascii_strcasecmp(codings.back().c_str(), "chunked")) {
                 return HttpTransferCodingFraming::Chunked;
             }
             desc = "the final transfer coding of the response is not chunked";
@@ -5663,7 +5801,7 @@ public:
             while (!name.empty() && (name.back() == ' ' || name.back() == '\t')) {
                 name.pop_back();
             }
-            if (!strcasecmp(name.c_str(), "chunked")) {
+            if (!qore_ascii_strcasecmp(name.c_str(), "chunked")) {
                 if (n != std::string::npos) {
                     desc = "the chunked transfer coding is given with a parameter";
                     return HttpTransferCodingFraming::Invalid;
@@ -5914,6 +6052,11 @@ public:
 
         ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), xsink);
 
+        // the whole status line or request line, taken before the request line is split into its parts below
+        // (qore#9161): the "request-uri" key and the data event give the request line, as HTTPClient gives it
+        bool emit_data_event = isEventDataEnabled();
+        SimpleRefHolder<QoreStringNode> status_line((info || emit_data_event) ? new QoreStringNode(buf) : nullptr);
+
         // process header flags
         int flags = CHF_PROCESS;
 
@@ -5966,16 +6109,12 @@ public:
         }
 
         // write status line or request line to the info hash and raise a data event if applicable
-        bool emit_data_event = isEventDataEnabled();
-        if (info || emit_data_event) {
-            QoreStringNode* status_line = new QoreStringNode(buf);
+        if (status_line) {
             if (emit_data_event) {
-                do_data_event_intern(QORE_EVENT_SOCKET_DATA_READ, source, *status_line);
+                do_data_event_intern(QORE_EVENT_SOCKET_DATA_READ, source, **status_line);
             }
             if (info) {
-                info->setKeyValue(info_key, status_line, nullptr);
-            } else {
-                status_line->deref(nullptr);
+                info->setKeyValue(info_key, status_line.release(), nullptr);
             }
         }
 
@@ -6202,7 +6341,10 @@ public:
             if (raw_hdr) {
                 raw_key = buf;
             }
-            strtolower(buf);
+            // the name is lowered as ASCII, whatever the locale of the process (strtolower() depends on it)
+            for (char* lc = buf; *lc; ++lc) {
+                *lc = static_cast<char>(qore_ascii_tolower(static_cast<unsigned char>(*lc)));
+            }
             //printd(5, "setting %s = '%s'\n", buf, t);
 
             // a field name is a token (RFC 9110 section 5.1), which has no byte above 0x7f; a request with another
@@ -6222,10 +6364,10 @@ public:
             if (flags & CHF_PROCESS) {
                 if (!strcmp(buf, "connection")) {
                     if (flags & CHF_HTTP11) {
-                        if (strcasestr(t, "close"))
+                        if (qore_ascii_strcasestr(t, "close"))
                             close = true;
                     } else {
-                        if (strcasestr(t, "keep-alive"))
+                        if (qore_ascii_strcasestr(t, "keep-alive"))
                             close = false;
                     }
                 } else if (!strcmp(buf, "content-type")) {
@@ -6243,7 +6385,7 @@ public:
                                 cti.body_content_type.size(), QCS_DEFAULT), nullptr);
                         }
                     }
-                } else if (chunked && !strcmp(buf, "transfer-encoding") && !strcasecmp(t, "chunked")) {
+                } else if (chunked && !strcmp(buf, "transfer-encoding") && !qore_ascii_strcasecmp(t, "chunked")) {
                     *chunked = true;
                 } else if (info) {
                     if (!strcmp(buf, "accept-charset")) {
@@ -6355,9 +6497,18 @@ public:
             old_arg = warn_callback_arg;
             warn_queue = qholder.release();
             warn_callback_arg = holder.release();
-            tl_warning_us.store((int64)warning_ms * 1000, std::memory_order_relaxed);
+            auto clamp_ms_us = [](int64 ms) -> int64 {
+                if (ms > INT64_MAX / 1000) {
+                    return INT64_MAX;
+                }
+                if (ms < INT64_MIN / 1000) {
+                    return INT64_MIN;
+                }
+                return ms * 1000;
+            };
+            tl_warning_us.store(clamp_ms_us(warning_ms), std::memory_order_relaxed);
             tp_warning_bs.store((double)warning_bs, std::memory_order_relaxed);
-            tp_us_min.store(min_ms * 1000, std::memory_order_relaxed);
+            tp_us_min.store(clamp_ms_us(min_ms), std::memory_order_relaxed);
         }
         if (old_queue) {
             old_queue->deref(xsink);
@@ -6450,6 +6601,22 @@ public:
         tp_us_recv.store(0, std::memory_order_relaxed);
     }
 
+    //! Atomically reads the 4 transfer counters without allocating a QoreHashNode or touching user warn_callback_arg
+    DLLLOCAL void readTransferStats(int64& bytes_sent, int64& bytes_recv, int64& us_sent, int64& us_recv) const {
+        bytes_sent = tp_bytes_sent.load(std::memory_order_relaxed);
+        bytes_recv = tp_bytes_recv.load(std::memory_order_relaxed);
+        us_sent = tp_us_sent.load(std::memory_order_relaxed);
+        us_recv = tp_us_recv.load(std::memory_order_relaxed);
+    }
+
+    //! Atomically exchanges (reads and zeroes) the 4 transfer counters for folding into a parent client
+    DLLLOCAL void takeTransferStats(int64& bytes_sent, int64& bytes_recv, int64& us_sent, int64& us_recv) {
+        bytes_sent = tp_bytes_sent.exchange(0, std::memory_order_relaxed);
+        bytes_recv = tp_bytes_recv.exchange(0, std::memory_order_relaxed);
+        us_sent = tp_us_sent.exchange(0, std::memory_order_relaxed);
+        us_recv = tp_us_recv.exchange(0, std::memory_order_relaxed);
+    }
+
     DLLLOCAL void doTimeoutWarning(const char* op, int64 dt) {
         AutoLocker al(warning_queue_m);
         if (!warn_queue) {
@@ -6478,7 +6645,7 @@ public:
             return;
         }
         double warning_bs = tp_warning_bs.load(std::memory_order_relaxed);
-        if (!warning_bs || bs > warning_bs) {
+        if (!warning_bs || bs > warning_bs || dt < tp_us_min.load(std::memory_order_relaxed)) {
             return;
         }
 
@@ -6494,6 +6661,132 @@ public:
             h->setKeyValue("arg", warn_callback_arg.refSelf(), 0);
 
         warn_queue->pushAndTakeRef(h);
+    }
+
+    //! Records an operation duration and emits SOCKET-OPERATION-WARNING if dt >= tl_warning_us
+    DLLLOCAL void recordOperationWarning(const char* op, int64 dt) {
+        int64 warning_us = tl_warning_us.load(std::memory_order_relaxed);
+        if (warning_us > 0 && dt >= warning_us) {
+            doTimeoutWarning(op, dt);
+        }
+    }
+
+    //! Records a transfer (send/recv): emits operation warning regardless of size, updates usage stats for bytes > 0,
+    //! and emits throughput warning only when bytes >= DEFAULT_SOCKET_MIN_THRESHOLD_BYTES
+    DLLLOCAL void recordTransfer(bool send, int64 bytes, int64 dt) {
+        recordOperationWarning(send ? "send" : "recv", dt);
+
+        if (bytes <= 0) {
+            return;
+        }
+
+        if (send) {
+            tp_bytes_sent.fetch_add(bytes, std::memory_order_relaxed);
+            tp_us_sent.fetch_add(dt, std::memory_order_relaxed);
+        } else {
+            tp_bytes_recv.fetch_add(bytes, std::memory_order_relaxed);
+            tp_us_recv.fetch_add(dt, std::memory_order_relaxed);
+        }
+
+        if (bytes < DEFAULT_SOCKET_MIN_THRESHOLD_BYTES) {
+            return;
+        }
+
+        double warning_bs = tp_warning_bs.load(std::memory_order_relaxed);
+        if (warning_bs <= 0.0 || dt <= 0 || dt < tp_us_min.load(std::memory_order_relaxed)) {
+            return;
+        }
+
+        double bs = (double)bytes / ((double)dt / (double)1000000.0);
+        if (bs <= warning_bs) {
+            doThroughputWarning(send, bytes, dt, bs);
+        }
+    }
+
+    DLLLOCAL void beginConnectScope(const void* owner) {
+        AutoLocker al(op_scope_m);
+        active_connect_op.begin(owner);
+    }
+
+    DLLLOCAL void finishConnectScope(const void* owner) {
+        int64 bytes = 0;
+        int64 dt = 0;
+        bool emit;
+        {
+            AutoLocker al(op_scope_m);
+            emit = active_connect_op.finish(owner, 0, bytes, dt);
+        }
+        if (emit) {
+            recordOperationWarning("connect", dt);
+        }
+    }
+
+    DLLLOCAL void cancelConnectScope(const void* owner) {
+        AutoLocker al(op_scope_m);
+        active_connect_op.cancel(owner);
+    }
+
+    DLLLOCAL void beginSendScope(const void* owner) {
+        AutoLocker al(op_scope_m);
+        active_send_op.begin(owner);
+    }
+
+    DLLLOCAL void finishSendScope(const void* owner, int64 extra_bytes) {
+        int64 bytes = 0;
+        int64 dt = 0;
+        bool emit;
+        {
+            AutoLocker al(op_scope_m);
+            emit = active_send_op.finish(owner, extra_bytes, bytes, dt);
+        }
+        if (emit) {
+            recordTransfer(true, bytes, dt);
+        }
+    }
+
+    DLLLOCAL void cancelSendScope(const void* owner) {
+        AutoLocker al(op_scope_m);
+        active_send_op.cancel(owner);
+    }
+
+    DLLLOCAL void beginRecvScope(const void* owner) {
+        AutoLocker al(op_scope_m);
+        active_recv_op.begin(owner);
+    }
+
+    DLLLOCAL void addRecvScopeBytes(int64 extra_bytes) {
+        if (extra_bytes <= 0) {
+            return;
+        }
+        AutoLocker al(op_scope_m);
+        if (active_recv_op.depth > 0) {
+            active_recv_op.bytes += extra_bytes;
+        }
+    }
+
+    DLLLOCAL void finishRecvScope(const void* owner, int64 extra_bytes) {
+        int64 bytes = 0;
+        int64 dt = 0;
+        bool emit;
+        {
+            AutoLocker al(op_scope_m);
+            emit = active_recv_op.finish(owner, extra_bytes, bytes, dt);
+        }
+        if (emit) {
+            recordTransfer(false, bytes, dt);
+        }
+    }
+
+    DLLLOCAL void cancelRecvScope(const void* owner) {
+        AutoLocker al(op_scope_m);
+        active_recv_op.cancel(owner);
+    }
+
+    DLLLOCAL void cancelAllOpScopes(const void* owner) {
+        AutoLocker al(op_scope_m);
+        active_connect_op.cancel(owner);
+        active_send_op.cancel(owner);
+        active_recv_op.cancel(owner);
     }
 
     DLLLOCAL bool pendingHttpChunkedBody() const {
@@ -6850,10 +7143,20 @@ DLLLOCAL extern std::atomic<void (*)()> qore_dbg_connect_in_resolve;
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_connect_fail_held_attempt;
 
+//! Debug builds: if not 0, the next connect() of a Happy Eyeballs attempt is not made and fails with this error; reset
+//! when it is used
+/** For the C++ unit tests of a connect() that fails with an error that no system returns for a TCP connection, such as
+    EAGAIN (qore#9342)
+*/
+DLLLOCAL extern std::atomic<int> qore_dbg_he_connect_errno;
+
 //! Debug builds: if set, called by a UNIX socket connection right before it gives the socket its descriptor
 /** For the C++ unit tests of a close of the socket by another thread at that point (qore#7156)
 */
 DLLLOCAL extern std::atomic<void (*)()> qore_dbg_unix_connect_before_adopt;
+
+//! Debug builds: the designated UNIX connect reports pending once on this thread (qore#7156)
+DLLLOCAL extern thread_local constinit const AbstractPollState* qore_dbg_unix_connect_pending;
 
 //! Debug builds: if set, called by the check of a UNIX socket connection with the descriptor that it uses
 /** For the C++ unit tests of a close of the socket by another thread while the check uses it (qore#7156)

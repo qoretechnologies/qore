@@ -48,6 +48,13 @@ public namespace ConnectionProvider {
     neither a data provider option nor a \c ssl_verify_cert option of a \c conn:// file location can set another
     verification than the connection's
 
+    The CA certificate options of other connections (\c ssl_ca_file and \c ssl_ca_cert_data, see
+    @ref ConnectionProvider::HttpConnection::ProtocolTrustOptionNames) are not offered by this connection, and a
+    connection created with one raises \c CONNECTION-OPTION-ERROR for an unknown option: the FTP client of the Qore
+    library has no per-connection CA certificates, so that an FTPS server with a private CA is verified with the
+    CA certificates of the process (\c SSL_CERT_FILE and \c SSL_CERT_DIR) or its certificate verification is turned
+    off with \c ssl_verify_cert (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
+
     The path of a \c conn:// file location of this connection cannot contain a \c "\@" character: the FTP location
     handler does not decode percent-encoding, so it could not be escaped, and it could be taken for the end of user
     information; such a location raises \c LOCATION-ERROR
@@ -72,7 +79,9 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
                 "ftps": True,
                 "ftp": True,
             },
-            "options": (HttpConnection::ConnectionScheme.options - HttpConnection::NegotiateOptionNames) + {
+            # FtpClient takes none of the CA and trust store options of HTTP connections (qore#9124)
+            "options": (HttpConnection::ConnectionScheme.options - HttpConnection::NegotiateOptionNames
+                - HttpConnection::TrustOptionNames) + {
                 "password": <ConnectionOptionInfo>{
                     "display_name": "Password",
                     "short_desc": "Sets the password for authentication",
@@ -245,8 +254,8 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         # the user name and password that the subtype logs in with: those in the URL, else those of the options that
         # the subtype is given
         *hash<auto> ropts = getRealOptions();
-        list<auto> users = (urlh.username ?? ropts.username,);
-        list<auto> passwords = (urlh.password ?? ropts.password,);
+        list<auto> users = (decode_url_userinfo(urlh.username, False, "FTP-URL-ERROR") ?? ropts.username,);
+        list<auto> passwords = (decode_url_userinfo(urlh.password, True, "FTP-URL-ERROR") ?? ropts.password,);
         foreach string key in (("username", "password")) {
             auto v = constructor_options{key};
             if (exists v && v !== "" && !isSubtypeTargetValue(v, key == "username" ? users : passwords)) {
@@ -290,6 +299,12 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         hash<UrlInfo> u;
         try {
             u = parse_url(cast<string>(v));
+            if (exists u.password) {
+                u.password = decode_url_userinfo(u.password, True, "FTP-URL-ERROR");
+            }
+            if (exists u.username) {
+                u.username = decode_url_userinfo(u.username, False, "FTP-URL-ERROR");
+            }
         } catch (hash<ExceptionInfo> ex) {
             throwSubtypeTargetError(subtype, "url");
         }
@@ -398,7 +413,7 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         string url = self.url;
         if (opts.username.val() && opts.password.val() && (!urlh.username.val() || !urlh.password.val())) {
             # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
-            url = sprintf("%s://%s:%s@%s", urlh.protocol, opts.username, opts.password,
+            url = sprintf("%s://%s:%s@%s", urlh.protocol, encode_url(opts.username, True), encode_url(opts.password, True),
                 format_url_host(urlh.host));
             if (urlh.port) {
                 url += sprintf(":%d", urlh.port);
@@ -446,8 +461,8 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
             rtpath += rtopts.path_add;
         }
 
-        *string username = urlh.username;
-        *string password = urlh.password;
+        *string username = decode_url_userinfo(urlh.username, False, "FTP-URL-ERROR");
+        *string password = decode_url_userinfo(urlh.password, True, "FTP-URL-ERROR");
         if (opts.username.val() && opts.password.val() && (!username.val() || !password.val())) {
             username = opts.username;
             password = opts.password;
@@ -492,7 +507,7 @@ public class FtpConnection inherits AbstractConnectionWithInfo {
         string authority;
         if (opts.username.val() && opts.password.val() && (!urlh.username.val() || !urlh.password.val())) {
             AbstractConnection::checkFileLocationUserInfo(name, opts.username, opts.password);
-            authority = sprintf("%s:%s@%s", opts.username, opts.password, host);
+            authority = sprintf("%s:%s@%s", encode_url(opts.username, True), encode_url(opts.password, True), host);
         } else if (urlh.username.val() && urlh.password.val()) {
             AbstractConnection::checkFileLocationUserInfo(name, urlh.username, urlh.password);
             authority = sprintf("%s:%s@%s", urlh.username, urlh.password, host);

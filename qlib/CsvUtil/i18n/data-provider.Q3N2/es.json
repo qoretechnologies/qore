@@ -403,6 +403,18 @@
           "source": "Vertical bar (`|`)",
           "message": "Barra vertical (`|`)"
         },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.display_name": {
+          "source": "Include source row number",
+          "message": "Incluir número de línea de origen"
+        },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.short_desc": {
+          "source": "Add a source_row int field with each record's 1-based physical starting line",
+          "message": "Añade un campo source_row de tipo int con la línea física inicial de cada registro (contando desde 1)"
+        },
+        "app.Q3N2.action.cmVhZA.option.c291cmNlX3Jvdw.desc": {
+          "source": "If `true` (default `false`), adds an `int` field named `source_row` to every returned record and to the provider's record type, holding the 1-based physical line number on which the record starts in the input (counting title, header, blank, and any other physical lines).\n\nBecause a quoted field can contain newlines, a record may span multiple physical lines; `source_row` always reports the first physical line on which the record starts, which differs from the record's sequence number.\n\nIf the input already defines an output field named `source_row` when this option is enabled, an `ABSTRACTCSVITERATOR-ERROR` exception is raised (the existing column is never overwritten or silently renamed): at construction when `headers`, `fields`, or a multi-type spec come from options, and at the first `getRecordType()` or `searchRecords()` call on the provider when headers are read from the input via `header_names`. The collision check is case-sensitive on output field names: `tolwr` lowercases headers from `headers` or `header_names` (so `Source_Row` there collides when `tolwr` is `true`), whereas keys of the `fields` option are not lowercased by `tolwr` (so `Source_Row` in `fields` is not a collision even with `tolwr`).",
+          "message": "Si es `true` (predeterminado `false`), añade un campo `int` llamado `source_row` a cada registro devuelto y al tipo de registro del proveedor, con el número de línea física (contando desde 1) en la que comienza el registro en la entrada (se cuentan las líneas de título, de encabezado, vacías y cualquier otra línea física).\n\nComo un campo entre comillas puede contener saltos de línea, un registro puede abarcar varias líneas físicas; `source_row` siempre indica la primera línea física en la que comienza el registro, lo que difiere del número de secuencia del registro.\n\nSi la entrada ya define un campo de salida llamado `source_row` cuando esta opción está habilitada, se genera una excepción `ABSTRACTCSVITERATOR-ERROR` (la columna existente nunca se sobrescribe ni se renombra de forma silenciosa): en la construcción cuando `headers`, `fields` o una especificación de varios tipos proceden de las opciones, y en la primera llamada a `getRecordType()` o `searchRecords()` en el proveedor cuando los encabezados se leen de la entrada mediante `header_names`. La comprobación de colisiones distingue entre mayúsculas y minúsculas en los nombres de los campos de salida: `tolwr` convierte a minúsculas los encabezados de `headers` o `header_names` (por lo que `Source_Row` colisiona allí cuando `tolwr` es `true`), mientras que `tolwr` no convierte a minúsculas las claves de la opción `fields` (por lo que `Source_Row` en `fields` no es una colisión, ni siquiera con `tolwr`)."
+        },
         "app.Q3N2.action.cmVhZA.option.dGltZXpvbmU.display_name": {
           "source": "Timezone region",
           "message": "Región de zona horaria"
@@ -826,6 +838,18 @@
         "app.Q3N2.action.cmVhZC1kYXRh.option.c2VwYXJhdG9y.allowed-value.c3RyaW5nOnw.desc": {
           "source": "Vertical bar (`|`)",
           "message": "Barra vertical (`|`)"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.display_name": {
+          "source": "Include source row number",
+          "message": "Incluir número de línea de origen"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.short_desc": {
+          "source": "Add a source_row int field with each record's 1-based physical starting line",
+          "message": "Añade un campo source_row de tipo int con la línea física inicial de cada registro (contando desde 1)"
+        },
+        "app.Q3N2.action.cmVhZC1kYXRh.option.c291cmNlX3Jvdw.desc": {
+          "source": "If `true` (default `false`), adds an `int` field named `source_row` to every returned record and to the provider's record type, holding the 1-based physical line number on which the record starts in the input (counting title, header, blank, and any other physical lines).\n\nBecause a quoted field can contain newlines, a record may span multiple physical lines; `source_row` always reports the first physical line on which the record starts, which differs from the record's sequence number.\n\nIf the input already defines an output field named `source_row` when this option is enabled, an `ABSTRACTCSVITERATOR-ERROR` exception is raised (the existing column is never overwritten or silently renamed): at construction when `headers`, `fields`, or a multi-type spec come from options, and at the first `getRecordType()` or `searchRecords()` call on the provider when headers are read from the input via `header_names`. The collision check is case-sensitive on output field names: `tolwr` lowercases headers from `headers` or `header_names` (so `Source_Row` there collides when `tolwr` is `true`), whereas keys of the `fields` option are not lowercased by `tolwr` (so `Source_Row` in `fields` is not a collision even with `tolwr`).",
+          "message": "Si es `true` (predeterminado `false`), añade un campo `int` llamado `source_row` a cada registro devuelto y al tipo de registro del proveedor, con el número de línea física (contando desde 1) en la que comienza el registro en la entrada (se cuentan las líneas de título, de encabezado, vacías y cualquier otra línea física).\n\nComo un campo entre comillas puede contener saltos de línea, un registro puede abarcar varias líneas físicas; `source_row` siempre indica la primera línea física en la que comienza el registro, lo que difiere del número de secuencia del registro.\n\nSi la entrada ya define un campo de salida llamado `source_row` cuando esta opción está habilitada, se genera una excepción `ABSTRACTCSVITERATOR-ERROR` (la columna existente nunca se sobrescribe ni se renombra de forma silenciosa): en la construcción cuando `headers`, `fields` o una especificación de varios tipos proceden de las opciones, y en la primera llamada a `getRecordType()` o `searchRecords()` en el proveedor cuando los encabezados se leen de la entrada mediante `header_names`. La comprobación de colisiones distingue entre mayúsculas y minúsculas en los nombres de los campos de salida: `tolwr` convierte a minúsculas los encabezados de `headers` o `header_names` (por lo que `Source_Row` colisiona allí cuando `tolwr` es `true`), mientras que `tolwr` no convierte a minúsculas las claves de la opción `fields` (por lo que `Source_Row` en `fields` no es una colisión, ni siquiera con `tolwr`)."
         },
         "app.Q3N2.action.cmVhZC1kYXRh.option.dGltZXpvbmU.display_name": {
           "source": "Timezone region",

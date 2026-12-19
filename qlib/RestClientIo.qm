@@ -26,11 +26,11 @@
 
 %allow-weak-references
 
-%requires Logger
-%requires DataProvider
+%requires Logger >= 1.3
+%requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.7
 %requires HttpServerUtil >= 1.6
-%requires(reexport) HttpClientIo
+%requires(reexport) HttpClientIo >= 1.3
 %requires(reexport) HttpClientStreamingIo
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires Swagger >= 2.0
@@ -48,7 +48,7 @@
 %requires json
 
 module RestClientIo {
-    version = "1.0";
+    version = "1.3";
     desc = "REST client over HTTP/1.1, HTTP/2, and HTTP/3 connections";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -56,6 +56,28 @@ module RestClientIo {
     # the module's own code waits between request retries with usleep()
     # and defers thread cancellation while it completes or cancels a request (defer_thread_cancel())
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
+}
+
+#! Sets the masked chain of the exception being handled, or drops it if it cannot be set (qoretechnologies/qore#8755)
+/** A value that the masking rewrote can be invalid in an @ref Qore::ExceptionInfo "ExceptionInfo" hash; the masked
+    exception is then handed on with no chained exceptions, instead of with the error of the invalid chain, which
+    would replace it
+*/
+sub set_masked_chain(*hash<auto> next) {
+    bool chained;
+    try {
+        if (next) {
+            set_exception_chain(next);
+        } else {
+            set_exception_chain();
+        }
+        chained = True;
+    } catch () {
+        # the chain is unchanged: it is dropped below, as it may not be masked
+    }
+    if (!chained) {
+        set_exception_chain();
+    }
 }
 
 /** @mainpage RestClientIo Module
@@ -222,9 +244,52 @@ resp = rc.restGet("/api/data");
 
     @section restclientio_relnotes Release Notes
 
+    @subsection restclientio_v1_3 Version 1.3
+    - added the \c redacted_headers option and @ref RestClientIo::RestClientIo::getRedactedHeaders()
+      "getRedactedHeaders()": the diagnostics redact the values of the headers it names where they show the request
+      headers, and a REST connection gives it the headers of its header options that its information redacts
+      (<a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
+    - the value of the header that @ref RestClientIo::RestClientIo::doSignedRequest() "doSignedRequest()" and
+      @ref RestClientIo::RestClientIo::doSignedRequestAsync() "doSignedRequestAsync()" sign a request with is redacted
+      in the request headers of the exception and of the response information of that request; it was shown in clear
+      (<a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+
+    @subsection restclientio_v1_2 Version 1.2
+    - the requests, event streams and pings of @ref RestClientIo::RestClientIo "RestClientIo" send a request again
+      without using up its retries after the server ended its pooled connection at most
+      @ref HttpClientIo::MaxRecycledResends "HttpClientIo::MaxRecycledResends" times, as the connection manager
+      does (<a href="https://github.com/qoretechnologies/qore/issues/9143">issue 9143</a>)
+
+    @subsection restclientio_v1_1 Version 1.1
+    - the arguments of the \c OAUTH2-ERROR exception of a token request and of the \c REST-RESPONSE-ERROR exception of
+      a response that does not start an AWS event stream have the response headers masked as by
+      @ref RestClient::RestDiagnostics "RestDiagnostics"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+    - @ref RestClientIo::RestClientIo::getSafeUrl() "RestClientIo::getSafeUrl()" now delegates to
+      @ref Qore::get_masked_url() "get_masked_url()" so passwords starting with or containing \c "@", ambiguous
+      \c "@#" URL forms, and invalid-encoding URLs are masked consistently; its masked password placeholder changed
+      from \c "***" to \c "<masked>"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+
     @subsection restclientio_v1_0 Version 1.0
     - initial release
 */
+
+#! The copy for another origin that copyForOtherOrigin() is making on the thread, through the virtual copyWithUrl()
+/** \c src: the client that is copied; \c done: set by the first RestClientIo::copyWithUrl() of \c src, which makes
+    the copy for another origin; \c copy: that copy, which copyForOtherOrigin() must return (qore#9124)
+*/
+thread_local *hash<auto> rest_io_other_origin_copy;
+
+#! The connection manager that the copy for another origin is constructed with instead of the manager of its original
+/** \c orig: the manager of the original, which copySelf() gives the constructor of the copy; \c other: the copy of that
+    manager for the other origin, which the first constructor that is given \c orig takes instead; \c used: set when
+    it has (qore#9124)
+*/
+thread_local *hash<auto> rest_io_copy_mgr;
 
 #! Main namespace for the RestClientIo module
 public namespace RestClientIo {
@@ -630,6 +695,13 @@ hash<RestResponseInfo> resp = f.get(30s);
           they are stripped on a redirect to another origin, also in the requests made directly with the connection
           manager that the client creates, or that the client it was copied from with @ref copyWithUrl() created (a
           shared manager is not changed; see @ref addSensitiveHeaders())
+        - \c redacted_headers: a list of names of further headers whose values are redacted where exception
+          arguments, log messages and the \c request_headers of the response information show the request headers,
+          matched without regard to case; unlike
+          \c sensitive_headers, they are neither redacted elsewhere, as in the response headers or where a response
+          echoes them, nor change which headers are sent; a name that is not a non-empty string or that contains a
+          control character raises \c SENSITIVE-HEADER-ERROR, as for \c sensitive_headers (since RestClientIo 1.3;
+          qore#8748)
         - \c token: authentication token
         - \c token_type: authentication token type (default: \c "Bearer")
         - \c token_api_key_header: the name of a header to send the token in as an API key, without a type prefix,
@@ -781,9 +853,16 @@ hash<RestResponseInfo> resp = f.get(30s);
         @ref Qore::HTTPClient "HTTPClient", up to the \c max_redirects option of the connection manager, unless
         its \c redirect_passthru option is set.  The request is prepared once (serialization, authentication,
         and signing); a redirect repeats it as prepared, sending the \c Host header, the headers that carry
-        credentials and the headers declared sensitive only to the origin of the original request.  The response hash gives the final URL in
-        \c effective_url and the redirects followed in \c redirects; a redirect that cannot be followed raises
-        \c HTTP-CLIENT-REDIRECT-ERROR, \c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED, or
+        credentials and the headers declared sensitive only to the origin of the original request.  A verification
+        opt-out of the client (\c ssl_verify_cert @ref False "False", an \c ssl_verify_mode without
+        \c SSL_VERIFY_PEER, \c accept_all_certs), its pinned certificate and its client certificate apply only to the
+        origin of the original request: the server of a redirect target of another origin is verified with the trust
+        options of the client (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store, or the system's CA certificates),
+        no client certificate is presented to it, and a server that cannot be verified fails the request with the
+        error of its TLS handshake, before anything is sent to it (see
+        @ref HttpClientIo::HttpClientConnectionManager::verifiesRedirectTarget() "verifiesRedirectTarget()").  The
+        response hash gives the final URL in \c effective_url and the redirects followed in \c redirects; a redirect
+        that cannot be followed raises \c HTTP-CLIENT-REDIRECT-ERROR, \c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED, or
         \c HTTP-CLIENT-UNKNOWN-PROTOCOL.  OAuth2 and custom token requests do not follow redirects (see
         @ref restclient_token_redirects).
 
@@ -1034,6 +1113,15 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             */
             hash<string, bool> sensitive_headers = {};
 
+            #! Lower-case names of further headers whose values the diagnostics of this client redact in the request
+            #! headers that they show
+            /** Unlike @ref sensitive_headers, these headers are sent as any other header (see the
+                \c redacted_headers option)
+
+                @since RestClientIo 1.3
+            */
+            hash<string, bool> redacted_headers = {};
+
             #! Key/value pattern that marks a 200-OK body as an auth failure (triggers token refresh)
             *hash<auto> rest_body_auth_error_check;
 
@@ -1283,6 +1371,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 # Headers
                 "headers": True,
                 "sensitive_headers": True,
+                "redacted_headers": True,
                 # REST schema validator
                 "validator": True,
                 "swagger": True,
@@ -1384,6 +1473,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
         private:internal initClient(hash<auto> opts0, *HttpClientIo::HttpClientConnectionManager shared_mgr,
                 *hash<RestClient::RestConnectionTlsCredentials> credentials) {
+            # the copy for another origin of a client is constructed with the copy of the manager of the original for
+            # that origin, also when copySelf() gives the constructor the manager of the original, so that a subclass
+            # constructor that creates clients with the manager of the client gives them that copy (qore#9124)
+            if (shared_mgr && rest_io_copy_mgr && !rest_io_copy_mgr.used && rest_io_copy_mgr.orig == shared_mgr) {
+                rest_io_copy_mgr.used = True;
+                shared_mgr = rest_io_copy_mgr.other;
+            }
             # Capture caller options verbatim for copyWithUrl / getConstructorOptions;
             # validation and normalization below mutate the local 'opts' but saved_opts
             # preserves the caller's original intent for sibling construction
@@ -1399,6 +1495,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             on_error {
                 *hash<ExceptionInfo> mex = mask_source ? RestClientIo::maskWithSourceIntern(mask_source, $1) : NOTHING;
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -1426,9 +1524,13 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             # Normalize http_version (RestClient legacy) → protocol (RestClientIo/HttpClientIo)
             if (exists opts.http_version) {
-                if (!HttpVersionMap{opts.http_version}) {
+                # a string that is not valid in its encoding is no version: it cannot be looked up (UTF-16) nor
+                # written (qore#9006)
+                if (DataProvider::AbstractDataProvider::isEncodingInvalid(opts.http_version)
+                    || !HttpVersionMap{opts.http_version}) {
                     throw "RESTCLIENTIO-OPTION-ERROR",
-                        sprintf("invalid http_version %y; valid values: %y", opts.http_version,
+                        sprintf("invalid http_version %s; valid values: %y",
+                            DataProvider::AbstractDataProvider::getErrorValue(opts.http_version),
                             keys HttpVersionMap);
                 }
                 if (exists opts.protocol && opts.protocol != HttpVersionMap{opts.http_version}) {
@@ -1466,8 +1568,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             if (!opts.username) {
                 hash<UrlInfo> url_info = parse_url(url);
                 if (url_info.username) {
-                    opts.username = url_info.username;
-                    opts.password = url_info.password;
+                    # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+                    opts.username = decode_url_userinfo(url_info.username);
+                    opts.password = decode_url_userinfo(url_info.password, True);
                 }
             }
 
@@ -1512,6 +1615,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
             if (exists opts.sensitive_headers) {
                 sensitive_headers = RestClient::RestDiagnostics::normalizeHeaderNames(opts.sensitive_headers);
+            }
+            if (exists opts.redacted_headers) {
+                redacted_headers = RestClient::RestDiagnostics::normalizeHeaderNames(opts.redacted_headers);
             }
 
             # Must be set before setToken() so it routes the initial token correctly
@@ -1657,10 +1763,14 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 } else if ((opts.oauth2_pkce === False) || (opts.oauth2_pkce == "0")) {
                     oauth2_pkce = "none";
                 } else {
-                    if (!PkceValueSet{opts.oauth2_pkce}) {
+                    # a value that is not valid in its encoding is not looked up, which would raise for a UTF-16
+                    # string
+                    if (DataProvider::AbstractDataProvider::isEncodingInvalid(opts.oauth2_pkce)
+                            || !PkceValueSet{opts.oauth2_pkce}) {
                         throw "RESTCLIENTIO-OPTION-ERROR",
-                            sprintf("invalid oauth2_pkce option value %y; valid values: %y",
-                                opts.oauth2_pkce, keys PkceValueSet);
+                            sprintf("invalid oauth2_pkce option value %s; valid values: %y",
+                                DataProvider::AbstractDataProvider::getErrorValue(opts.oauth2_pkce),
+                                keys PkceValueSet);
                     }
                     oauth2_pkce = opts.oauth2_pkce;
                 }
@@ -1689,7 +1799,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 if (custom_token_opts.size() != CustomTokenOptions.size()) {
                     throw "RESTCLIENTIO-OPTION-ERROR",
                         sprintf("custom token options are not all set; all of must be set; have "
-                            "options: %y missing options: %y", custom_token_opts,
+                            "options: %s missing options: %y",
+                            DataProvider::AbstractDataProvider::getErrorValue(custom_token_opts),
                             CustomTokenOptions - keys custom_token_opts);
                 }
                 if (custom_token_opts.custom_token_auth == "body-user-pass") {
@@ -1798,12 +1909,7 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
 
         #! Returns the target URL with any password masked for safe display/logging
         string getSafeUrl() {
-            # a URL that is not valid in its encoding cannot be processed; it is not given, as it can hold credentials (qore#6553)
-            try {
-                return regex_subst(url, "://([^:/@]+):([^@]+)@", "://$1:***@");
-            } catch () {
-                return sprintf("<URL of %d bytes not valid in its encoding>", url.size());
-            }
+            return get_masked_url(url);
         }
 
         #! Returns the underlying connection manager
@@ -1868,6 +1974,8 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -1913,8 +2021,9 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             client, with the certificate that its requests are checked with: its own \c ssl_pinned_cert or, with a
             shared connection manager, the certificate that the manager pins (see
             @ref HttpClientIo::HttpClientConnectionManager::getSslPinnedCertificate()
-            "HttpClientConnectionManager::getSslPinnedCertificate()").  A URL of this client's origin gets the pin,
-            and a URL of another origin gets neither the pin nor the verification opt-outs, which rely on it.
+            "HttpClientConnectionManager::getSslPinnedCertificate()").  A URL of this client's origin gets the pin
+            and the verification options, and a URL of another origin gets the trust options, and neither the pin nor
+            a verification opt-out, which apply only to this client's origin (qore#9124).
 
             @param url the URL of the new client
 
@@ -2020,10 +2129,69 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 remains caller-owned.
         */
         RestClient::AbstractRestClient copyWithUrl(string new_url) {
+            # the first call for copyForOtherOrigin() of this client, through the copyWithUrl() of a subclass, makes the
+            # copy for another origin, which copyForOtherOrigin() must return (qore#9124)
+            if (rest_io_other_origin_copy.src && rest_io_other_origin_copy.src == self
+                    && !rest_io_other_origin_copy.done) {
+                rest_io_other_origin_copy.done = True;
+                RestClient::AbstractRestClient rv = copyWithUrlIntern(new_url, mgr.hasOriginBoundTlsOptions()
+                    && !HttpRedirectFollower::isSameOrigin(url, new_url));
+                rest_io_other_origin_copy.copy = rv;
+                return rv;
+            }
+            return copyWithUrlIntern(new_url, False);
+        }
+
+        #! Returns a new RestClientIo pointed at a URL that may be on another origin than this client
+        /** For a URL on another origin than this client, the copy of a client whose connection manager has a
+            verification opt-out, a pinned certificate or a client certificate (see
+            @ref HttpClientIo::HttpClientConnectionManager::hasOriginBoundTlsOptions() "hasOriginBoundTlsOptions()"),
+            which apply only to the origin of this client, has a connection manager of its own, a copy of the manager
+            of this client for that origin
+            (@ref HttpClientIo::HttpClientConnectionManager::copyForOtherOrigin() "copyForOtherOrigin()"), with the
+            TLS options that @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()" gives that
+            origin: the trust options of this client, and verification, without the pin and the client certificate
+            (qore#9124); the copy closes the manager when it is destroyed.  Otherwise the copy is that of
+            @ref copyWithUrl(), which shares the manager of this client.
+
+            The copy is made by copyWithUrl(), so that the override of a subclass checks the URL and gives the copy
+            its state as for any other copy; an override must return the copy that the first call of the
+            copyWithUrl() of this class in it makes
+
+            @param new_url the new target URL
+
+            @return a new @ref RestClientIo instance with the updated URL
+
+            @throw PERMISSION-DENIED the connection manager must be copied for the URL and the calling code cannot
+            copy it (see @ref HttpClientIo::HttpClientConnectionManager::copyForOtherOrigin() "copyForOtherOrigin()")
+            @throw REST-COPY-ERROR an override of copyWithUrl() did not return the copy that the first call of the
+            copyWithUrl() of this class in it made
+
+            @since %RestClientIo 1.0 (qore#9124)
+        */
+        RestClient::AbstractRestClient copyForOtherOrigin(string new_url) {
+            if (!mgr.hasOriginBoundTlsOptions() || HttpRedirectFollower::isSameOrigin(url, new_url)) {
+                return copyWithUrl(new_url);
+            }
+            *hash<auto> old = rest_io_other_origin_copy;
+            rest_io_other_origin_copy = {"src": self, "done": False, "copy": NOTHING};
+            on_exit rest_io_other_origin_copy = old;
+            RestClient::AbstractRestClient rv = copyWithUrl(new_url);
+            if (!rest_io_other_origin_copy.copy || rest_io_other_origin_copy.copy != rv) {
+                throw "REST-COPY-ERROR", sprintf("%s::copyWithUrl() did not return the copy for another origin that "
+                    "RestClientIo::copyWithUrl() made", self.className());
+            }
+            return rv;
+        }
+
+        #! Returns a new RestClientIo pointed at a different URL; see copyWithUrl() and copyForOtherOrigin()
+        private:internal RestClient::AbstractRestClient copyWithUrlIntern(string new_url, bool other_origin) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -2033,6 +2201,22 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
                 "url": new_url,
                 "skip_login": True,
             };
+            # the manager of a copy for another origin, with its owner, which closes it
+            *HttpClientIo::HttpClientConnectionManager other_mgr;
+            *RestClientIoConnectionManagerOwner other_mgr_owner;
+            if (other_origin) {
+                # the verification opt-out, the pin and the client certificate of this client apply only to its own
+                # origin: the copy for another origin has a copy of the manager with the TLS options of this client
+                # for that origin, which verifies its server and keeps TLS credentials bound to their origins
+                # (qore#9124)
+                hash<auto> tls_opts = RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), url, new_url);
+                other_mgr = mgr.copyForOtherOrigin(tls_opts);
+                other_mgr_owner = new RestClientIoConnectionManagerOwner(other_mgr);
+                opts -= RestClient::ServiceTlsOptions;
+                opts -= ("ssl_cert_path", "ssl_cert_data", "ssl_cert_der", "ssl_key_path", "ssl_key_data",
+                    "ssl_key_der", "ssl_key_password");
+                opts += tls_opts;
+            }
             # the copy uses the same sealed credentials (qoretechnologies/qore#7248)
             if (sealed_creds) {
                 opts.oauth2_sealed_credentials = sealed_creds;
@@ -2061,13 +2245,25 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             }
             *int copy_caller_pgm_id = SandboxManager::getCallerProgramId();
             int min_copy_seq = copy_seq.next();
-            RestClientIo copy = cast<RestClientIo>(copySelf(opts));
+            RestClientIo copy;
+            if (other_mgr) {
+                # the constructor of the copy takes the copy of the manager instead of the manager of this client
+                *hash<auto> old = rest_io_copy_mgr;
+                rest_io_copy_mgr = {"orig": mgr, "other": other_mgr, "used": False};
+                on_exit rest_io_copy_mgr = old;
+                copy = cast<RestClientIo>(copySelf(opts));
+            } else {
+                copy = cast<RestClientIo>(copySelf(opts));
+            }
             # Verify copySelf() returned a newly constructed copy owned by this caller before propagating owner state
             # (prevents a tenant copySelf() override from laundering a host client's owner/cookies/mask, qore#8630)
             copy.claimFreshCopy(min_copy_seq, copy_caller_pgm_id, self);
-            # An override may intentionally construct the copy with a different manager; only
-            # propagate this lifetime owner when the manager itself was actually shared.
-            if (copy.getConnectionManager() == mgr) {
+            if (other_mgr) {
+                # the copy for another origin uses the copy of the manager, which its owner closes (qore#9124)
+                copy.useOtherOriginManager(other_mgr, other_mgr_owner, mgr);
+            } else if (copy.getConnectionManager() == mgr) {
+                # An override may intentionally construct the copy with a different manager; only
+                # propagate this lifetime owner when the manager itself was actually shared.
                 copy.setConnectionManagerOwner(mgr_owner);
                 # the copy is the same client for another URL, and keeps its cookies
                 copy.setCookieJar(cookie_jar);
@@ -2079,6 +2275,31 @@ RestClientIo rest2({"url": "https://api.example.com", "data": "xml"}, shared_mgr
             # the copy masks as this client does (qore#8630)
             copyUrlPathMaskIntern(copy);
             return copy;
+        }
+
+        #! Gives a copy for another origin the owner of the copy of the manager of the original for that origin
+        /** The constructor of the copy, which copySelf() gives the manager of the original, takes the copy of the
+            manager instead (see initClient()), so that the clients that a subclass constructor creates with the manager
+            of the client use it as well (qore#9124)
+
+            @param other_mgr the copy of the manager of the original for the origin of this client
+            @param other_mgr_owner the owner of \a other_mgr, which closes it when the last client that uses it is
+            destroyed
+            @param orig_mgr the manager of the original, which copySelf() gave this copy
+
+            @throw REST-COPY-ERROR the constructor of this copy did not take the copy of the manager: copySelf() did not
+            give it the manager of the original, or constructed another client with it first
+        */
+        private:internal nothing useOtherOriginManager(HttpClientIo::HttpClientConnectionManager other_mgr,
+                RestClientIoConnectionManagerOwner other_mgr_owner,
+                HttpClientIo::HttpClientConnectionManager orig_mgr) {
+            # a copy with another manager is refused: that manager's TLS options could not be checked here, and the
+            # clients that the constructor may have created with it could not be changed
+            if (mgr != other_mgr) {
+                throw "REST-COPY-ERROR", "copySelf() must construct the copy for another origin with the connection "
+                    "manager of the original client, as the first client that it constructs with it";
+            }
+            mgr_owner = other_mgr_owner;
         }
 
         #! Verifies that this client is a newly constructed copy before copyWithUrl() propagates owner state
@@ -2822,6 +3043,8 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -2853,11 +3076,13 @@ while (*hash<SseMessageInfo> evt = reader.readEvent(30s)) {
                 string origin = redirected ? rf.getOrigin() : url;
                 string req_path = redirected ? rf.getPath() : path;
 
-                # the cookie jar of the connection manager supplies cookies as with other requests
-                HttpClientIo::HttpClientStreamHandle stream =
-                    mgr.acquireAndStartStreaming(origin, redirected ? rf.getMethod() : method, req_path,
-                        addClientCookiesIntern(origin, req_path, redirected ? rf.getHeaders() : hdr), False,
-                        redirected ? rf.getBody() : prepared.serialized_body);
+                # the cookie jar of the connection manager supplies cookies as with other requests; the server of a
+                # redirect target of another origin is verified whatever the opt-out of the client (qore#9124)
+                HttpClientIo::HttpClientStreamHandle stream = redirected
+                    ? mgr.acquireAndStartRedirectStreaming(rf, addClientCookiesIntern(origin, req_path,
+                        rf.getHeaders()))
+                    : mgr.acquireAndStartStreaming(origin, method, req_path,
+                        addClientCookiesIntern(origin, req_path, hdr), False, prepared.serialized_body);
                 try {
                     if (on_stream) {
                         on_stream(stream);
@@ -2953,6 +3178,8 @@ rest.restSseStream("GET", "/events", sub (hash<SseMessageInfo> evt) {
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -3219,6 +3446,8 @@ hash<RestResponseInfo> response = future.get();
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -3368,6 +3597,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -3523,10 +3754,12 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             hash<auto> allowed_modes = map {$1.value: True},
                 ConnectionProvider::HttpConnection::NegotiateDelegationModeAllowedValues;
             string delegation_mode = opts.negotiate_delegation_mode ?? "none";
-            if (!allowed_modes{delegation_mode}) {
+            # a mode that is not valid in its encoding is not looked up, which would raise for a UTF-16 string
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(delegation_mode)
+                    || !allowed_modes{delegation_mode}) {
                 throw "NEGOTIATE-AUTH-ERROR",
-                    sprintf("invalid negotiate_delegation_mode %y; valid values: %y",
-                        delegation_mode,
+                    sprintf("invalid negotiate_delegation_mode %s; valid values: %y",
+                        DataProvider::AbstractDataProvider::getErrorValue(delegation_mode),
                         map $1.value, ConnectionProvider::HttpConnection::NegotiateDelegationModeAllowedValues);
             }
             if (delegation_mode != "none") {
@@ -3729,6 +3962,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -3779,6 +4014,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -3811,19 +4048,56 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             @param notifier signaled when the response arrives
 
             @return a hash with the \c future and \c stream keys
+
+            @note this method acquires the stream for the origin with the options of this client; a redirect is
+            followed with it, so that a subclass can override it, unless the server of the target is verified whatever
+            the opt-out, the pin and the client certificate of this client (see verifiesRedirectTarget()): such a
+            target is reached with submitRedirectFollowerAttemptWithNotifier() (qore#9124)
         */
         hash<auto> submitRedirectAttemptWithNotifier(string origin, string method, string path,
                 *hash<auto> hdr, *data body, EventNotifier notifier) {
+            return submitRedirectAttemptIntern(origin, method, path, hdr, body, notifier);
+        }
+
+        #! Returns True if the server of the current target of a redirect follower is verified whatever the opt-out
+        #! of this client
+        /** See @ref HttpClientIo::HttpClientConnectionManager::verifiesRedirectTarget() (qore#9124)
+        */
+        bool verifiesRedirectTarget(HttpRedirectFollower rf) {
+            return mgr.verifiesRedirectTarget(rf);
+        }
+
+        #! Submits the current request of a redirect follower for RestClientIoAsyncRequestOperation
+        /** The request was prepared for the original request already, so it is sent as changed by the redirects
+
+            @param rf the redirect state of the request, with which the stream is acquired: the server of a target of
+            another origin is verified whatever the opt-out of this client (qore#9124)
+            @param notifier signaled when the response arrives
+
+            @return a hash with the \c future and \c stream keys
+        */
+        hash<auto> submitRedirectFollowerAttemptWithNotifier(HttpRedirectFollower rf, EventNotifier notifier) {
+            return submitRedirectAttemptIntern(rf.getOrigin(), rf.getMethod(), rf.getPath(), rf.getHeaders(),
+                rf.getBody(), notifier, rf);
+        }
+
+        #! Submits a request that follows a redirect, with the stream of the redirect follower if given
+        private:internal hash<auto> submitRedirectAttemptIntern(string origin, string method, string path,
+                *hash<auto> hdr, *data body, EventNotifier notifier, *HttpRedirectFollower rf) {
             # secret URL path segments are masked in every exception that leaves the request (setUrlPathMask())
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
             log(LoggerLevel::DEBUG, "following redirect: %s %s%s", method,
                 maskDiagnosticUrl(origin), maskDiagnosticPath(path));
-            HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(origin);
+            HttpClientIo::HttpClientStreamHandle stream = rf
+                ? mgr.acquireRedirectStream(rf)
+                : mgr.acquireStream(origin);
             stream.setDecodeText(False);
             return stream.submitAsyncWithNotifier(method, path,
                 mgr.addDefaultHeaders(addClientCookiesIntern(origin, path, hdr)), body, notifier) + {
@@ -3838,11 +4112,14 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
             return buildResponse(raw, op.getErrorPassthru(), op.getAllowAnyResponse(),
-                op.getMethod(), op.getPath(), op.getRequestHeaders(), op.getRequestBody(), op.getRequestContext());
+                op.getMethod(), op.getPath(), op.getRequestHeaders(), op.getRequestBody(), op.getRequestContext(),
+                op.getSignerHeader());
         }
 
         #! Sends an async generic REST request and returns a RestFuture
@@ -3988,6 +4265,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -4076,6 +4355,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -4264,24 +4545,87 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # Return a RestClientIo pointing at the token endpoint plus the request
             # parameters. The caller starts the connection async and submits the
             # request once the connection is ready — fully event-driven.
+            RestClientIo token_client = getOAuth2TokenClient(base_url_str,
+                has_alt_token_url && alt_token_signer && alt_token_signer_header ? alt_token_signer_header : NOTHING);
+            return {
+                "rcio": token_client,
+                "path": req_path,
+                "headers": auth_hdr,
+                "body": body_str,
+            };
+        }
+
+        #! Returns the client of a token request to the given origin
+        /** @param base_url_str the origin of the token endpoint
+            @param signer_header the name of the header of the signature of the request, if any
+
+            @return the client of the token request: on the connection manager of this client if it is bound to TLS
+            credentials, or else on a manager of its own, with the TLS options of this client for the origin of the
+            token endpoint (@ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"), which gives
+            another origin the trust options of this client and verifies its server (qore#9124); a manager bound to TLS
+            credentials with TLS options of the origin of this client only (an opt-out, a pin or a client certificate,
+            see @ref HttpClientIo::HttpClientConnectionManager::hasOriginBoundTlsOptions() "hasOriginBoundTlsOptions()")
+            is copied for a token endpoint of another origin with those options instead
+            (@ref HttpClientIo::HttpClientConnectionManager::copyForOtherOrigin() "copyForOtherOrigin()"), which keeps
+            the credentials bound to their origins; it does not follow redirects
+
+            @throw HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR the connection manager of this client is bound to TLS
+            credentials and the token endpoint is on an origin that they are not bound to
+            @throw OAUTH2-ERROR the connection manager of this client is bound to TLS credentials, has TLS options of
+            the origin of this client only and cannot be copied by the calling code, and the token endpoint is on
+            another origin than this client
+        */
+        private:internal RestClientIo getOAuth2TokenClient(string base_url_str, *string signer_header) {
             *HttpClientIo::HttpClientConnectionManager token_mgr;
+            # the owner of a copy of the manager, which closes it
+            *RestClientIoConnectionManagerOwner token_mgr_owner;
             if (mgr.hasBoundTlsCredentials()) {
                 mgr.checkTlsCredentialOrigin(base_url_str);
-                token_mgr = mgr;
+                # the verification opt-out, the pin and the client certificate of the manager apply only to the origin
+                # of this client: the token endpoint of another origin is reached with a copy of the manager with the
+                # TLS options of this client for that origin, which verifies its server and keeps the credentials
+                # bound to their origins, so that the client secret is not sent to a server that is not verified
+                # (qore#9124)
+                if (mgr.hasOriginBoundTlsOptions() && !HttpRedirectFollower::isSameOrigin(url, base_url_str)) {
+                    try {
+                        token_mgr = mgr.copyForOtherOrigin(
+                            RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), url, base_url_str));
+                    } catch (hash<ExceptionInfo> ex) {
+                        if (ex.err != "PERMISSION-DENIED") {
+                            rethrow;
+                        }
+                        throw "OAUTH2-ERROR", sprintf("the OAuth2 token endpoint is on another origin than the client, "
+                            "and the connection manager of the client, which is bound to TLS credentials, has TLS "
+                            "options that apply only to the origin of the client (accept_all_certs, an ssl_verify_mode "
+                            "without SSL_VERIFY_PEER, ssl_pinned_cert, client_cert or client_pk) and cannot be copied "
+                            "for the token endpoint: %s: the token request is not made to an unverified server",
+                            ex.desc);
+                    }
+                    token_mgr_owner = new RestClientIoConnectionManagerOwner(token_mgr);
+                } else {
+                    token_mgr = mgr;
+                }
             }
             # the token endpoint is reached with the TLS verification and trust options of this client; without them,
             # the process-wide TLS verification mode applies (qore#8721); a shared manager has its own settings
             hash<auto!> token_opts = {"url": base_url_str};
-            if (has_alt_token_url && alt_token_signer && alt_token_signer_header) {
-                token_opts.sensitive_headers = (alt_token_signer_header,);
+            if (signer_header) {
+                token_opts.sensitive_headers = (signer_header,);
             }
             if (!token_mgr) {
                 # the pinned certificate is that of the client's server, the client's own or that of a shared
                 # manager: it applies to a token endpoint on the same origin (scheme, host and port), given by its
-                # path or by an absolute URL, and not to one on another origin, which gets neither the pin nor the
-                # client's verification opt-outs, which rely on it, only the settings that turn verification on and
-                # the trust options (qore#8723)
+                # path or by an absolute URL, and not to one on another origin, which gets neither the pin nor a
+                # verification opt-out of the client, which apply only to its origin, but the trust options; it is
+                # verified, also whatever the process-wide mode when the client has a pin or a verification setting
+                # (qore#8723, qore#9124)
                 token_opts += RestClient::rest_tls_options_for_url(getEffectiveTlsOptions(), url, base_url_str);
+                # the proxy and the timeouts of this client (qore#9124)
+                foreach string opt in (("proxy", "connect_timeout", "timeout")) {
+                    if (exists saved_opts{opt}) {
+                        token_opts{opt} = saved_opts{opt};
+                    }
+                }
                 # defence in depth: the client's own manager does not follow redirects either, as it is public
                 # (getConnectionManager()) and its own requests (request(), requestAsync(), poll operations) do not
                 # take the client's request limit; the manager's limit caps a limit that such a request asks for, also
@@ -4294,14 +4638,9 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             token_opts.request_max_redirects = 0;
             RestClientIo token_client(token_opts, token_mgr);
             if (token_mgr) {
-                token_client.setConnectionManagerOwner(mgr_owner);
+                token_client.setConnectionManagerOwner(token_mgr_owner ?? mgr_owner);
             }
-            return {
-                "rcio": token_client,
-                "path": req_path,
-                "headers": auth_hdr,
-                "body": body_str,
-            };
+            return token_client;
         }
 
         #! Updates the stored OAuth2 token from a parsed token response
@@ -4331,6 +4670,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -4357,6 +4698,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -4400,7 +4743,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                 } catch () {
                     return buildResponse(raw, prepared.error_passthru,
                         prepared.allow_any_response, method, path, hdr,
-                        prepared.serialized_body, prepared.request_context);
+                        prepared.serialized_body, prepared.request_context, shdr);
                 }
                 # Strip stale auth header from hdr (see restDoRequest comment)
                 hdr -= getAuthHeaderName();
@@ -4418,7 +4761,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             # 6. Deserialize
             hash<RestClient::RestResponseInfo> resp = buildResponse(raw, prepared.error_passthru,
                 prepared.allow_any_response, method, path, hdr,
-                prepared.serialized_body, prepared.request_context);
+                prepared.serialized_body, prepared.request_context, shdr);
 
             # 7. Body-level auth error retry (see restDoRequest)
             if (isBodyAuthError(resp) && canRetryAuth()) {
@@ -4436,7 +4779,7 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
                     getCookieRequestOptions(shdr));
                 resp = buildResponse(raw, prepared.error_passthru,
                     prepared.allow_any_response, method, path, hdr,
-                    prepared.serialized_body, prepared.request_context);
+                    prepared.serialized_body, prepared.request_context, shdr);
             }
 
             return resp;
@@ -4549,6 +4892,8 @@ hash<RestClient::RestResponseInfo> resp = client.restDoRequestWithResponseLimit(
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -4754,6 +5099,17 @@ rest.addSensitiveHeaders("Qorus-Token");
             return keys sensitive_headers;
         }
 
+        #! Returns the names of the headers whose values the diagnostics of this client redact as declared with the
+        #! \c redacted_headers option
+        /** @return the lower-case names of the headers declared with the \c redacted_headers constructor option
+
+            @since RestClientIo 1.3
+        */
+        list<string> getRedactedHeaders() {
+            AutoReadLock al(config_lock);
+            return keys redacted_headers;
+        }
+
         #! Sets an optional callback that masks secret URL path segments in exceptions and diagnostic logs
         /** With a callback:
             - everything that the client logs is masked by a @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper"
@@ -4777,8 +5133,9 @@ rest.addSensitiveHeaders("Qorus-Token");
               exception argument are masked at any depth, as is the text in its binary values (such as
               \c response_body_raw).
 
-            An exception chained to a masked exception (raised while the request ended, for example by an
-            \c on_exit block) is not masked (qoretechnologies/qore#8755).  Other code that sends a request through
+            The exceptions chained to a masked exception (raised while the request ended, for example by an
+            \c on_exit block) are masked too, with @ref Qore::set_exception_chain() "set_exception_chain()"
+            (qoretechnologies/qore#8755).  Other code that sends a request through
             the connection manager of the client (@ref getConnectionManager()) rather than through the request methods
             of the client gets its exceptions unmasked: it masks them with @ref maskDiagnosticException() where they
             leave it.
@@ -5059,7 +5416,7 @@ rest.addSensitiveHeaders("Qorus-Token");
             @since RestClientIo 1.0
         */
         *hash<auto> getSafeHeaders(*hash<auto> hdr) {
-            return RestClient::RestDiagnostics::headers(hdr, getSensitiveHeaderSet());
+            return RestClient::RestDiagnostics::headers(hdr, getRequestHeaderSet());
         }
 
         #! Returns a value with sensitive headers and echoed request credentials redacted, for diagnostics
@@ -5081,6 +5438,18 @@ rest.addSensitiveHeaders("Qorus-Token");
             return sensitive_headers;
         }
 
+        #! Returns the set of lower-case header names whose values the diagnostics of this client redact in the
+        #! request headers that they show
+        /** @return the headers declared sensitive and those declared with the \c redacted_headers option
+            (qore#8748)
+
+            @since RestClientIo 1.3
+        */
+        private hash<string, bool> getRequestHeaderSet() {
+            AutoReadLock al(config_lock);
+            return redacted_headers ? sensitive_headers + redacted_headers : sensitive_headers;
+        }
+
         #! Internal: deserializes a raw HTTP response into a RestResponseInfo hash
         /** @param raw the raw HTTP response hash (status_code, headers, body)
             @param req_error_passthru if False, throw on HTTP error responses
@@ -5090,6 +5459,10 @@ rest.addSensitiveHeaders("Qorus-Token");
             @param path request path (for validator)
             @param request_headers request headers to include in error response metadata
             @param request_body request body to include in error response metadata
+            @param request_context the context of the request, if any
+            @param shdr the name of the header of the signature of a signed request, if any, whose value is redacted
+            as the values of the sensitive headers are; a subclass that overrides this method takes it and passes it
+            on, or the variant of this class runs for signed requests
 
             @return the deserialized RestResponseInfo hash
 
@@ -5098,10 +5471,19 @@ rest.addSensitiveHeaders("Qorus-Token");
         private hash<RestClient::RestResponseInfo> buildResponse(hash<auto> raw,
                 bool req_error_passthru, bool req_allow_any_response, string method,
                 string path, *hash<auto> request_headers, *data request_body,
-                *hash<RestClient::RestRequestContext> request_context) {
+                *hash<RestClient::RestRequestContext> request_context, *string shdr) {
             hash<string, bool> extra = getSensitiveHeaderSet();
+            hash<string, bool> request_set = getRequestHeaderSet();
+            # the header of a signature authenticates the request that it signs: its value is redacted in the
+            # diagnostics of that request (qore#8748)
+            if (shdr.val()) {
+                extra{shdr.lwr()} = True;
+                request_set{shdr.lwr()} = True;
+            }
             on_error {
                 hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra);
+                # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
+                set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
             }
             @assert(raw.hasKey("status_code"));
@@ -5173,7 +5555,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                         "response_body_raw": response_body_raw,
                         "request_method": method,
                         "request_path": maskDiagnosticPath(path),
-                        "request_headers": RestClientIo::redactHeaders(request_headers, extra),
+                        "request_headers": RestClientIo::redactHeaders(request_headers, request_set),
                         "request_body": request_body,
                         "protocol": raw.protocol,
                         "status_message": raw.status_message,
@@ -5190,7 +5572,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                 "response_body_raw": response_body_raw,
                 "request_method": method,
                 "request_path": maskDiagnosticPath(path),
-                "request_headers": RestClientIo::redactHeaders(request_headers, extra),
+                "request_headers": RestClientIo::redactHeaders(request_headers, request_set),
                 "request_body": request_body,
                 "protocol": raw.protocol,
                 "status_message": raw.status_message,
@@ -5258,6 +5640,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             hash<string, bool> extra = getSensitiveHeaderSet();
             on_error {
                 hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra);
+                # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
+                set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
             }
             if (response && response.status_code) {
@@ -5365,7 +5749,7 @@ rest.addSensitiveHeaders("Qorus-Token");
                     "response_body_raw": body,
                     "request_method": method,
                     "request_path": maskDiagnosticPath(path),
-                    "request_headers": RestClientIo::redactHeaders(request_headers, extra),
+                    "request_headers": RestClientIo::redactHeaders(request_headers, getRequestHeaderSet()),
                     "request_body": request_body,
                     "protocol": raw_response.protocol,
                     "status_message": raw_response.status_message,
@@ -5484,9 +5868,12 @@ rest.addSensitiveHeaders("Qorus-Token");
             @throw RESTCLIENT-ERROR invalid or unsupported serialization option
         */
         setSerialization(string data = "auto") {
-            if (!RestClient::RestClient::DataSerializationOptions{data}) {
+            if (DataProvider::AbstractDataProvider::isEncodingInvalid(data)
+                    || !RestClient::RestClient::DataSerializationOptions{data}) {
+                # an option that is not valid in its encoding is described, not written (qore#9006)
                 throw "RESTCLIENT-ERROR",
-                    sprintf("data serialization option %y is unknown; valid options: %y", data,
+                    sprintf("data serialization option %s is unknown; valid options: %y",
+                        DataProvider::AbstractDataProvider::getErrorValue(data),
                         RestClient::RestClient::DataSerializationOptions.keys());
             }
             log(LoggerLevel::DEBUG, "setSerialization() %y", data);
@@ -5521,10 +5908,12 @@ rest.addSensitiveHeaders("Qorus-Token");
             if (enc == "auto") {
                 seh = RestClient::RestClient::EncodingSupport.firstValue();
             } else {
-                if (!RestClient::RestClient::EncodingSupport{enc}) {
+                if (DataProvider::AbstractDataProvider::isEncodingInvalid(enc)
+                        || !RestClient::RestClient::EncodingSupport{enc}) {
                     throw "RESTCLIENT-ERROR",
-                        sprintf("send content encoding option %y is unknown; valid options: %y",
-                            enc, keys RestClient::RestClient::EncodingSupport);
+                        sprintf("send content encoding option %s is unknown; valid options: %y",
+                            DataProvider::AbstractDataProvider::getErrorValue(enc),
+                            keys RestClient::RestClient::EncodingSupport);
                 }
                 seh = RestClient::RestClient::EncodingSupport{enc};
             }
@@ -5761,6 +6150,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -5942,6 +6333,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             on_error {
                 *hash<ExceptionInfo> mex = maskDiagnosticException($1);
                 if (mex) {
+                    # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                    set_masked_chain(mex.next);
                     rethrow mex.err, mex.desc, mex.arg;
                 }
             }
@@ -6069,7 +6462,20 @@ rest.addSensitiveHeaders("Qorus-Token");
             hash<HttpClientIo::HttpClientRequestOptions> req_opts = getCookieRequestOptions(has_alt_token_url
                 && alt_token_signer && alt_token_signer_header ? alt_token_signer_header : NOTHING);
             req_opts.max_redirects = 0;
-            hash<auto> raw = mgr.request(base_url, "POST", req_path, hdr, body, NOTHING, True, req_opts);
+            hash<auto> raw;
+            if (!mgr.hasOriginBoundTlsOptions() || HttpRedirectFollower::isSameOrigin(url, base_url)) {
+                raw = mgr.request(base_url, "POST", req_path, hdr, body, NOTHING, True, req_opts);
+            } else {
+                # a token endpoint on another origin is reached as by the non-blocking token request, with a client
+                # whose TLS options are those of this client for that origin: the verification opt-out of this client
+                # does not apply to it, and the client secret is not sent to an unverified server (qore#9124)
+                RestClientIo token_client = getOAuth2TokenClient(base_url, has_alt_token_url && alt_token_signer
+                    && alt_token_signer_header ? alt_token_signer_header : NOTHING);
+                # a client with a manager of its own closes its connections; one on the shared manager does nothing
+                on_exit token_client.close();
+                raw = token_client.getConnectionManager().request(base_url, "POST", req_path, hdr, body, NOTHING,
+                    True, req_opts);
+            }
 
             # Check for errors
             if (raw.status_code >= 300) {
@@ -6086,7 +6492,9 @@ rest.addSensitiveHeaders("Qorus-Token");
                 }
                 throw "OAUTH2-ERROR",
                     sprintf("OAuth2 token request failed with HTTP %d", raw.status_code),
-                    {"status_code": raw.status_code, "body": resp_body, "headers": raw.headers};
+                    # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
+                    {"status_code": raw.status_code, "body": resp_body,
+                        "headers": RestClient::RestDiagnostics::redact(raw.headers, NOTHING, getSensitiveHeaderSet())};
             }
 
             # Parse response body
@@ -6344,7 +6752,8 @@ rest.addSensitiveHeaders("Qorus-Token");
 
                 default:
                     throw "REST-CUSTOM-TOKEN-ERROR",
-                        sprintf("invalid custom token auth method: %y", c_auth);
+                        sprintf("invalid custom token auth method: %s",
+                            DataProvider::AbstractDataProvider::getErrorValue(c_auth));
             }
 
             # Serialize the body. body-plain uses text serialization; body-direct
@@ -6365,7 +6774,8 @@ rest.addSensitiveHeaders("Qorus-Token");
                 };
             } else {
                 throw "REST-TOKEN-ERROR",
-                    sprintf("invalid / unknown custom token location: %y", c_location);
+                    sprintf("invalid / unknown custom token location: %s",
+                        DataProvider::AbstractDataProvider::getErrorValue(c_location));
             }
 
             # Direct HTTP request via connection manager — no restDoRequest recursion,
@@ -6373,6 +6783,8 @@ rest.addSensitiveHeaders("Qorus-Token");
             hash<string, bool> extra = getSensitiveHeaderSet();
             on_error {
                 hash<auto> safe = RestClient::RestDiagnostics::redact($1, req_hdr, extra);
+                # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
+                set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
             }
             log(LoggerLevel::DEBUG, "customGetTokenIntern() %s %s%s", c_method,
@@ -6493,7 +6905,8 @@ rest.addSensitiveHeaders("Qorus-Token");
                 try {
                     update_options(new_opts);
                 } catch (hash<ExceptionInfo> ex) {
-                    log(LoggerLevel::ERROR, "Error updating options: %s: %s", ex.err, ex.desc);
+                    log(LoggerLevel::ERROR, "Error updating options: %s: %s", ex.err,
+                        log_get_masked_exception_desc(ex));
                 }
             }
             return h;
@@ -6909,13 +7322,14 @@ obs.observersReady();
                         "(Content-Type %y)", raw.status_code, not_stream_type, MimeTypeAwsEventStream),
                     <RestClient::RestResponseInfo>{
                         "status_code": raw.status_code,
-                        "headers": raw.headers ?? {},
+                        # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
+                        "headers": RestClient::RestDiagnostics::redact(raw.headers ?? {}, NOTHING, extra),
                         "body": body,
                         "content_type": not_stream_type,
                         "response_body_raw": body,
                         "request_method": method,
                         "request_path": maskDiagnosticPath(path),
-                        "request_headers": RestClientIo::redactHeaders(request_headers, extra),
+                        "request_headers": RestClientIo::redactHeaders(request_headers, getRequestHeaderSet()),
                         "request_body": request_body,
                     };
             }
@@ -6959,6 +7373,8 @@ obs.observersReady();
             # redacted
             on_error {
                 hash<auto> safe = RestClient::RestDiagnostics::redact($1, request_headers, extra);
+                # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
+                set_masked_chain(safe.next);
                 rethrow safe.err, safe.desc, safe.arg;
             }
             hash<auto> raw_response;
@@ -7182,6 +7598,9 @@ class RestClientIoAsyncConnector {
         #! The target URL
         string url;
 
+        #! The redirect state of a request whose redirect target is connected to, if any (qore#9124)
+        *HttpRedirectFollower rf;
+
         #! The state of the connection handed back by the last acquisition step
         *HttpClientIo::HttpClientConnectionStatus tracked;
 
@@ -7192,10 +7611,15 @@ class RestClientIoAsyncConnector {
     #! Creates the connector for the given client
     /** @param rcio the client whose connection manager is used
         @param url the URL to connect to; if not given, the URL of the client
+        @param rf the redirect state of a request whose redirect target is connected to: the connection is acquired
+        with @ref HttpClientIo::HttpClientConnectionManager::acquireRedirectConnectionStatusAsync()
+        "acquireRedirectConnectionStatusAsync()", which verifies the server of a target of another origin whatever the
+        opt-out of the client (qore#9124)
     */
-    constructor(RestClientIo rcio, *string url) {
+    constructor(RestClientIo rcio, *string url, *HttpRedirectFollower rf) {
         mgr = rcio.getConnectionManager();
-        self.url = url ?? rcio.getUrl();
+        self.url = rf ? rf.getOrigin() : (url ?? rcio.getUrl());
+        self.rf = rf;
     }
 
     #! Advances connection acquisition
@@ -7212,7 +7636,9 @@ class RestClientIoAsyncConnector {
     */
     *EventNotifier acquire() {
         checkFailure();
-        *EventNotifier notifier = mgr.acquireConnectionStatusAsync(url, \tracked);
+        *EventNotifier notifier = rf
+            ? mgr.acquireRedirectConnectionStatusAsync(rf, \tracked)
+            : mgr.acquireConnectionStatusAsync(url, \tracked);
         if (!notifier && tracked && tracked.failed() && !tracked.isUnresolvedRaceLeg(mgr)) {
             # the connection closed synchronously, for example a refused connection to a local endpoint; the
             # next call counts the failure
@@ -7220,6 +7646,41 @@ class RestClientIoAsyncConnector {
             notifier.notify();
         }
         return notifier;
+    }
+
+    #! Bounds the attempts of a request that a connection refused because it ended after this connector found it ready
+    /** Called for an \c HTTPCLIENT-NOT-READY error of the submission; the caller then acquires a connection again.
+        A connection that is busy or still connecting (\c connection_ended is not set in the argument of the error;
+        see @ref HttpClientIo::HttpClientStreamHandle) is acquired again without counting, as before (qore#8955).  A
+        connection that the request took from the pool, that carried a request before (\c connection_served; not a
+        connection that this connector waited for until it was ready, which the server did not recycle) and that the
+        server ended (it is draining after a GOAWAY, or closed) is acquired again without using up the
+        \c max_request_retries option of the connection manager, up to @ref HttpClientIo::MaxRecycledResends times,
+        as the connection manager does for its requests
+        (@ref HttpClientIo::HttpClientConnectionManager::resendRequest()); past that, the attempt counts as a retry,
+        so that the attempts of a request are bounded whatever the server does (qore#9143).  When the request has no
+        retries left, the error of the refusal is raised: the error that the connection raised, with
+        \c request_sent set to @ref False in its argument.
+
+        @param ex the \c HTTPCLIENT-NOT-READY error
+        @param state the resend decisions of the request
+    */
+    refused(hash<ExceptionInfo> ex, reference<hash<HttpClientIo::HttpClientResendInfo>> state) {
+        if (!ex.arg.connection_ended) {
+            return;
+        }
+        # the connection had connected: its end is not a failed connection attempt, which acquire() would count
+        remove tracked;
+        int max_retries = mgr.getMaxRequestRetries();
+        if (ex.arg.connection_served && max_retries > 0 && state.recycled < HttpClientIo::MaxRecycledResends) {
+            ++state.recycled;
+            return;
+        }
+        if (state.retries < max_retries) {
+            ++state.retries;
+            return;
+        }
+        throw ex.arg.err ?? ex.err, ex.arg.desc ?? ex.desc, {"request_sent": False};
     }
 
     #! Signals that a request was submitted on the ready connection
@@ -7309,6 +7770,8 @@ class RestClientIoSseStreamReader inherits HttpClientStreamingIo::SseStreamReade
         on_error {
             *hash<ExceptionInfo> mex = rcio.maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -7565,6 +8028,8 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                     # nothing is watching the Promise; the caller drives this operation and would otherwise loop
                     # on goalReached() forever with the failure invisible
                     if (mex) {
+                        # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                        set_masked_chain(mex.next);
                         rethrow mex.err, mex.desc, mex.arg;
                     }
                     rethrow;
@@ -7601,7 +8066,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         delete pending_stream;
         # the request is prepared again when it is submitted, as after an authentication challenge
         delete prepared_attempt;
-        connector = new RestClientIoAsyncConnector(rcio, isRedirected() ? rf.getOrigin() : NOTHING);
+        connector = new RestClientIoAsyncConnector(rcio, NOTHING, isRedirected() ? rf : NOTHING);
         connection_ready_notifier = NOTHING;
         waiting_for_connection = False;
         self_signaled_notifier = False;
@@ -7678,6 +8143,11 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
 
     *hash<auto> getRequestHeaders() {
         return hdr;
+    }
+
+    #! Returns the name of the header of the signature of the request, if it is signed
+    *string getSignerHeader() {
+        return signer && signer_header.val() ? signer_header : NOTHING;
     }
 
     *data getRequestBody() {
@@ -7773,7 +8243,7 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
                 if (rf.isFollowed(resp.status_code)) {
                     rf.follow(resp.status_code, resp.status_message, resp.headers ?? {});
                     # the next request goes to the origin of the redirect target
-                    connector = new RestClientIoAsyncConnector(rcio, rf.getOrigin());
+                    connector = new RestClientIoAsyncConnector(rcio, NOTHING, rf);
                     waiting_for_connection = False;
                     self_signaled_notifier = False;
                     state = SPS_CONNECTING;
@@ -7823,6 +8293,8 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
             doSubmitRequest();
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "HTTPCLIENT-NOT-READY") {
+                # a connection that ended refused the request: the attempts are bounded (qore#9143)
+                connector.refused(ex, \resend);
                 connection_ready_notifier = new EventNotifier();
                 connection_ready_notifier.notify();
                 self_signaled_notifier = True;
@@ -7840,8 +8312,12 @@ public class RestClientIoAsyncRequestOperation inherits Qore::AbstractPollOperat
         state = SPS_IO_WAITING;
         if (isRedirected()) {
             # the request was prepared for the original request; it is sent as changed by the redirects
-            hash<auto> result = rcio.submitRedirectAttemptWithNotifier(rf.getOrigin(), rf.getMethod(),
-                rf.getPath(), rf.getHeaders(), rf.getBody(), io_notifier);
+            # the server of a target of another origin is verified whatever the opt-out of the client (qore#9124);
+            # otherwise the request goes through submitRedirectAttemptWithNotifier(), which a subclass can override
+            hash<auto> result = rcio.verifiesRedirectTarget(rf)
+                ? rcio.submitRedirectFollowerAttemptWithNotifier(rf, io_notifier)
+                : rcio.submitRedirectAttemptWithNotifier(rf.getOrigin(), rf.getMethod(), rf.getPath(),
+                    rf.getHeaders(), rf.getBody(), io_notifier);
             connector.submitted();
             setPendingRequest(result.future, result.stream);
             sent = clock_get_monotonic_us();
@@ -8016,6 +8492,9 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         bool negotiate_retried = False;
         #! Follows redirects; created with the first request as it was sent
         *HttpRedirectFollower rf;
+        #! The attempts of the request after a connection that ended refused it (see
+        #! RestClientIoAsyncConnector::refused())
+        hash<HttpClientIo::HttpClientResendInfo> resend();
 
         *hash<auto> prepared_attempt;
         *hash<RestClient::RestRequestContext> request_context;
@@ -8110,6 +8589,8 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
                 return;
             }
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
             rethrow;
@@ -8248,6 +8729,8 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             doSubmitStreaming();
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "HTTPCLIENT-NOT-READY") {
+                # a connection that ended refused the request: the attempts are bounded (qore#9143)
+                connector.refused(ex, \resend);
                 connection_ready_notifier = new EventNotifier();
                 connection_ready_notifier.notify();
                 self_signaled_notifier = True;
@@ -8263,7 +8746,8 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
         HttpClientIo::HttpClientConnectionManager mgr = rcio.getConnectionManager();
         if (isRedirected()) {
             # the request was prepared for the original request; it is sent as changed by the redirects
-            setPendingStream(mgr.acquireStream(rf.getOrigin()));
+            # the server of a target of another origin is verified whatever the opt-out of the client (qore#9124)
+            setPendingStream(mgr.acquireRedirectStream(rf));
             pending_stream.startStreaming(rf.getMethod(), rf.getPath(),
                 RestClientIoCookieAccess::addClientCookies(rcio, rf.getOrigin(), rf.getPath(), rf.getHeaders()), False,
                 rf.getBody(),
@@ -8397,7 +8881,7 @@ public class RestClientIoSseObservableStartOperation inherits Qore::AbstractPoll
             cancelPendingStream();
             clearPendingStream();
             remove response;
-            connector = new RestClientIoAsyncConnector(rcio, rf.getOrigin());
+            connector = new RestClientIoAsyncConnector(rcio, NOTHING, rf);
             waiting_for_connection = False;
             self_signaled_notifier = False;
             state = SPS_CONNECTING;
@@ -8676,6 +9160,9 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         #! Failed main endpoint connection attempts in this ping operation
         int connection_attempts = 0;
 
+        #! Refusals of the ping by pooled connections that the server ended, which were not counted (qore#9143)
+        int recycled_refusals = 0;
+
         #! Failed OAuth2 endpoint connection attempts in this ping operation
         int oauth2_connection_attempts = 0;
 
@@ -8731,6 +9218,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         on_error {
             *hash<ExceptionInfo> mex = rcio ? rcio.maskDiagnosticException($1) : NOTHING;
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -8784,7 +9273,9 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         if (ping_path =~ /^https?:\/\//i) {
             ping_url_parent = rcio;
             string origin = HttpRedirectFollower::getOriginUrl(HttpRedirectFollower::parseOrigin(ping_path));
-            rcio = cast<RestClientIo>(ping_url_parent.copyWithUrl(origin));
+            # the TLS options of the client that apply only to its own origin (an opt-out, a pin and a client
+            # certificate) are not given to the client of another origin, which verifies its server (qore#9124)
+            rcio = cast<RestClientIo>(ping_url_parent.copyForOtherOrigin(origin));
             target = <RestClient::RestRequestTarget>{"mode": RestClient::RestPathMode::OriginAbsolute,
                 "path": get_http_request_target(ping_path)};
         } else if (ping_path && ping_path[0] == "/" && !conn.pingInheritsConnectionPath()) {
@@ -8835,6 +9326,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         on_error {
             *hash<ExceptionInfo> mex = rcio ? rcio.maskDiagnosticException($1) : NOTHING;
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -9086,7 +9579,14 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
         wait for the connection notifier.
     */
     private doStartOAuth2Refresh() {
-        hash<auto> refresh_info = rcio.startOAuth2PollRefreshToken();
+        # the token of a ping to another origin is requested with the connection's own client, whose TLS options
+        # apply to its origin, not with the copy for the other origin, whose manager verifies that server only
+        # (qore#9124); the copy, which makes the ping, stores the new token
+        RestClientIo token_src = rcio;
+        if (ping_url_parent && rcio.getConnectionManager() != ping_url_parent.getConnectionManager()) {
+            token_src = ping_url_parent;
+        }
+        hash<auto> refresh_info = token_src.startOAuth2PollRefreshToken();
         # sealed credentials make the request themselves (qoretechnologies/qore#7248)
         if (refresh_info.poll) {
             oauth2_sealed_poller = refresh_info.poll;
@@ -9235,6 +9735,8 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
                 doSubmitPing();
             } catch (hash<ExceptionInfo> ex) {
                 if (ex.err == "HTTPCLIENT-NOT-READY") {
+                    # a connection that ended refused the ping: the attempts are bounded (qore#9143)
+                    countRefusal(ex);
                     connection_ready_notifier = new EventNotifier();
                     connection_ready_notifier.notify();
                     state = SPS_CONNECTING;
@@ -9359,6 +9861,33 @@ public class RestClientIoPingPollOperation inherits Qore::AbstractPollOperation<
             ++connection_attempts;
         }
         return True;
+    }
+
+    #! Counts a refusal of the ping by a connection that ended after the acquisition found it ready (qore#9143)
+    /** A pooled connection that the server ended (it is draining after a GOAWAY, or closed) is acquired again without
+        counting, up to @ref HttpClientIo::MaxRecycledResends times, as for the requests (see
+        RestClientIoAsyncConnector::refused()); past that, the refusal is a failed connection attempt, which the next
+        step checks against \c MaxConnectAttempts.  A connection that is busy or still connecting is acquired again
+        without counting, as before (qore#8955).
+
+        @param ex the \c HTTPCLIENT-NOT-READY error of the submission
+    */
+    private countRefusal(hash<ExceptionInfo> ex) {
+        if (!ex.arg.connection_ended) {
+            return;
+        }
+        if (ex.arg.connection_served && rcio.getConnectionManager().getMaxRequestRetries() > 0
+                && recycled_refusals < HttpClientIo::MaxRecycledResends) {
+            ++recycled_refusals;
+            return;
+        }
+        connection_error = <ExceptionInfo>{
+            "err": ex.arg.err ?? ex.err,
+            "desc": ex.arg.desc ?? ex.desc,
+        };
+        ++connection_attempts;
+        # the connection had connected: its end is not counted again as a failed connection attempt
+        connection_ready_conn = NOTHING;
     }
 
     private checkConnectionAttemptLimit(bool oauth2) {

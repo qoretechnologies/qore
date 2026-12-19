@@ -33,6 +33,10 @@
 
 #define _QORE_MODULEINFO_H
 
+#ifdef _QORE_LIB_INTERN
+#include "qore/intern/config.h"
+#endif
+
 #ifdef NEED_DLFCN_WRAPPER
 extern "C" {
 #endif
@@ -424,6 +428,11 @@ public:
 
     DLLLOCAL virtual bool isBuiltin() const = 0;
     DLLLOCAL virtual bool isUser() const = 0;
+    //! returns the restriction classes that the module declared that its runtime enforces (qore#7832); 0 for a user
+    //! module and for a binary module that declared none
+    DLLLOCAL virtual int64 getEnforcedDomains() const {
+        return 0;
+    }
     DLLLOCAL virtual QoreHashNode* getHash(bool with_filename = true) const = 0;
     DLLLOCAL virtual void issueModuleCmd(const QoreProgramLocation* loc, const QoreString& cmd, ExceptionSink* xsink)
         = 0;
@@ -478,6 +487,9 @@ protected:
     // true while a thread is attaching this module's children; other threads wait for it to complete so
     // that a module load only returns once its children have been registered
     bool children_attaching = false;
+    // the thread attaching this module's children while children_attaching is true, for the wait-for graph
+    // (qore#8919)
+    int children_attaching_tid = 0;
 
     // true if the module is library code; see isTrusted()
     bool trusted = false;
@@ -495,8 +507,11 @@ protected:
 
     bool priv : 1,
         injected : 1,
-        reinjected : 1,
-        init_failed : 1;
+        reinjected : 1;
+
+    // An AOT module sets this during initialization. Application to a Program checks it without the
+    // module manager mutex, as does a compiled module checking a failed dependency (qore#9248).
+    std::atomic<bool> init_failed;
 
     // guards po_mask, which a privileged Program can change while other threads import the module
     mutable std::mutex po_mask_lock;
@@ -887,11 +902,13 @@ public:
         a parse of this or another module that ran short of the stack of this thread (QORE_PARSE_STACK_ERR) is a parse
         error of \a pgm, and not an error of the load in \a xsink, so that a parse directive that handles the errors of
         its load (\c %%try-module) does not handle it as a module that is not available
+        @param requires_directive true if the request is a \c %%requires directive at \a loc, which the Program
+        records when the module is loaded (see qore_program_private::addParseRequiresDirective())
 
         @return 0 if the module was loaded, -1 if not
     */
     DLLLOCAL int parseLoadModule(ExceptionSink& xsink, ExceptionSink& wsink, const char* name, QoreProgram* pgm,
-            bool reexport = false, const QoreProgramLocation* loc = nullptr);
+            bool reexport = false, const QoreProgramLocation* loc = nullptr, bool requires_directive = false);
     DLLLOCAL int runTimeLoadModule(ExceptionSink& xsink, ExceptionSink& wsink, const char* name, QoreProgram* pgm,
             QoreProgram* mpgm = nullptr, unsigned load_opt = QMLO_NONE, int warning_mask = QP_WARN_MODULES,
             bool reexport = false, qore_binary_module_desc_t mod_desc_func = nullptr);
@@ -1529,15 +1546,18 @@ private:
     module_load_map_t module_load_map;
     // number of threads waiting on module_load_cond
     int module_load_waiting = 0;
-    // wait-for graph for cross-thread module-load cycle detection: waiter TID -> owner TID it blocks on
-    std::map<int, int> module_wait_for;
-
-    // Registers a wait-for edge (caller_tid -> owner_tid) and walks the graph; if it leads back to the
-    // caller, raises CIRCULAR-MODULE-DEPENDENCY and returns true (caller must NOT wait).  Otherwise
-    // commits the edge and returns false.  Must be called with mutex held.
-    DLLLOCAL bool checkModuleLoadCycle(const char* feature, int owner_tid, ExceptionSink& xsink);
-    // Removes any wait-for edge owned by the given TID.  Must be called with mutex held.
+    // Registers a wait-for edge (caller_tid -> owner_tid) in the wait-for graph that the waits for lazy shared values
+    // share (qore#8919, see QoreWaitGraph.h) and walks the graph; if it leads back to the caller, raises
+    // CIRCULAR-MODULE-DEPENDENCY for a cycle of module loads only, or SHARED-INIT-CYCLE for one that also passes
+    // through a build of a lazy shared value, and returns true (caller must NOT wait).  Otherwise commits the edge and returns false.  The key identifies what is waited for (the load's
+    // entry, or the module whose children are attached), whose end ends the wait (endModuleLoadWaits(),
+    // ~ChildAttachHelper()).  Must be called with mutex held.
+    DLLLOCAL bool checkModuleLoadCycle(const char* feature, int owner_tid, const void* key, ExceptionSink& xsink);
+    // Removes any wait-for edge owned by the given TID.
     DLLLOCAL void clearModuleLoadWaitEdge(int tid);
+    // Ends the waits of the threads waiting for the load of the entry, which has left MLS_INITIALIZING: they wait for
+    // no thread until they run again.  Must be called with mutex held, before the waiters are woken.
+    DLLLOCAL void endModuleLoadWaits(const ModuleLoadEntry& e);
 
 protected:
     //! mutex for atomicity
@@ -1667,6 +1687,12 @@ protected:
             const char* src = nullptr, QoreProgram* mpgm = nullptr, unsigned load_opt = QMLO_NONE,
             int warning_mask = QP_WARN_MODULES, qore_binary_module_desc_t mod_desc_func = nullptr,
             QoreProgram* path_pgm = nullptr, bool* not_found = nullptr);
+
+    DLLLOCAL QoreAbstractModule* loadModuleInternBody(ExceptionSink& xsink, ExceptionSink& wsink, const char* name,
+            QoreProgram* pgm, bool reexport, mod_op_e op, version_list_t* version,
+            const char* src, QoreProgram* mpgm, unsigned load_opt,
+            int warning_mask, qore_binary_module_desc_t mod_desc_func,
+            QoreProgram* path_pgm, bool* not_found);
 
     //! Loads a binary module from the given path
     /** An AOT module compiled when a module requested with %try-module was unavailable is stale if the module
@@ -1887,6 +1913,15 @@ public:
 
     DLLLOCAL QoreHashNode* getHash(bool with_filename = true) const override;
 
+    DLLLOCAL int64 getEnforcedDomains() const override {
+        return enforced_dom;
+    }
+
+    //! records the restriction classes that the module declared in its init function (qore#7832)
+    DLLLOCAL void setEnforcedDomains(int64 dom) {
+        enforced_dom = dom;
+    }
+
     DLLLOCAL const void* getPtr() const {
         return dlptr;
     }
@@ -1916,6 +1951,9 @@ protected:
     //! true if the parse command handler honors the restrictions of the code that issues a command (see
     //! QoreModuleInfo::cmd_caller_aware)
     bool cmd_caller_aware;
+    //! the restriction classes that the module declared in its init function (qore_module_declare_enforced_domains(),
+    //! qore#7832); set once before the module is registered
+    int64 enforced_dom = 0;
     //! The sink outlives its metadata holder, including constructor failure cleanup.
     ExceptionSink info_xsink;
     ReferenceHolder<QoreHashNode> info;

@@ -67,6 +67,11 @@ for suite do
             qore_ci_suite "runner checks (examples/test/runner)" \
                 gosu qore python3 -B -W error -m unittest discover -s examples/test/runner -p "test_*.py" -v
             ;;
+        runner-1|runner-2)
+            # Both shards use the same allocation skip as unsharded CI discovery.
+            qore_ci_suite "runner checks ($suite)" gosu qore env QORE_CI_CMAKE_SUITE=runner \
+                python3 -B -W error examples/test/docker_test/runner-shard.py "$suite"
+            ;;
         call-allocations)
             test -x "${BUILD_DIR}/qore"
             # Ubuntu provides Valgrind. Alpine retains the normal skips when it is unavailable.

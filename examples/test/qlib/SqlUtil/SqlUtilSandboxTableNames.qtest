@@ -223,6 +223,7 @@ object sub make_deputy() { return new Deputy(); }
         SandboxManager sm();
         sm.setFilesystemDefaultPolicy(True);
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.setUncontrolledApiPolicy(True);
         return sm;
     }
@@ -610,10 +611,11 @@ list<auto> sub select(object t, hash<auto> sh) {
         Program p = restrictedProgram(PO_REQUIRE_OUR | PO_NO_TOP_LEVEL_STATEMENTS | PO_NO_THREAD_CONTROL
             | PO_NO_PROCESS_CONTROL | PO_NO_DATABASE);
         p.setSandboxManager(trustedManager());
-        # under a sandbox, the database calls that the host's table makes for such code are refused as well, before the
-        # name is denied: either way the name gives no table
-        assertThrows("INVALID-FUNCTION-ACCESS", \p.callFunction(), ("subtable", pub, "secret_t"));
-        assertThrows("INVALID-FUNCTION-ACCESS", \p.callFunction(), ("select", pub, {"columns": "id",
+        # the host's table reads its own datasource for such code without the code's database restriction (a lent
+        # database object is not restricted, qore#8774; see SqlUtilLentTableCacheParity.qtest), so the name is refused
+        # by the table name check itself: it gives no table
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(), ("subtable", pub, "secret_t"));
+        assertThrows("TABLE-ACCESS-DENIED", "secret_t", \p.callFunction(), ("select", pub, {"columns": "id",
             "join": join_inner("secret_t", "s", {"id": "id"})}));
         # its own table still works
         assertEq("pub_t", p.callFunction("subtable", pub, "pub_t"));

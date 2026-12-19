@@ -55,3 +55,8 @@ qore_rt_dbg_synthetic_block_step_event
 
 # called by the keyed-hash macros in include/qore/intern/qore_keyed_hash.h, which the code of modules can expand
 qore_intern_dbg_keyed_hash_site
+
+# called by the embedding test examples/test/qore/classes/Program/program-deref-no-sink/program_deref_no_sink.cpp
+# (qore#8902)
+qore_dbg_is_live_program
+qore_dbg_new_child_program

@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof before handling HTTP client connections
 
 /*  RestClientIoPingOAuth2Race.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -32,6 +33,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Util
 %requires Logger
@@ -235,12 +237,16 @@ class TokenServer {
             } catch (hash<ExceptionInfo> ex) {
                 break;
             }
+            bool foreign = TestConnectionCount::rejectForeign(client);
             *Counter gate;
             {
                 AutoLock al(m);
                 if (stopping) {
                     try { client.close(); } catch () {}
                     break;
+                }
+                if (foreign) {
+                    continue;
                 }
                 gate = holds{++connection_count};
             }
@@ -489,8 +495,9 @@ public class RestClientIoPingOAuth2RaceTest inherits QUnit::Test {
             "token_type": "Bearer",
             "oauth2_refresh_token": "initial-refresh-token",
             "oauth2_token_expiry": now_us() + 5s,
-            # the token endpoint's certificate is self-signed: the test is not about its verification (qore#8721)
-            "ssl_verify_cert": False,
+            # the token endpoint's certificate is self-signed: it is trusted, as a verification opt-out applies
+            # only to the connection's own origin, not to the token endpoint (qore#8721, qore#9124)
+            "ssl_trust_store": new SSLTrustStore(new SSLCertificate(TestCertificates::CertPem)),
         });
     }
 

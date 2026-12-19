@@ -1005,12 +1005,11 @@ timeout sub foo(timeout to = 1250ms) {
 }
     @endcode
 
-    @note Assigned variables of this type return integers where a single unit equals one millisecond; when an integer
-    is converted to a date/time value, it is converted with a single unit equalling one second, therefore unexpected
-    values can result when performing arithmetic operations with these values.  %Qore handles simple addition and
-    subtraction correctly with mixed date/time values and timeout variables when the variable is used directly in the
-    operation, but other operations will most likely not produce the expected results.  It's recommended to avoid doing
-    direct arithmetic with timeout values for this reason.
+    @note When the right operand of <tt>+</tt>, <tt>-</tt>, <tt>+=</tt> or <tt>-=</tt> has the declared
+    type \c timeout or \c *timeout, an absolute or relative date on the left uses its value in milliseconds.
+    For example, with <tt>timeout t = 1500;</tt>, <tt>d += t</tt> advances the date by 1.5 seconds.
+    An ordinary integer counts seconds. Storing the timeout in an \c int or using an expression that returns
+    an \c int loses the millisecond unit.
 
     <hr>
     @section base64binary_type base64binary
@@ -1226,6 +1225,15 @@ softlist<int> l4 = cast<list<int>>(get_list());
     to a @ref list_type "list" lvalue, use @ref cast "cast<list>(...)" on the value, call the @ref Qore::list() "list()"
     function on the value, or assign it to an untyped lvalue.  Each of these options can be used to convert a type-safe
     list to an untyped list.
+
+    A typed list argument or value is accepted by \c softlist<T> or \c *softlist<T> only when its declared element
+    type is compatible with or folds into \c T (matching @ref list_complex_type "list<T>").  An incompatible typed
+    list — including an empty one such as an empty \c list<hash<Foo>> for \c softlist<int>, or \c list<hash<Foo>> for
+    <tt>softlist<hash<string, int>></tt> — is rejected at parse time (\c PARSE-TYPE-ERROR) and at runtime
+    (\c RUNTIME-TYPE-ERROR for assignments, \c RUNTIME-OVERLOAD-ERROR for single-variant calls), and is never wrapped
+    as a single element of \c softlist<list<T>>.  An untyped list (such as <tt>()</tt> or a runtime-built \c list<auto>)
+    is accepted when all of its elements are accepted by \c T.  To pass or assign an incompatible typed list, convert
+    it explicitly (for example with @ref map, @ref cast "cast<>", or an untyped <tt>()</tt>).
 
     Complex type information is lost when assigning to an lvalue with a compatible but more generic type or by
     assigning to an untyped lvalue; this was necessary to allow complex types to be introduced in %Qore without
@@ -1703,12 +1711,8 @@ sub foo(*timeout c) {
 }
     @endcode
 
-    @note Assigned variables of this type return integers where a single unit equals one millisecond; when an integer
-    is converted to a date/time value, it is converted with a single unit equalling one second, therefore unexpected
-    values can result when performing arithmetic operations with these values.  %Qore handles simple addition and
-    subtraction correctly with mixed date/time values and timeout variables when the variable is used directly in the
-    operation, but other operations will most likely not produce the expected results.  It's recommended to avoid doing
-    direct arithmetic with timeout values for this reason.
+    @note A \c *timeout value uses the same units as a @ref timeout_type "timeout" in date arithmetic.
+    Adding or subtracting @ref nothing "NOTHING" leaves the date unchanged.
 
     <hr>
     @section reference_or_nothing_type *reference
@@ -2192,6 +2196,17 @@ union<int, string> sub getValue(bool useInt) {
     member).  A @ref cast "cast" to a union follows the same rule: <tt>cast\<union\<float, int\>\>(1)</tt> gives the
     \c int \c 1, and
     <tt>cast\<union\<int, float\>\>(1.5)</tt> the \c float \c 1.5.
+
+    In the selection of an @ref overloading "overloaded" variant, a scalar value that a member keeps as it is has the
+    score of that member, whatever the order of the members, whether the argument's type is known at parse time or
+    only at run time: with <tt>f(softint)</tt> and <tt>f(union\<softint, string\>)</tt>, <tt>f("1")</tt> calls the
+    second variant, which gets the string.  The member that keeps the value is the one of the value's own type (an
+    enum type of its enum for an enum value, or else a member of the type of its base value, which it is converted
+    to), also after a member that takes any value, such as \c any: with
+    <tt>f(softint)</tt> and <tt>f(union\<softint, any, string\>)</tt>, <tt>f("1")</tt> calls the second variant too.
+    This applies to a plain member: an or-nothing member such as <tt>*string</tt> keeps the value too, but its score
+    is lower, so with <tt>f(softint)</tt> and <tt>f(union\<softint, *string\>)</tt> the variant declared first is
+    called.  A union with an \c auto member is \c auto.
 
     @par Or-Nothing Unions
     The or-nothing modifier allows the union to also accept NOTHING:

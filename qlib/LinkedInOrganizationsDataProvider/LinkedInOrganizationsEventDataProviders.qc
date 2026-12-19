@@ -215,7 +215,7 @@ public class LinkedInNewPostDataProvider inherits LinkedInOrganizationsDataProvi
             # overload resolution, so a bare call would raise an exception from the handler
             # reporting the error
             LoggerWrapper::error(sprintf("Error polling for %s events: %s: %s", EVENT_NEW_POST,
-                ex.err, ex.desc));
+                ex.err, log_get_masked_exception_desc(ex)));
         }
     }
 
@@ -294,7 +294,7 @@ public class LinkedInNewPostDataProvider inherits LinkedInOrganizationsDataProvi
                 return LinkedInOrganizationsUtil::normalizePost(post);
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getExampleEventData: error: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getExampleEventData: error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return LinkedInOrganizationsEventExamples::getPostExample();
     }

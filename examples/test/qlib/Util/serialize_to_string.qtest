@@ -147,6 +147,9 @@ public class SerializeToStringTest inherits QUnit::Test {
     }
 
     mainTest() {
+        assertEq("1.0", serialize_to_string(1.0));
+        assertEq("-0.0", serialize_to_string(-0.0));
+        assertEq(Type::Float, parse_to_qore_value(serialize_to_string(1.0)).type());
         map assertEq($1, parse_to_qore_value(serialize_to_string($1))), Values;
     }
 }

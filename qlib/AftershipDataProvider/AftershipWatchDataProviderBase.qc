@@ -75,7 +75,8 @@ public class AftershipWatchDataProviderBase inherits AftershipDataProviderBase,
 
     #! Logs an error raised during a polling cycle
     private logPollError(hash<ExceptionInfo> ex) {
-        LoggerWrapper::error(sprintf("Error polling for %s events: %s: %s", getEventName(), ex.err, ex.desc));
+        LoggerWrapper::error(sprintf("Error polling for %s events: %s: %s", getEventName(), ex.err,
+            log_get_masked_exception_desc(ex)));
     }
 
     #! Logs an informational message about a polling cycle

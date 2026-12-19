@@ -31,7 +31,7 @@
 module FtpPollerUtil {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing definitions for the FtpPoller module";
     author = "Alzhan Turlybekov <alzhan.turlybekov@qoretechnologies.com>";
     url = "http://qore.org";
@@ -53,6 +53,14 @@ module FtpPollerUtil {
     The FtpPollerUtil module defines types for the \c FtpPoller module.
 
     @section ftppollerutilrelnotes FtpPollerUtil Module Release Notes
+
+    @section ftppollerutilv1_1 Version 1.1
+    - added an optional \a data_type parameter to @ref FtpPoller::FtpPollerFileEventInfoDataType::constructor()
+      and exported @ref FtpPoller::FtpPollerBinaryFileEventInfoDataType and
+      @ref FtpPoller::FtpPollerTextFileEventInfoDataType so FTP poller data providers declare the exact
+      \c data field type (\c binary or \c string) for their configured \c binary mode, and corrected the
+      documentation of the \c data field to match \c FtpPoller's \c binary = \c True default
+      (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
 
     @section ftppollerutilv1_0 Version 1.0
     - initial release
@@ -85,9 +93,9 @@ public class FtpPollerFileEventInfoDataType inherits HashDataType {
             "data":  {
                 "display_name": "File data",
                 "short_desc": "The file data if present and applicable",
-                "desc": "The file's data if `local_dir` is not set; this will be a string unless the `binary` option is "
-                  "set to `True`, in which case this key is assigned to the file's binary data; when `local_dir` is "
-                    "set, file data is not included in the event but is rather transferred to the local directory",
+                "desc": "The file's data if `local_dir` is not set; this will be `binary` by default (`binary` = "
+                    "`True`), or a `string` when the `binary` option is set to `False`; when `local_dir` is set, "
+                    "file data is not included in the event but is rather transferred to the local directory",
             },
             "filepath":  {
                 "display_name": "File path",
@@ -137,9 +145,14 @@ public class FtpPollerFileEventInfoDataType inherits HashDataType {
     }
 
     #! Creates the type
-    constructor() {
+    /** @param data_type optional explicit type for the \c data field (ex: \c BinaryType or \c StringType);
+        when omitted, the \c data field uses the hashdecl's \c data type (accepting either \c string or \c binary)
+
+        @since FtpPollerUtil 1.1 added the optional \a data_type parameter
+    */
+    constructor(*Type data_type) {
         addQoreFields(map {$1.getName(): Fields{$1.getName()} + {
-            "type": $1.getType(),
+            "type": ($1.getName() == "data" && data_type) ? data_type : $1.getType(),
         }}, TypedHash::forName("FtpPoller::FtpPollerFileEventInfo").getMembers());
     }
 
@@ -165,6 +178,16 @@ public const RS_NONE = "NONE";
 #! Constant providing the single file event data type
 public const FtpPollerFileEventInfoDataType = new FtpPollerFileEventInfoDataType();
 
+#! Constant providing the single file event data type when \c binary is @ref Qore::True "True" (\c data is \c binary)
+/** @since FtpPollerUtil 1.1
+*/
+public const FtpPollerBinaryFileEventInfoDataType = new FtpPollerFileEventInfoDataType(BinaryType);
+
+#! Constant providing the single file event data type when \c binary is @ref Qore::False "False" (\c data is \c string)
+/** @since FtpPollerUtil 1.1
+*/
+public const FtpPollerTextFileEventInfoDataType = new FtpPollerFileEventInfoDataType(StringType);
+
 #! FtpPoller file event hash
 public hashdecl FtpPollerFileEventInfo {
     #! The name of the file, link, or directory
@@ -177,8 +200,8 @@ public hashdecl FtpPollerFileEventInfo {
     date mtime;
 
     #! The file's data
-    /** this will be a string unless the \a "binary" option is set to @ref Qore::True "True", in which case this
-        key is assigned to the file's binary data
+    /** this will be \c binary by default (\c "binary" = @ref Qore::True "True"), or a \c string when the
+        \c "binary" option is set to @ref Qore::False "False"
     */
     data data;
 

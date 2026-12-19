@@ -42,6 +42,8 @@
 #include <dirent.h>
 
 class MethodVariantBase;
+class ExceptionSink;
+class qore_enum_decl_private;
 class RuntimeConfig;
 class Datasource;
 
@@ -119,6 +121,18 @@ class Datasource;
 extern char* strcasestr(const char* s1, const char* s2);
 #endif
 
+//! finds \a s2 in \a s1 as ASCII without regard to case, whatever the locale of the process (see
+//! qore_ascii_strcasecmp()); for protocol tokens, as strcasestr() depends on the locale
+static inline const char* qore_ascii_strcasestr(const char* s1, const char* s2) {
+    size_t len2 = strlen(s2);
+    for (const char* p = s1; *p; ++p) {
+        if (!qore_ascii_strncasecmp(p, s2, len2)) {
+            return p;
+        }
+    }
+    return len2 ? nullptr : s1;
+}
+
 // make sure that intmax support is available from mpfr
 #define MPFR_USE_INTMAX_T 1
 
@@ -195,6 +209,49 @@ enum q_setpub_t : unsigned char {
 
 #include "qore/intern/QoreParseAnalysis.h"
 
+//! Raises an exception and returns true if user code would run while the value of an enum member is evaluated
+/** The value of an enum member is a constant expression that cannot use user code (qore#9207).  The calls that the
+    parser resolves are refused when the value is resolved (QoreParseContext::user_code); the calls that are resolved
+    when the value is evaluated (a call of a function, a static method or an object method by name, and the memberGate()
+    and methodGate() methods of a user class) are refused by this check, which is made where they would enter user code
+
+    @param xsink receives the exception
+    @param what describes the call
+    @return true if the exception was raised: the caller returns without running the code
+*/
+DLLLOCAL bool qore_enum_member_eval_refuses_user_code(ExceptionSink* xsink, const char* what);
+
+//! Returns a description of the first thing in a value that gives access to user code, or nullptr if there is none
+/** A call reference or a closure, or an object of a user class (whose methods, gates, copy method and destructor are
+    user code), also in a list or a hash.  A value of a constant that a member of an enum references cannot be one
+    (qore#9207): it would give the value access to user code that the parse initialization must not enter
+
+    @param val the value to search
+    @return a static description, or nullptr
+*/
+DLLLOCAL const char* qore_value_user_code_access(const QoreValue& val);
+
+//! Raises an exception and returns true if the value of an enum member is evaluated and \a val gives access to user code
+/** For the builtins that give the value of a store of the thread that code outside the value could have filled (qore#9207)
+
+    @param xsink receives the exception
+    @param val the value that the builtin returns
+    @param what describes the builtin
+    @return true if the exception was raised: the caller releases the value and returns nothing
+*/
+DLLLOCAL bool qore_enum_member_eval_refuses_value(ExceptionSink* xsink, const QoreValue& val, const char* what);
+
+//! Returns true if the value of a constant or of a member of an enum and that of its redeclaration are the same (qore#9159)
+/** The rule of the redeclaration of a constant (a value of the same type that the \c === operator finds equal, except
+    that a float or a number that is not a number is the same as another one of its type); used for the members of an
+    enum as well, so that the two cannot differ.  Not the rule of the run-time comparison of values, where a value that
+    is not a number is not equal to itself
+
+    @param l the value of the declaration of a module
+    @param r the value of the redeclaration
+*/
+DLLLOCAL bool qore_redeclaration_values_same(const QoreValue& l, const QoreValue& r);
+
 struct QoreParseContext {
     QoreProgram* pgm;
     LocalVar* oflag = nullptr;
@@ -234,6 +291,37 @@ struct QoreParseContext {
         expressions, which run as AST at run time, to know whether they read \c $#
     */
     unsigned implicit_element_reads = 0;
+    //! The enum whose member value is resolved, if any (qore#9207)
+    /** A bareword of the value that names a member of the enum resolves to that member before any other lookup
+        (qore_enum_decl_private::parseResolveMemberBareword()); not set in the code of the functions or the closures
+        that the value calls or contains, which are initialized with a context of their own
+    */
+    const qore_enum_decl_private* enum_ctx = nullptr;
+    //! Receives the description of the first use of user code in the expression, if any (qore#9207)
+    /** Set for the value of a member of an enum, which may not use user code: a call of a user function or method,
+        the instantiation of a user class or of a hashdecl with member initialization expressions, a closure, a call
+        reference, a call of a code value, or a reference to a constant of the parse whose initialization expression
+        uses user code; and for the initialization expression of a constant, which may, so that a member value that
+        references it can be refused (ConstantEntry::user_code).  Not set in the code of the functions or the
+        closures that the expression calls or contains, which are initialized with a context of their own.  The first
+        description is kept (recordUserCode())
+    */
+    std::string* user_code = nullptr;
+
+    //! Records the description of a use of user code in the expression, if it is the first (qore#9207)
+    DLLLOCAL void recordUserCode(const char* what, const char* name = nullptr, const char* suffix = nullptr) {
+        if (user_code && user_code->empty()) {
+            user_code->append(what);
+            if (name) {
+                user_code->append(" '");
+                user_code->append(name);
+                if (suffix) {
+                    user_code->append(suffix);
+                }
+                user_code->append("'");
+            }
+        }
+    }
 
     DLLLOCAL QoreParseContext(QoreProgram* pgm = getProgram()) : pgm(pgm) {
     }
@@ -568,6 +656,28 @@ DLLLOCAL bool qore_has_thread_stack_error(const ExceptionSink& xsink);
 //! Returns the first exception in the sink with an error that depends on the stack of the thread, or nullptr
 /** See qore_has_thread_stack_error() */
 DLLLOCAL const QoreException* qore_find_thread_stack_error(const ExceptionSink& xsink);
+
+//! Clears the thread-local failed-module load cache across all threads via generation bump (qore#8988)
+DLLLOCAL void qore_clear_module_load_fail_cache();
+
+//! Marks that user code ran and raised a failure during the active module load so the failure is not cached (qore#8988)
+DLLLOCAL void qore_module_load_mark_user_code_ran();
+
+#ifdef DEBUG
+//! Debug-only: resets per-module load attempt counters (qore#8988)
+DLLLOCAL void qore_dbg_reset_module_load_attempts();
+
+//! Debug-only: returns the number of loadModuleInternBody() attempts for \a name since the last reset (qore#8988)
+DLLLOCAL int64 qore_dbg_get_module_load_attempts(const char* name);
+#endif
+
+//! RAII scope enabling thread-local memoization of failed module loads during a parse or module-load tree (qore#8988)
+struct QoreModuleLoadFailCacheScope {
+    DLLLOCAL QoreModuleLoadFailCacheScope();
+    DLLLOCAL ~QoreModuleLoadFailCacheScope();
+    QoreModuleLoadFailCacheScope(const QoreModuleLoadFailCacheScope&) = delete;
+    QoreModuleLoadFailCacheScope& operator=(const QoreModuleLoadFailCacheScope&) = delete;
+};
 
 //! Parse-initializes a node that is not a level of nesting of its own
 /** For a node that parse initialization replaces with another node in the same place, and for a node that the
@@ -1772,15 +1882,6 @@ DLLLOCAL int q_fstatvfs(const char* filepath, struct statvfs* buf);
 DLLLOCAL int q_pipe_cloexec(int fds[2]);
 #endif
 
-//! the fopen() mode flag that makes the stream's descriptor close-on-exec atomically, where the C library has it
-//! (glibc, musl, FreeBSD: \c "e"), or an empty string; append it to the mode:
-//! <tt>fopen(path, "r" QORE_FOPEN_CLOEXEC)</tt> (qore#8641)
-#if defined(__linux__) || defined(__FreeBSD__)
-#define QORE_FOPEN_CLOEXEC "e"
-#else
-#define QORE_FOPEN_CLOEXEC ""
-#endif
-
 //! Helps dereference values outside of locks
 class SafeDerefHelper {
 public:
@@ -1828,6 +1929,38 @@ public:
 
 #include "qore/intern/NamedScope.h"
 #include "qore/intern/QoreTypeInfo.h"
+// the weak-borrow mark is declared here, before the headers below (LocalVar.h, QoreLValue.h, WeakReferenceNode.h,
+// ...), whose inline variable reads mark or clear it
+
+//! Tracks the QoreObject* most recently returned as a weak borrow (from NT_WEAKREF with needs_deref == false)
+//! so operand snapshot holders take a weak tRef() instead of upgrading it to a strong ref() (qore#8997)
+/** Invariants: every producer of a weak-borrowed object marks it (qore_mark_weak_object_borrow()); every producer
+    that returns a borrowed object strongly whose holder a later operand can release (a variable read, a new object
+    declaration, a background lvalue) clears the mark (qore_clear_weak_object_borrow()), so that a value read
+    strongly after a weak read of the same object in the same expression is pinned strongly; the mark is only matched
+    against a value of type NT_OBJECT (qore_take_weak_object_borrow() in QoreStatementTemps.h), so a non-object node
+    that reuses the address of a freed object can never be taken as a weak-borrowed object.
+
+    The producers whose holder no operand can release do not clear it: a constant node (a node that needs no
+    evaluation) is held by the code, an implicit argument by the argument list of the element or call, which no
+    expression of it can change, and the object that remove returns for a static assignment (<tt>remove self</tt>) by
+    the call of the method that runs on it; an object they give that is also the mark is kept alive by its holder
+    until the operator returns, so pinning it weakly instead of strongly cannot be observed (qore#8997).
+*/
+DLLLOCAL extern constinit thread_local const QoreObject* qore_last_weak_object_borrow_tls;
+
+//! Records \a obj as the most recent weak-borrowed object on this thread
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE void qore_mark_weak_object_borrow(const QoreObject* obj) {
+    qore_last_weak_object_borrow_tls = obj;
+}
+
+//! Clears any recorded weak-borrowed object when a subsequent strong borrow is produced on this thread
+DLLLOCAL QORE_INTERN_ALWAYS_INLINE void qore_clear_weak_object_borrow() {
+    if (qore_last_weak_object_borrow_tls) [[unlikely]] {
+        qore_last_weak_object_borrow_tls = nullptr;
+    }
+}
+
 #include "qore/intern/ParseNode.h"
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/lvalue_ref.h"
@@ -2427,6 +2560,13 @@ DLLLOCAL void qore_dbg_file_redirect_lock_wait(const void* lock, bool waiting);
 DLLLOCAL void qore_dbg_file_redirect_locked(const void* lock);
 #endif
 
+//! Handles writes to inherited Program destinations before taking a standard File's lock.
+DLLLOCAL bool qore_program_inherited_output(int fd, size_t len, ExceptionSink* xsink);
+
+//! Routes a standard write to the calling Program. A null buffer tests whether flush() has work to do.
+/** Returns false only for ordinary process output. A refused write never falls back to the process descriptor. */
+DLLLOCAL bool qore_program_output(int fd, const void* data, size_t len, ExceptionSink* xsink);
+
 //! Writes all of the data to the descriptor, waiting for room after EAGAIN (see qore_fd_wait_ready())
 /** @return 0 if all of the data was written, -1 with \c errno set for an error, or @ref QORE_POLL_CANCELLED if an
     exception has been raised in @p xsink
@@ -2852,6 +2992,21 @@ DLLLOCAL int q_check_secret_no_nul(const char* str, size_t len, const char* what
 DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* service, const char* err,
         ExceptionSink* xsink);
 
+//! how q_check_http_header_values() checks a header field name, besides its control and NEL characters
+enum q_http_name_rule_e : unsigned char {
+    //! no other check: for callers that check names themselves or give no headers (the request checks of the HTTP/1.1
+    //! client poll operation, which checks each name as a token when it writes the request and drops a pseudo-header
+    //! field, and the request-line checks of the HTTP/2, HTTP/3 and HTTPClient methods, which give no headers)
+    QHNR_TEXT = 0,
+    //! a name is an ASCII HTTP token, and a pseudo-header field name is refused as one that an HTTP/1.1 message cannot
+    //! have (the HTTP/1.1 writers of Socket, which write every field as given; see q_check_http_field_name())
+    QHNR_TOKEN = 1,
+    //! a name is an ASCII HTTP token, and a pseudo-header field name is refused as one that the client sets itself
+    //! (HTTPClient, on every protocol: the method, target, authority and scheme of a request come from its own
+    //! arguments and URL, and the protocol of an extended CONNECT from the call's protocol argument; qore#9195)
+    QHNR_TOKEN_NO_PSEUDO = 2,
+};
+
 //! checks the names and string values of HTTP headers to be sent
 /** Names, string values and the strings in list values cannot contain NUL or other control characters than
     horizontal tab, or a NEL character, in any encoding (see q_check_http_string()); a value is not shown in the
@@ -2859,11 +3014,13 @@ DLLLOCAL int q_check_host_service(const QoreString* host, const QoreString* serv
     the field only if its name is an ASCII HTTP token, as a name given as <tt>"name: value"</tt> can
     carry one too, and otherwise gives only the length of the name and the offset of its first byte that is not
     allowed; the error of a name that has a control or NEL character gives only its length and the offset of that
-    character, as over HTTP/2 and HTTP/3
+    character, as over HTTP/2 and HTTP/3; with a \a name_rule other than QHNR_TEXT, a name is also checked as an
+    ASCII HTTP token by q_check_http_field_name() in the same pass, after its values
 
     @return 0 if the headers can be sent, -1 if not and an exception was raised
 */
-DLLLOCAL int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink);
+DLLLOCAL int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink,
+        q_http_name_rule_e name_rule = QHNR_TEXT);
 
 //! checks the name and value of an HTTP/2 or HTTP/3 header field to be sent, which are UTF-8 text
 /** The name is checked by q_check_http_field_name(), with pseudo-header fields allowed for a \a request; the value
@@ -2947,12 +3104,14 @@ DLLLOCAL int q_check_http_trailers(const QoreHashNode* trailers, const char* err
     @param path_sent_as_is true if the request target is written to the message as given, so that it cannot contain
     control characters, a horizontal tab or a space either (RFC 9112 sections 3 and 3.2); false if it is
     percent-encoded before it is sent, so that only a NUL character, which would cut it, is refused
+    @param name_rule how a header name is checked besides its control and NEL characters (see
+    q_check_http_header_values())
 
     @return 0 if the request can be sent, -1 if not and an exception was raised
 */
 DLLLOCAL int q_check_http_request(const QoreString* method, const QoreString* path, const QoreHashNode* headers,
         const char* method_err, const char* path_err, const char* header_err, ExceptionSink* xsink,
-        bool path_sent_as_is = true);
+        bool path_sent_as_is = true, q_http_name_rule_e name_rule = QHNR_TEXT);
 
 //! checks the method and request target of a request as the bytes that are sent
 /** For a transport that takes the method and target from more than one source (such as HTTP/2, where the caller's
@@ -2994,6 +3153,13 @@ DLLLOCAL int q_check_http_text(const char* str, size_t len, const char* what, co
 */
 DLLLOCAL int q_check_http_string(const QoreString& str, const char* what, const char* what_plural,
         const char* err, bool secret, ExceptionSink* xsink, bool check_bytes = true);
+
+//! Decode a URL credential without exposing its contents in diagnostics
+DLLLOCAL int q_decode_url_userinfo(const QoreString* str, const QoreEncoding* enc, std::string& out,
+        bool is_password, const char* err, ExceptionSink* xsink);
+
+//! Escape a decoded credential when reconstructing a URL
+DLLLOCAL void q_concat_url_userinfo(QoreString& url, const std::string& str, bool is_password);
 
 //! checks a string written to a command line of a line-based protocol such as FTP
 /** The string cannot contain a NUL character, which would cut it, or a CR or LF character, which would end the
@@ -3548,6 +3714,67 @@ private:
     QoreParseInitializerTarget* prev;
 };
 
+//! Records whether the initialization expression of a class member being parsed needs an object (qore#8987)
+/** The initialization expression of a member runs with the object being constructed; an expression needs it if it
+    refers to \c self, to a member of the object or to a method of the object (a call of a normal method or a call
+    reference to one; a call of a method that can be static or not counts, as does a call reference without the
+    class name, which is resolved with the object also for a static method), or if it starts a \c background
+    expression in the object's context, also in the code or the default values of a closure that it creates.  The
+    parse code of these elements calls parseUse(), which marks the recorder of the expression being parsed.
+
+    Code parsed on demand while the expression is parsed runs at another time and in another context: a function or
+    method body, or a constant, is parsed in a VariableBlockHelper, which hides the recorder, as does the parse of the
+    default values of a function or method (UserSignature::resolve(); not those of a closure, which are its code), and
+    the initialization expression of a member of another class has a recorder of its own.
+
+    AbstractMember::getDefaultValue() of the reflection module evaluates a member's initialization expression without
+    an object, and refuses one that needs it (see QoreExternalMemberBase::getDefaultValue())
+*/
+class QoreParseObjectUseRecorder {
+public:
+    DLLLOCAL QoreParseObjectUseRecorder() : prev(swapCurrent(this)) {
+    }
+
+    DLLLOCAL ~QoreParseObjectUseRecorder() {
+        swapCurrent(prev);
+    }
+
+    DLLLOCAL QoreParseObjectUseRecorder(const QoreParseObjectUseRecorder&) = delete;
+    DLLLOCAL QoreParseObjectUseRecorder& operator=(const QoreParseObjectUseRecorder&) = delete;
+
+    //! returns true if the expression parsed while the recorder was the current one needs an object
+    DLLLOCAL bool used() const {
+        return use;
+    }
+
+    //! records that the code being parsed needs an object, if an initialization expression is being parsed
+    DLLLOCAL static void parseUse();
+
+    //! sets the recorder of the current parse and returns the previous one (to hide it for a new scope)
+    DLLLOCAL static QoreParseObjectUseRecorder* swapCurrent(QoreParseObjectUseRecorder* recorder);
+
+private:
+    QoreParseObjectUseRecorder* prev;
+    bool use = false;
+};
+
+//! hides the recorder of the use of an object of the initialization expression being parsed for its scope (qore#8987)
+class QoreParseObjectUseRecorderHide {
+public:
+    DLLLOCAL QoreParseObjectUseRecorderHide() : saved(QoreParseObjectUseRecorder::swapCurrent(nullptr)) {
+    }
+
+    DLLLOCAL ~QoreParseObjectUseRecorderHide() {
+        QoreParseObjectUseRecorder::swapCurrent(saved);
+    }
+
+    DLLLOCAL QoreParseObjectUseRecorderHide(const QoreParseObjectUseRecorderHide&) = delete;
+    DLLLOCAL QoreParseObjectUseRecorderHide& operator=(const QoreParseObjectUseRecorderHide&) = delete;
+
+private:
+    QoreParseObjectUseRecorder* saved;
+};
+
 //! hides the initialization expressions being parsed for its scope (qore#526)
 /** For the initialization expression of a member or a static class variable, which can be parsed on demand while
     another initialization expression is parsed, and which runs at another time than that expression
@@ -3579,6 +3806,9 @@ private:
     ClosureParseEnvironment* closure_parse_env;
     //! the initialization expressions being parsed outside of the block (qore#526)
     QoreParseInitializerTarget* initializer_targets;
+    //! the recorder of the use of an object of the initialization expression being parsed outside of the block
+    //! (qore#8987)
+    QoreParseObjectUseRecorder* object_use_recorder;
 };
 
 //! Parses the initializer of a declaration (a class or hashdecl member, a class static variable) in its own scope
@@ -3636,6 +3866,17 @@ DLLLOCAL std::string qore_describe_source_domains(int64 dom);
 //! returns the functional domains of \a domain that the parse options \a po deny: a restricting domain that is set,
 //! and a domain that the code has to allow explicitly that is not (see qore_parse_options_allow_domain(), qore#152)
 DLLLOCAL int64 qore_parse_options_denied_domains(const QoreParseOptions& po, int64 domain);
+
+//! sets the functional domains that deleting an object of the builtin class needs (the qpp class property delete_dom,
+//! qore#9125); its subclasses inherit them
+DLLLOCAL void qore_class_set_delete_domain(QoreClass& cls, int64 dom);
+
+class QoreReflectionCaller;
+
+//! returns the functional domains of \a dom that the calling code of a reflection API or the target Program does not
+//! allow (see QoreReflectionCaller::allowsDomain()), for the errors that name them (qore#152)
+DLLLOCAL int64 qore_reflection_denied_domains(const QoreReflectionCaller& caller, int64 dom,
+        const QoreProgram* target);
 
 //! The parse options that code must be parsed with to be run by IR, JIT or tiered execution or compiled by qcc
 /** This is \c PO_MODERN: \c PO_ALLOW_BARE_REFS | \c PO_ASSUME_LOCAL (together \c PO_NEW_STYLE) | \c PO_REQUIRE_TYPES |
@@ -3743,11 +3984,93 @@ DLLLOCAL QoreStringNode* q_url_text_to_encoding(const std::string& utf8, const Q
 */
 DLLLOCAL bool q_url_legacy_password_differs(const std::string& url);
 
+//! The result of q_url_parse_ip_literal()
+enum class QoreUrlIpLiteral {
+    //! an IPv6 address, optionally with a zone
+    Ok,
+    //! not an IPv6 address, or a raw zone that is empty or has a ':'
+    NotIpLiteral,
+    //! an IPv6 address with an invalid zone: one that is not one or more unreserved characters
+    InvalidZone,
+};
+
+//! Parses the text in the brackets of a URL host: an IPv6 address, optionally followed by a zone (qore#8789)
+/** The zone follows the first '%'.  When that '%' is followed by "25", it is the RFC 6874 delimiter, and the zone
+    after it is percent-decoded ("%" and two hexadecimal digits); otherwise the zone is taken verbatim.  Either way the
+    zone must be one or more unreserved characters (RFC 3986 section 2.3: letters, digits, '-', '.', '_' and '~'),
+    which q_url_append_uri_host() writes back as they are.  A raw zone that is empty or has a ':' makes the text no
+    IPv6 address (qore#8827).  A raw zone that starts with "25" (the numeric zone 251 as "%251") is read with the
+    RFC 6874 delimiter: the zone "25" is given as "%2525".
+
+    @param p the text in the brackets
+    @param len the length of the text
+    @param host if not null and the text is valid, set to the host: the address, followed by '%' and the decoded zone
+    if there is one ("fe80::1%eth0" for "fe80::1%25eth0" and for "fe80::1%eth0")
+
+    @return QoreUrlIpLiteral::Ok if the text is valid
+*/
+DLLLOCAL QoreUrlIpLiteral q_url_parse_ip_literal(const char* p, size_t len, std::string* host = nullptr);
+
 //! Returns true if the text in the brackets of a URL host is an IPv6 address, optionally followed by a zone
-/** The zone follows the first '%', must not be empty, and is taken verbatim ("fe80::1%eth0", or "fe80::1%25eth0"
-    with the RFC 6874 delimiter) (qore#8827)
+/** The same as q_url_parse_ip_literal() returning QoreUrlIpLiteral::Ok (qore#8827, qore#8789)
 */
 DLLLOCAL bool q_url_is_ip_literal(const char* p, size_t len);
+
+//! Appends a host as it is written in the authority of a URL (RFC 3986 section 3.2.2, RFC 6874; qore#8789)
+/** A host that does not start with '[' and whose text before any '%' is an IPv6 address is enclosed in brackets; its
+    zone, which the host gives after a single '%' ("fe80::1%eth0"), follows the RFC 6874 delimiter "%25"
+    ("[fe80::1%25eth0]"), so that q_url_parse_ip_literal() gives the host back; any other host (also a host list
+    such as "h1:1,h2") is appended as given.  A zone that is not one or more unreserved characters, which the parser
+    never gives, is written after "%25" with its bytes that are not unreserved percent-encoded, which the parser
+    refuses, and false is returned; so is a host with a NUL character before any '%', which is appended as given.  For a URL
+    only: the Host header, the ":authority" pseudo-header and the authority-form of a CONNECT request are written with
+    qore_append_url_host() (qore_url_authority.h).
+
+    @param out the string to append to
+    @param host the host
+    @param len the length of the host
+
+    @return true if the host is written so that the parser gives it back, false if it has an invalid zone
+*/
+DLLLOCAL bool q_url_append_uri_host(std::string& out, const char* host, size_t len);
+
+//! Appends a host value in brackets as it is written in the authority of a URL (qore#8789)
+/** A host value that the URL parser gives in brackets (with QURL_KEEP_BRACKETS, or for a "socket=" host in
+    brackets) has the address and its decoded zone after a single '%' ("[fe80::1%eth0]"); its brackets are taken off
+    and the inner text is written with q_url_append_uri_host(), which writes the zone after the RFC 6874 delimiter
+    "%25" ("[fe80::1%25eth0]").  This is done only for a single value "[inner]" with more than 2 bytes that ends with
+    ']' and does not start with "[[", whose inner text q_url_append_uri_host() accepts and encloses in brackets (an
+    IPv6 address with an optional valid zone); nothing is appended for any other value.
+
+    @param out the string to append to
+    @param host the host value
+    @param len the length of the host value
+
+    @return true if the host value was appended, false if it is no IPv6 host value in brackets and nothing was
+    appended
+*/
+DLLLOCAL bool q_url_append_bracketed_host_value(std::string& out, const char* host, size_t len);
+
+//! Appends a host value as the URL writers write it in the authority of a URL (qore#8789)
+/** An IPv6 host value in brackets is written with q_url_append_bracketed_host_value(); any other host value is
+    written with q_url_append_uri_host().  Used by the URL writers of the HTTP and FTP clients.
+
+    @param out the string to append to
+    @param host the host value
+    @param len the length of the host value
+*/
+DLLLOCAL void q_url_append_host_value(std::string& out, const char* host, size_t len);
+
+//! Returns true if a host cannot be written in a URL that gives it back: an IPv6 address with a zone that is not one
+//! or more unreserved characters, or a host with a NUL character before any '%' (see q_url_append_uri_host())
+DLLLOCAL bool q_url_host_has_invalid_zone(const char* host, size_t len);
+
+//! The message of the exception for a host that q_url_host_has_invalid_zone() refuses (qore#8789)
+DLLLOCAL extern const char q_url_invalid_host_zone_text[];
+
+//! The message of the PARSE-URL-ERROR exception for an IPv6 address with an invalid zone (qore#8789)
+DLLLOCAL extern const char q_url_invalid_zone_text[];
+
 
 //! Returns true if the authority of a URL ends at or before the '@' that release 2.2.1 took for the end of its user
 //! information

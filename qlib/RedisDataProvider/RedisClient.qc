@@ -94,6 +94,9 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         #! The TLS verification setting; NOTHING = the process-wide TLS verification mode applies (qore#8721)
         *bool ssl_verify_cert;
 
+        #! The trust store of the CA certificates that verify the server; NOTHING = the system's CA certificates (qore#8969)
+        *SSLTrustStore ca_trust_store;
+
         #! Whether we are connected
         bool connected = False;
     }
@@ -131,10 +134,20 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         - \c ssl_opts: TLS/SSL context options
         - \c ssl_verify_cert: @ref True "True": verify the certificate chain and the host name of the server in TLS
           connections; @ref False "False": do not verify the server; if not given, the process-wide TLS verification
-          mode applies (see set_global_tls_verify_mode()), which verifies the server by default
+          mode applies (see set_global_tls_verify_mode()), which verifies the server by default, and the CA
+          certificates of \c ssl_ca_file or \c ssl_ca_cert_data turn the verification on
+        - \c ssl_ca_cert_data: (string or binary) CA certificates in PEM format, or one in DER format, that the server
+          is verified against instead of the CA certificates of the system; an empty value counts as not set (see
+          @ref ConnectionProvider::AbstractConnection::getCaTrustStore() "AbstractConnection::getCaTrustStore()")
+        - \c ssl_ca_file: a location of a file with CA certificates in PEM format, read when the client is created,
+          that the server is verified against instead of the CA certificates of the system; an empty value counts as
+          not set; with \c ssl_ca_cert_data, the server is verified against the certificates of both
         - \c no_connect: if @ref True "True", the client is not connected by the constructor (default: False)
 
-        @throw REDIS-OPTION-ERROR the \c ssl_verify_cert option is not a boolean
+        @throw REDIS-OPTION-ERROR the \c ssl_verify_cert option is not a boolean, or the \c ssl_ca_file or
+        \c ssl_ca_cert_data option is invalid (not a string, or it holds no certificate in PEM format, a private key
+        or a malformed certificate)
+        @throw FILE-OPEN2-ERROR (or another error of the read) the location of the \c ssl_ca_file option cannot be read
 
         @note The constructor is in the @ref Qore::DOM_NETWORK "NETWORK" functional domain: code restricted from
             the network cannot create the client; a client that the host created and lent connects for the code that
@@ -174,6 +187,12 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
             }
             ssl_verify_cert = opts.ssl_verify_cert;
         }
+        # the CA certificates that verify the server, the only trust of the client (qore#8969); a trust store turns the
+        # verification on unless ssl_verify_cert is False, as for the HTTP clients
+        ca_trust_store = ConnectionProvider::AbstractConnection::getCaTrustStore(opts, "REDIS-OPTION-ERROR");
+        if (ca_trust_store && !exists ssl_verify_cert) {
+            ssl_verify_cert = True;
+        }
         # Auto-connect unless disabled
         if (!opts.no_connect) {
             connect();
@@ -207,6 +226,12 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         @assert(url.val(), "URL cannot be empty");
         # Parse URL: redis://[username:password@]host[:port][/db]
         hash<UrlInfo> url_info = parse_url(url);
+        if (exists url_info.username) {
+            url_info.username = decode_url_userinfo(url_info.username, False, "REDIS-URL-ERROR");
+        }
+        if (exists url_info.password) {
+            url_info.password = decode_url_userinfo(url_info.password, True, "REDIS-URL-ERROR");
+        }
 
         if (url_info.protocol) {
             string proto = url_info.protocol.lwr();
@@ -281,6 +306,8 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         } else {
             sock.resetSslVerifyMode();
         }
+        # the server is verified against the given CA certificates only (qore#8969)
+        sock.setSslTrustStore(ca_trust_store);
 
         string target = sprintf("%s:%d", host, port);
         try {
@@ -397,12 +424,15 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
 
         # Encode and send
         string encoded = encodeRESP(cmdlist);
-        @debug(logTrace("RedisClient: sending command: %y", cmdlist));
+        # only the command name: its arguments can be credentials (AUTH, HELLO ... AUTH) or secret values (qore#9180)
+        @debug(logTrace("RedisClient: sending command: %y (%d argument%s)", cmd, args.size(),
+            args.size() == 1 ? "" : "s"));
         sock.send(encoded);
 
         # Read and decode response
         auto result = decodeRESP();
-        @debug(logTrace("RedisClient: received response: %y", result));
+        # only the type of the response: it can be a secret value (qore#9180)
+        @debug(logTrace("RedisClient: received response of type %y", result.type()));
         return result;
     }
 
@@ -625,7 +655,7 @@ public class RedisClient inherits Qore::Serializable, Logger::LoggerWrapper {
         string proto = tls ? "rediss" : "redis";
         string result = sprintf("%s://", proto);
         if (username) {
-            result += username + "@";
+            result += encode_url(username, True) + "@";
         }
         # an IPv6 address literal is given in brackets (qore#8645)
         result += sprintf("%s:%d", format_url_host(host), port);

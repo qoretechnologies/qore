@@ -100,7 +100,7 @@ constexpr bool code_is_string(qore_stream_type t) {
 ObjectIndexMap::~ObjectIndexMap() {
     if (*xs) {
         // Keep every indexed owner until all incomplete objects are invalidated.
-        // A plain obliterate() can leave cycles alive when it drops only one ref.
+        // Releasing one owner at a time could run another incomplete object's destructor.
         // This is exception cleanup and must finish even if cancellation is pending.
         for (auto& i : *this) {
             if (i.second.getType() == NT_OBJECT) {
@@ -1311,6 +1311,12 @@ int qore_class_private::initTransientMembers(QoreObject& o, ExceptionSink* xsink
             return -1;
         }
     }
+    // the initializers are the code of the class: they run in its Program, as at construction (see
+    // initMembersInDeclaringPrograms()), also when the code of another Program deserializes the object
+    QoreMemberInitProgramHolder init_pgm;
+    if (has_code_init && enterProgramForMemberInit(init_pgm, xsink)) {
+        return -1;
+    }
 
     // mirror MemberInitParseOptionsHelper from initMember() in lib/QoreClass.cpp so transient
     // initializers run under the declaring code's parse options without changing the constructor path
@@ -1451,6 +1457,12 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                         xsink->raiseException("DESERIALIZATION-ERROR", "Cannot find class '%s' required for "
                             "deserialization", cname);
                     }
+                    return QoreValue();
+                }
+                // the value of an enum member cannot run user code (qore#9207): a user class has deserialization hooks
+                // and a destructor
+                if (!cls->isSystem() && qore_enum_member_eval_refuses_user_code(xsink, "the deserialization of an "
+                        "object of a user class")) {
                     return QoreValue();
                 }
                 // code that does not get the state of a class cannot create an object of a class whose hierarchy has
@@ -3029,7 +3041,7 @@ QoreNumberNode* QoreSerializable::deserializeNumberFromStream(StreamReader& read
     bool sign = (*val == '-' || *val == '+');
 
     // check for @inf@ and @nan@
-    if (!strncasecmp(val + sign, "@nan@", 5) || !strncasecmp(val + sign, "@inf@", 5)) {
+    if (!qore_ascii_strncasecmp(val + sign, "@nan@", 5) || !qore_ascii_strncasecmp(val + sign, "@inf@", 5)) {
         if (val[5 + sign] == 'n') {
             if (tmp.size() == static_cast<size_t>(6 + sign)) {
                 return new QoreNumberNode(val);

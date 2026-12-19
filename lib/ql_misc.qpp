@@ -36,6 +36,7 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/QoreNamespaceIntern.h"
+#include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QC_Program.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QC_QoreParseOptions.h"
@@ -522,6 +523,10 @@ int64 q_get_value_byte_size(const QoreValue& v, ExceptionSink* xsink) {
 //! If the hostname or address is enclosed in square brackets, the brackets will be included in the \c "host" key
 /** Square brackets are used by some %Qore methods to denote IPv6 addresses; for example see
     @ref Qore::Socket::connect() "Socket::connect()"
+
+    @note since %Qore 3.0 an IPv6 address is given with its decoded zone (ex: \c "[fe80::1%eth0]" for
+    <tt>http://[fe80::1%25eth0]</tt>); use @ref Util::format_url_host() "format_url_host()" to write it into a URL
+    (see @ref url_ipv6_zones)
 */
 const QURL_KEEP_BRACKETS = QURL_KEEP_BRACKETS;
 
@@ -1150,18 +1155,21 @@ auto result = call_function(call_ref, arg1, arg2);
     - call_object_method_args()
 */
 auto call_function(code callable, ...) {
+    // the call is made with the call Program context of the code that called this function, as a direct call of the
+    // code is (a call reference to a function of another Program sets its own when it is called, and the body of a
+    // closure runs with the context of its own Program): the frame of a method called through a reference records the
+    // Program of that code as its call site, so the checks of the code that called the method see it, not the Program
+    // of the method's object (qore#9172)
     // the arguments to pass: the call takes them over, and the called code moves the ones that it has no parameter for
     // into $argv, as a direct call does, so that they are released in the same order (qore#6052); an argument list
     // that nothing else holds is given to the call itself, without the code to call, which the holder keeps
     if (num_args(args) > 1 && args->is_unique()) {
         QoreListNode* l = const_cast<QoreListNode*>(args);
         ValueHolder callable_holder(l->shift(), xsink);
-        ProgramCallContextHelper pch(callable->getProgram());
         return qore_invoke_call_ref_given_args(callable, l, xsink);
     }
     ReferenceHolder<QoreListNode> vargs(qore_take_call_function_args(args, 1, xsink), xsink);
 
-    ProgramCallContextHelper pch(callable->getProgram());
     if (!vargs) {
         return callable->invoke(nullptr, xsink);
     }
@@ -1316,7 +1324,7 @@ auto result = call_function_args(call_ref, (arg1, arg2));
     - call_object_method_args()
 */
 auto call_function_args(code callable, *softlist<auto> arguments) [flags=NAMED_ARGS] {
-    ProgramCallContextHelper pch(callable->getProgram());
+    // the call Program context of the code that called this function, as for call_function() (qore#9172)
     // a list of arguments that nothing else holds is taken over by the call, and the called code moves the arguments
     // that it has no parameter for into $argv, as a direct call does, so that they are released in the same order
     // (qore#6052)
@@ -1680,6 +1688,71 @@ string get_class_name(object object_value) [flags=CONSTANT,NAMED_ARGS] {
     return new QoreStringNode(object_value->getClass()->getName());
 }
 
+//! Returns a unique string for the object, independent of its class
+/** The string is the one that <object>::uniqueHash() returns, but this function does not call any method of the
+    object: a class that declares its own \c uniqueHash() method cannot change the result, so code that keys a table
+    of objects of a class it does not control (ex: a server's table of handler objects that classes of other
+    programs implement) uses this function.
+
+    @param object_value the object to get the unique string of
+
+    @return a unique string for the object; an SHA1 hash is created with a random salt created when the %Qore library
+    is initialized and the internal pointer address
+
+    @par Example:
+    @code{.py}
+string key = get_object_unique_hash(obj);
+    @endcode
+
+    @note does not call any method of the object
+
+    @see
+    - <object>::uniqueHash()
+    - get_class_name()
+    - has_callable_method()
+
+    @since %Qore 3.0
+*/
+string get_object_unique_hash(object object_value) [flags=CONSTANT,NAMED_ARGS] {
+    return object_value->getUniqueHash();
+}
+
+//! Returns @ref True "True" if the class of the object has a method with the given name that the calling code can call
+/** The answer is the one that <object>::hasCallableMethod() gives, but this function does not call any method of
+    the object: a class that declares its own \c hasCallableMethod() method cannot change the result.
+
+    @param object_value the object to check
+    @param method the method name to check (can be the name of a non-static or of a static method)
+
+    @return @ref True "True" if the given method exists (non-static or static) and is callable from the current
+    context; a name with a NUL character names nothing, so @ref False "False" is returned and
+    @ref Qore::errno() "errno()" returns \c EINVAL
+
+    @par Example:
+    @code{.py}
+bool b = has_callable_method(obj, "getStatus");
+    @endcode
+
+    @note
+    - does not call any method of the object
+    - returns @ref False "False" if the method does not exist or is not callable due to being private, for example
+    - a @ref methodGate_methods "methodGate() method" counts as for <object>::hasCallableMethod()
+
+    @see
+    - <object>::hasCallableMethod()
+    - get_object_unique_hash()
+    - get_class_name()
+
+    @since %Qore 3.0
+*/
+bool has_callable_method(object object_value, string method) [flags=CONSTANT,NAMED_ARGS] {
+    // the name is looked up as a C string, which would be cut at a NUL character and name something else
+    if (q_check_no_nul(method->c_str(), method->size())) {
+        return false;
+    }
+    return qore_class_private::runtimeHasCallableMethod(*(object_value->getClass()), method->getBuffer());
+}
+
 //! Parses a URL string and returns a hash of the components
 /** Throws an exception if the string cannot be parsed as a URL; does not perform percent decoding
 
@@ -1752,6 +1825,41 @@ hash<UrlInfo> h = parse_url(url_string, True);
       URL that is parsed is still given with its password masked where a message names it;
       @ref Qore::get_masked_url() "get_masked_url()", with which modules give a URL in a message or a log, returns
       \c "<masked>" for a URL that is refused
+    - @anchor url_ipv6_zones
+      (since %Qore 3.0) the zone (scope ID) of an IPv6 address in brackets follows a \c "%" after the address, and the
+      \c host key gives it after a single \c "%" (ex: \c "fe80::1%eth0"), as sockets and name resolution take it;
+      when that \c "%" is followed by \c "25", it is the RFC 6874 delimiter \c "%25", and the zone after it is
+      percent-decoded (ex: <tt>http://[fe80::1%25eth0]</tt> and <tt>http://[fe80::1%25eth%2D0]</tt> have the hosts
+      \c "fe80::1%eth0" and \c "fe80::1%eth-0"); any other zone is taken verbatim (ex:
+      <tt>http://[fe80::1%eth0]</tt> has the host \c "fe80::1%eth0"); either way the zone must be one or more
+      unreserved characters (ASCII letters and digits, \c "-", \c ".", \c "_" and \c "~"), or
+      \c PARSE-URL-ERROR is raised with a message that gives no text of the URL (a raw zone that is empty or that has
+      a \c ":" gives the error for a host in brackets that is not an IPv6 address); a zone that starts with \c "25"
+      is read with the RFC 6874 delimiter (ex: <tt>http://[fe80::1%251]</tt> has the zone \c "1"), and the numeric
+      zones 25 and 251 are given as <tt>%2525</tt> and <tt>%25251</tt>; %Qore 2 took every zone verbatim, so the
+      RFC 6874 form gave a zone with \c "25" before it, which no interface has, and a raw zone with another character
+      (ex: a space, a \c "%", a \c "/", a control or a non-ASCII character) was accepted; with \a keep_brackets or
+      @ref QURL_KEEP_BRACKETS the host is given in brackets in the same form, the address and the decoded zone
+      (ex: \c "[fe80::1%eth0]" for <tt>http://[fe80::1%25eth0]</tt>, where %Qore 2 gave the text as written), which is
+      the form that @ref Qore::Socket::connect() "Socket::connect()" takes (ex: \c "[fe80::1%eth0]:80"); use
+      @ref Util::format_url_host() "format_url_host()" to write it into a URL (it gives <tt>[fe80::1%25eth0]</tt>):
+      concatenating it is not safe when the zone begins with \c "25", as the parser takes \c "%25" for the RFC 6874
+      delimiter (ex: <tt>http://[::1%252541]</tt> gives \c "[::1%2541]", which a URL reads with the zone \c "41");
+      @ref QURL_DECODE does not decode a host that is an
+      IPv6 address in brackets again, as its zone has been decoded after \c "%25" or is taken verbatim (ex:
+      <tt>http://[fe80::1%41]</tt> gives \c "fe80::1%41" with it; %Qore 2 decoded a raw zone with it, so
+      <tt>http://[fe80::1%eth%41]</tt> gave \c "fe80::1%ethA"); the hosts of a URL with several hosts (ex:
+      <tt>mongodb://h1:1,[fe80::1%25eth0]:2/db</tt>) are checked by the same rules and given as written in the
+      \c host key, and with @ref QURL_DECODE only the text outside the brackets of its IPv6 hosts is decoded, so that
+      they are given as written too (ex: <tt>mongodb://h%41:1,[fe80::1%41]:2/db</tt> gives
+      \c "hA:1,[fe80::1%41]"); a \c "socket=" host is percent-decoded, and when it is an IPv6 address, also one in
+      brackets (ex: <tt>http://socket=fe80::1%25eth0:8080</tt>), its zone is checked by the same rule, and a
+      \c "socket=" host with a \c ":" and a NUL character before any \c "%" is refused;
+      @ref Util::format_url_host() "format_url_host()" and the URLs that the builtin clients make from a host (ex:
+      @ref Qore::HTTPClient::getURL() "HTTPClient::getURL()" and @ref Qore::get_safe_url() "get_safe_url()") write a
+      zone after \c "%25", also for an IPv6 host in brackets (ex: \c "[::1%2541]", given for
+      <tt>http://socket=%5B::1%252541%5D:80</tt>, is written as <tt>[::1%252541]</tt>), so that this function gives
+      the host back (<a href="https://github.com/qoretechnologies/qore/issues/8789">issue 8789</a>)
     - none of the string fields returned here are subjected to percent decoding; to decode percent encoding, call
       @ref Qore::decode_url() "decode_url()" on the strings manually or use the @ref parse_url(string, __7_ int) variant
       with the @ref QURL_DECODE or @ref QURL_DECODE_PATH option
@@ -1776,7 +1884,10 @@ hash<UrlInfo> h = parse_url(url_string, True);
     or \c "%3F"; a password that starts with digits before a raw \c "/" or \c "?" is read as a port, as %Qore 2 read
     it, unless the URL is refused as above (ex: <tt>https://user:1234?pw\@host</tt> has the host \c "user", the port
     \c 1234 and the path <tt>?pw\@host</tt>), so that a client connects to the user name as the host and sends the rest
-    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL
+    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL that is
+    parsed and has a host has the host, the port and the user information that RFC 3986 section 3.2 gives for its
+    authority, which ends at the first \c "/", \c "?" or \c "#" (a URL for which another reading would give another
+    host is refused as above), and its path is the text from there; a URL
     with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
     after a \c ":": it has no host, and all after the \c "//" is its path; previously the user information ended at
     the last \c "\@" before the path, also after a
@@ -1785,10 +1896,11 @@ hash<UrlInfo> h = parse_url(url_string, True);
     an IPv6 address must be enclosed in brackets, and a host and port with more than one \c ":" raises
     \c PARSE-URL-ERROR
     (ex: <tt>http://::1:8080</tt>; also the host \c "::", which was accepted); previously the text after the last \c ":"
-    was taken as the port; a host in brackets must be an IPv6 address, which can be followed by \c "%" and a zone, taken
-    verbatim but without a \c ":", which no interface name or index has (ex: <tt>http://[fe80::1%25eth0]</tt> has the
-    host \c "fe80::1%25eth0"); any other host in brackets, also an \c IPvFuture address, which no connection can use, or
-    a zone with a \c ":", and a \c "[" or \c "]" in a host that is not an IPv6 address in brackets raise
+    was taken as the port; a host in brackets must be an IPv6 address, which can be followed by \c "%" and a zone of
+    unreserved characters, which is percent-decoded after the RFC 6874 delimiter \c "%25" and otherwise taken
+    verbatim (see @ref url_ipv6_zones; ex: <tt>http://[fe80::1%25eth0]</tt> has the host \c "fe80::1%eth0"); any
+    other host in brackets, also an \c IPvFuture address, which no connection can use, or
+    an invalid zone, and a \c "[" or \c "]" in a host that is not an IPv6 address in brackets raise
     \c PARSE-URL-ERROR with a message that gives no text of the URL, as such a host can hold part of a user name or a
     password; previously any text in brackets was taken as the host; a \c "[" or \c "]" in user information must be
     given as \c "%5B" or \c "%5D"; a URL whose text before the first \c "://" outside the fragment is not a valid URL
@@ -1868,7 +1980,10 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     or \c "%3F"; a password that starts with digits before a raw \c "/" or \c "?" is read as a port, as %Qore 2 read
     it, unless the URL is refused as above (ex: <tt>https://user:1234?pw\@host</tt> has the host \c "user", the port
     \c 1234 and the path <tt>?pw\@host</tt>), so that a client connects to the user name as the host and sends the rest
-    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL
+    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL that is
+    parsed and has a host has the host, the port and the user information that RFC 3986 section 3.2 gives for its
+    authority, which ends at the first \c "/", \c "?" or \c "#" (a URL for which another reading would give another
+    host is refused as above), and its path is the text from there; a URL
     with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
     after a \c ":": it has no host, and all after the \c "//" is its path; previously the user information ended at
     the last \c "\@" before the path, also after a
@@ -1877,10 +1992,11 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     an IPv6 address must be enclosed in brackets, and a host and port with more than one \c ":" raises
     \c PARSE-URL-ERROR
     (ex: <tt>http://::1:8080</tt>; also the host \c "::", which was accepted); previously the text after the last \c ":"
-    was taken as the port; a host in brackets must be an IPv6 address, which can be followed by \c "%" and a zone, taken
-    verbatim but without a \c ":", which no interface name or index has (ex: <tt>http://[fe80::1%25eth0]</tt> has the
-    host \c "fe80::1%25eth0"); any other host in brackets, also an \c IPvFuture address, which no connection can use, or
-    a zone with a \c ":", and a \c "[" or \c "]" in a host that is not an IPv6 address in brackets raise
+    was taken as the port; a host in brackets must be an IPv6 address, which can be followed by \c "%" and a zone of
+    unreserved characters, which is percent-decoded after the RFC 6874 delimiter \c "%25" and otherwise taken
+    verbatim (see @ref url_ipv6_zones; ex: <tt>http://[fe80::1%25eth0]</tt> has the host \c "fe80::1%eth0"); any
+    other host in brackets, also an \c IPvFuture address, which no connection can use, or
+    an invalid zone, and a \c "[" or \c "]" in a host that is not an IPv6 address in brackets raise
     \c PARSE-URL-ERROR with a message that gives no text of the URL, as such a host can hold part of a user name or a
     password; previously any text in brackets was taken as the host; a \c "[" or \c "]" in user information must be
     given as \c "%5B" or \c "%5D"; a URL whose text before the first \c "://" outside the fragment is not a valid URL
@@ -2242,8 +2358,8 @@ string get_http_accept_charset(*string accept_charset) [flags=RET_VALUE_ONLY,NAM
     URL (see @ref url_refusal_messages)
 
     @note A URL with an ambiguous authority, which ends at a raw \c '#', \c '?' or \c '/' before an \c '@' that
-    %Qore 2 took for the end of the user information, a host in brackets that is not an IPv6 address or that has a
-    zone with a \c ':', or a \c '[' or \c ']' outside the brackets of a host cannot be parsed, as the host would hold
+    %Qore 2 took for the end of the user information, a host in brackets that is not an IPv6 address or that has an
+    invalid zone (see @ref url_ipv6_zones), or a \c '[' or \c ']' outside the brackets of a host cannot be parsed, as the host would hold
     part of a user name or a password that %Qore 2 read (see @ref parse_url()); a URL with an empty authority, whose
     host and port are empty, has no password, but %Qore 2 could read one in the text after it: when %Qore 2 read a
     password in a URL that the parser does not find there (see @ref get_masked_url()), the URL is returned as
@@ -2267,7 +2383,8 @@ string get_http_accept_charset(*string accept_charset) [flags=RET_VALUE_ONLY,NAM
 
     @since %Qore 3.0 a URL whose text before the first \c "://" outside the fragment is not a valid URL scheme raises
     \c PARSE-URL-ERROR with a message that gives no text of the URL; previously that text was taken for the scheme,
-    and a password in it was not masked
+    and a password in it was not masked; a URL rebuilt from its parts gives the zone of an IPv6 address after the
+    RFC 6874 delimiter \c "%25" (see @ref url_ipv6_zones)
 */
 string get_safe_url(string url) [flags=NAMED_ARGS] {
     QoreURL qurl(xsink, url, QURL_KEEP_BRACKETS);
@@ -2331,7 +2448,16 @@ string get_safe_url(string url) [flags=NAMED_ARGS] {
 
     str = qurl.getHost();
     if (str && !str->empty()) {
-        rv->concat(str, xsink);
+        // an IPv6 address in brackets has its zone decoded: it is written back after the RFC 6874 delimiter "%25"
+        // (qore#8789); a "socket=" host is given decoded, and it can start with '[' without being an IPv6 address
+        // in brackets ("socket=%5Bx"), so any host that is not at least "[x]", that does not end with ']' or whose
+        // text in the brackets the writer does not give as a valid IPv6 address in brackets is written as given
+        std::string host;
+        if (q_url_append_bracketed_host_value(host, str->c_str(), str->size())) {
+            rv->concat(host.c_str(), host.size());
+        } else {
+            rv->concat(str, xsink);
+        }
     }
 
     if (qurl.getPort()) {
@@ -4354,7 +4480,7 @@ load_user_module_with_program("MyModule", p);
 
     @since %Qore 0.8.12
  */
-nothing load_user_module_with_program(string name, Qore::Program[QoreProgram] program) [dom=MODULES;flags=NAMED_ARGS] {
+nothing load_user_module_with_program(string name, Qore::Program[QoreProgram] program) [dom=MODULES,EMBEDDED_LOGIC;flags=NAMED_ARGS] {
     // the container is taken from its object, which is deleted, only if it is not another tenant's Program
     // (qore#6536)
     QoreProgram* container = qore_take_module_container(obj_program, *program, xsink);
@@ -4777,14 +4903,46 @@ int get_parse_options() [flags=CONSTANT] {
 set_return_value(1);
     @endcode
 
+    The value is returned by @ref Qore::Program::run() "Program::run()" to the code that runs the Program.  For the
+    Program that the process runs (a script run with \c qore, a program built with \c qcc), which no Program created,
+    the value is the exit status of the process: there, code restricted from
+    @ref Qore::PO_NO_PROCESS_CONTROL "process control" may not set it, nor code that a restricting sandbox governs or
+    that acts for one (host code that a sandboxed Program calls).  In a Program that
+    other code created, a sandbox for example, the value is only returned to that code, so code restricted from process
+    control may set it, and a test script that calls \c set_return_value(main()) runs unchanged in a sandbox.  A
+    Program that an application embedding %Qore or a binary module creates through the C++ API without a parent
+    Program counts as the Program that the process runs, so code restricted from process control cannot set its
+    return value there either.
+
     @param value the return value for the Program
 
     @throw SETRETURNVALUE-ERROR this exception is thrown if the Program is not currently running in @ref exec-class "%exec-class" mode
+    @throw INVALID-FUNCTION-ACCESS the Program is the one that the process runs, and the calling code is restricted from
+    process control (@ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL")
+    @throw PROCESS-ACCESS-DENIED the Program is the one that the process runs, and a restricting sandbox governs the
+    calling code, or the calling code acts for one
 
-    @since %Qore 0.8.12
+    @since
+    - %Qore 0.8.12
+    - %Qore 3.0 code restricted from process control may set the return value of a Program that other code created;
+      the function is no longer in the @ref Qore::PO_NO_PROCESS_CONTROL "process-control" functional domain
  */
-set_return_value(auto value) [dom=PROCESS;flags=NAMED_ARGS] {
-    qore_program_private::setReturnValue(*q_get_runtime_call_program(runtime_cfg), value.refSelf(), xsink);
+set_return_value(auto value) [flags=NAMED_ARGS] {
+    QoreProgram* pgm = q_get_runtime_call_program(runtime_cfg);
+    // the return value of the Program that the process runs, which no Program created, is the exit status of the
+    // process: setting it is process control (qore#9503)
+    if (qore_program_private::isProcessProgram(*pgm)) {
+        if (qore_caller_restricts_domain(QDOM_PROCESS)) {
+            xsink->raiseException("INVALID-FUNCTION-ACCESS", "set_return_value() cannot set the exit status of the "
+                "process for code restricted from process control; functional domain: PROCESS_CONTROL (restricted "
+                "by PO_NO_PROCESS_CONTROL)");
+            return QoreValue();
+        }
+        if (qore_check_process_control("set_return_value", xsink)) {
+            return QoreValue();
+        }
+    }
+    qore_program_private::setReturnValue(*pgm, value.refSelf(), xsink);
 }
 
 //! returns a descriptive string for an exception location; the \c source and \c offset information will also be included in the string returned if present in the @ref Qore::ExceptionInfo "ExceptionInfo" hash argument
@@ -4833,6 +4991,131 @@ string get_ex_pos(hash<auto> exception_info) [flags=CONSTANT,NAMED_ARGS] {
         str->concat(')');
     }
     return str;
+}
+
+//! Replaces the chained exceptions of the exception being handled
+/** Replaces the exceptions chained to the exception being handled (the \c next exceptions of its
+    @ref Qore::ExceptionInfo "ExceptionInfo" hash) by the innermost @ref try "catch block" or
+    @ref on_error "on_error handler" running on the current thread with the exceptions of \a next, or removes them if
+    \a next is @ref nothing "NOTHING"; a later @ref rethrow "rethrow" statement in the block, with or without new
+    values for the exception, raises the exception with its new chain (see @ref exception_chain).
+
+    A @ref rethrow "rethrow" statement replaces only the values of the exception itself: this function lets code that
+    must not let some text leave it (a secret, for example) mask the exceptions chained to the exception (for
+    example, one that an @ref on_exit "on_exit" handler raised while the exception was unwinding) before it rethrows
+    it.
+
+    @par Example:
+    @code{.py}
+try {
+    sendRequest(url);
+} catch (hash<ExceptionInfo> ex) {
+    # masks the secret in the exception and in each exception chained to it
+    hash<ExceptionInfo> masked = mask(ex);
+    set_exception_chain(masked.next);
+    rethrow masked.err, masked.desc, masked.arg;
+}
+    @endcode
+
+    @param next the exceptions chained to the exception, as an @ref Qore::ExceptionInfo "ExceptionInfo" hash whose
+    \c next key gives the following exception, and so on, or @ref nothing "NOTHING" to remove the exceptions chained
+    to the exception; each exception keeps the call stack (\c callstack) and the location (\c file, \c line,
+    \c endline, \c source, \c offset, \c lang) given in its hash, and gets no @ref rethrow "rethrow" entry in its
+    call stack; each entry of its call stack is a @ref Qore::CallStackInfo "CallStackInfo" hash in the chain, also
+    when it is given as another hash (an untyped hash, for example), which is checked as a CallStackInfo hash and
+    made one, so that code that reads the chain with types (<tt>hash<CallStackInfo> c = ex.next.callstack[0]</tt>)
+    gets CallStackInfo hashes, as with a chain of the runtime; \c err, \c desc and \c arg can have any value, an
+    exception whose \c type is \c "System" is a system exception, which needs an \c err and a \c desc that are
+    strings that are not empty, as the runtime always gives them, and any other a user exception; \c line,
+    \c endline and \c offset are 32-bit integers, and \c debug_id is ignored (each exception of the new chain gets a
+    new one); every exception hash given to a catch block or an on_error handler (and the hashes in its \c next keys)
+    is valid, also after a function that rewrites its strings (to mask them, for example) changed it
+
+    @throw NO-EXCEPTION-BEING-HANDLED no exception is being handled on the current thread: the function is not called
+    while a catch block or an on_error handler runs
+    @throw SET-EXCEPTION-CHAIN-ERROR the chain has more than 20 exceptions, the most that the
+    @ref Qore::ExceptionInfo "ExceptionInfo" hash of an exception gives; an entry of a call stack is not a valid
+    @ref Qore::CallStackInfo "CallStackInfo" hash (the description gives the error of the check); a \c line,
+    \c endline or \c offset is not a 32-bit integer; a \c "System" exception has no \c err or \c desc that is a
+    string that is not empty; or the function is called by the code of a @ref Qore::Program "Program" other than the
+    one whose catch block or on_error handler handles the exception (see the notes)
+
+    @note
+    - The chain is built completely before it replaces the chain of the exception: when the function raises an
+      exception (also when memory cannot be allocated), the chain of the exception is unchanged.
+    - Only the code of the @ref Qore::Program "Program" whose catch block or on_error handler handles the exception
+      can change its chain: code of another Program that the block calls (a child Program, or a callback of another
+      Program) gets a \c SET-EXCEPTION-CHAIN-ERROR exception, so that it cannot drop or rewrite the chained exceptions
+      of the code that called it; the code of a @ref user_modules "user module" runs in a Program of its own, so the
+      catch block that calls the function, directly or through a function that it calls, and that function are of the
+      same module.  An exception that a block of another Program handled before (an exception that continues after
+      an on_error handler, for example) is handled by the block that catches it then.
+    - The exception being handled belongs to the thread, not to the code: the function changes the exception of the
+      innermost catch block or on_error handler running on the thread also when it is called by a function or a
+      method that such a block calls (but not by a background thread that it starts); an inner catch block that is
+      running is the innermost, so the exception of an enclosing catch block is not changed by it.
+    - The @ref Qore::ExceptionInfo "ExceptionInfo" hash already given to the block (the variable of a catch block or
+      the implicit argument of an on_error handler) is not changed.
+    - In an @ref on_error "on_error" handler, the exception continues with its new chain also when the handler does
+      not rethrow it.
+    - A new exception (@ref throw "throw") does not take the chain of the exception being handled, as before.
+    - The exceptions of a chain given by code that is sandboxed or acts for sandboxed code are reported as such, as
+      are the exceptions of a chain that replaces a chain with an exception of such code; code restricted with
+      @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" gives the paths of the exceptions and of their call stacks
+      with the file names of the sources only (see @ref no-external-info "%no-external-info").
+
+    @see @ref exception_chain
+
+    @since %Qore 3.0
+ */
+nothing set_exception_chain(*hash<ExceptionInfo> next) [flags=NAMED_ARGS] {
+    try {
+        qore_set_exception_chain(next, xsink);
+    } catch (const std::bad_alloc&) {
+        // the chain is unchanged
+        qore_raise_allocation_failure(xsink, "set_exception_chain()");
+    }
+}
+
+//! Replaces the chained exceptions of the exception being handled with exceptions given as untyped hashes
+/** The same as the variant of this function that takes a \c *hash<ExceptionInfo>, for a chain given as a hash with
+    the keys of an @ref Qore::ExceptionInfo "ExceptionInfo" hash whose type is not that hashdecl, as a function that
+    rewrites the values of any hash returns it (ex: the redaction or masking of the strings of a value); its values
+    are checked as those of an ExceptionInfo hash
+
+    @par Example:
+    @code{.py}
+on_error {
+    # redact() rewrites the strings of any value and returns an untyped hash for the exception hash
+    hash<auto> safe = redact($1);
+    set_exception_chain(safe.next);
+    rethrow safe.err, safe.desc, safe.arg;
+}
+    @endcode
+
+    @param next the exceptions chained to the exception, as a hash with the keys of an
+    @ref Qore::ExceptionInfo "ExceptionInfo" hash whose \c next key gives the following exception, and so on
+
+    @throw NO-EXCEPTION-BEING-HANDLED no exception is being handled on the current thread: the function is not called
+    while a catch block or an on_error handler runs
+    @throw SET-EXCEPTION-CHAIN-ERROR a value of \a next has the wrong type (a \c callstack that is not a list of
+    hashes, an entry of a call stack that is not a valid @ref Qore::CallStackInfo "CallStackInfo" hash, a \c type,
+    \c file, \c source or \c lang that is not a string, a \c line, \c endline or \c offset that is not a 32-bit
+    integer, a \c next that is not a hash), a \c "System" exception has no \c err or \c desc that is a string that is
+    not empty, the chain has more than 20 exceptions, or the function is called by the code of a
+    @ref Qore::Program "Program" other than the one whose catch block or on_error handler handles the exception
+
+    @see @ref exception_chain
+
+    @since %Qore 3.0
+ */
+nothing set_exception_chain(hash<auto> next) [flags=NAMED_ARGS] {
+    try {
+        qore_set_exception_chain(next, xsink);
+    } catch (const std::bad_alloc&) {
+        // the chain is unchanged
+        qore_raise_allocation_failure(xsink, "set_exception_chain()");
+    }
 }
 
 //! retrieves a hash of local variables for the given stack frame
@@ -5362,8 +5645,13 @@ static QoreValue q_call_function_lexical(const QoreListNode* args, RuntimeConfig
         forwarded_args = *copied_args;
     }
     if constexpr (ByReference) {
+        // the value of an enum member cannot run user code (qore#9207); a call reference or a closure cannot be made
+        // in the value, but one could be given by other code
+        if (qore_enum_member_eval_refuses_user_code(xsink, "a call of a call reference or a closure")) {
+            return QoreValue();
+        }
         const ResolvedCallReferenceNode* callable = get_param_value(args, 0).get<const ResolvedCallReferenceNode>();
-        ProgramCallContextHelper pch(callable->getProgram());
+        // the call Program context of the code that called the function, as for call_function() (qore#9172)
         return qore_resolved_call_reference_node_ops(callable).invokeLexical(forwarded_args, xsink, policy);
     } else {
         QoreStringNodeValueHelper name_holder(get_param_value(args, 0));

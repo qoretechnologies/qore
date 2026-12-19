@@ -95,11 +95,131 @@
     root, allowed paths and temporary directory in the text of exceptions that trusted code raised by their file names
     only; see @ref error_message_paths (<a href="https://github.com/qoretechnologies/qore/issues/9181">issue 9181</a>).
 
+    @par Date Compound Assignments Use Timeout Values in Milliseconds
+    For dates, <tt>+=</tt> and <tt>-=</tt> now count a @ref timeout_type "timeout" or \c *timeout in
+    milliseconds, like <tt>+</tt> and <tt>-</tt>. Code relying on the previous seconds behavior can pass
+    an ordinary integer instead (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>).
+
+    @par Percent Escapes in URL Login Data
+    @ref Qore::FtpClient::setURL() "FtpClient", Redis, SMTP, POP3 and IMAP clients now decode percent escapes
+    once in URL user names and passwords, so write a literal percent sign as \c "%25" (issue 9290).
+
+    @par AbstractConnection::post_processing Removed
+    The public static member \c AbstractConnection::post_processing of the ConnectionProvider module, which any code
+    could set, also sandboxed code, was removed; set the default post-processing code of connections with
+    @ref ConnectionProvider::AbstractConnection::setPostProcessing() "AbstractConnection::setPostProcessing()" (see
+    @ref connectionprovider_3_6 "ConnectionProvider 3.6"; <a href="https://github.com/qoretechnologies/qore/issues/9491">issue 9491</a>).
+
+    @par HTTP Server Tables Ignore the uniqueHash(), className() and hasCallableMethod() Methods of a Handler
+    The server modules no longer call these methods of a handler (an override of one cannot change which handler a
+    request reaches or what the error text says): use @ref Qore::get_object_unique_hash() "get_object_unique_hash()",
+    @ref Qore::get_class_name() "get_class_name()" and @ref Qore::has_callable_method() "has_callable_method()"
+    (<a href="https://github.com/qoretechnologies/qore/issues/9099">issue 9099</a>).
+
+    @par HTTP Request Handlers Read and Change Their Authenticator Through Methods
+    The member \c AbstractHttpRequestHandler::auth is private: use the new final \c getAuthenticator() and
+    @ref HttpServer::AbstractHttpRequestHandler::setAuthenticator() "setAuthenticator()", which restricted code cannot
+    call; a host gives a handler of restricted code its authenticator in the constructor and checks it before
+    registering (<a href="https://github.com/qoretechnologies/qore/issues/9011">issue 9011</a>).
+
+    @par AbstractDataProvider::ExtraExpressionImplementations Removed
+    The public static member \c AbstractDataProvider::ExtraExpressionImplementations of the DataProvider module, which
+    any code could change, was removed; trusted code registers and reads extra expression implementations with the
+    static methods of @ref DataProvider::AbstractDataProvider "AbstractDataProvider" (see @ref dataprovider_v3_24;
+    <a href="https://github.com/qoretechnologies/qore/issues/9497">issue 9497</a>).
+
+    @par DataFrame Matrices and Vectors Now Have Typed Elements
+    @ref Qore::DataFrame::DataFrame::toMatrix() "DataFrame::toMatrix()" now returns @ref list_type "list<list<float>>"
+    and @ref Qore::DataFrame::DataFrame::toVector() "DataFrame::toVector()" returns @ref list_type "list<float>",
+    so rebuild AOT callers and check code that inspects result types or writes other types into rows or vectors,
+    as assignments can now convert the value or raise a type error (<a href="https://github.com/qoretechnologies/qore/issues/9460">issue 9460</a>).
+
+    @par Sandboxed Code Cannot Give a Sandbox That It Creates Looser Limits Than Its Own
+    A @ref Qore::SandboxManager "SandboxManager" that sandboxed or restricted code creates starts with its creator's
+    resource limits where they are tighter, and its limit setters raise \c SANDBOX-ACCESS-ERROR for a looser limit
+    (see @ref sandbox_limit_caps; <a href="https://github.com/qoretechnologies/qore/issues/9420">issue 9420</a>).
+
+    @par Subclasses Inherit User-Defined Gate Methods
+    Subclasses now inherit the user-defined \c memberGate(), \c methodGate() and \c memberNotification() methods of
+    their parent classes at parse time and at run time (see @ref gate_inheritance); the
+    @ref broken-gate-inheritance "%broken-gate-inheritance" parse option restores the old behavior
+    (<a href="https://github.com/qoretechnologies/qore/issues/9375">issue 9375</a>).
+
+    @par Chained Implied Constructor Calls Raise a Parse Error
+    Chained call arguments on an implied constructor declaration such as <tt>MyClass x(1)(2);</tt> now raise
+    \c INVALID-CODE-REFERENCE-CALL at parse time instead of silently discarding the first argument list on local
+    declarations (see @ref variable_implicit_construction;
+    <a href="https://github.com/qoretechnologies/qore/issues/9263">issue 9263</a>).
+
+    @par set_return_value() Is Allowed in Sandboxes and Checked When It Runs
+    @ref Qore::set_return_value() "set_return_value()" left the process-control domain: restricted code may set the
+    value that @ref Qore::Program::run() "Program::run()" returns to its host, but not the exit status of the process
+    (an exception at run time; <a href="https://github.com/qoretechnologies/qore/issues/9503">issue 9503</a>).
+
+    @par File Polling Globs Match Whole Filenames
+    File and FTP polling globs now match the whole name (<tt>*.csv</tt> excludes <tt>report.csv.part</tt>) and are
+    case-sensitive by default; globs accept POSIX bracket classes (<tt>[[:digit:]]</tt>), treat backslash and
+    <tt>[^a]</tt> caret literally (negate with <tt>[!a]</tt>), and match dotfiles with <tt>*</tt>
+    (@ref Util::filename_glob_to_regex(); <a href="https://github.com/qoretechnologies/qore/issues/9343">issue 9343</a>).
+
+    @par get_all_thread_call_stacks() Filters Threads and Foreign Locations for PO_NO_EXTERNAL_INFO Callers
+    @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()" now restricts non-sandboxed
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" callers (including lent host %Programs) to their own thread
+    and threads running code compiled by their %Program, redacting foreign call-site locations to \c <builtin>:-1
+    (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9219">issue 9219</a>).
+
+    @par Restricted Code Gets Locations of Code It Does Not See Redacted in Its Call Stacks and Exceptions
+    @ref Qore::get_thread_call_stack() "get_thread_call_stack()", @ref Qore::get_parent_caller_location()
+    "get_parent_caller_location()" and caught exceptions keep every frame but give sandboxed, tenant and
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" code locations in code of other %Programs as \c <builtin>:-1
+    (@ref sandbox_runtime_introspection; <a href="https://github.com/qoretechnologies/qore/issues/9255">issue 9255</a>).
+
+    @par Code Restricted From External Information Cannot Read Secrets of Unowned Objects
+    Code with \c PO_NO_EXTERNAL_INFO or code that a @ref Qore::SandboxManager "SandboxManager" governs receives
+    \c PERMISSION-DENIED from @ref Qore::SandboxManager::checkSecretAccess() "checkSecretAccess()" on unowned clients
+    or connections, and clients from lent \c get() or \c getAsync() are creator-owned and target-bound
+    (@ref sandbox_ambient_host_data; <a href="https://github.com/qoretechnologies/qore/issues/9224">issue 9224</a>).
+
+    @par Subclasses Cannot Change the SQL That the Library Builds
+    Library SQL-building methods and members are final or \c private:internal, and code whose sandbox refuses SQL text
+    creates no object of its own subclass of a library class that runs SQL and changes only copies of a table's
+    description (see @ref sandbox_raw_sql;
+    <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
+
+    @par Uncontrolled APIs Are Refused to Code Restricted From Files, the Network or External Processes
+    Code with \c PO_NO_FILESYSTEM, \c PO_NO_NETWORK or \c PO_NO_EXTERNAL_PROCESS, or under a sandbox that allows
+    uncontrolled APIs but restricts files or the network, is refused the APIs and module commands of \c v8, \c python,
+    \c jni and the device methods of \c ml as with \c PO_NO_UNCONTROLLED_APIS (@ref uncontrolled-api-restriction-classes;
+    <a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>).
+
+    @par A Connection URL Scheme Is Not Case Sensitive
+    A connection URL whose scheme is in upper case (\c "RESTS://", \c "HTTPS://") keeps its TLS: it was sent over plain
+    HTTP before (@ref ConnectionProvider::AbstractConnection::getRealUrl() "getRealUrl()"; see
+    @ref connectionprovider_3_3 and <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>).
+
+    @par Complex Softlist Types Reject Incompatible Typed Lists
+    @ref softlist_complex_type "softlist<T>" and \c *softlist<T> now reject incompatible typed lists (including empty
+    ones and \c list<hash<Foo>> for <tt>softlist<hash<string, int>></tt>) at parse time (\c PARSE-TYPE-ERROR) and runtime
+    (\c RUNTIME-TYPE-ERROR on assignment, \c RUNTIME-OVERLOAD-ERROR on single-variant calls); convert with @ref map,
+    @ref cast "cast<>", or untyped <tt>()</tt> (<a href="https://github.com/qoretechnologies/qore/issues/9140">issue 9140</a>).
+
+    @par Member Initializers Run in the Program of Their Class or Hashdecl
+    A @ref member_initialization "member initializer" of a class or @ref hashdecl_initializer_program "hashdecl", a
+    member default value that reflection evaluates and a deferred static variable initializer run in the declaring
+    Program also when another Program's code runs them, so they see that Program's state
+    (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>).
+
     @par HTTP Client Request Targets Are Always in Origin-Form
-    @ref Qore::HTTPClient::send() "HTTPClient::send()" and the @ref httpclientiointro "HttpClientIo" requests prefix a
-    \c "/" to a target without one; %Qore 2 sent it as given, and an absolute URL in absolute-form, which is now a path
-    of the client's origin (use \c HTTPClient::sendUrl()); see @ref http_client_migration_qore2_targets
+    @ref Qore::HTTPClient "HTTPClient" and @ref httpclientiointro "HttpClientIo" requests prefix a \c "/" to a target
+    without one and send an absolute URL as a path of the origin (use \c HTTPClient::sendUrl() for a URL);
+    %Qore 2 sent both as given directly and through a \c CONNECT tunnel; see @ref http_client_migration_qore2_targets
     (<a href="https://github.com/qoretechnologies/qore/issues/9089">issue 9089</a>).
+
+    @par HTTP Client Redirects to Another Origin Verify Its Server
+    A redirect of @ref Qore::HTTPClient "HTTPClient" to another origin no longer applies the original origin's
+    verification opt-out or client certificate, so it fails if the other server cannot be verified, also under
+    @ref Qore::TlsVerifyMode "TlsVerifyMode::Tolerant" (a client with no such settings follows the process-wide mode;
+    see @ref httpclient_redirects) (<a href="https://github.com/qoretechnologies/qore/issues/9201">issue 9201</a>).
 
     @par HTTP Requests Refuse Invalid Methods and Targets and a Plain HTTP/2 or HTTP/3 CONNECT
     Low-level HTTP requests refuse a method that is not a token and a target with whitespace (on HTTP/2 with
@@ -107,11 +227,68 @@
     @ref http_client_migration_qore2_targets (<a href="https://github.com/qoretechnologies/qore/issues/9089">issue
     9089</a>).
 
+    @par An Empty Program::parse() Commits Pending Code
+    \c parse("") after @ref Qore::Program::parsePending() "Program::parsePending()" did nothing in 2.x and now commits
+    the pending code, so in a Program without \c PO_ALLOW_REPARSE a following \c parseCommit() or \c parsePending()
+    fails with a \c PARSE-ERROR "parsing can only happen once..."; drop the empty parse or the later call
+    (<a href="https://github.com/qoretechnologies/qore/issues/9230">issue 9230</a>).
+
+    @par Duplicate and Invalid Base Class Constructor Argument Lists
+    Duplicate ancestor constructor lists now keep the most-derived list and skip later ones instead of 2.x release
+    builds overwriting it and evaluating the later list, and same-constructor duplicates or arguments to a
+    constructor-less base are parse errors — drop the duplicate entry or the arguments (see
+    @ref base_class_constructor_args "constructor argument lists"; <a href="https://github.com/qoretechnologies/qore/issues/9076">issue 9076</a>).
+    @par Code Restricted From Embedded Logic Cannot Use Program Objects
+    Code with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" cannot reach the code, data or settings of a
+    %Program through @ref Qore::Program "Program", @ref Qore::Expression "Expression", debugger or reflection calls,
+    nor delete their objects, also ones that other code gave it (see
+    @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>).
+
+    @par Module Load Failures Memoized Within a Parse or Load
+    System module-load and parse failures are memoized for the outermost parse or load on the thread (stored chains are
+    capped, and hits after the first replay emit the first error marked as failed earlier); files fixed after a failed
+    @ref requires "%requires", @ref try-module "%try-module", or @ref Qore::Program::loadModule() are unseen until the
+    session ends or a module, path, or module parse-option mask changes (<a href="https://github.com/qoretechnologies/qore/issues/8988">issue 8988</a>, <a href="https://github.com/qoretechnologies/qore/issues/9179">issue 9179</a>).
+
     @par Path Functions Convert Non-ASCII-Compatible Encodings via UTF-8
     @ref Qore::basename(), @ref Qore::dirname(), @ref Qore::absolute_path(), @ref Qore::absolute_path_unix(), and
     @ref Qore::absolute_path_windows() now convert non-ASCII-compatible paths (UTF-16, UTF-32, stateful, EBCDIC) via
     UTF-8 (raising \c ENCODING-CONVERSION-ERROR on invalid input), and on Windows @ref Qore::basename() and
     @ref Qore::dirname() no longer split DBCS paths on a \c 0x5c trail byte (<a href="https://github.com/qoretechnologies/qore/issues/9026">issue 9026</a>).
+
+    @par Regular Expression Extraction Returns Empty Captures and Finds Every Global Match
+    @parblock
+    @ref regex_extract_operator "=~ x//", @ref Qore::regex_extract() "regex_extract()",
+    @ref <string>::regexExtract() "<string>::regexExtract()" and the \c extractGroups() methods return different
+    results for some patterns, and so do binary modules that call \c QoreRegexInterface::extractSubstrings() (see
+    @ref qore_regex_global_matches; <a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>):
+    - an empty sole capture gives <tt>("",)</tt> instead of @ref nothing, so that
+      <tt>if (*list l = s =~ x/(\d*)/)</tt> is now true, and a match in an empty subject is found
+    - a global extraction no longer stops at a match whose first group is empty or that sets no group, and returns
+      an element for every group of every match, with @ref nothing for an unset group: <tt>"b ab" =~ x/(a)?b/g</tt>
+      gives <tt>(NOTHING, "a")</tt> instead of @ref nothing
+    - global matches no longer overlap: <tt>"aaa" =~ x/(a)a/g</tt> gives <tt>("a",)</tt> instead of
+      <tt>("a", "a")</tt>
+    - after an empty match, a non-empty match at the same position is found, and an empty match at the end of the
+      subject is found, as in Perl: <tt>"ab cd" =~ x/(\w*)/g</tt> gives <tt>("ab", "", "cd", "")</tt>
+    - <tt>regex_extract("qaz\n\twsx\n\t edc", "(^[ \t]*)", RE_MultiLine | RE_Global)</tt> gives
+      <tt>("", "\t", "\t ")</tt> instead of @ref nothing
+    - @ref <string>::splitRegex() "<string>::splitRegex()" splits also at a non-empty separator that starts where
+      an empty one matches; \c TextWrap::dedent() and the \c SqlUtil modules return different results as described
+      in their release notes
+    - a global substitution with a pattern that can match an empty string replaces the empty matches as Perl's
+      \c s///g does instead of raising \c REGEX-SUBST-ERROR: <tt>regex_subst("aab", "x*", "-", RE_Global)</tt>
+      gives <tt>"-a-a-b-"</tt>, and <tt>regex_subst("", "^", "x")</tt> gives \c "x" instead of \c "" (see
+      @ref qore_regex_global_matches)
+    - a global substitution also replaces the empty match at the end of the subject after a non-empty match that
+      ends there: <tt>"foo  " =~ s/\s*$/!/g</tt> gives \c "foo!!" instead of \c "foo!"; use <tt>s/\s+$/!/</tt> to
+      replace trailing whitespace once
+    - after an empty match, a pattern with \c \\G finds no match one character further on, as in Perl:
+      <tt>"aab" =~ x/\G(a?)/g</tt> gives <tt>("a", "a", "")</tt>
+    - with PCRE2 before 10.38, a match that \c \\K in a lookaround assertion makes start after its end or before the
+      position at which the search found it raises a \c REGEX-ERROR exception in the functions and operators that
+      give or replace matches, as PCRE2 10.38 and later refuse such a pattern when it is compiled
+    @endparblock
 
     @par Multiplying the Result of a Function Named deprecated
     When a call to a function named \c deprecated takes a string literal and is multiplied by a variable, put the
@@ -123,6 +300,12 @@
     resolved only on the first non-empty string read of the connection; subsequent reads (and a first read without a
     complete BOM) are tagged with the explicit \c "UTF-16BE"/\c "UTF-16LE" or \c "UTF-32BE"/\c "UTF-32LE" encoding
     instead of the generic name (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8761">issue 8761</a>).
+
+    @par A Connect to a UNIX Domain Socket Listener With a Full Backlog Fails at Once
+    On Linux, a connect (also of @ref Qore::HTTPClient "HTTPClient") to a UNIX domain socket whose listener's
+    backlog is full raises \c SOCKET-CONNECT-ERROR (\c EAGAIN) at once, as on macOS and FreeBSD, instead of waiting;
+    code that relied on the wait must catch the error and connect again (see @ref socket_unix_backlog_full;
+    <a href="https://github.com/qoretechnologies/qore/issues/9342">issue 9342</a>).
 
     @par Deprecated Closures Are No Longer Implicitly Synchronized
     Closures declared with @ref deprecated-functions "deprecated" alone (without @ref synchronized "synchronized")
@@ -143,6 +326,12 @@
     A backslash directly before the end of a line in a double-quoted string now removes the line break, so that a long
     string can be continued on the next line; it was kept as a newline before (see @ref string_escape_chars;
     <a href="https://github.com/qoretechnologies/qore/issues/786">issue 786</a>).
+
+    @par Sandboxed Code Loads No Connection Scheme, Data Provider or Type Module
+    Scheme, factory, app, action and type lookups and DPQL load no module for sandboxed code, which gets an exception
+    where a module would have been loaded; the host loads the modules that its sandboxes use (see
+    @ref sandbox_process_wide_registries; <a href="https://github.com/qoretechnologies/qore/issues/9062">issue
+    9062</a>).
 
     @par Restricted Code Cannot Give a Module It Chose a Library Module's Name
     A module that restricted or sandboxed code chooses, by its name in a module directory that it added itself or by its
@@ -191,9 +380,9 @@
     other objects are unchanged (<a href="https://github.com/qoretechnologies/qore/issues/7936">issue 7936</a>).
 
     @par Restricted Code Cannot Compile Code in Unrestricted Programs
-    Restricted code (also library code it calls) cannot create an @ref Qore::Expression "Expression", parse code or load
-    a module in a %Program not restricted from external information: a module or an application must restrict such a
-    %Program or set it up at module load or for unrestricted callers (\c SANDBOX-ACCESS-ERROR; see
+    Restricted code (also library code it calls) cannot create an @ref Qore::Expression "Expression", parse, commit or
+    roll back code or load a module in a %Program not restricted from external information, which a module or an
+    application must restrict or set up at module load or for unrestricted callers (\c SANDBOX-ACCESS-ERROR; see
     @ref sandbox_lent_program_information; <a href="https://github.com/qoretechnologies/qore/issues/7693">issue 7693</a>).
 
     @par The Release of a Thread's Resources Calls the Close Notification of a Persistent HTTP Handler
@@ -201,6 +390,27 @@
     notification is called (see
     @ref HttpServer::AbstractHttpRequestHandler::notifyClosed() "AbstractHttpRequestHandler::notifyClosed()");
     before, it was removed without the call (<a href="https://github.com/qoretechnologies/qore/issues/7011">issue 7011</a>).
+
+    @par Socket::readHTTPHeader() Gives the Request Line in request-uri
+    The \c request-uri key of the information hash of @ref Qore::Socket::readHTTPHeader() "Socket::readHTTPHeader()"
+    and the data event of a request header give the whole request line (ex: \c "GET /x?a=1 HTTP/1.1"), as
+    @ref Qore::HTTPClient "HTTPClient" does; 2.x gave only the method (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
+
+    @par parse_uri_query() Splits a Query on Both Separators and Names a Parameter by Its First "="
+    @ref Util::parse_uri_query() "parse_uri_query()" splits a query on both \c "&" and \c ";" (\c "a=1;b&c=2" gives
+    \c a, \c b and \c c; 2.x split only on \c ";" if the query had one), and \c "=a=b" has an empty name and the
+    value \c "a=b" (2.x: \c a); see @ref Util::parse_uri_query_params() "parse_uri_query_params()" (issue 9161).
+
+    @par HttpServer Keeps a Percent-Encoded "?" in the Decoded Resource Path
+    The resource path (\c hdr.path, \c cx.url.path) keeps a percent-encoded \c "?" as \c "%3F" (2.x: \c "/a%3Fb"
+    gave \c "a?b"); @ref WebUtil::FileHandler "FileHandler" names a file from the raw target, so \c "/a%3Fb" serves
+    \c "a?b" and \c "/a%253Fb" serves \c "a%3Fb" (2.x served \c "a" for \c "/a%3Fb")
+    (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
+
+    @par HttpServer Answers a Request Target With a "#" With 400
+    A request target cannot have a fragment (RFC 9112 section 3.2): @ref HttpServer::HttpServer "HttpServer" answers
+    one with a \c "#" with 400 on HTTP/1.x, HTTP/2 and HTTP/3; 2.x gave the handler the path with the \c "#"
+    (<a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
 
     @par HttpServer Answers Unsupported Request Content-Encoding With HTTP 415
     @ref HttpServer::HttpServer "HttpServer" and @ref RestHandler::RestHandler "RestHandler" now answer an unsupported
@@ -390,10 +600,10 @@
     process-wide module path if the source needs a denied @ref function_domains "functional domain".
 
     @par SqlUtil Requires a Zone When Aligning Populated Date and Time Columns Across Zone Semantics
-    Aligning a populated date or time column to or from a zone-aware type now raises
-    @c TIMESTAMP-ZONE-ALIGNMENT-ERROR unless the @c timestamp_source_zones option gives the zone to convert with;
-    see @ref sqlutil_timestamp_alignment and
-    <a href="https://github.com/qoretechnologies/qore/issues/8684">issue 8684</a>.
+    Aligning a populated date/time column (or PostgreSQL typed-table attribute) across zone semantics, or from a
+    zone-aware type to a session-zone-dependent text/character or numeric target, now raises
+    @c TIMESTAMP-ZONE-ALIGNMENT-ERROR unless @c timestamp_source_zones gives the zone; see @ref sqlutil_timestamp_alignment
+    (<a href="https://github.com/qoretechnologies/qore/issues/8684">issue 8684</a>, <a href="https://github.com/qoretechnologies/qore/issues/8729">8729</a>, <a href="https://github.com/qoretechnologies/qore/issues/8739">8739</a>).
 
     @par Oracle Converts Populated Timestamp Columns Online
     On Oracle, populated tables are converted with @c DBMS_REDEFINITION where eligible; see
@@ -411,6 +621,12 @@
     one reached through private inheritance) that its own hierarchy overrides when an earlier parent class of the
     object's class reaches that parent class first (see @ref multiple_inheritance_order;
     <a href="https://github.com/qoretechnologies/qore/issues/6798">issue 6798</a>).
+
+    @par Connection Information Masks the Passwords of URLs in Option Values
+    Connection information without passwords and ping results give the URLs that option values hold with their
+    passwords masked, as the URL of the connection is; the \c proxy option of an HTTP connection is sensitive and not
+    shown (see @ref ConnectionProvider::AbstractConnection::getInfo() "AbstractConnection::getInfo()";
+    <a href="https://github.com/qoretechnologies/qore/issues/9299">issue 9299</a>).
 
     @par A Connection That Was Never Checked Is Not Up
     A connection is not up until a successful ping or connection proves it up: one that was never checked reports
@@ -646,10 +862,43 @@
     first argument of the Oracle \c in expression is bound (issue #6574).
 
     @par SqlUtil Gives Restricted Code and Code Without Database Access No Other Tables of a Connection
-    In @ref sqlutilintro "SqlUtil", restricted code and code that may not access a database (\c PO_NO_DATABASE) get
-    from a table name or object in a sub-select, join, set operation or recursive query only the table itself, a table
-    object of its connection that was given to them, or, if restricted, a table of a connection that their sandbox
-    created; any other raises \c TABLE-ACCESS-DENIED (see @ref sqlutil_sandbox_table_names; issue #8947).
+    In @ref sqlutilintro "SqlUtil", restricted code, tenants and code that may not access a database
+    (\c PO_NO_DATABASE) get only the tables that they were given or created in a query (else \c TABLE-ACCESS-DENIED)
+    and give a lent table no \c "tablecode" option (see @ref sqlutil_sandbox_table_names; issues #8947 and #8977).
+
+    @par A Lent SqlUtil Object Gives No Connection to Code That Does Not Own It
+    The \c getDatasource(), \c tryExec*(), \c getStatement*(), \c getRowIterator*() and \c setDatasource() methods
+    of SqlUtil, TableMapper, BulkSqlUtil and Schema objects, also through \c methodGate() of the wrappers, raise
+    \c PERMISSION-DENIED for restricted code, tenants and \c PO_NO_DATABASE code that owns neither the object nor its
+    datasource (see @ref sqlutil_sandbox_connection_owner; issue #8977).
+
+    @par A Lent SqlUtil Object Runs No SQL Text of Code That Does Not Own It
+    The SqlUtil table and database methods that take SQL text (ex: \c addTrigger(), \c addCustomCopOperator(),
+    \c addColumn(), \c makeFunction(), \c doDrop(), \c getAlignSql()) or give a table's description objects (ex:
+    \c describe(), \c getIndexes()) raise \c PERMISSION-DENIED for the same code (see
+    @ref sqlutil_sandbox_connection_sql_text; issue #8977).
+
+    @par A Lent SqlUtil Table Is Not Changed Without the Database by Code That Does Not Own It
+    The \c sql_callback_executed option of the SqlUtil table methods (ex: \c getRenameSql()), also through the Table
+    wrapper and a Tables cache, and \c rename(), \c setInDb() and \c setTempScope() raise \c PERMISSION-DENIED for
+    the same code (see @ref sqlutil_sandbox_object_changes; issue #8947).
+
+    @par A SqlUtil Table That Shares Description Objects Keeps Its Connection and Owner
+    \c setDatasource() and \c setDatasourceOwner() of a SqlUtil table raise \c PERMISSION-DENIED for all code while a
+    table cache of one connection and owner links it with another table by a foreign constraint, or for a table and its
+    \c copy() made while it had an index, a foreign constraint or a key that recorded a foreign constraint of another
+    table; other copies and uncached targets share nothing (see @ref sqlutil_sandbox_object_changes; issue #8947).
+
+    @par Subclasses of SqlUtil, TableMapper, BulkSqlUtil and DbDataProvider Classes Lose Access to Their Connections
+    The members that hold their table, database object or statement are \c private:internal; \c getTable() of
+    AbstractDatabase (a driver reimplements \c getTableImpl()), the mappers and the bulk operations, the methods of
+    Tables that take a datasource and those of the DbDataProvider classes that run SQL text are final (see
+    @ref sqlutil_sandbox_subclasses; issue #8977).
+
+    @par A Tenant Uses Its Own and Provided Datasources Only
+    A tenant's SqlUtil and DbDataProvider objects give it the connection and run its SQL on a datasource that it
+    created or that the host transferred or lent to it (@ref SqlUtil::sqlutil_lend_datasource()), and an object on
+    another datasource refuses both (see @ref sqlutil_sandbox_connection_provisioning; issue #8977).
 
     @par A Regular Expression Match Raises INVALID-ENCODING for a String Not Valid in Its Encoding
     Every regular expression match (operators, functions and classes) raises an \c INVALID-ENCODING exception for a
@@ -1223,6 +1472,18 @@
     connection, or is processed before the content (ex: \c Content-Length, \c Host, \c Authorization), raises
     \c SOCKET-SEND-ERROR; see @ref socket_http_fields.
 
+    @par The HTTP/1.1 Send Methods of Socket Refuse a Header Field Name That Is Not an ASCII HTTP Token
+    @ref Qore::Socket::sendHTTPMessage() "Socket::sendHTTPMessage()",
+    @ref Qore::Socket::sendHTTPResponse() "Socket::sendHTTPResponse()" and their variants raise \c SOCKET-SEND-ERROR for
+    a header name that is empty, not an ASCII HTTP token or a pseudo-header field name (earlier versions wrote such a
+    name as given), so an HttpServer handler response with such a header name is not sent; see @ref socket_http_fields.
+
+    @par HTTPClient Refuses a Header Field Name That Is Not an ASCII HTTP Token or Is a Pseudo-Header Field
+    A header name given to @ref Qore::HTTPClient "HTTPClient" (also as a default header) that is empty or has white
+    space, a separator or a character that is not ASCII raises \c HTTP-CLIENT-HEADER-ERROR (\c HTTP-CLIENT-OPTION-ERROR
+    for a default header) instead of being sent, and so does one that starts with \c ":" (a pseudo-header field, which
+    the client sets itself) on every protocol (earlier versions sent it as given); see @ref httpclient_header_names.
+
     @par Mail Is Sent With SMTP Transparency, and a Line Break Cannot Start Another Mail Command or Header
     Messages are always sent with SMTP transparency, header values with line breaks are encoded, and addresses,
     header names, SASL credentials and POP3 commands with characters that would end their line or field raise an
@@ -1301,6 +1562,12 @@
     "AbstractTable::dropCommit()" commit each statement: a PostgreSQL partitioned table is dropped one partition at a
     time within its lock table, and with transactional DDL a failed drop keeps what it dropped;
     @ref SqlUtil::AbstractTable::drop() "AbstractTable::drop()" still runs in the caller's transaction.
+
+    @par Schema Alignments and Drops Without Progress Messages Print Nothing
+    @ref Schema::AbstractSchema::align() "AbstractSchema::align()" and @ref Schema::AbstractSchema::drop()
+    "AbstractSchema::drop()" print nothing at the default verbosity level without progress messages (\c do_msgs
+    @ref False "False"), where they printed the version checks, the progress characters and the reference data
+    summary; see @ref schema_v1_13_0.
 
     @par Stream Socket Binding and Address Reporting
     A stream socket bound on all interfaces is one dual-stack socket on \c "::" (a port in use in either address
@@ -1451,9 +1718,9 @@
       is deprecated in favor of the overload that takes caller-owned string storage
     - \c QoreFile::write() returns \c int64
     - \c QoreProgram::deref() without an \c ExceptionSink releases the Program's own dependency reference with the last
-      reference, and the Program is destroyed once nothing depends on it, instead of at once, so a Program must first
-      be cleared with \c QoreProgram::waitForTerminationAndDeref() or \c QoreProgram::deref(ExceptionSink*) (see
-      \c QoreProgram::deref())
+      reference without clearing the Program, so it is never destroyed and its data's destructors never run; release
+      the final owning reference with \c QoreProgram::waitForTerminationAndDeref(ExceptionSink*), or with
+      \c QoreProgram::deref(ExceptionSink*) if it is stopped, which clear it (see \c QoreProgram::deref())
     - date arithmetic (the operations of \c DateTime and \c DateTimeNode marked \c QORE_DATE_UNCHECKED_DEPRECATED,
       as \c DateTime::add(), and \c DateTimeValueHelper(const QoreValue&, ExceptionSink*)) has overloads with an
       \c ExceptionSink that raise \c INVALID-DATE for a result out of range; the overloads without one are
@@ -1501,8 +1768,8 @@
 
     @par Option Errors for a String Not Valid in Its Encoding Raise the Option Error
     An option given a string that is not valid in its encoding, or a list or a hash that holds one, raises the option
-    error, which describes it without its value (see @ref DataProvider::AbstractDataProvider::getErrorValueDesc()
-    "getErrorValueDesc()"); an option key or a connection name that is not is described without its bytes (see
+    error without its value (see @ref DataProvider::AbstractDataProvider::getErrorValueDesc() "getErrorValueDesc()"),
+    and a name that is not valid in its encoding is described without its bytes (see
     @ref DataProvider::AbstractDataProvider::getErrorName() "getErrorName()") (issue #9006).
 
     @par The TLS Options of HTTPClient Accept Only Booleans, Integers and Boolean Strings
@@ -1527,6 +1794,12 @@
     \c "1"), and raises \c LOCATION-ERROR for a value of any other type (a list, a hash, a float, a number, a binary,
     a date or @ref NULL), which was taken as @ref True "True" or @ref False "False"; see
     @ref filelocationhandler_v3_0 (issue #8897).
+
+    @par File Location Handler Options Are Checked Strictly
+    A \c bool file location option takes a \c bool, an \c int or a boolean string such as \c "no", an \c int option an
+    \c int or a decimal string (not a \c bool, a float or a date such as \c 5s), and a \c file_permissions string with a
+    leading zero is octal (<tt>{file_permissions=0660}</tt> was the decimal 660); see
+    @ref filelocationhandler_option_defaults (issue #8909).
 
     @par Character Encoding Changes
     @parblock
@@ -1826,6 +2099,12 @@
     such an \c "\@" in a path, query or fragment as \c "%40"), unbracketed IPv6 hosts, invalid hosts or zones
     with \c ":" in brackets, \c "[" or \c "]" outside them and schemes without \c "//" (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>).
 
+    @par URLs Read the RFC 6874 Zone Delimiter of an IPv6 Host
+    @ref Qore::parse_url() "parse_url()" reads \c "%25" in an IPv6 host as the RFC 6874 zone delimiter (also in a zone
+    starting with \c "25"; also decoded with @ref Qore::QURL_KEEP_BRACKETS "QURL_KEEP_BRACKETS"), refuses zones with
+    characters other than unreserved ones, and the URLs that %Qore writes, also @ref Util::format_url_host() "format_url_host()"
+    for a host in brackets, give a zone after \c "%25" (see @ref url_ipv6_zones; <a href="https://github.com/qoretechnologies/qore/issues/8789">issue 8789</a>).
+
     @par PostgreSQL Alignment Runs Temporary DDL to Compare Trigger WHEN Conditions
     When a template trigger and the database trigger both have a \c WHEN condition that does not match textually,
     @ref SqlUtil::AbstractTable::getAlignSql() "getAlignSql()" on PostgreSQL deparses the template's condition on the
@@ -1839,10 +2118,10 @@
     (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/8686">issue 8686</a>, <a href="https://github.com/qoretechnologies/qore/issues/9025">issue 9025</a>).
 
     @par Implicit Conversion to UTF-8 Keeps a Leading U+FEFF Character
-    Implicit conversion to UTF-8 (\c +, \c sprintf(), regex matching) now keeps a leading \c U+FEFF character instead
-    of stripping it — e.g. <tt>"" + convert_encoding(chr(0xfeff) + "q", "UTF-16BE")</tt> keeps \c U+FEFF and
-    <tt>/^A/</tt> on a BOM followed by \c U+FEFF and \c "A" is @ref False — while a generic \c "UTF-16" / \c "UTF-32"
-    byte order mark is still removed (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/9024">issue 9024</a>).
+    Implicit conversion to UTF-8 (\c +, \c +=, hash keys, \c sprintf(), regex matching) now keeps a leading
+    \c U+FEFF character instead of stripping it — e.g. <tt>"" + convert_encoding(binary_to_string(&lt;efbbbf71&gt;,
+    "UTF-8"), "UTF-16BE")</tt> gives \c U+FEFF followed by \c "q" — while a generic \c "UTF-16" / \c "UTF-32" byte
+    order mark is still removed (see @ref utf16_byte_order; <a href="https://github.com/qoretechnologies/qore/issues/9024">issue 9024</a>).
 
     @par FileLocationHandler Refuses a File Location With a NUL Byte
     The @ref filelocationhandlerintro "FileLocationHandler" module refuses a file location with a NUL byte (as any
@@ -1879,18 +2158,96 @@
     \c startPollCustomGetToken() can raise \c RESTCLIENT-TOKEN-REQUEST-IN-PROGRESS, and a request made during another
     thread's token request on the same client does not follow redirects (see @ref restclient_token_redirects).
 
+    @par The Type Caches of REST Schema Objects Are Private
+    The \c dataType and \c orNothingDataType members of REST schema objects are private: read the cached types with
+    @ref RestSchemaValidator::AbstractRestSchemaObject::getCachedDataType() "AbstractRestSchemaObject::getCachedDataType()"
+    (<a href="https://github.com/qoretechnologies/qore/issues/8966">issue 8966</a>).
+
     @par HTTPClient Refuses Control Characters in Credentials
     @ref Qore::HTTPClient::setUserPassword() "HTTPClient::setUserPassword()", @ref Qore::HTTPClient::setProxyUserPassword()
     "setProxyUserPassword()", the \c username and \c password options and URL credentials now refuse control characters,
     DEL and NEL with \c HTTP-CLIENT-URL-ERROR or \c HTTP-CLIENT-OPTION-ERROR; only NUL was refused before
     (<a href="https://github.com/qoretechnologies/qore/issues/9093">issue 9093</a>).
 
+    @par HTTPClient Decodes URL Credentials
+    @ref Qore::HTTPClient "HTTPClient" and the HTTP modules percent-decode URL credentials (2.x sent them as given)
+    and refuse ones that decode to invalid UTF-8 (\c "100%ab"), a control character or a user name with \c ':';
+    @ref Qore::HTTPClient::getURL() "getURL()" and @ref Qore::HTTPClient::getProxyURL() "getProxyURL()" encode them
+    (@ref httpclient_url_userinfo; <a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>).
+
+    @par Overload Ties at Run Time Are Broken by Exact Matches
+    A call resolved at run time (an untyped argument, a call reference or @ref Qore::call_function() "call_function()")
+    now prefers, among variants with the same score, the one with more arguments that match their parameters exactly,
+    as a call resolved at parse time does, so it can call another variant than %Qore 2 did (see
+    @ref overloading_untyped_containers; <a href="https://github.com/qoretechnologies/qore/issues/8993">issue 8993</a>).
+
+    @par Oracle Tables Without the oracle Module Raise MISSING-ORACLE-DRIVER
+    Creating an Oracle table object of the @ref oraclesqlutilbaseintro "OracleSqlUtilBase" module when the \c oracle
+    module is not loaded raises \c MISSING-ORACLE-DRIVER instead of the internal \c RUNTIME-OVERLOAD-ERROR that
+    %Qore 2 raised (see @ref oracle18).
+
+    @par A Failing ServerSentEventHandler Heartbeat Message Override No Longer Ends the Connection
+    An override of \c getHeartbeatMessage() in a subclass of
+    @ref ServerSentEventHandler::ServerSentEventHandler "ServerSentEventHandler" that raises an exception, or returns
+    text that cannot be converted to UTF-8, gets a warning and the \c heartbeat_msg message; in release 2.2.1 it ended
+    the connection.  An empty string skips that heartbeat, as in release 2.2.1.
+
     @subsection qore_3_0_0_new_features New Features in Qore
+
+    @par Identity Functions That Call No Method of the Object
+    @ref Qore::get_object_unique_hash() "get_object_unique_hash()" and @ref Qore::has_callable_method()
+    "has_callable_method()" answer for an object without calling a method of its class, also one that declares a method
+    of the same name (<a href="https://github.com/qoretechnologies/qore/issues/9099">issue 9099</a>).
+
+    @par Per-Program Output
+    @ref Qore::Program::setOutput() "Program::setOutput()" lets an embedding application receive standard output
+    and error from a Program and its background threads on a queue.
+
+    @par Per-Allocation Transaction IDs on DatasourcePool and Datasource
+    @ref Qore::SQL::DatasourcePool::currentThreadTransactionId() "DatasourcePool::currentThreadTransactionId()",
+    @ref Qore::SQL::Datasource::currentThreadTransactionId() "Datasource::currentThreadTransactionId()", and
+    @ref Qore::SQL::AbstractDatasource::currentThreadTransactionId() "AbstractDatasource::currentThreadTransactionId()"
+    return a per-allocation transaction ID for the current thread (@ref Qore::Option::HAVE_DATASOURCE_TRANSACTION_ID; <a href="https://github.com/qoretechnologies/qore/issues/9337">issue 9337</a>).
+
+    @par A Sandbox Can Refuse SQL Text
+    @ref Qore::SandboxManager::setRawSqlAllowed() "SandboxManager::setRawSqlAllowed(False)" refuses SQL text to the code
+    that a sandbox governs, also on datasources that it owns and in the SQL fragments and names of structured
+    requests, while the library's structured operations still work (see @ref sandbox_raw_sql and
+    @ref sqlutil_sandbox_sql_fragments; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
+
+    @par TLS Exporter Values and Channel Binding
+    @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()" returns exporter values of a TLS connection (RFC 9266
+    \c tls-exporter channel binding), which @ref Qore::Socket::getQuicTlsExporter() "getQuicTlsExporter()" gives for a
+    QUIC session, and the socket of an @ref httpserverintro "HttpServer" request for its own connection
+    (<a href="https://github.com/qoretechnologies/qore/issues/9152">issue 9152</a>).
+
+    @par HTTP Server Frames With a Marker
+    The HTTP server modules give a handler a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" in each frame
+    around its code that the handler can verify, so that it can give a context only to the server's frames (see
+    @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>).
+
+    @par Redeclaring a Constant of a Required Module
+    A module, or code outside a module, can declare a public constant of a module that it requires again with the same
+    value, which Qore 2.2.1 refused for every constant; another value is a parse error that names both modules (see
+    @ref user_module_inherited_exports; <a href="https://github.com/qoretechnologies/qore/issues/9159">issue 9159</a>).
+
     @par Notification of Abandoned Protocol Upgrades
     @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "AbstractHttpRequestHandler::upgradeAbandoned()" is
     called once for each protocol upgrade or dedicated HTTP/2 or HTTP/3 stream that a handler answered for but that
     was never started, so that the handler can release what it reserved for it
     (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>).
+
+    @par Trusted Authenticators Name the Credential Query Parameters That Restricted Handlers Do Not Get
+    @ref HttpServer::AbstractAuthenticator::getPlatformCredentialQueryParams() "AbstractAuthenticator::getPlatformCredentialQueryParams()"
+    names the query parameters that a trusted authenticator reads; restricted code gets the request without them on
+    every protocol, and the message body unchanged (see @ref httpserverutil_request_credentials;
+    <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
+
+    @par Whether an Object Was Created Under a Sandbox
+    @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()" tells whether an object itself
+    was created while a sandbox governed its creating code, without looking at its members or its class, and fails
+    closed (see @ref Qore::Option::HAVE_SANDBOX_GOVERNED_OBJECT_QUERY "HAVE_SANDBOX_GOVERNED_OBJECT_QUERY";
+    <a href="https://github.com/qoretechnologies/qore/issues/9328">issue 9328</a>).
 
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
@@ -1903,6 +2260,16 @@
     \c ssl_pinned_cert option of @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" and of the HTTP, REST and
     WebSocket clients and connections accept a TLS server only if its certificate is the pinned one
     (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>).
+
+    @par Per-Connection CA Certificates
+    The \c ssl_ca_file and new \c ssl_ca_cert_data connection options of @ref ConnectionProvider::HttpConnection
+    "HttpConnection" and the connections based on it, and of the IMAP, POP3, SMTP, Redis, Memcached and MLLP schemes,
+    give the CA certificates that the server is verified against, and only those
+    (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>).
+
+    @par TLS Certificate Pinning Option
+    The @ref Qore::Option::HAVE_SSL_PINNED_CERT "HAVE_SSL_PINNED_CERT" option and parse define mark that certificate
+    pinning is available (<a href="https://github.com/qoretechnologies/qore/issues/9223">issue 9223</a>).
 
     @par URL Schemes in Messages
     @ref Qore::get_masked_url_scheme() "get_masked_url_scheme()" returns the scheme of a parsed URL for a message or a
@@ -1928,6 +2295,12 @@
     can call the class's methods instead of getting \c OBJECT-ALREADY-DELETED (see Destructor Methods in the C++ API
     docs; <a href="https://github.com/qoretechnologies/qore/issues/8753">issue 8753</a>).
 
+    @par Builtin Constructors Can Give Arguments to the Constructors of Their Base Classes
+    \c QoreClass::setConstructorRunsBaseClassConstructors() and \c QoreObject::execBaseClassConstructors() (C++ API,
+    \c _QORE_HAS_BUILTIN_BASE_CLASS_CONSTRUCTOR_ARGS) let the builtin constructor of a class run the constructors of
+    its base classes itself, with arguments that it chooses from its own (see Constructor Methods in the C++ API docs;
+    <a href="https://github.com/qoretechnologies/qore/issues/8874">issue 8874</a>).
+
     @par DBI Drivers Check Their Own Reconnects Against the Sandbox
     \c qore_dbi_check_reconnect() (C++ API, \c QORE_HAS_DBI_CHECK_RECONNECT) lets a DBI driver check a reconnect that it
     makes on its own with the sandbox policies in force then, as an open of the connection is checked (see
@@ -1951,8 +2324,8 @@
 
     @par Hashdecls Created at Runtime from Field Metadata
     @ref Qore::Reflection::TypedHash::create() "TypedHash::create()" builds an unnamed, sealed hashdecl from field
-    metadata for code that learns a record's shape only at runtime (SQL projections, SOAP types); create one for each
-    schema, not for each row
+    metadata known only at runtime (SQL projections, SOAP types); create one for each schema, not for each row, and
+    watch @ref Qore::Reflection::TypedHash::getRuntimeCount() "getRuntimeCount()"
     (<a href="https://github.com/qoretechnologies/qore/issues/2152">issue 2152</a>).
 
     @par Data Breakpoints
@@ -2062,10 +2435,10 @@
     @ref date_truncation_and_rounding; <a href="https://github.com/qoretechnologies/qore/issues/2947">issue 2947</a>).
 
     @par Sandboxing Errors Name the Restriction
-    The errors of a class (also of a call of its static methods), or of a constant, that the sandboxing restrictions
-    refuse name the functional domain and the parse option that refuses it, as those of functions do, for example
-    <tt>functional domain: FILESYSTEM (restricted by PO_NO_FILESYSTEM)</tt> (see @ref sandboxing;
-    <a href="https://github.com/qoretechnologies/qore/issues/152">issue 152</a>).
+    The errors of a class (also of a class that inherits it, a call of its static methods or a reference to one), or of
+    a constant, that the sandboxing restrictions refuse name the functional domain and the parse option that refuses
+    it, as those of functions do, for example <tt>functional domain: FILESYSTEM (restricted by PO_NO_FILESYSTEM)</tt>
+    (see @ref sandboxing; <a href="https://github.com/qoretechnologies/qore/issues/152">issue 152</a>).
 
     @par Deprecated Classes
     A class can be declared \c deprecated, and each reference to it by name in parsed code then raises a
@@ -2099,6 +2472,12 @@
     additive in module API 2.4;
     <a href="https://github.com/qoretechnologies/qore/issues/8856">issue 8856</a>).
 
+    @par Reflection of Declarations of Deleted Programs in the C++ API
+    Binary modules find the namespace of a declaration in a Program with \c qore_program_find_decl_namespace() and
+    retain the Program that declares a typed hash with \c TypedHashDecl::getProgramDepRef()
+    (\c _QORE_HAS_TYPED_HASH_DECL_PROGRAM_DEP_REF), as either can be deleted in another thread (additive in module API
+    2.4; <a href="https://github.com/qoretechnologies/qore/issues/8591">issue 8591</a>).
+
     @par Waiting in an Asynchronous I/O Callback
     @ref Qore::AsyncIoController::inCallback() "AsyncIoController::inCallback()" reports whether the caller is in a callback that a flush waits for, and
     @ref Qore::AsyncIoController::waitOutsideCallback() "waitOutsideCallback(flusher_tid, wait, ...)" requires the \c THREAD_CONTROL
@@ -2118,6 +2497,12 @@
     The @ref Qore::QSF_DATA_ONLY "QSF_DATA_ONLY" serialization flag rejects an object anywhere in the value with
     \c SERIALIZATION-ERROR before any code of its class runs, so the data never represents an object (see
     @ref serializable_data_only; <a href="https://github.com/qoretechnologies/qore/issues/7973">issue 7973</a>).
+
+    @par Module API for Runtimes That Enforce Restriction Classes
+    A module declares the restriction classes that its runtime enforces (\c qore_module_declare_enforced_domains(),
+    \c QoreClass::setEnforcedDomains(), additive in module API 2.4, \c QORE_HAVE_UNCONTROLLED_API_ENFORCEMENT) and
+    records its callers with \c QoreCallerRestrictionSnapshot (see @ref uncontrolled-api-restriction-classes;
+    <a href="https://github.com/qoretechnologies/qore/issues/7832">issue 7832</a>).
 
     @par Direct Module Requirements in the Module Hash
     @ref Qore::get_module_hash() "get_module_hash()" reports the direct requirements of each module as
@@ -2194,7 +2579,9 @@
 
     @par Registered Objects
     The objects of the values of process-wide registrations are marked as registered: code that a sandbox governs
-    changes them only with plain data or registered objects, also through a reference that it kept (@ref sandbox_registered_objects; <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>).
+    changes them only with plain data or registered objects, also through a reference that it kept; other code assigns
+    elements of their members' lists and hashes in place unless the marking waits for another thread, so that weak
+    references to them see the change and readers in other threads synchronize as for any object (@ref sandbox_registered_objects, @ref sandbox_registered_element_writes; <a href="https://github.com/qoretechnologies/qore/issues/7882">issue 7882</a>, <a href="https://github.com/qoretechnologies/qore/issues/9408">issue 9408</a>).
 
     @par Published Objects
     @ref Qore::SandboxManager::freezePublishedObjects() "SandboxManager::freezePublishedObjects()" and
@@ -2532,8 +2919,10 @@
       @ref strict-warnings "%strict-warnings", \c --strict-warnings or \c WARN_STRICT
       (<a href="https://github.com/qoretechnologies/qore/issues/55">issue 55</a>,
       <a href="https://github.com/qoretechnologies/qore/issues/188">issue 188</a>)
-    - zero-cost \c \@assert and \c \@debug statements, compiled only with @ref enable-debug "%enable-debug"
-      (<a href="https://github.com/qoretechnologies/qore/issues/5018">issue 5018</a>)
+    - zero-cost \c \@assert and \c \@debug statements, compiled only with @ref enable-debug "%enable-debug", which
+      cannot declare global variables, nor local variables in their expressions (see @ref enable-debug;
+      <a href="https://github.com/qoretechnologies/qore/issues/5018">issue 5018</a>,
+      <a href="https://github.com/qoretechnologies/qore/issues/9184">9184</a>, <a href="https://github.com/qoretechnologies/qore/issues/9359">9359</a>)
     - new @ref enums "enum" and @ref typedef_keyword "typedef" keywords for type-safe enumerations and type aliases
     - new type syntax: @ref code_complex_type "typed callables", @ref union_type "union types",
       @ref auto_no_narrow "auto!" without type narrowing, and @ref date_type "absolute and relative date types"
@@ -2728,6 +3117,12 @@
     with @ref Qore::SandboxManager::transferObjectToCaller(); see @ref sandbox_object_ownership
     (<a href="https://github.com/qoretechnologies/qore/issues/6842">issue 6842</a>).
 
+    @par The Host Hands Objects to a Sandboxed Program
+    @ref Qore::SandboxManager::transferObjectToProgram() hands an object that the host created to the code of a
+    sandboxed %Program, such as a datasource provisioned for a tenant; a datasource given to a tenant gives it the
+    connection, including SQL text, while lent objects give neither (see @ref sqlutil_sandbox_sql_text;
+    <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
+
     @par Sandboxed Code Reads Only the Non-Public State of the Objects That Its Sandbox Created
     At tenant isolation, the code of a class that sandboxed code declared cannot read a non-public member of an object
     that its sandbox did not create, whole-object reads show it the public members only, and a copy keeps the source's
@@ -2757,10 +3152,10 @@
     (<a href="https://github.com/qoretechnologies/qore/issues/6852">issue 6852</a>).
 
     @par The Immediate Caller of Library Code
-    @ref Qore::SandboxManager::getImmediateCaller() and @ref Qore::SandboxManager::isImmediateCallerModule() tell
-    library code which code called it immediately (module code that serves its caller, or a callback of restricted
-    code), so that it hands a capability only to code of a given module; see @ref sandbox_immediate_caller
-    (<a href="https://github.com/qoretechnologies/qore/issues/7302">issue 7302</a>).
+    @ref Qore::SandboxManager::getImmediateCaller() and related methods tell library code which code called it,
+    directly or through given library modules (see @ref sandbox_immediate_caller;
+    <a href="https://github.com/qoretechnologies/qore/issues/7302">issue 7302</a>,
+    <a href="https://github.com/qoretechnologies/qore/issues/8966">issue 8966</a>).
 
     @par The Tenant of an Object's Class
     Library code can identify the sandboxed %Program whose code declares the class of an object, to mark what such an
@@ -2858,8 +3253,9 @@
 
     @par Private Certificate Authorities for TLS Clients
     @ref Qore::Socket::setSslCaLocations() "Socket::setSslCaLocations()" and the \c ssl_ca_file and \c ssl_ca_path
-    options of @ref Qore::HTTPClient::constructor() "HTTPClient::constructor()" set the CA certificates that server
-    certificates are verified against.
+    options of @ref Qore::HTTPClient::constructor() "HTTPClient::constructor()" and of
+    @ref ConnectionProvider::HttpConnection "HTTP connections" set the CA certificates that server certificates are
+    verified against (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>).
 
     @par Complete Certificate Serial Numbers
     The new @ref Qore::SSLCertificate::getSerialNumberHex() "SSLCertificate::getSerialNumberHex()" returns serial
@@ -2951,6 +3347,17 @@
     @ref Qore::ThreadCpuTimeInfo "ThreadCpuTimeInfo" hashes) expose OS per-thread CPU time on Linux and macOS
     (<a href="https://github.com/qoretechnologies/qore/issues/8776">issue 8776</a>).
 
+    @par SandboxManager Default Policy for Binding and Listening
+    @ref Qore::SandboxManager::setNetworkBindDefaultPolicy() "SandboxManager::setNetworkBindDefaultPolicy()" sets a
+    default policy for binds separate from the one for connections, denied by default for tenant isolation and the
+    lockdown and web-safe presets; it counts as network restriction, and a wildcard bind is refused beside a denied
+    range; see @ref sandbox_net_rules (<a href="https://github.com/qoretechnologies/qore/issues/9158">issue 9158</a>).
+
+    @par Rewriting the Chained Exceptions of a Rethrown Exception
+    @ref Qore::set_exception_chain() "set_exception_chain()" replaces or removes the exceptions chained to the
+    exception being handled before a @ref rethrow "rethrow", so that a masking boundary can mask them too; see
+    @ref exception_chain (<a href="https://github.com/qoretechnologies/qore/issues/8755">issue 8755</a>).
+
     @subsection qore_3_0_0_deprecated Deprecated Features
     - <b>integer parse option constants</b>: the \c PO_* integer constants are deprecated in favor of
       @ref Qore::ParseOptions, which holds all 128 option bits; the constants of options beyond bit 63 are \c 0
@@ -2987,19 +3394,29 @@
       - see @ref asyncsocketio_3_0 for all changes
 
     - @ref awsrestclientintro "AwsRestClient" module
+      - an explicit host and port in the connection URL are preserved (see @ref awsrestclientv1_7)
       - the full AWS credential chain (environment, ECS task role, IMDSv2 and STS \c AssumeRole)
       - signed raw-body requests for schema-driven AWS integrations
       - the clients and connections verify TLS peers by default (see @ref awsrestclient_tls_verification)
-      - see @ref awsrestclientv1_4 for all changes
+      - an \c aws_region or \c aws_sts_region that is not the name of an AWS region raises
+        \c CONNECTION-OPTION-ERROR, where 2.x accepted it and built the host of the signed requests from it
+        (@ref AwsRestClient::AwsRestClientBase::isRegionName() "isRegionName()";
+        <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
+      - see @ref awsrestclientv1_5 and @ref awsrestclientv1_4 for all changes
 
     - @ref bulksqlutilintro "BulkSqlUtil" module
       - the opt-in \c bulk_load policy for driver-native inserts
       - bulk operations report themselves as @ref bulk_bounded_streams "bounded streams"
-      - see @ref bulksqlutil_v1_6 for all changes
+      - a bulk operation that restricted code or a tenant was only lent gives it no connection or statement, and code
+        whose sandbox refuses SQL text creates no bulk operation subclass of its own (see
+        @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      - see @ref bulksqlutil_v1_7 and @ref bulksqlutil_v1_6 for all changes
 
     - @ref cdsrestclientintro "CdsRestClient" module
+      - an explicit host and port in the connection URL are preserved (see @ref cdsrestclientv2_3)
       - Microsoft Dynamics 365 Business Central connections (\c bcrests scheme)
-      - see @ref cdsrestclientv2_2 for all changes
+      - see @ref cdsrestclientv2_3 and @ref cdsrestclientv2_2 for all changes
 
     - @ref cdsrestdataproviderintro "CdsRestDataProvider" module
       - Business Central data providers, polling event providers for Dynamics 365 entities, and DataProvider
@@ -3013,6 +3430,12 @@
       - see @ref cdsrestdataprovider_v2_2 for all changes
 
     - @ref csvutilintro "CsvUtil" module
+      - added the opt-in \c source_row option to @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" and
+        @ref CsvUtil::AbstractCsvIterator "AbstractCsvIterator" to report each record's 1-based physical starting line
+        number (<a href="https://github.com/qoretechnologies/qore/issues/9349">issue 9349</a>)
+      - a @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider" made from a path or from data can be searched again
+        and from any thread: it opens its input for each search and keeps none open in between
+        (<a href="https://github.com/qoretechnologies/qore/issues/9422">issue 9422</a>)
       - CSV data is written and read as RFC 4180 by default (see @ref qore_3_0_0_compatibility)
       - the writers can quote fields by type and write a field without a value without quotes, so that it can be told
         apart from an empty string (see @ref csvwriter_quoting)
@@ -3022,6 +3445,13 @@
       - see @ref csvutil_v1_12 for all changes
 
     - @ref connectionproviderintro "ConnectionProvider" module
+      - FTP URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
+      - the tests of a module can check that the options of its connection schemes that hold credentials are declared
+        sensitive (see @ref ConnectionProvider::ConnectionSchemeOptionAudit "ConnectionSchemeOptionAudit";
+        <a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
+      - an @ref ConnectionProvider::InvalidConnection "InvalidConnection" no longer shows its options, which can hold
+        credentials, in its information without passwords
+        (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
       - polling pings and asynchronous requests of HTTP-based connections use non-blocking
         @ref httpclientiointro "HttpClientIo" I/O with HTTP/2 and HTTP/3; the \c http_version option accepts
         \c "auto" (the default), \c "2.0" and \c "3.0"
@@ -3046,15 +3476,43 @@
       - @ref ConnectionProvider::PollingConnectionMonitor "PollingConnectionMonitor" bounds and cancels the start of
         a ping and can be stopped with a timeout that reports the ping tasks still running (see
         @ref pcm_start_contract; <a href="https://github.com/qoretechnologies/qore/issues/8842">issue 8842</a>)
-      - see @ref connectionprovider_3_1 for all changes
+      - a sandboxed lookup of a pending scheme leaves the host's pending initialization as it is, and waits for
+        another thread's initialization are seen by deadlock detection (see @ref connectionprovider_3_2;
+        <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+      - see @ref connectionprovider_3_9, @ref connectionprovider_3_8, @ref connectionprovider_3_7,
+        @ref connectionprovider_3_6, @ref connectionprovider_3_5, @ref connectionprovider_3_4,
+        @ref connectionprovider_3_3, @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all
+        changes
+
+        @ref connectionprovider_3_2 and
+        @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
+      - actions whose caller supplies SQL text declare
+        @ref DataProvider::DataProviderActionBaseInfo::raw_sql "DataProviderActionBaseInfo::raw_sql"
+        (including \c DbDataProvider \c select-sql and \c exec-sql) so sandbox-governed callers are not offered them
+        (<a href="https://github.com/qoretechnologies/qore/issues/8935">issue 8935</a>)
+      - @ref DataProvider::dp_get_all_expression_info() "dp_get_all_expression_info()" accepts a locale for
+        expression and argument labels and descriptions from the Qore app catalog
+      - the tests of a module can check that the options of its data providers that hold credentials are declared
+        sensitive (see @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit";
+        <a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
       - delivery actions can publish @ref DataProvider::DataProviderMessageFormat "message formats" and validate
         a saved form against the installed action, destination variant, and current option values
       - @ref dpql_list_functions "DPQL list functions" flatten and group lists, select records by extreme keys, and compute percentiles
       - @ref dpql_list_reducers "DPQL list reducers" compute totals, averages, and extrema over values or record fields
+      - @ref dpql_strict_functions "DPQL strict parsing functions" parse integers, numbers and dates (with a list of
+        masks, also for \c toDate) and raise an error for invalid input instead of giving \c 0
+        (<a href="https://github.com/qoretechnologies/qore/issues/9374">issue 9374</a>)
+      - @ref dpql_strict_functions "DPQL expressions" test types, give durations in milliseconds, parse booleans
+        strictly and format values with a format string that must be written as a literal in the expression, which
+        @ref DataProvider::AbstractDataProvider::getLiteralArgIssues() "getLiteralArgIssues()" checks before templates
+        are expanded (<a href="https://github.com/qoretechnologies/qore/issues/9391">issue 9391</a>)
       - the process-wide registration and setter APIs declare the \c PROCESS @ref function_domains "functional domain"
         (<a href="https://github.com/qoretechnologies/qore/issues/5803">issue 5803</a>)
+      - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - code parsed with \c PO_NO_PROCESS_CONTROL can no longer call \c registerChild(), \c addCatalogChangeListener(),
         or \c removeCatalogChangeListener(); these APIs now declare the \c PROCESS_CONTROL @ref function_domains "functional domain"
       - added DPQL, the Data Provider Query Language (see @ref dataprovider_dpql)
@@ -3063,6 +3521,9 @@
       - @ref DataProvider::DataProviderBaseInfo::supports_refusal_redelivery "supports_refusal_redelivery"
         reports whether the source redelivers a refused event for file pollers, FTP pollers, and watch providers
       - watch data providers persist delivery checkpoints (see @ref dataprovider_watch)
+      - \c getAppAction() and \c getAppActionEx() can now return registered actions without building their
+        @ref dataprovider_deferred_output_types "deferred output types", so processing, billing and option
+        lookups work even when the output type cannot be built
       - a module can register actions to be built on first use, and the provider modules generating actions
         from REST API descriptions do, so loading them no longer builds their actions (see
         @ref dataprovider_lazy_actions)
@@ -3085,17 +3546,45 @@
         <a href="https://github.com/qoretechnologies/qore/issues/7777">issue 7777</a>)
       - a synchronous @ref DataProvider::DataProviderPipeline "DataProviderPipeline" processes the records of an
         iterator instead of hanging (<a href="https://github.com/qoretechnologies/qore/issues/7793">issue 7793</a>)
-      - see @ref dataprovider_v3_12 for all changes
+      - the queues of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" process their records at the
+        same time (see @ref dataprovider_pipeline_threads;
+        <a href="https://github.com/qoretechnologies/qore/issues/9476">issue 9476</a>)
+      - when a branch of a @ref DataProvider::DataProviderPipeline "DataProviderPipeline" fails, another branch's
+        refusal of the records submitted after the abort is no longer reported as an additional error
+        (<a href="https://github.com/qoretechnologies/qore/issues/9477">issue 9477</a>)
+      - app, action, scheme, type and factory lookups and DPQL load no module for code that a sandbox governs
+        (see @ref dataprovider_v3_15;
+        <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+      - record creation raises a sandbox or security policy denial with its own code, not \c CREATE-RECORD-ERROR
+        (see @ref dataprovider_v3_16; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      - an @ref DataProvider::Observer "Observer" or a type cannot replace or pass for another one by declaring
+        \c uniqueHash() (see @ref dataprovider_v3_24;
+        <a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
+      - see @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22, @ref dataprovider_v3_21,
+        @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
+        @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
+        @ref dataprovider_v3_12 for all changes
 
     - @ref datasourceproviderintro "DatasourceProvider" module
       - @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()" returns a connection string and, for eligible
         @ref datasourceprovider_raw_datasources "host-configured providers", a snapshot identifying the host's choice
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
         (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
+      - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      - see @ref datasourceprovider_1_3 and @ref datasourceprovider_1_2 for all changes
 
     - @ref dbdataproviderintro "DbDataProvider" module
+      - the \c datasource option of the data providers is declared sensitive, as a connection string holds the
+        password of the database (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
       - the @ref DbDataProvider::DatasourceConnection "DatasourceConnection" class for \c db:// connections
-      - see @ref dbdataprovider_v2_5 for all changes
+      - a lent provider gives restricted code or a tenant no connection, SQL text follows the connection's owner, and
+        code whose sandbox refuses SQL text creates no provider subclass of its own (see @ref sqlutil_sandbox_sql_text;
+        <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      - see @ref dbdataprovider_v2_11, @ref dbdataprovider_v2_10, @ref dbdataprovider_v2_9, @ref dbdataprovider_v2_8,
+        @ref dbdataprovider_v2_7, @ref dbdataprovider_v2_6 and @ref dbdataprovider_v2_5 for all changes
 
     - @ref debugcmdlineintro "DebugCmdLine" module
       - conditional breakpoints, logpoints, exception filters, the \c eval command and the commands of other
@@ -3111,6 +3600,9 @@
       - stopped threads read and set variables and evaluate expressions; breakpoints have conditions, hit conditions
         and log messages
       - data breakpoints, which all clients share (see @ref debugging_data_breakpoints)
+      - code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" cannot subclass its class, a
+        debugger class, nor call its static method that changes a Program
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - see @ref dc_v0_1_3 for all changes
 
     - @ref debugutilintro "DebugUtil" module
@@ -3122,10 +3614,12 @@
       - see @ref Discorddataprovider_v2_1 for all changes
 
     - @ref discordrestclientintro "DiscordRestClient" module
+      - an explicit host and port in the connection URL are preserved (see @ref discordrestclientv1_2)
       - see @ref discordrestclientv1_1 for all changes
 
     - @ref discordwebsocketclientintro "DiscordWebSocketClient" module
-      - see @ref discordwebsocketclientv1_2 for all changes
+      - see @ref discordwebsocketclientv1_4, @ref discordwebsocketclientv1_3 and @ref discordwebsocketclientv1_2
+        for all changes
       - declares the \c THREAD_CONTROL @ref function_domains "domain": its threads start for a caller restricted with
         @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" and run under the caller's sandbox
 
@@ -3135,7 +3629,8 @@
       - see @ref elasticsearchdataprovider_v1_3 for all changes
 
     - @ref empathicbuildingdataproviderintro "EmpathicBuildingDataProvider" module
-      - see @ref empathicbuildingdataprovider_v1_2 for all changes
+      - see @ref empathicbuildingdataprovider_v1_4, @ref empathicbuildingdataprovider_v1_3 and
+        @ref empathicbuildingdataprovider_v1_2 for all changes
 
     - @ref filedataproviderintro "FileDataProvider" module
       - the get request takes the \c encoding_errors field for text (see @ref encoding_errors)
@@ -3147,6 +3642,10 @@
       - see @ref filedataprovider_v2_2 for all changes
 
     - @ref filelocationhandlerintro "FileLocationHandler" module
+      - FTP URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
+      - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of an HTTP or REST location has the response
+        headers masked (see @ref filelocationhandler_v3_1;
+        <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - \c http(s):// and \c rest(s):// locations use @ref httpclientiointro "HttpClientIo" and
         @ref restclientiointro "RestClientIo" (HTTP/1.1, HTTP/2 and HTTP/3)
         (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
@@ -3164,7 +3663,11 @@
         a float, a date or @ref NULL) raises \c LOCATION-ERROR instead of being taken as @ref True "True" or
         @ref False "False" (see @ref filelocationhandler_v3_0;
         <a href="https://github.com/qoretechnologies/qore/issues/8897">issue 8897</a>)
-      - see @ref filelocationhandler_v3_0 for all changes
+      - the \c bool and \c int options of the handlers are checked strictly, in location strings and in the options of
+        the read and write methods (see @ref filelocationhandler_option_defaults;
+        <a href="https://github.com/qoretechnologies/qore/issues/8909">issue 8909</a>)
+      - see @ref filelocationhandler_v3_4, @ref filelocationhandler_v3_3, @ref filelocationhandler_v3_2,
+        @ref filelocationhandler_v3_1 and @ref filelocationhandler_v3_0 for all changes
 
     - @ref filepollerintro "FilePoller" module
       - uses the \c start_thread capability of the code that a host runs
@@ -3197,9 +3700,13 @@
     - @ref ftpclientdataproviderintro "FtpClientDataProvider" module
       - the \c get-file request takes the \c encoding_errors field for text (see @ref encoding_errors)
         (<a href="https://github.com/qoretechnologies/qore/issues/6604">issue 6604</a>)
+      - \c stat and \c delete read file sizes with @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I
+        before \c SIZE) so servers that refuse \c SIZE in ASCII mode no longer misclassify regular files
+        (<a href="https://github.com/qoretechnologies/qore/issues/9356">issue 9356</a>)
       - see @ref ftpclientdataprovider_v2_1 for all changes
 
     - @ref ftppollerintro "FtpPoller" module
+      - URL user information is decoded once and omitted from poller logs (see @ref ftppollerv2_4)
       - takes entry types from @ref ftppollerentries "machine-readable listings" when the server advertises MLST
       - uses the \c start_thread capability of the code that a host runs
         (@ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope")
@@ -3220,27 +3727,49 @@
         (see @ref ftppollererrors; <a href="https://github.com/qoretechnologies/qore/issues/7995">issue 7995</a>)
       - a host can close a poller and know when its last file event has returned (see @ref ftppoller_close;
         <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
-      - see @ref ftppollerv2_2 for all changes
+      - fixed a \c RUNTIME-TYPE-ERROR when polling an empty or non-matching directory with \c MLSD and a file mask,
+        which delayed the next poll by \c error_delay instead of \c poll_interval
+        (<a href="https://github.com/qoretechnologies/qore/issues/9361">issue 9361</a>)
+      - reads file sizes with @ref Qore::FtpClient::size() "FtpClient::size()" (\c TYPE \c I before \c SIZE) so
+        servers that refuse \c SIZE in ASCII mode no longer skip every file; non-\c 550 \c SIZE failures now raise
+        \c FTP-SIZE-ERROR instead of \c FTP-ERROR
+        (<a href="https://github.com/qoretechnologies/qore/issues/9356">issue 9356</a>)
+      - added the \c binary (\c bool, default @ref Qore::True "True", unlike \c SftpPoller) and validated \c encoding
+        (\c *string) options to @ref FtpPoller::FtpPoller "FtpPoller" and its data providers; a previously ignored
+        \c binary = @ref Qore::False "False" option now delivers a \c string, with matching event type info
+        (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
+      - see @ref ftppollerv2_4, @ref ftppollerv2_3 and @ref ftppollerv2_2 for all changes
+
+    - @ref ftppollerutilintro "FtpPollerUtil" module
+      - added @ref FtpPoller::FtpPollerBinaryFileEventInfoDataType and
+        @ref FtpPoller::FtpPollerTextFileEventInfoDataType and an optional \a data_type parameter to
+        @ref FtpPoller::FtpPollerFileEventInfoDataType::constructor()
+        (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
+      - see @ref ftppollerutilv1_1 for all changes
 
     - @ref gmaildataproviderintro "GmailDataProvider" module
       - draft, label, trash and metadata actions, and reply options for \c send-message
-      - see @ref gmaildataprovider_v1_2 for all changes
+      - see @ref gmaildataprovider_v1_3 and @ref gmaildataprovider_v1_2 for all changes
 
     - @ref googlecalendardataproviderintro "GoogleCalendarDataProvider" module
       - see @ref googlecalendardataprovider_v2_1 for all changes
 
     - @ref googledataproviderintro "GoogleDataProvider" module
       - Discovery documents are fetched with the TLS peer verified
-      - see @ref googledataprovider_v2_2 for all changes
+      - see @ref googledataprovider_v2_3 and @ref googledataprovider_v2_2 for all changes
 
     - @ref googlerestclientintro "GoogleRestClient" module
       - the clients and connections verify TLS peers by default (see @ref googlerestclient_tls_verification)
       - see @ref Googlerestclientv1_0_1 for all changes
 
     - @ref httpclientdataproviderintro "HttpClientDataProvider" module
+      - the argument of an \c HTTP-CLIENT-RECEIVE-ERROR exception has the response headers masked
+        (see @ref httpclientdataprovider_v1_3;
+        <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - requests are made with an @ref httpclientiointro "HttpClientIo" connection manager (HTTP/1.1, HTTP/2 and
         HTTP/3) (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
-      - see @ref httpclientdataprovider_v1_2 for all changes
+      - see @ref httpclientdataprovider_v1_4, @ref httpclientdataprovider_v1_3 and
+        @ref httpclientdataprovider_v1_2 for all changes
 
     - @ref httpserverintro "HttpServer" module
       - the server calls @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" of a
@@ -3279,22 +3808,47 @@
         @ref HttpServer::HttpServer::isLogInfoEnabled() "isLogInfoEnabled()" drop the logger's errors, so a failing
         logger no longer interrupts the server
         (<a href="https://github.com/qoretechnologies/qore/issues/8731">issue 8731</a>)
-      - see @ref http1_7 for all changes
+      - the server enters each frame around the code of a handler whose class declares saveThreadLocalData() or
+        restoreThreadLocalData() with a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can
+        verify (see @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue
+        9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
+      - see @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
+      - the server modules no longer call the \c uniqueHash(), \c className() or \c hasCallableMethod() method of a
+        handler (see @ref httputil1_11 "HttpServerUtil 1.11")
       - the trailer fields of a chunked request body are not merged into the request's header fields
         (<a href="https://github.com/qoretechnologies/qore/issues/6753">issue 6753</a>)
       - HTTP server logs use @ref HttpServer::http_mask_url() "http_mask_url()" to mask credentials in the
         Location, Content-Location, Refresh, Link, Referer and Destination headers
+      - the server modules enter each frame around the code of a handler whose class declares saveThreadLocalData() or
+        restoreThreadLocalData() with a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that it can verify (see
+        @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
       - added @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned()
         "AbstractHttpRequestHandler::upgradeAbandoned()"
         (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)
-      - see @ref httputil1_6 for all changes
+      - added @ref HttpServer::http_mask_url_header_user_info() "http_mask_url_header_user_info()", and
+        @ref HttpServer::http_mask_value() "http_mask_value()" masks the user information of the URLs of URL-bearing
+        headers whole (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+      - added @ref HttpServer::http_mask_text_url_user_info() "http_mask_text_url_user_info()", and the URLs in the
+        values of all headers have their user information masked (see @ref httputil1_12;
+        <a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
+      - an authenticator can tell whether the server's own dispatch is authenticating the request with
+        @ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating() "AbstractHttpRequestHandler::serverAuthenticating()"
+        (<a href="https://github.com/qoretechnologies/qore/issues/8965">issue 8965</a>)
+      - the masking functions are implemented by those of the @ref loggerintro "Logger" module, with the same results
+        (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+      - see @ref httputil1_12, @ref httputil1_11, @ref httputil1_10, @ref httputil1_9, @ref httputil1_8,
+        @ref httputil1_7 and @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
       - see @ref Huerestclientv1_0_1 for all changes
 
     - @ref loggerintro "Logger" module
+      - @ref Logger::LoggerUtil::getArgSummary() "LoggerUtil::getArgSummary()" bounds nesting depth (8) and total
+        element count (500), passes empty containers through unchanged, and caps omitted-key listing for large hashes
+        (see @ref logger_v1_2; <a href="https://github.com/qoretechnologies/qore/issues/9316">issue 9316</a>)
       - memory-based backpressure for @ref Qore::Logger::LoggerAppenderQueue "LoggerAppenderQueue"
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
         (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
@@ -3303,7 +3857,10 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/3420">issue 3420</a>)
       - @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" masks everything that it logs
         (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
-      - see @ref logger_v1_1 for all changes
+      - added functions that mask the credentials in log messages, values and exceptions, such as
+        @ref Logger::log_get_masked_exception_desc() "log_get_masked_exception_desc()" (see @ref logger_masking;
+        <a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+      - see @ref logger_v1_1, @ref logger_v1_2 and @ref logger_v1_3 for all changes
 
     - @ref mailmessageintro "MailMessage" module
       - the \c From header of a message created to be sent keeps the sender's display name, which was dropped
@@ -3330,7 +3887,7 @@
 
     - @ref mapperintro "Mapper" module
       - the documented @ref mapperoptions "trunc_all" option is accepted; it was rejected with \c MAP-ERROR
-      - see @ref mapperv1_8 for all changes
+      - see @ref mapperv1_9 and @ref mapperv1_8 for all changes
 
     - @ref mewsrestclientintro "MewsRestClient" module
       - the connection URL is not generated automatically and must be supplied by the user
@@ -3340,7 +3897,19 @@
       - multipart boundaries, also those of the @ref mailmessageintro "MailMessage" module, are random and are
         replaced when a part contains them; they were made from the current time and were not checked against the
         parts (<a href="https://github.com/qoretechnologies/qore/issues/6307">issue 6307</a>)
-      - see @ref mime_1_9 for all changes
+      - a \c multipart/form-data part name, filename or content type with a NUL, CR or LF character raises
+        \c PART-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/9094">issue 9094</a>)
+      - see @ref mime_1_10 and @ref mime_1_9 for all changes
+
+    - @ref mssqlsqlutilbaseintro "MssqlSqlUtilBase" module
+      - the static SQL helpers check the SQL text of their caller, and \c getSqlName() of the table class is final
+        (see @ref MssqlSqlUtilBasev12; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+
+    - @ref mysqlsqlutilintro "MysqlSqlUtil" module
+      - an empty string literal in a partition bound, such as <tt>''</tt>, is the empty string; it was not read as a
+        value (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
+      - \c getSqlName() of the table class is final (see @ref mysqlsqlutilv17;
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref openaidataproviderintro "OpenAiDataProvider" module
       - the \c transcribe-audio action and the Conversations API, replacing the deprecated Assistants API
@@ -3348,14 +3917,16 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/6307">issue 6307</a>)
       - the conversation context store of a provider is changed only by its owner, under tenant isolation
         (<a href="https://github.com/qoretechnologies/qore/issues/7035">issue 7035</a>)
-      - see @ref openaidataprovider_v1_7 for all changes
+      - a file upload refuses a filename or content type that would add a \c multipart/form-data part header
+        (<a href="https://github.com/qoretechnologies/qore/issues/9094">issue 9094</a>)
+      - see @ref openaidataprovider_v1_8 for all changes
 
     - @ref openairestclientintro "OpenAiRestClient" module
       - native OpenAI reasoning requests use the Responses API
       - @ref OpenAiRestClient::OpenAiLlmProvider "OpenAiLlmProvider" is the base for any OpenAI-compatible backend
       - the clients, connections and LLM providers verify TLS peers by default (see
         @ref openairestclient_tls_verification)
-      - see @ref OpenAiRestClientv1_2 for all changes
+      - see @ref OpenAiRestClientv1_3 and @ref OpenAiRestClientv1_2 for all changes
 
     - @ref oraclesqlutilbaseintro "OracleSqlUtilBase" module
       - a date compared with a \c DATE or \c TIMESTAMP column is bound in the column's type, so an index on the
@@ -3368,6 +3939,10 @@
       - a create-as-select gives the values of its select in the SQL as literals that give them exactly, as Oracle
         refuses bind values in it
         (<a href="https://github.com/qoretechnologies/qore/issues/6495">issue 6495</a>)
+      - an empty string literal in a partition bound, such as <tt>''</tt>, is the empty string; it was not read as a
+        value (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
+      - \c getSqlName() of the table class is final (see @ref oracle18;
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref pgsqlsqlutilbaseintro "PgsqlSqlUtilBase" module
       - tables, sequences, and materialized views are listed only from the schemas of the connection's
@@ -3379,11 +3954,19 @@
       - fixed a column declared with \c "default null", which was described with a default value such as
         \c NULL::character varying, so @ref schemareverseintro "SchemaReverse" gave it as a default and alignment
         dropped it (<a href="https://github.com/qoretechnologies/qore/issues/1746">issue 1746</a>)
+      - an empty string literal in a partition bound or a column default, such as <tt>''</tt> or <tt>E''</tt>, is the
+        empty string; it was not read as a value
+        (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
+      - the static SQL helpers check the SQL text of their caller, and \c addTriggerFunction() refuses code that may
+        not take the table's connection (see @ref pgsqlsqlutilbasev120;
+        <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref pop3clientintro "Pop3Client" module
+      - URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - a line of a message that starts with \c "." is returned without the \c "." that the server adds before it
         (RFC 1939 section 3) (<a href="https://github.com/qoretechnologies/qore/issues/6319">issue 6319</a>)
-      - see @ref pop3client_v2_1 for all changes
+      - see @ref pop3client_v2_2 and @ref pop3client_v2_1 for all changes
 
     - @ref providerindexintro "ProviderIndex" module
       - indexes can be built with worker processes, which
@@ -3391,7 +3974,7 @@
       - the result of @ref ProviderIndex::ProviderIndex::createDataProviderIndex() "createDataProviderIndex()" has the
         structured diagnostics of the build (see @ref providerindexutil_diagnostics;
         <a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
-      - see @ref providerindex_v1_5 for all changes
+      - see @ref providerindex_v1_6 and @ref providerindex_v1_5 for all changes
 
     - @ref qdxintro "Qdx" module
       - the @ref Qdx::QoreTokenizer "QoreTokenizer" class for the lexical analysis of %Qore code
@@ -3405,11 +3988,19 @@
       - see @ref qdx_1_1_3 for all changes
 
     - @ref qunitintro "QUnit" module
+      - @ref QUnit::Test::main() "Test::main()" caps the exit status at 255 so a multiple of 256 failed cases
+        cannot appear to pass
       - the summary of a test lists the test cases that failed or ended with an error, with the failed assertion or
         the exception and where it was raised (see @ref unittestformats; issue #3134)
       - @ref QUnit::Test::assertContains() "Test::assertContains()" and
         @ref QUnit::Test::assertNContains() "Test::assertNContains()" test that a list has an element, a hash a key or
         a string a substring (issue #3374)
+      - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      - code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" cannot create a
+        @ref QUnit::DependencyInjectedTest "DependencyInjectedTest"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - see @ref qunit_v0_5_2 for all changes
 
     - @ref reflectionintro "reflection" module
@@ -3427,13 +4018,25 @@
         errors of an inspection as bounded structured records with closed reason codes and without error descriptions,
         paths or URLs (see @ref providerindexutil_diagnostics;
         <a href="https://github.com/qoretechnologies/qore/issues/8838">issue 8838</a>)
-      - see @ref providerindexutil_v1_3 for all changes
+      - @ref ProviderIndexUtil::ProviderIndexUtil::tryLoadModule() "ProviderIndexUtil::tryLoadModule()" refuses
+        code that a sandbox governs (see @ref providerindexutil_v1_4;
+        <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
+      - see @ref providerindexutil_v1_5, @ref providerindexutil_v1_4 and @ref providerindexutil_v1_3 for all changes
 
     - @ref restclientintro "RestClient" module
+      - the \c oauth2_token_args connection option is declared sensitive and masked in the information of a
+        connection (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
       - data providers make API calls with an asynchronous @ref restclientiointro "RestClientIo" client
         (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
       - explicit request targets (see @ref restclienttargets), and credential headers are redacted in exceptions
         and logs
+      - the values of headers that carry a URL, such as \c Location, are masked in exceptions and in the request
+        information of a failed request, as a server can send a URL with credentials there
+        (see @ref restclientv2_9; <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+      - the clients of a REST connection redact the values of the headers of its \c headers and \c ping_headers
+        options that the connection information redacts, and the value of the header that a signed request is signed
+        with, where their request debug log and other diagnostics show the request headers (see
+        @ref restclientv2_12; <a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
       - @ref RestClient::rest_service_tls_options() "rest_service_tls_options()" and the \c ServiceTls constants: the
         TLS verification policy of the cloud and AI service clients (see @ref restclient_service_tls)
       - the \c ssl_verify_cert and \c accept_all_certs options given a value that is not a boolean value raise an
@@ -3460,7 +4063,12 @@
         sensitive query parameters masked, and the redirect errors of the HTTP client that it passes on give the
         values of every query parameter masked (@ref RestClient::RestClient::maskDiagnosticPath()
         "maskDiagnosticPath()"; <a href="https://github.com/qoretechnologies/qore/issues/9001">issue 9001</a>)
-      - see @ref restclientv2_7 for all changes
+      - the connections to a hosted AI service use the host of their URL (a gateway or a local server) in place of
+        ignoring it for the public endpoint; a platform's placeholder URL still selects the service's own endpoint
+        (@ref RestClient::RestConnection::endpointConfig() "endpointConfig()";
+        <a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
+      - see @ref restclientv2_12, @ref restclientv2_11, @ref restclientv2_10, @ref restclientv2_9,
+        @ref restclientv2_8 and @ref restclientv2_7 for all changes
 
     - @ref restschemavalidatorintro "RestSchemaValidator" and @ref swaggerintro "Swagger" modules
       - REST routes using the default validator accept @ref resthandler_multipart_forms "multipart form requests",
@@ -3474,23 +4082,43 @@
     - @ref salesforcerestclientintro "SalesforceRestClient" module
       - the org identity is available to other APIs, such as the Pub/Sub API
         (<a href="https://github.com/qoretechnologies/qore/issues/5365">issue 5365</a>)
-      - see @ref salesforcerestclientv2_1 for all changes
+      - an identity service URL that starts with a query or a fragment gives no org ID instead of raising a type
+        error (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
+      - option validation errors name the option but no longer give the values of the options, which can be
+        credentials, and the option check refuses code that is sandboxed, a tenant or restricted from external
+        information, also for the credentials of its own client (see @ref salesforcerestclientv2_2;
+        <a href="https://github.com/qoretechnologies/qore/issues/9187">issue 9187</a>)
+      - see @ref salesforcerestclientv2_2 and @ref salesforcerestclientv2_1 for all changes
 
     - @ref salesforcerestdataproviderintro "SalesforceRestDataProvider" module
-      - see @ref salesforcerestdataprovider_v2_1 for all changes
+      - see @ref salesforcerestdataprovider_v2_3, @ref salesforcerestdataprovider_v2_2 and @ref
+        salesforcerestdataprovider_v2_1 for all changes
 
     - @ref schemaintro "Schema" module
       - data-driven schema definitions and migrations from YAML and JSON files
         (@ref Schema::DataSchema "DataSchema") and the \c qschema CLI tool
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO")
         (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
-      - see @ref schema_relnotes (versions 1.5.0 to 1.9.0) for all changes
+      - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      - a schema object that restricted code or a tenant was only lent gives it no connection (see
+        @ref sqlutil_sandbox_table_names; <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
+      - @ref Schema::AbstractSchema::align() "AbstractSchema::align()" and
+        @ref Schema::AbstractSchema::drop() "AbstractSchema::drop()" print nothing at the default verbosity level
+        without progress messages (<a href="https://github.com/qoretechnologies/qore/issues/9428">issue 9428</a>)
+      - see @ref schema_relnotes (versions 1.5.0 to 1.13.0) for all changes
 
     - @ref schemareverseintro "SchemaReverse" module
       - export of database schemas to YAML and JSON schema files
-      - see @ref schemareverse_v1_2 for all changes
+      - a reversed object that restricted code or a tenant was only lent gives it no connection (see
+        @ref sqlutil_sandbox_table_names; <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
+      - see @ref schemareverse_v1_3 and @ref schemareverse_v1_2 for all changes
 
     - @ref serversenteventclientintro "ServerSentEventClient" module
+      - the exception of a failed connection has the argument of the HTTP client's exception masked
+        (see @ref serversenteventclient_v1_2;
+        <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - events are received with @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo"
         (HTTP/1.1, HTTP/2 and HTTP/3)
         (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
@@ -3515,6 +4143,9 @@
     - @ref servicenowrestdataproviderintro "ServiceNowRestDataProvider" module
       - see @ref servicenowrestdataprovider_v2_1 for all changes
 
+    - @ref smtpclientintro "SmtpClient" module
+      - URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
+
     - @ref sqlite3sqlutilintro "Sqlite3SqlUtil" module
       - a column's \c NOT \c NULL constraint can be set or dropped with SQLite 3.53.0 and later (see
         @ref sqlite3_column_changes)
@@ -3525,6 +4156,8 @@
         quoted column names)
       - fixed a column declared with \c "default null" or \c "default (null)", which was described with a
         default value (<a href="https://github.com/qoretechnologies/qore/issues/1746">issue 1746</a>)
+      - \c getSqlName() of the table class is final (see @ref sqlite3sqlutilv13;
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref sqlutilintro "SqlUtil" module
       - @ref SqlUtil::AbstractTable::getSetLoggingSql() "table logging controls" support Oracle redo logging and
@@ -3557,16 +4190,37 @@
         @ref SqlUtil::AbstractTable::getStatementWithInfo() "getStatementWithInfo()", and
         @ref SqlUtil::AbstractTable::getRowIterator() "getRowIterator()" now roll back implicitly started transactions
         on error for \c forupdate and \c forshare (<a href="https://github.com/qoretechnologies/qore/issues/9038">issue 9038</a>)
-      - see @ref sqlutilv3_11_0 for all changes
+      - added @ref SqlUtil::AbstractDatabase::tablespaceExists() "AbstractDatabase::tablespaceExists()" and
+        @ref SqlUtil::AbstractDatabase::listTablespaces() "listTablespaces()" for PostgreSQL, Oracle, and SQL Server
+        (filegroups), returning @ref nothing on databases without tablespaces
+        (<a href="https://github.com/qoretechnologies/qore/issues/9256">issue 9256</a>)
+      - a tenant gives SQL text only on a connection of its own, and code whose sandbox refuses SQL text gives SQL
+        fragments only in a structured form, gets copies of a table's description objects and creates no object of a
+        subclass that it declares (see @ref sqlutil_sandbox_sql_text and @ref sqlutil_sandbox_subclasses;
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      - see @ref sqlutilv3_17_0, @ref sqlutilv3_16_0, @ref sqlutilv3_15_0, @ref sqlutilv3_14_0, @ref sqlutilv3_13_0,
+        @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module
-      - see @ref tablemapperv1_3_1 for all changes
+      - a mapper that restricted code or a tenant was only lent gives it no connection or statement, and code whose
+        sandbox refuses SQL text creates no mapper subclass of its own (see @ref sqlutil_sandbox_subclasses;
+        <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+      - see @ref tablemapperv1_5, @ref tablemapperv1_4 and @ref tablemapperv1_3_1 for all changes
 
     - @ref telnetclientintro "TelnetClient" module
       - can be loaded first by code without terminal I/O (@ref Qore::PO_NO_TERMINAL_IO "PO_NO_TERMINAL_IO"), which sends
         a window size of 80x24 (<a href="https://github.com/qoretechnologies/qore/issues/6438">issue 6438</a>)
 
+    - @ref textwrapintro "TextWrap" module
+      - @ref TextWrap::dedent() "dedent()" takes the margin from every line, as Python's \c textwrap.dedent() does;
+        the lines after the first unindented one were ignored, so that <tt>dedent("  a\nb\n  c\n")</tt> removed
+        the indentation of \c a and \c c (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
+
     - @ref utilintro "Util" module
+      - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of
+        @ref Util::get_file_from_http() "get_file_from_http()" has the response headers masked (see @ref util_3_3;
+        <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - added @ref Util::get_exception_arg_hash() "get_exception_arg_hash()", which returns the argument of an
         exception as a hash that can be read without an error whatever its type (see @ref util_3_0)
       - @ref Util::get_exception_string() "get_exception_string()" gives the string, and no longer raises
@@ -3596,7 +4250,8 @@
       - @ref Util::string_ends_with() "string_ends_with()" finds a suffix that ends with a multi-byte character
         (ex: <tt>string_ends_with("café", "é")</tt> is @ref True "True"), through the fix of
         @ref <string>::rfind() "<string>::rfind()" (issue #6246)
-      - see @ref util_3_0 for all changes
+      - see @ref util_3_6, @ref util_3_5, @ref util_3_4, @ref util_3_3, @ref util_3_2, @ref util_3_1 and
+        @ref util_3_0 for all changes
 
     - @ref vscdebugadapterintro "VscDebugAdapter" module
       - variables shown as trees, expression evaluation, conditional breakpoints, logpoints, column breakpoints, data
@@ -3604,10 +4259,16 @@
       - see @ref vda_v0_3 for all changes
 
     - @ref websocketclientintro "WebSocketClient" module
+      - the \c cookie connection option is declared sensitive and masked in the information of a connection
+        (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
       - a host can close a client and know when its last callback has returned (see @ref websocketclient_close;
         <a href="https://github.com/qoretechnologies/qore/issues/8815">issue 8815</a>)
       - honors \c ssl_verify_cert and the CA and trust-store options on every protocol, as
-        @ref restclientiointro "RestClientIo" does (see @ref websocketclient_relnotes)
+        @ref restclientiointro "RestClientIo" does (see @ref wsc_v2_6)
+      - the \c handshake_hook option binds the handshake to its connection, for example with an RFC 9266 channel
+        binding (WebSocketClient 2.7 and @ref httpclientiointro "HttpClientIo" 1.2; see
+        @ref websocketclient_handshake_hook, @ref wsc_v2_7 and @ref httpclientio_v1_2;
+        <a href="https://github.com/qoretechnologies/qore/issues/9155">issue 9155</a>)
       - HTTP/3 WebSocket support (<a href="https://datatracker.ietf.org/doc/html/rfc9220">RFC 9220</a>) and
         permessage-deflate compression
         (<a href="https://github.com/qoretechnologies/qore/issues/5065">issue 5065</a>)
@@ -3628,7 +4289,7 @@
       - the return value of the \c raw_callback is ignored for a ping, a pong or a close frame, and it is called once
         for a fragmented message (@ref wsc_v2_5; <a href="https://github.com/qoretechnologies/qore/issues/8795">issue
         8795</a>)
-      - see @ref wsc_v2_5 for all changes
+      - see @ref wsc_v2_8, @ref wsc_v2_7, @ref wsc_v2_6 and @ref wsc_v2_5 for all changes
 
     - @ref websockethandlerintro "WebSocketHandler" module
       - added the \c send_min_rate and \c send_min_rate_window options, which bound how slowly a client can take data
@@ -3642,7 +4303,16 @@
         ping, pong, and close control frames on HTTP/1.1, HTTP/2, and HTTP/3 with its return value ignored, and
         receives fragmented data messages once reassembled (@ref websockethandler_v2_8;
         <a href="https://github.com/qoretechnologies/qore/issues/9048">issue 9048</a>)
-      - see @ref websockethandler_v2_8 for all changes
+      - a handler's save gets a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that passes only for the frames
+        of a connection that the HTTP server started; a message gets a frame only if the handler's class declares a save
+        or restore method (see @ref hsu_handler_context_boundary;
+        <a href="https://github.com/qoretechnologies/qore/issues/9079">issue 9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
+      - @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosed() "waitForConnectionsClosed()" is bounded
+        once on the monotonic clock, so that a step of the system clock does not change it; new
+        @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosedFor() "waitForConnectionsClosedFor()" and
+        waitForConnectionsClosedMonotonic() (<a href="https://github.com/qoretechnologies/qore/issues/9262">issue 9262</a>)
+      - see @ref websockethandler_v2_11, @ref websockethandler_v2_10, @ref websockethandler_v2_9 and
+        @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
       - a pluggable WebSocket extension framework
@@ -3655,11 +4325,19 @@
       - restricted templates for template authors who are not fully trusted: templates are compiled under a
         sandbox manager and get only plain request data (see @ref webutil_restricted_templates and
         @ref webutil_template_trust; <a href="https://github.com/qoretechnologies/qore/issues/7857">issue 7857</a>)
-      - see @ref webutil_v1_9 and @ref webutil_v1_8_1 for all changes
+      - declares the \c EMBEDDED_LOGIC functional domain for its own Programs, for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      - templates are not compiled for code restricted with
+        @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+        (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+      - see @ref webutil_v1_10, @ref webutil_v1_9 and @ref webutil_v1_8_1 for all changes
 
     - @ref xdbcfirebirdsqlutilbaseintro "XdbcFirebirdSqlUtilBase" module
       - a create-as-select, which Firebird does not support, raises \c OPTION-ERROR instead of giving SQL that the
         database refuses (<a href="https://github.com/qoretechnologies/qore/issues/6495">issue 6495</a>)
+      - \c getSqlName() of the table class is final (see @ref xdbcfirebirdsqlutilbasev_0_3;
+        <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref zeyosrestclientintro "ZeyosRestClient" module
       - see @ref Zeyosrestclientv1_2 for all changes
@@ -4004,15 +4682,126 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
-    - @ref <string>::regexExtract() "<string>::regexExtract()", @ref Qore::regex_extract() "regex_extract()", and
-      @ref regex_extract_operator "=~ x//" now preserve matches with an empty sole capture, restart
-      @ref Qore::RE_Global "RE_Global" at the end of the whole match instead of the last capture, and advance empty
-      matches by one code point (<a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
+    - adding or subtracting a @ref timeout_type "timeout" with <tt>+=</tt> or <tt>-=</tt> now changes an
+      absolute or relative date by the same amount as the corresponding binary operator
+      (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>)
+
+    - @ref base_class_constructor_args "Base class constructor arguments" can now call <tt>private:hierarchy</tt>
+      methods inherited from another parent class (<a href="https://github.com/qoretechnologies/qore/issues/9518">issue 9518</a>)
+
+    - inherited member initializers that require evaluation now run in their declaring class's context (see
+      @ref qore_classes), so they can access the declaring class's <tt>private:internal</tt> members and methods when
+      constructing a subclass and raise \c PRIVATE-MEMBER (matching constructor bodies) if dynamically reading a
+      subclass's private member (<a href="https://github.com/qoretechnologies/qore/issues/8754">issue 8754</a>)
+
+    - \c qdbg and \c qdbg-remote no longer report an error for a history file that does not exist yet, as before the
+      end of their first session (see @ref DebugLinenoiseCmdLine::DebugLinenoiseCommandLine "DebugLinenoiseCmdLine")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9496">issue 9496</a>)
+    - @ref Qore::parse_datasource() "parse_datasource()" now parses a datasource string with a user name but no
+      password whose database name has a \c "/" (ex: <tt>sqlite3:x\@a/shop.db</tt>).
+    - @ref Qore::FtpClient::setURL() "FtpClient::setURL()" now releases the previous URL fields when replacing
+      a URL and leaves the client's path unchanged if the new URL is rejected.
+    - a request of @ref Qore::HTTPClient "HTTPClient" takes the client's URL and proxy URL with their credentials from
+      one copy under its lock, so a concurrent @ref Qore::HTTPClient::setURL() "setURL()" or
+      @ref Qore::HTTPClient::setProxyURL() "setProxyURL()" cannot combine one URL's target with another's credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9291">issue 9291</a>)
+    - a class that inherits @ref Qore::Logger::Logger "Logger", a logger appender or a class of the logger interface
+      (such as @ref RestClient::RestClient "RestClient") with \c private:internal inheritance is constructed or
+      raises an exception, where its construction aborted a debug build and left a null pointer in a release build
+      (<a href="https://github.com/qoretechnologies/qore/issues/9310">issue 9310</a>)
+    - fixed a crash when an already-deleted object is added to a hash with the @ref plus_operator "+ operator"; both
+      @ref plus_operator "+" with a hash and the @ref keys "keys operator" on a deleted object now raise
+      \c OBJECT-ALREADY-DELETED in every execution mode
+      (<a href="https://github.com/qoretechnologies/qore/issues/9196">issue 9196</a>)
+    - %Qore now collects unreachable @ref failed_constructor_cycle "cycles left by a throwing constructor"
+      and runs destructors only for objects that completed construction
+      (<a href="https://github.com/qoretechnologies/qore/issues/9100">issue 9100</a>)
+    - @ref Qore::Socket::accept() "Socket::accept()" waits for the next connection where a queued connection that its
+      peer reset made \c accept() fail (\c ECONNABORTED, \c EPROTO), instead of raising \c SOCKET-ACCEPT-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/9470">issue 9470</a>)
+
+    - @ref Qore::SQL::Datasource::selectRow() "selectRow()" with a driver without a native \c selectRow() method
+      (such as \c sqlite3) raises \c DBI-SELECT-ROW-ERROR for more than one row instead of aborting a debug build or
+      returning the first row (<a href="https://github.com/qoretechnologies/qore/issues/9146">issue 9146</a>)
+    - @ref Qore::Program::parse() "Program::parse()" with empty code commits the code that
+      @ref Qore::Program::parsePending() "Program::parsePending()" added, as @ref Qore::Program::parseCommit()
+      "Program::parseCommit()" does, where it stayed pending; so does an empty file or stream that the C++ API parses
+      (<a href="https://github.com/qoretechnologies/qore/issues/9230">issue 9230</a>)
+    - @ref Qore::zzz8callrefzzz9::exec() "<callref>::exec()" returns the value of the code called instead of always
+      returning @ref nothing and leaking the value
+      (<a href="https://github.com/qoretechnologies/qore/issues/9294">issue 9294</a>)
+    - @ref Qore::HTTPClient "HTTPClient" closes an HTTP/1.x connection after the response to a request whose
+      \c Connection header has the \c close option, as before 3.0, instead of using it for the next request (see
+      @ref httpclient_persistence; <a href="https://github.com/qoretechnologies/qore/issues/9228">issue 9228</a>)
+
+    - @ref Qore::qore_add_module_to_blacklist_ex() "qore_add_module_to_blacklist_ex()" returns 0, as its \c int
+      return type declares, instead of no value, which raised \c RUNTIME-TYPE-ERROR when assigned to an \c int
+      (<a href="https://github.com/qoretechnologies/qore/issues/9318">issue 9318</a>)
+
+    - @ref Qore::Program::parseCommit() "Program::parseCommit()" and
+      @ref Qore::Program::parseRollback() "Program::parseRollback()" check the calling code as
+      @ref Qore::Program::parse() "Program::parse()" does, so restricted code cannot commit or roll back the pending code
+      of a Program lent to it (<a href="https://github.com/qoretechnologies/qore/issues/9301">issue 9301</a>)
+
+    - protocol tokens such as HTTP header names and header values like \c close and \c chunked are compared without
+      regard to ASCII case whatever the locale of the process, which an embedding application or a module can set
+      (<a href="https://github.com/qoretechnologies/qore/issues/9175">issue 9175</a>)
+
+    - the logs of the library modules (RestClient, WebSocketClient, HttpServer, the REST data providers, the
+      debugger modules and others) mask the bodies, messages and URLs that they log with
+      @ref HttpServer::http_mask_value() "http_mask_value()" and @ref HttpServer::http_mask_url() "http_mask_url()",
+      or log only their size or type (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
+    - the library modules log the exceptions of network and connection paths, the records of data provider pipelines
+      and mappers and the error logs of HTTP handlers only masked, with the masking functions of the
+      @ref loggerintro "Logger" module (see @ref logger_masking; each module's release notes list its changes)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+
+    - @ref Qore::rtrim() "rtrim()" (and the trailing-trim pass of @ref Qore::trim() "trim()") now leave trailing
+      characters unchanged instead of partially trimmed when raising \c INVALID-ENCODING on an invalid trailing
+      character sequence (<a href="https://github.com/qoretechnologies/qore/issues/8952">issue 8952</a>)
+
+    - @ref openapi3intro "OpenApi3" 1.1 and @ref swaggerintro "Swagger" 2.7: a deserialized schema reads only the files
+      of the references of its document, only if trusted code of this process serialized and deserializes it (see
+      @ref RestSchemaValidator::RestSchemaExternalReferences "RestSchemaExternalReferences" in RestSchemaValidator 2.6;
+      <a href="https://github.com/qoretechnologies/qore/issues/9182">issue 9182</a>)
+
+    - regular expression extraction returns empty captures, and global extraction continues after empty matches and
+      matches with unset groups and no longer returns overlapping matches; every global match, count, split and
+      iterator finds the same matches as PCRE2 and Perl (see @ref qore_3_0_0_compatibility;
+      <a href="https://github.com/qoretechnologies/qore/issues/8957">issue 8957</a>)
+    - a static method of a %Qore class that inherits a functional domain from a builtin class was not refused to code
+      restricted from the domain when the call was resolved at run time, as a typed call is when the code is parsed
+      (see @ref function_domains; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+    - overload resolution prefers optional typed and base hashdecl container parameters over plain ones, plain over
+      \c hash<auto>/\c list<auto>, and chooses between \c auto and \c softlist<auto> for a non-list the same way at
+      parse time and at run time (see @ref overloading_untyped_containers;
+      <a href="https://github.com/qoretechnologies/qore/issues/8993">issue 8993</a>)
+    - overload resolution ranks a \c softlist<T> parameter that would have to wrap the argument in a list below an
+      overload that takes the argument as it is (see @ref overloading_untyped_containers;
+      <a href="https://github.com/qoretechnologies/qore/issues/8993">issue 8993</a>)
+    - among \c softlist parameters, overload resolution chooses the one with the argument's own element type; for
+      example, for a \c *hash<Foo> argument, \c softlist<hash<Foo>> is chosen over \c softlist<hash<auto>> (see
+      @ref overloading_untyped_containers; <a href="https://github.com/qoretechnologies/qore/issues/8993">issue
+      8993</a>)
+
+    - a parse that failed in a namespace declaration no longer adds the namespace to the paths of the classes,
+      enumerations and hashdecls of the next parses on the thread, and the classes of a module loaded in a namespace
+      block are no longer given the path of that namespace, as the serialization of reflection Class objects
+      showed (<a href="https://github.com/qoretechnologies/qore/issues/9184">issue 9184</a>)
+
+    - @ref softlist_complex_type "softlist<T>" and \c *softlist<T> parameters no longer match incompatible typed list
+      arguments (such as \c list<hash<Foo>> for \c softlist<int>, or \c list<int> for \c softlist<list<int>>) during
+      parse-time or runtime @ref overloading "overload resolution", preventing \c RUNTIME-TYPE-ERROR and debug
+      assertion failures (<a href="https://github.com/qoretechnologies/qore/issues/9140">issue 9140</a>)
 
     - @ref Qore::Serializable::deserialize() "Serializable::deserialize()" and
       @ref Qore::Serializable::deserializeToData() "Serializable::deserializeToData()" no longer raise false
       @ref return-value-ignored "RETURN-VALUE-IGNORED" parse warnings when their return value is discarded for
       their side effects (<a href="https://github.com/qoretechnologies/qore/issues/9044">issue 9044</a>)
+    - a @ref member_initialization "member initializer" ran as the code of the Program that created the object, or
+      deserialized it, instead of the class that declares it, so a module's class created by a sandboxed caller was
+      refused the functional domains that the module declares for its own code, and another module's class created by
+      that module's code had them (issue #9153)
     - an error message that names a path or another string with bytes that are not valid in the default encoding (a
       file name of the host in another encoding, or a path string in another encoding) was not valid text and raised
       \c INVALID-ENCODING when read; the invalid bytes are now escaped as \c \\xNN (see @ref error_message_paths)
@@ -4026,6 +4815,15 @@
       @ref salesforcerestclientintro "SalesforceRestClient" do not follow HTTP redirects, which repeated the request
       with its credentials to the target (see @ref restclient_token_redirects)
 
+    - a redirect of @ref Qore::HTTPClient "HTTPClient" to another origin no longer uses the original origin's TLS
+      verification settings or client certificate (see @ref httpclient_redirects)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9201">issue 9201</a>)
+
+    - @ref Qore::HTTPClient "HTTPClient" and the HTTP modules (connections, file locations, data providers, SSE and
+      REST clients) send the percent-decoded user name and password of a URL or proxy URL with Basic and Digest
+      authentication, not the encoded text (see @ref httpclient_url_userinfo)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>)
+
     - a column number in the @ref select_option_groupby "groupby" or @ref select_option_orderby "orderby" option of a
       @ref sqlutilintro "SqlUtil" select is the expression of the column without its alias, generated as SQL, so a
       value, a quoted name or a cast in the column is given as in the select list (see
@@ -4034,6 +4832,14 @@
     - an Oracle select limited with \c ROWNUM (see @ref ora_paging), an Oracle page selected with \c forupdate and a
       SQL Server create-as-select are generated from their parts, so a value or a quoted name with an SQL keyword in
       the select list is given as in the select list
+
+    - parts of generic \c "UTF-16" and \c "UTF-32" strings that \c reverse(), \c replace(), \c getLine(), \c remove and
+      other operations make could lose a leading U+FEFF or be read in the wrong byte order; they are tagged as every
+      part is (see @ref generic_unicode_string_parts) (<a href="https://github.com/qoretechnologies/qore/issues/8762">issue 8762</a>)
+
+    - the @ref extract "extract" operator with only an offset gave the part of a string in an encoding whose
+      characters have NUL bytes (ex: \c "UTF-16LE") only up to its first NUL byte
+      (<a href="https://github.com/qoretechnologies/qore/issues/8762">issue 8762</a>)
 
     - security fix: an @ref Qore::FtpClient::constructor(string) "FtpClient" URL or an
       @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" URL option in an encoding whose ASCII characters are
@@ -4044,10 +4850,18 @@
       modules could give a URL with its password; URLs are masked as by @ref Qore::get_masked_url() "get_masked_url()"
       and schemes as by @ref Qore::get_masked_url_scheme() "get_masked_url_scheme()"
       (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
+    - security fix: the \c arg of an \c HTTP-CLIENT-RECEIVE-ERROR exception of @ref Qore::HTTPClient "HTTPClient" for
+      an error status gave the URLs in the response headers with their passwords; their user information is masked
+      (see @ref httpclient_response_fields; <a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
 
     - deserializing an object of a class with a @ref transient "transient" member whose initializer references
       another member, \c self, or a method now evaluates the initializer in the deserialized object's context
       instead of crashing (<a href="https://github.com/qoretechnologies/qore/issues/8794">issue 8794</a>)
+
+    - @ref Qore::Reflection::AbstractMember::getDefaultValue() "AbstractMember::getDefaultValue()" evaluated a
+      member's initializer with the reflection object as \c self; it is now evaluated without an object, and one that
+      needs an object throws \c MEMBER-INITIALIZER-ERROR
+      (<a href="https://github.com/qoretechnologies/qore/issues/8987">issue 8987</a>)
 
     - @ref Qore::ReadOnlyFile::getchar() "ReadOnlyFile::getchar()" returned the byte order mark at the start of a file
       or a pipe as a character, and in \c "UTF-16" read the text after a little-endian mark in the wrong byte order
@@ -4058,10 +4872,25 @@
       @ref Qore::Reflection::Class::getNamespace() "Class::getNamespace()", and same-named such classes are no
       longer taken for one another (<a href="https://github.com/qoretechnologies/qore/issues/8665">issue 8665</a>)
 
+    - the type information of a binary module's hashdecls and enums reports the location of the module's namespace
+      in the Program rather than their creation path in type names and error messages
+      (<a href="https://github.com/qoretechnologies/qore/issues/8847">issue 8847</a>)
+
     - @ref Qore::convert_encoding() "convert_encoding()" and @ref Qore::string() "string()" of a string in the
       generic \c "UTF-16" or \c "UTF-32" encoding that starts with a byte order mark to its own encoding returned it
       unchanged, with the byte order mark and in its byte order (see @ref utf16_byte_order)
       (<a href="https://github.com/qoretechnologies/qore/issues/8709">issue 8709</a>)
+
+    - the C++ class \c TempEncodingHelper, with which builtin functions and binary modules take a string argument in
+      a given encoding, used a string in the generic \c "UTF-16" or \c "UTF-32" encoding that starts with a byte order
+      mark as it was; it now converts it to its own encoding (see @ref utf16_byte_order), and a binary module gets the
+      fix when it is rebuilt (<a href="https://github.com/qoretechnologies/qore/issues/8722">issue 8722</a>)
+      - a binary module rebuilt with these headers calls the new exported \c QoreString::needsEncodingConversion()
+        for every string already in the encoding asked for other than UTF-8, ordinary ones too (ex: ISO-8859-1), so
+        keep the library paired with the headers: with an earlier 2.4 library, it fails with an unresolved symbol at
+        its first such call
+      - text that the C++ API appends to an empty generic string, and a \c char converted to such an encoding, keep a
+        leading \c U+FEFF or \c U+FFFE as a character
 
     - string operations on generic \c "UTF-16" and \c "UTF-32" strings now respect a leading BOM in either byte order:
       \c split(), \c join(), \c strmul(), and \c + operands handle it (raising \c ENCODING-CONVERSION-ERROR for a
@@ -4076,6 +4905,11 @@
     - serializing a @ref Qore::Reflection::Class "Class" object of a deleted @ref Qore::Program "Program" read the
       freed class and could crash; it now raises \c PROGRAM-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/8836">issue 8836</a>)
+
+    - a @ref Qore::SQL::DatasourcePool "DatasourcePool" could give a thread a closed connection whose open had failed
+      while an open connection was free, so the thread got the error of opening it again (see
+      @ref datasourcepool_failed_open)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8911">issue 8911</a>)
 
     - fixed @ref Qore::Socket::startPollConnectSsl() "Socket::startPollConnectSsl()" and
       @ref Qore::Socket::startPollUpgradeClientToSSL() "Socket::startPollUpgradeClientToSSL()" on a UNIX domain
@@ -4101,6 +4935,11 @@
       dynamic options of an action without the catalog lock, only in the action's application, and also into an action
       registered again meanwhile (see @ref dataprovider_v3_14)
       (<a href="https://github.com/qoretechnologies/qore/issues/8803">issue 8803</a>)
+
+    - @ref DataProvider::DataProviderActionCatalog::registerAction() "registerAction()" raised \c ACTION-ERROR for a
+      registration of an action whose dynamic options or output type were already built, instead of ignoring it as a
+      duplicate registration (see @ref dataprovider_v3_21)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8861">issue 8861</a>)
 
     - the @ref backquote_operator "backquote operator" and @ref Qore::backquote() "backquote()" no longer lose the
       output of the command when a host or a module closed the standard descriptors of the process after %Qore was
@@ -4138,6 +4977,16 @@
       <tt>search_path</tt>; descriptions now qualify off-path tables, <tt>PgsqlTrigger::getCreateSql()</tt> uses its
       table argument, and alignment compares triggers with both <tt>ON</tt> targets normalized to the aligned table
       (see @ref pgsqlsqlutilbasev119 "PgsqlSqlUtilBase v1.19") (<a href="https://github.com/qoretechnologies/qore/issues/8825">issue 8825</a>)
+
+    - @ref PgsqlSqlUtilBase::PgsqlTrigger::getNormalizedSource() "PgsqlTrigger::getNormalizedSource()" and PostgreSQL
+      trigger alignment now normalize equivalent default-schema names (including constraint <tt>FROM</tt>), needless
+      quotes, and <tt>UPDATE OF</tt> column ordering (see @ref pgsqlsqlutilbasev1_21 "PgsqlSqlUtilBase v1.21";
+      <a href="https://github.com/qoretechnologies/qore/issues/8839">issue 8839</a>)
+
+    - fixed using a reference to a private member of another object of the same class (or taken in a static method),
+      which previously cleared its class context and raised \c PRIVATE-MEMBER on read or assignment; references
+      taken outside a class and stored in a container, object member, or global are now refused with
+      \c PRIVATE-MEMBER when assigned inside the class (<a href="https://github.com/qoretechnologies/qore/issues/8736">issue 8736</a>)
 
     - fixed a memory and object-destructor leak where @ref Qore::Program::define() "Program::define()" and
       @ref define "%define" / \c QoreProgram::parseDefine() leaked their value argument when the define name was
@@ -4177,10 +5026,13 @@
       without synchronization, nor use it once destroyed, when the Program that owns the namespace is destroyed while
       the copies are in use: in method calls and in the C++ API's \c QoreClass::getProgram() and \c getNamespace()
       (<a href="https://github.com/qoretechnologies/qore/issues/8155">issue 8155</a>)
-    - a closure created in the code of a class no longer reads the class after it is freed when the closure outlives
-      the @ref Qore::Program "Program" that defines the class (ex: a callback that Java keeps until the JVM is
-      destroyed): releasing or calling such a closure that sandboxed code created crashed the process; the closure now
-      references the class (<a href="https://github.com/qoretechnologies/qore/issues/8894">issue 8894</a>)
+    - a class copied with its namespace into another @ref Qore::Program "Program" no longer uses that Program's
+      namespace once it is destroyed, the static methods of a class of a destroyed Program are no longer found, and its
+      code is restricted for @ref Qore::SandboxManager::isCodeFromRestrictedProgram() "isCodeFromRestrictedProgram()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8565">issue 8565</a>, <a href="https://github.com/qoretechnologies/qore/issues/8592">issue 8592</a>)
+    - hashdecl/enum paths, C++ \c getProgram()/\c getNamespace() and reflection typed hash casts no longer read a
+      namespace or Program destroyed in another thread
+      (<a href="https://github.com/qoretechnologies/qore/issues/8591">issue 8591</a>)
     - custom token acquisition in @ref RestClient::RestClient "RestClient" no longer recurses through the auth-retry
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
 
@@ -4220,6 +5072,9 @@
 
     - the @ref string_type "string" form of a negative float NaN is \c "-nan.0" on every platform; on macOS, it was
       \c "nan.0" (<a href="https://github.com/qoretechnologies/qore/issues/8391">issue 8391</a>)
+
+    - floating-point conversions in @ref Qore::sprintf() "sprintf()" and related functions no longer append
+      \c ".0" to formatted integers, exponents, infinities or NaNs (issue #9482)
 
     - \c "%n" and \c "%N" in @ref Qore::sprintf() "sprintf()" write a negative float NaN as \c "-nan.0" like the
       other string conversions (it was \c "nan"), and its float conversions write a NaN with its sign on every platform
@@ -4266,6 +5121,10 @@
       day on the target day near a UTC offset change, instead of giving an instant an hour or more away, and resolves a
       local time in a gap or an overlap as date construction does
       (<a href="https://github.com/qoretechnologies/qore/issues/8184">issue 8184</a>)
+    - a thread of another runtime that registered with %Qore while @ref Qore::exit() "exit()" ended the process could
+      run while the static destructors ran; such a registration is now refused once \c exit() runs them, and one made
+      before makes it end the process without them (<a href="https://github.com/qoretechnologies/qore/issues/8294">issue
+      8294</a>)
 
     - a failed or abandoned TLS handshake clears the socket's pending TLS state for both
       @ref Qore::Socket::startPollUpgradeClientToSSL() "client" and @ref Qore::Socket::startPollUpgradeServerToSSL()
@@ -4287,6 +5146,11 @@
     - a TLS client using @ref Qore::Socket "Socket" with @ref Qore::SSL_VERIFY_PEER "peer verification" raises
       \c SOCKET-SSL-ERROR during connection setup if OpenSSL cannot set the host name to verify
       (<a href="https://github.com/qoretechnologies/qore/issues/8464">issue 8464</a>)
+
+    - when OpenSSL 4 cannot use the target host name for @ref Qore::SSL_VERIFY_PEER "peer verification",
+      QUIC clients now reject the certificate during the handshake with \c SOCKET-SSL-ERROR instead of raising
+      \c QUIC-SSL-ERROR during setup. Connection refusal or SNI errors can occur first, as with OpenSSL 3
+      (<a href="https://github.com/qoretechnologies/qore/issues/9190">issue 9190</a>)
 
     - OpenSSL crypto, certificate, key and TLS wrappers now scope and drain the thread's OpenSSL error queue so failed
       operations no longer pollute subsequent @ref Qore::SSLCertificate "SSLCertificate" and
@@ -4487,6 +5351,9 @@
       refer to (ex: <tt>o.r = (\\x,)</tt> with \c r declared as <tt>list<reference<int>></tt>) no longer deadlocks when
       two threads store into targets referring to each other, or hangs when the reference refers to the target's own
       object or variable: the references are bound with no lock held (issue #7391)
+    - @ref Qore::Logger::LoggerEvent::getMessage() "LoggerEvent::getMessage()" and log calls that render the
+      message now raise \c ENCODING-CONVERSION-ERROR when a string cannot be converted, where the process
+      previously crashed (issue #9232)
     - the \c %%E field of a @ref Qore::Logger::LoggerLayoutPattern "LoggerLayoutPattern" without a variable name
       (\c %%E instead of \c %%E{NAME}) formats as an empty string instead of crashing the process.
     - the @ref plus_equals_operator "+= operator" merges only the members of an object that the merging code may read
@@ -4983,6 +5850,8 @@
       with a \c sequence_map, \c function_map or \c procedure_map entry whose target exists, which renamed the source
       onto it
       (<a href="https://github.com/qoretechnologies/qore/issues/6729">issue 6729</a>); see @ref sqlutilv3_11_0
+    - @ref Qore::ReadOnlyFile::readLine() "ReadOnlyFile::readLine()" no longer loses the first character after a
+      lone carriage return on a pipe, FIFO, socket or other input that cannot seek (issue #8914)
     - @ref Qore::ReadOnlyFile::readLine() "ReadOnlyFile::readLine()" with an end of line marker ends a line only where
       the marker starts at a character boundary, where a marker byte inside a character of a double-byte encoding
       such as \c Shift_JIS ended the line in the character (issue #6648)
@@ -4992,9 +5861,20 @@
     - reflection (such as @ref Qore::Reflection::NormalMethod::call() "NormalMethod::call()") uses the methods and
       members that an object's class inherits through a class inherited with
       @ref private_inheritance "private:internal", where it raised \c METHOD-ERROR or \c MEMBER-ERROR (issue #6644)
+    - fixed @ref SqlUtil::AbstractTable::getAlignSql() "AbstractTable::getAlignSql()" raising \c INVALID-MEMBER
+      when \c column_map renamed a column in a foreign key or a SQLite primary key
+      (<a href="https://github.com/qoretechnologies/qore/issues/9372">issue 9372</a>)
     - fixed @ref SqlUtil::AbstractTable::getAlignSql() "AbstractTable::getAlignSql()" of @ref sqlutilintro "SqlUtil"
       with a description of another table name, which raised \c LOCK-ERROR
       (<a href="https://github.com/qoretechnologies/qore/issues/6721">issue 6721</a>); see @ref sqlutilv3_11_0
+    - fixed @ref SqlUtil::AbstractTable::getAlignSql() "AbstractTable::getAlignSql()" of @ref sqlutilintro "SqlUtil"
+      without the \c sql_callback_executed option, which changed the table object (ex: a column that the
+      \c column_map option renamed in its indexes and columns) without the database
+      (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>); see @ref sqlutilv3_12_0
+    - code restricted from external information or database access can no longer register the SqlUtil and
+      DbDataProvider callbacks that get or choose the host's datasources; it, restricted code, tenants and code at
+      tenant isolation no longer use the host's deserializer, nor its serializer for objects of their own (see
+      @ref sqlutilv3_16_0; <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>)
     - fixed @ref Qore::SQL::SQLStatement::describe() "SQLStatement::describe()" before the first execution of a statement
       with a driver that describes it without executing it (ex: oracle), which lost the values given to
       @ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()": the next fetch returned \c NULL for them
@@ -6296,10 +7176,6 @@
       \c :authority, the \c CONNECT target and the request target sent to a proxy, and the user modules in the URLs
       that they rebuild from @ref Qore::parse_url() "parse_url()", such as the safe URL of a connection
       (<a href="https://github.com/qoretechnologies/qore/issues/8645">issue 8645</a>)
-    - an HTTP client request target without a leading \c "/" could change the host of a request sent through a plain
-      HTTP proxy; every HTTP client request target is now in origin-form, also in a Digest \c uri and in the client
-      modules that send the path of a URL (see @ref http_client_migration_qore2_targets;
-      <a href="https://github.com/qoretechnologies/qore/issues/9089">issue 9089</a>)
     - the @ref filelocationhandlerintro "FileLocationHandler" module opened a location whose scheme has a \c "+",
       \c "-" or \c "." as a file, and its errors for it, for an unknown scheme and for a file path gave any user
       information; such a location is now refused, and those errors do not give it (see
@@ -6317,7 +7193,7 @@
     - @ref Qore::parse_url() "parse_url()" and the HTTP and FTP clients ended the host neither at a \c "#" (an \c "\@"
       in the fragment made another host) nor at a \c "?" followed by a \c "/" (such URLs now have the right host or
       are refused, see below), took any text in brackets and an IPv6 host without brackets as a host (now errors), and
-      the HTTP client sent the fragment, encoded, in the request target (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>)
+      the HTTP client sent the fragment, encoded, in the request target (<a href="https://github.com/qoretechnologies/qore/issues/8827">issue 8827</a>, <a href="https://github.com/qoretechnologies/qore/issues/8796">issue 8796</a>)
     - @ref Qore::get_safe_url() "get_safe_url()" returned the password of a URL whose text before the first \c "://"
       is not a scheme unmasked; as a fail-safe, it now also masks URLs with a \c ":" before an \c "\@" that the
       parser does not account for, also without a password (see @ref Qore::get_masked_url() "get_masked_url()";
@@ -6333,6 +7209,13 @@
       @ref Qore::Logger::LoggerAppenderWithLayout::setLayout() "LoggerAppenderWithLayout::setLayout()" no longer free
       a pattern or layout that an event being formatted in this or another thread still uses, which could crash
       (<a href="https://github.com/qoretechnologies/qore/issues/8061">issue 8061</a>)
+    - @ref httpserverintro "HttpServer" module: a certificate reload
+      (@ref HttpServer::HttpServer::reloadListenerCertificate() "reloadListenerCertificate()") reads its files without
+      the listener lock, so a slow file system no longer delays other listener calls (a listener stopped meanwhile
+      raises \c INVALID-LISTENER-ERROR) (<a href="https://github.com/qoretechnologies/qore/issues/9134">issue 9134</a>)
+    - the \c pre_encoded_urls option of @ref Qore::HTTPClient::constructor(hash<auto>) "HTTPClient" sent DEL, octets
+      >= \c 0x80, <tt>&quot;\#&lt;&gt;</tt> and a <tt>\%</tt> without two hex digits in a request target as they were;
+      they now raise \c URL-ENCODING-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/9098">issue 9098</a>)
 
     @section qore_2_2_1 Qore 2.2.1
 

@@ -48,7 +48,7 @@ methodGate, private method, typed: METHOD-IS-PRIVATE
 methodGate, private method, untyped: METHOD-IS-PRIVATE
 methodGate, private methods, typed: METHOD-IS-PRIVATE
 methodGate, private methods, untyped: METHOD-IS-PRIVATE
-methodGate, other name, untyped: METHOD-DOES-NOT-EXIST
+methodGate, other name, untyped: gate:other
 methodGate in second parent, untyped: METHOD-IS-PRIVATE
 iterator, typed calls: [1, 2, 3]
 iterator, untyped calls: [1, 2, 3]

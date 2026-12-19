@@ -48,6 +48,7 @@
     |@ref assume-global "%assume-global"|Resets the default %Qore behavior of assuming global variable scope when variables are first referenced if no @ref my "my" or @ref our "our" is present; use after @ref assume-local "%assume-local" to reset the default parsing behavior.<br/><br/>This parse option is also set with @ref old-style "%old-style" <br/><br/>Since %Qore 0.8.4
     |@ref assume-local "%assume-local"|Assume local variable scope when variables are first referenced if no @ref my "my" or @ref our "our" is present. When used with @ref allow-bare-refs "%allow-bare-refs", local variables without @ref my "my" must be declared with a data type restriction (can be @ref any_type "any").<br/><br/>This parse option is set by default with @ref new-style "%new-style"; see also @ref assume-global "%assume-global" <br/><br/>Since %Qore 0.8.1
     |@ref broken-cast "%broken-cast"|Use old pre-0.9.4 broken @ref cast "cast<>" operator handling where @ref nothing would be accepted without an error
+    |@ref broken-gate-inheritance "%broken-gate-inheritance"|Subclasses do not inherit the user-defined @ref memberGate_methods "memberGate()", @ref methodGate_methods "methodGate()" and @ref memberNotification_methods "memberNotification()" methods of their parent classes, as with pre-3.0
     |@ref broken-int-assignments "%broken-int-assignments"|Use old pre-0.8.12 broken @ref int_type "int" and @ref softint_type "softint" runtime handling where type errors were ignored at runtime
     |@ref broken-list-parsing "%broken-list-parsing"|Use old pre-0.8.12 broken list parsing where certain lists without parentheses would be rewritten to make top-level statements like <tt>list l = 1, 2, 3;</tt> valid
     |@ref broken-list-range "%broken-list-range"|Assume broken list range operator as per pre-2.0
@@ -77,13 +78,13 @@
     |@ref correct-varargs "%correct-varargs"|revert the effect of the @ref broken-varargs "%broken-varargs" parse option
     |@ref define "%define"|Creates and optionally sets a value for a @ref conditional_parsing "parse define" <br/><br/>Since %Qore 0.8.3
     |@ref disable-all-warnings "%disable-all-warnings"|Turns off all @ref warnings "warnings"
-    |@ref disable-debug "%disable-debug"|Disables @@assert and @@debug statements (they are skipped at parse time); reverts the effect of @ref enable-debug "%enable-debug"<br/><br/>Since %Qore 3.0
+    |@ref disable-debug "%disable-debug"|Disables @@assert and @@debug statements (they are parsed and checked, then discarded); reverts the effect of @ref enable-debug "%enable-debug"<br/><br/>Since %Qore 3.0
     |@ref disable-warning "%disable-warning" <em>@ref warnings "warning-code"</em>|Disables the named @ref warnings "warning" until @ref enable-warning "%enable-warning" is encountered with the same code or @ref enable-all-warnings "%enable-all-warnings" is encountered
     |@ref elif "%elif" <em>expression</em>|Allows for testing additional conditions in a @ref conditional_parsing "conditionally-parsed" block started by @ref parse_if "%if"; uses the same expression syntax as @ref parse_if "%if"
     |@ref else "%else"|Allows for parsing an alternate block when used with the @ref parse_if "%if", @ref ifdef "%ifdef", or @ref ifndef "%ifndef" parse directives (for @ref conditional_parsing "conditional parsing based on parse defines") <br/><br/>Since %Qore 0.8.3
     |@ref enable-all-warnings "%enable-all-warnings"|Turns on all non-strict @ref warnings "warnings"
     |@ref strict-warnings "%strict-warnings"|Enables strict warnings (ambiguous resolution and likely language traps)<br/><br/>Since %Qore 3.0
-    |@ref enable-debug "%enable-debug"|Enables @@assert and @@debug statements; without this directive, these statements are skipped at parse time with no runtime overhead; equivalent to parse option @ref Qore::PO_ENABLE_DEBUG<br/><br/>Since %Qore 3.0
+    |@ref enable-debug "%enable-debug"|Enables @@assert and @@debug statements; without this directive, these statements are parsed and checked, then discarded, with no runtime overhead; equivalent to parse option @ref Qore::PO_ENABLE_DEBUG<br/><br/>Since %Qore 3.0
     |@ref enable-warning "%enable-warning" <em>@ref warnings "warning-code"</em>|Enables the named @ref warnings "warning"
     |@ref endif "%endif"|Closes a @ref conditional_parsing "conditionally-parsed" block started by the @ref parse_if "%if", @ref ifdef "%ifdef", or @ref ifndef "%ifndef" parse directives <br/><br/>Since %Qore 0.8.3
     |@ref endtry "%endtry"|Closes a @ref try-module "%try-module" or @ref try-reexport-module "%try-reexport-module" block <br/><br/>Since %Qore 0.8.6
@@ -555,6 +556,36 @@
     @see @ref correct-cast "%correct-cast"
 
     @since %Qore 0.9.4
+
+    <hr>
+    @section broken-gate-inheritance %broken-gate-inheritance
+
+    @par Parse Directive:
+    <tt>%%broken-gate-inheritance</tt>
+
+    @par Command Line:
+    <tt>-pbroken-gate-inheritance</tt>
+
+    @par Parse Option Constant:
+    @ref QoreParseOptions::BROKEN_GATE_INHERITANCE (string name: \c "broken-gate-inheritance")
+
+    @par Description:
+    A class declared while this option is in effect does not inherit the user-defined
+    @ref memberGate_methods "memberGate()", @ref methodGate_methods "methodGate()" and
+    @ref memberNotification_methods "memberNotification()" methods of its parent classes, as before %Qore 3.0: a read
+    of an undeclared member of a subclass of a class with a public member list raises a parse error (with a literal
+    member name) or an \c INVALID-MEMBER exception, a call of a method that the subclass does not have is a parse
+    error or raises a \c METHOD-DOES-NOT-EXIST exception, and a write to a member of the subclass calls no
+    \c memberNotification() method.  The gates of builtin classes are inherited also with this option, and gate
+    methods cannot be declared <b><tt>final</tt></b> while it is in effect.
+
+    The option is recorded on each class when it is declared, and the class keeps it wherever it is used, subclassed
+    or imported: a subclass declared without the option inherits the gates that the class has for its subclasses
+    (see @ref gate_inheritance).  Not included in @ref modern "%modern".
+
+    This option cannot be set while @ref modern "%modern" is in effect, and @ref modern "%modern" cannot be set while it is in effect, unless the application set it as a default for legacy code, which a @ref modern "%modern" directive resets (see @ref modern_option_consistency).
+
+    @since %Qore 3.0
 
     <hr>
     @section broken-int-assignments %broken-int-assignments
@@ -1320,8 +1351,51 @@ i+ =4;
     - \c @@debug statements are parsed and executed at runtime for their side effects (e.g., logging);
       supports both expression form \c @@debug(expr) and block form \c @@debug \c { <tt>...</tt> \c }
 
-    Without this directive, both \c @@assert and \c @@debug statements are completely skipped at parse time,
-    providing zero runtime overhead when debugging is disabled.
+    Without this directive, both \c @@assert and \c @@debug statements are discarded, providing zero runtime
+    overhead when debugging is disabled.  A disabled statement is still parsed with the full grammar and checked
+    like an enabled one: a syntax error in it, or a construct or a declaration in it that the parse options do not
+    allow (such as a backquote with @ref no-external-process "%no-external-process"), is the same error at the same
+    location in both modes, and parse directives in it take effect.  Errors that are found
+    only when the names in the code are resolved, such as a call of an unknown function or a reference to an
+    undeclared variable, are found only when debugging is enabled, as only then is the code of the statement made
+    and resolved.
+
+    The expression of <tt>@@debug(...)</tt> and <tt>@@assert(...)</tt>, including the message and its
+    arguments, cannot declare local variables, in both modes: a local variable declared there would be in scope for
+    the rest of the enclosing block only when debugging is enabled, so the code after the statement could refer to
+    another variable in each mode.  A \c @@debug \c { <tt>...</tt> \c } block and a closure in the expression have
+    scopes of their own, and may declare local variables.  With @ref assume-local "%assume-local" and without
+    @ref allow-bare-refs "%allow-bare-refs", every \c "$" variable that is not declared with @ref our "our" is a
+    local variable declaration, so such a variable cannot be used in the expression at all (for example
+    <tt>@@debug(printf("%%y", $x))</tt> is an error).
+
+    No \c @@debug or \c @@assert statement can declare a @ref global_variables "global variable", in both modes:
+    not with @ref our "our" or @ref thread_local "thread_local" (also in a list, with a constructor call or in a
+    closure in the statement), and not with a declaration with a type and without \c my that declares an implicit
+    global variable when @ref assume-local "%assume-local" is not set (such as <tt>int $t = 1</tt> in old-style
+    code).  This applies to the expression of <tt>@@debug(...)</tt> and <tt>@@assert(...)</tt> and to a
+    \c @@debug \c { <tt>...</tt> \c } block alike: a global variable is a variable of the Program wherever it is
+    declared, so if it were declared only when debugging is enabled, a name anywhere in the code of the Program, such
+    as that of a function or a constant, could refer to something else in each mode.  The error is raised at the
+    declaration: <em>global variable 'x' cannot be declared in a @@debug or @@assert statement, since ...</em> (with
+    <em>thread_local variable 'x'</em> or, for a list, <em>global variables</em> or <em>thread_local
+    variables</em>), and for an implicit global variable <em>variable '$t' is declared with a type and without
+    'my', which declares a global variable without parse option 'assume-local', so it cannot be declared in a
+    @@debug or @@assert statement, since ...</em>.  Declare the variable outside the statement and assign it in the
+    statement, or declare a local variable with \c my in a \c @@debug \c { <tt>...</tt> \c } block.  Declarations
+    with a type and without \c my that are local variables are not implicit global variables and are allowed in
+    old-style code too: the elements of a <tt>my (...)</tt> list in a block, the parameters of a closure and the
+    parameter of a \c catch block (such as <tt>sub (int $x) { ... }</tt> and <tt>catch (hash $ex)</tt>); the
+    elements of an <tt>our (...)</tt> or <tt>thread_local (...)</tt> list give only the error of the list.  A
+    variable reference with \c "$" and without a type, which refers to a global variable in old-style code without
+    @ref assume-local "%assume-local", is not a declaration, and may be used and assigned in the statement; when it
+    declares the global variable implicitly, it does so (with its warning) only when the statement is enabled, which
+    changes nothing that the name refers to, as any other reference finds or makes the same variable.  A module that a parse directive in a \c @@debug block loads is parsed on its own, and may declare global
+    variables.
+
+    A reference to the excess arguments of the function (such as <tt>$1</tt>) in a disabled statement still lets the
+    function accept excess arguments with @ref strict-args "%strict-args", as in debug mode, so a function accepts
+    the same arguments in both modes.
 
     For an AOT-compiled module, @ref qcc_tool "qcc" makes this choice when it parses the module source.
     Pass <tt>--parse-option=enable-debug</tt> to <tt>qcc -m</tt> to include debug statements. The CMake
@@ -1376,8 +1450,8 @@ sub validate_input(int value, int max_value) {
 
     @par Description:
     Disables \c @@assert and \c @@debug statements by reverting the effect of @ref enable-debug "%enable-debug".
-    When debugging is disabled, both statement types are completely skipped at parse time, providing
-    zero runtime overhead.
+    When debugging is disabled, both statement types are parsed and checked, then discarded, providing zero
+    runtime overhead; see @ref enable-debug "%enable-debug" for the checks that are made in both modes.
 
     @since %Qore 3.0
 
@@ -1678,7 +1752,7 @@ sub validate_input(int value, int max_value) {
     @anchor modern_option_consistency
     @par Consistent Parse Options:
     \c %%modern guarantees a consistent set of parse options, which the @ref execution_modes "compiled execution modes" rely on.  While it is in effect:
-    - the compatibility options that change the meaning of code cannot be set: @ref broken-cast "%broken-cast", @ref broken-int-assignments "%broken-int-assignments", @ref broken-list-parsing "%broken-list-parsing", @ref broken-list-range "%broken-list-range", @ref broken-logic-precedence "%broken-logic-precedence", @ref broken-loop-statement "%broken-loop-statement", @ref broken-namespace-resolution "%broken-namespace-resolution", @ref broken-narrowed-types "%broken-narrowed-types", @ref broken-operators "%broken-operators", @ref broken-range "%broken-range", @ref broken-references "%broken-references", @ref broken-sprintf "%broken-sprintf", @ref broken-varargs "%broken-varargs", @ref broken-soft-types "%broken-soft-types", @ref broken-auto-cast "%broken-auto-cast", @ref strict-bool-eval "%strict-bool-eval" and @ref no-string-index-char "%no-string-index-char"
+    - the compatibility options that change the meaning of code cannot be set: @ref broken-cast "%broken-cast", @ref broken-int-assignments "%broken-int-assignments", @ref broken-list-parsing "%broken-list-parsing", @ref broken-list-range "%broken-list-range", @ref broken-logic-precedence "%broken-logic-precedence", @ref broken-loop-statement "%broken-loop-statement", @ref broken-namespace-resolution "%broken-namespace-resolution", @ref broken-narrowed-types "%broken-narrowed-types", @ref broken-operators "%broken-operators", @ref broken-range "%broken-range", @ref broken-references "%broken-references", @ref broken-sprintf "%broken-sprintf", @ref broken-varargs "%broken-varargs", @ref broken-soft-types "%broken-soft-types", @ref broken-auto-cast "%broken-auto-cast", @ref broken-gate-inheritance "%broken-gate-inheritance", @ref strict-bool-eval "%strict-bool-eval" and @ref no-string-index-char "%no-string-index-char"
     - the options that it implies cannot be disabled while it stays in effect: @ref no-negative-offsets "%no-negative-offsets", and disabling @ref no-summarize "%no-summarize" or @ref streaming-any "%streaming-any" through the API
 
     Such a parse directive raises a \c PARSE-OPTION-ERROR parse exception, and such a call of Program::setParseOptions(), Program::disableParseOptions(), Program::replaceParseOptions() or of the Program constructor (also for a child Program that has \c %%modern from its parent) raises an \c OPTION-ERROR exception.  Nor can \c %%modern be set while such an option is in effect, however it would take effect (except for the reset described below): a \c %%modern directive after a directive that set the option, a file parsed in \c %%modern mode by its extension (a \c PARSE-OPTION-ERROR that names the file and the option), the <tt>-M</tt> command-line option with the option given with <tt>-p</tt>, @ref Qore::PO_MODERN given with Program::setParseOptions() or with Program::applySourceDefaults(), or a child Program created with @ref Qore::PO_MODERN whose parent has the option (the exception names the option); so an option given for legacy code, for example with <tt>-p</tt> on the command line, applies only to code that is not parsed in \c %%modern mode, such as a <tt>.q</tt> file, and an independent child Program or a module (which never inherit such options) can have \c %%modern.  The same applies to ProgramControl::createEvalProgram(), to a module parse option mask (\c MODULE-PARSE-OPTION-MASK-ERROR), to the C++ API's \c QoreProgramHelper, and to qcc and AOT artifacts: an executable, module or object compiled before this rule with both is refused when it is loaded, run or linked, with an error that says to rebuild it.  Giving \c %%modern and such an option together (Program::setParseOptions(), Program::replaceParseOptions(), the Program constructor) raises the \c OPTION-ERROR exception.  Disabling one of the options that make up \c %%modern (@ref old-style "%old-style", @ref loose-args "%loose-args", @ref require-dollar "%require-dollar", @ref assume-global "%assume-global") turns \c %%modern off for the rest of the parse context, after which the compatibility options can be used; this is how legacy code in a file that is parsed in \c %%modern mode by its extension opts out.  Options that do not change the meaning of code, such as warnings, restrictions and keyword opt-outs, can be set as before.
@@ -3198,6 +3272,11 @@ if (str)
     Additionally, If a function, method, or @ref code_type "code" call is made with excess arguments not handled by the target, a
     \c CALL-WITH-TYPE-ERRORS exception is thrown.  In case calls are made to user code over a @ref Qore::Program "Program" barrier,
     the parse options of the target code determine if this exception is raised;
+
+    A function accesses excess arguments if its code refers to them (with an implicit argument reference such as
+    <tt>$1</tt> or with <tt>argv</tt>), also in an \c @@debug or \c @@assert statement that is discarded because
+    debugging is not enabled (see @ref enable-debug "%enable-debug"), so a function accepts the same arguments with
+    and without debugging enabled.
 
     @see @ref loose-args "%loose-args"
 

@@ -119,6 +119,12 @@ bool fast_route_parse_parts(const char* what, QoreValue val, FastRouteResponsePa
             }
             ConstHashIterator hdr_i(v.get<const QoreHashNode>());
             while (hdr_i.next()) {
+                // the name is checked first, as the errors below name the header: no character of a name that is not
+                // allowed is given
+                if (q_check_http_field_name(hdr_i.getKey(), strlen(hdr_i.getKey()), false, "HTTP-FAST-ROUTE-ERROR",
+                        xsink)) {
+                    return false;
+                }
                 std::string value;
                 std::string what_hdr = std::string(what) + ": header \"" + hdr_i.getKey() + "\"";
                 if (!fast_route_get_string(what_hdr.c_str(), hdr_i.get(), value, xsink, false, true)) {
@@ -145,7 +151,7 @@ std::shared_ptr<const HttpFastResponse> fast_route_build_response(const char* wh
     }
     if (!parts.content_type.empty()) {
         for (const auto& hdr : parts.headers) {
-            if (!strcasecmp(hdr.first.c_str(), "content-type")) {
+            if (!qore_ascii_strcasecmp(hdr.first.c_str(), "content-type")) {
                 fast_route_error(xsink, "%s: the content type is given twice (\"content_type\" and the header)", what);
                 return nullptr;
             }
@@ -160,7 +166,7 @@ std::shared_ptr<const HttpFastResponse> fast_route_build_response(const char* wh
         for (const auto& b : *base) {
             bool found = false;
             for (const auto& hdr : parts.headers) {
-                if (!strcasecmp(hdr.first.c_str(), b.first.c_str())) {
+                if (!qore_ascii_strcasecmp(hdr.first.c_str(), b.first.c_str())) {
                     found = true;
                     break;
                 }

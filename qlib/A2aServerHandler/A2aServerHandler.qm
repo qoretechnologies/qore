@@ -30,9 +30,9 @@
 %requires HttpServerUtil
 %requires ServerSentEventHandler
 %requires JsonRpcHandler
-%requires Logger
+%requires Logger >= 1.3
 %requires HttpClientIo
-%requires RestClient
+%requires RestClient >= 2.7
 %requires DataProvider
 %requires(reexport) A2aClient
 %try-module uuid
@@ -42,7 +42,7 @@
 %modern
 
 module A2aServerHandler {
-    version = "1.0";
+    version = "1.1";
     desc = "A2aServerHandler module for use with the Qore HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -152,6 +152,15 @@ handler.setPushTlsOptions({"ssl_ca_file": "/etc/pki/webhook-ca.pem"});
     @endcode
 
     @section A2aServerHandler_relnotes A2aServerHandler Release Notes
+
+    @subsection A2aServerHandler_1_1 A2aServerHandler v1.1
+    - the server-sent event connections of a session are keyed by the identity of the connection object
+      (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by its \c uniqueHash() method, which the
+      class of a connection can declare, so that a connection cannot replace another one
+      (<a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection A2aServerHandler_1_0 A2aServerHandler v1.0
     - initial release

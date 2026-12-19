@@ -1,0 +1,432 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/3 QUIC listener logging, stop callback and listener options
+
+/*  HttpServerQuicLogger.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires AsyncSocketIo
+%requires HttpServerAsyncIo
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClientIo
+
+%exec-class HttpServerQuicLoggerTest
+
+# Self-signed test certificate
+const CertPem = "-----BEGIN CERTIFICATE-----
+MIIDCTCCAfGgAwIBAgIUahuuRGDlubXWYmiPhjVeT66vtNYwDQYJKoZIhvcNAQEL
+BQAwFDESMBAGA1UEAwwJbG9jYWxob3N0MB4XDTI2MDIyMjE5MjIwMVoXDTM2MDIy
+MDE5MjIwMVowFDESMBAGA1UEAwwJbG9jYWxob3N0MIIBIjANBgkqhkiG9w0BAQEF
+AAOCAQ8AMIIBCgKCAQEAjZNfLFUyyo02MjZjouaR11FybkZNwDWBG/bhkpTVyj/x
+QKlwKf20LbGSCmMIYHaFnODMg6u6E6sfRJVk+ofwVHBN/Ug+mvoL1zlNJanMdXLH
+7oUsUILY6bVUDPm1ACZmFJsAc9jfHfkluJ6vfYG+DOJbyB0nsMfO9/fvrwndQPUQ
+k9eMq2VfDohni4ijk5BWD/P9UmrciZUNOaNISay469Le5ZrtfGt9An1+Ye3TckJC
+tTF4q7+V+GC88w5QtLd1AMQGf/1ax5cwqQv9SSFvhnwj9o3V3Wkz1dq4XA/9rSA1
+ecPHh/tJeGuvbD11Hyr9LTYjQ+DIel0DV0ZDHdc5vwIDAQABo1MwUTAdBgNVHQ4E
+FgQUYBBsVylVinbbAzTbUt0jRM6mJvwwHwYDVR0jBBgwFoAUYBBsVylVinbbAzTb
+Ut0jRM6mJvwwDwYDVR0TAQH/BAUwAwEB/zANBgkqhkiG9w0BAQsFAAOCAQEAfIAE
+EPvLO+gOnm366xJabLr2Sw3hfmvCq/zSTlPcrB9jdBlOLpMmKcdGiOOCNmzg9+BX
+YNX+I6+MNOGp0j3afWlVwEjiMD66ydSMPEQw0FTzvpIjFN3fHo/MJzFbingRLrk8
+LCo94GmjMBYG+50M8MCKE6EzqfmoYT9fiMJcyJwwdptOWf0URNYKKrG1wRlX4+o8
+uNjQ3VwynI95fAw9WcR/ZtP0pkmCor/hKaYgVRsSGjD78Fu0Uuhm/pCAOuObpEHj
+5eoTlaWC3pZzGA67piqlEDOWiRi9Mo2CzG0t5fmQ83KB51ImauKdYB21whxjkZ+5
+BjwMC4hqSD+bzO2B+A==
+-----END CERTIFICATE-----";
+
+const KeyPem = "-----BEGIN PRIVATE KEY-----
+MIIEvAIBADANBgkqhkiG9w0BAQEFAASCBKYwggSiAgEAAoIBAQCNk18sVTLKjTYy
+NmOi5pHXUXJuRk3ANYEb9uGSlNXKP/FAqXAp/bQtsZIKYwhgdoWc4MyDq7oTqx9E
+lWT6h/BUcE39SD6a+gvXOU0lqcx1csfuhSxQgtjptVQM+bUAJmYUmwBz2N8d+SW4
+nq99gb4M4lvIHSewx8739++vCd1A9RCT14yrZV8OiGeLiKOTkFYP8/1SatyJlQ05
+o0hJrLjr0t7lmu18a30CfX5h7dNyQkK1MXirv5X4YLzzDlC0t3UAxAZ//VrHlzCp
+C/1JIW+GfCP2jdXdaTPV2rhcD/2tIDV5w8eH+0l4a69sPXUfKv0tNiND4Mh6XQNX
+RkMd1zm/AgMBAAECggEAATo1WYTgPK75DiS4PBR5UDS7DryvoN/LNOsGLUdQC9b+
+aEaacSrAvKKs9vJr2KuTtfahn0SbsjRKFZtL9aYRuHxZbhLfGWiF4MGflcOBQRq+
+eVFl6clwnaS+S/cq5rZD1/WODUhkisslqhI/cubvNwe2rvyduE510LgxYkLuIZ7a
++SCQz1XyPyhb8eVrWIZiprufjqXvDy01MC74l3ZYqaq1hr1oKi0ZDHI95Os7gtwQ
+4HQ3qdJsmYfbaf1223REp8gybnshsxkyjhKRU3nG7ZvgrRRMFkJvfHZ8VcS3cvsK
+ccKBJg7376+VDtc+RHUcBMyVZ881y4Rq2t6ssYVJVQKBgQDFq+N7ZGKOtQChSIXn
+ju/gP5WzSKJFaZhdkSggHi1K+PkuCZ1SXzKD3CPibreSUx9hzoZAAmTjzOfwhVZ7
+5HDqhrKfkWNeThAdXlglhNX5LVKhhmBsNGawANO8Pmq+pueWhK/76XgiGcOknyt6
+NH1ZE/QZpFeZB2binEhf6leYGwKBgQC3WgF2eaj2c4pugq13oZ9BHms5nsbYQgj8
+1H2C1wsgJNiz4tq6xFdvjiaw+r1OrCFrl9nz7npFc7uohtrRxXr7sq5nwMPO3QAP
+VxzyZ/TFP/FI70Avz6x+xX7HIlptpQ1mWacsdrvtoIG1c8veEJTyA4JgjoMhdDer
+JuPze+ZHLQKBgAzuLIhCzcul/W+Pberyx7A0mJdMtgiyWpwsRaKsNqxD0xD24gqk
+XYqQmOxT78Arnc7pEpEXVwArxDRQlJKwI87DluWnPgfKNXWmWT/DC7gsBc65Go+Z
+ceorc65JqvPjuRx4e4aQBCK+6rRXESICUvzDuGEBBhXljQ5fyMA1dRtnAoGAQSFH
+w74Ttvf0BK2G0SgoWglkLWOpXsiWSLlynDenTBPKppu+9vkn1gi41cU72eZrOL0I
+Pw5HgMRLtOGyeTGdLiuaqGBhLepzSv+22KT03dyI6U+TjWhH7gBZuIMLfEdVKzZN
+nA3RU+fgK4SmtotNXWrBtWrqScfuvm1iK+unMUECgYBrwc1rU/GI9tH4MWvBX99n
+pmFneeIUuXJajOsh7jUyTxcrHl+4kkgHDExuFMNPHfrIG8xCj43fjzxD/spz3xRS
++Ki3i3lYOFNhTUCREt5Xx23hkksK6j7SYlfY0IV2UruWt/UubpsfEqxC1Uk07NTo
+l50Xb2GWQesIt9k5jF5IOw==
+-----END PRIVATE KEY-----";
+
+#! Thread-safe logger appender that captures formatted log messages
+class CaptureAppender inherits LoggerAppenderWithLayout {
+    private {
+        Mutex m();
+        list<string> lines = ();
+    }
+
+    constructor(string name) : LoggerAppenderWithLayout(name, new LoggerLayoutPattern("%p %m")) {
+        open();
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG && params.typeCode() == NT_STRING) {
+            AutoLock al(m);
+            push lines, params;
+        }
+    }
+
+    list<string> getLines() {
+        AutoLock al(m);
+        return lines;
+    }
+
+    clear() {
+        AutoLock al(m);
+        lines = ();
+    }
+
+    bool hasMatch(string substr) {
+        AutoLock al(m);
+        foreach string l in (lines) {
+            if (l.find(substr) >= 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+}
+
+class PingHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr.path =~ /^\/?error/) {
+            throw "TEST-HANDLER-ERROR", "intentional handler failure for QUIC logger test";
+        }
+        return makeResponse(200, "pong");
+    }
+}
+
+public class HttpServerQuicLoggerTest inherits QUnit::Test {
+    private {
+        SSLCertificate cert;
+        SSLPrivateKey key;
+    }
+
+    constructor() : Test("HttpServerQuicLoggerTest", "1.0") {
+        cert = new SSLCertificate(CertPem);
+        key = new SSLPrivateKey(KeyPem);
+
+        addTestCase("direct addQuicListener uses listener logger", \testDirectQuicListenerLogger());
+        addTestCase("paired QUIC listener inherits listener logger", \testPairedQuicListenerLogger());
+        addTestCase("QUIC listener without logger falls back to server logger", \testQuicListenerFallbackLogger());
+        addTestCase("direct addQuicListener honours stopc and ext_info", \testDirectQuicListenerStopcAndExtInfo());
+        addTestCase("paired QUIC listener inherits ext_info without double stopc", \testPairedQuicListenerExtInfoAndStopc());
+        addTestCase("stopping only paired QUIC listener does not fire stopc and leaves TLS running",
+            \testStoppingOnlyPairedQuicListener());
+
+        set_return_value(main());
+    }
+
+    private hash<auto> makeLogger(string name) {
+        Logger l(name, LoggerLevel::getLevelInfo());
+        CaptureAppender a(name);
+        l.addAppender(a);
+        return {
+            "logger": l,
+            "appender": a,
+        };
+    }
+
+    private hash<auto> doH3Get(int port, string path) {
+        RestClientIo::RestClientIo client({
+            "url": sprintf("https://127.0.0.1:%d", port),
+            "data": "auto",
+            "error_passthru": True,
+            "allow_any_response": True,
+            "protocol": "h3",
+            "ssl_verify_cert": False,
+        });
+        return client.restGet(path);
+    }
+
+    testDirectQuicListenerLogger() {
+        hash<auto> srv_log = makeLogger("server");
+        hash<auto> lis_log = makeLogger("quic-direct");
+
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": srv_log.logger,
+            "debug": True,
+        });
+        on_exit server.stop();
+        server.setDefaultHandler("ping", new PingHandler());
+
+        hash<auto> qinfo = server.addQuicListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "cert": cert,
+            "key": key,
+            "name": "quic-direct",
+            "logger": lis_log.logger,
+        });
+        server.waitForAsyncIo();
+
+        srv_log.appender.clear();
+        lis_log.appender.clear();
+
+        hash<auto> resp = doH3Get(qinfo.port, "/ping-direct");
+        assertEq(200, resp.status_code, "direct QUIC GET /ping-direct succeeds");
+        assertEq("pong", resp.body, "direct QUIC GET /ping-direct body");
+
+        assertTrue(lis_log.appender.hasMatch("/ping-direct"),
+            sprintf("direct QUIC listener logger received /ping-direct (got: %y)", lis_log.appender.getLines()));
+        assertFalse(srv_log.appender.hasMatch("/ping-direct"),
+            sprintf("server logger must not receive direct QUIC listener /ping-direct (got: %y)",
+                srv_log.appender.getLines()));
+
+        # Also verify error logging routes to the listener logger
+        srv_log.appender.clear();
+        lis_log.appender.clear();
+
+        hash<auto> err_resp = doH3Get(qinfo.port, "/error-direct");
+        assertEq(500, err_resp.status_code, "direct QUIC GET /error-direct returns 500");
+        assertTrue(lis_log.appender.hasMatch("HTTP/3 500 Internal Server Error"),
+            sprintf("direct QUIC listener logger received HTTP/3 500 response log (got: %y)",
+                lis_log.appender.getLines()));
+        assertFalse(srv_log.appender.hasMatch("/error-direct"),
+            sprintf("server logger must not receive direct QUIC listener /error-direct (got: %y)",
+                srv_log.appender.getLines()));
+
+        # Verify listener stop log routes to the listener logger
+        srv_log.appender.clear();
+        lis_log.appender.clear();
+        server.stopListenerID(qinfo.id);
+        assertTrue(lis_log.appender.hasMatch("stopped listener"),
+            sprintf("direct QUIC listener logger received 'stopped listener' (got: %y)",
+                lis_log.appender.getLines()));
+        assertFalse(srv_log.appender.hasMatch("stopped listener"),
+            sprintf("server logger must not receive direct QUIC 'stopped listener' (got: %y)",
+                srv_log.appender.getLines()));
+    }
+
+    testPairedQuicListenerLogger() {
+        hash<auto> srv_log = makeLogger("server");
+        hash<auto> lis_log = makeLogger("quic-paired");
+
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": srv_log.logger,
+            "debug": True,
+        });
+        on_exit server.stop();
+        server.setDefaultHandler("ping", new PingHandler());
+
+        hash<auto> linfo = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": cert,
+            "key": key,
+            "enable_h3": True,
+            "logger": lis_log.logger,
+        });
+        server.waitForAsyncIo();
+
+        srv_log.appender.clear();
+        lis_log.appender.clear();
+
+        hash<auto> resp = doH3Get(linfo.port, "/ping-paired");
+        assertEq(200, resp.status_code, "paired QUIC GET /ping-paired succeeds");
+        assertEq("pong", resp.body, "paired QUIC GET /ping-paired body");
+
+        assertTrue(lis_log.appender.hasMatch("/ping-paired"),
+            sprintf("paired QUIC listener logger received /ping-paired (got: %y)", lis_log.appender.getLines()));
+        assertFalse(srv_log.appender.hasMatch("/ping-paired"),
+            sprintf("server logger must not receive paired QUIC listener /ping-paired (got: %y)",
+                srv_log.appender.getLines()));
+    }
+
+    testQuicListenerFallbackLogger() {
+        hash<auto> srv_log = makeLogger("server");
+
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": srv_log.logger,
+            "debug": True,
+        });
+        on_exit server.stop();
+        server.setDefaultHandler("ping", new PingHandler());
+
+        hash<auto> qinfo = server.addQuicListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "cert": cert,
+            "key": key,
+            "name": "quic-fallback",
+        });
+        server.waitForAsyncIo();
+
+        srv_log.appender.clear();
+
+        hash<auto> resp = doH3Get(qinfo.port, "/ping-fallback");
+        assertEq(200, resp.status_code, "fallback QUIC GET /ping-fallback succeeds");
+        assertEq("pong", resp.body, "fallback QUIC GET /ping-fallback body");
+
+        assertTrue(srv_log.appender.hasMatch("/ping-fallback"),
+            sprintf("server logger received /ping-fallback when QUIC listener has no logger (got: %y)",
+                srv_log.appender.getLines()));
+    }
+
+    testDirectQuicListenerStopcAndExtInfo() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+
+        Mutex m();
+        list<string> stopped_names = ();
+        code stop_cb = sub (string lname) {
+            AutoLock al(m);
+            push stopped_names, lname;
+        };
+
+        hash<auto> qinfo = server.addQuicListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "cert": cert,
+            "key": key,
+            "name": "quic-opts",
+            "stopc": stop_cb,
+            "ext_info": {"custom_tag": "direct-quic"},
+        });
+        server.waitForAsyncIo();
+
+        hash<auto> linfo = server.getListenerInfo(qinfo.id);
+        assertEq("direct-quic", linfo.custom_tag, "direct QUIC listener preserves ext_info");
+        assertEq(qinfo.port, linfo.port, "direct QUIC listener keeps UDP socket port in info");
+        assertEq("127.0.0.1", linfo.address, "direct QUIC listener keeps UDP socket address in info");
+
+        server.stopListenerID(qinfo.id);
+        assertEq(1, stopped_names.size(), "direct QUIC listener invokes stopc once on stop");
+        assertEq(linfo.name, stopped_names[0], "direct QUIC listener stopc receives listener name");
+    }
+
+    testPairedQuicListenerExtInfoAndStopc() {
+        HttpServer server(<HttpServerOptionInfo>{});
+
+        Mutex m();
+        list<string> stopped_names = ();
+        code stop_cb = sub (string lname) {
+            AutoLock al(m);
+            push stopped_names, lname;
+        };
+
+        hash<auto> tcp_info = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": cert,
+            "key": key,
+            "enable_h3": True,
+            "stopc": stop_cb,
+            "ext_info": {"custom_tag": "paired-quic"},
+        });
+        server.waitForAsyncIo();
+
+        *hash<auto> quic_linfo;
+        foreach hash<auto> l in (server.getListeners().pairIterator()) {
+            if (l.value.id != tcp_info.id && l.value.name =~ /^quic-/) {
+                quic_linfo = l.value;
+                break;
+            }
+        }
+        assertTrue(exists quic_linfo, "paired QUIC listener exists");
+        assertEq("paired-quic", quic_linfo.custom_tag, "paired QUIC listener inherits ext_info");
+        assertEq(tcp_info.port, quic_linfo.port, "paired QUIC listener keeps UDP socket port in info");
+
+        server.stop();
+        assertEq(1, stopped_names.size(),
+            sprintf("stopc is invoked once for the TCP listener, not twice with paired QUIC (got: %y)",
+                stopped_names));
+        assertEq(tcp_info.name, stopped_names[0], "stopc receives TCP listener name");
+    }
+
+    testStoppingOnlyPairedQuicListener() {
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setDefaultHandler("ping", new PingHandler());
+
+        Mutex m();
+        list<string> stopped_names = ();
+        code stop_cb = sub (string lname) {
+            AutoLock al(m);
+            push stopped_names, lname;
+        };
+
+        hash<auto> tcp_info = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": cert,
+            "key": key,
+            "enable_h3": True,
+            "stopc": stop_cb,
+        });
+        server.waitForAsyncIo();
+
+        *hash<auto> quic_linfo;
+        foreach hash<auto> l in (server.getListeners().pairIterator()) {
+            if (l.value.id != tcp_info.id && l.value.name =~ /^quic-/) {
+                quic_linfo = l.value;
+                break;
+            }
+        }
+        assertTrue(exists quic_linfo, "paired QUIC listener exists");
+        assertNeq(tcp_info.name, quic_linfo.name, "paired QUIC listener has a distinct name");
+
+        # Stop only the paired QUIC listener
+        server.stopListenerID(quic_linfo.id);
+        assertEq((), stopped_names, "stopping only the paired QUIC listener must not invoke stopc");
+
+        hash<auto> remaining = server.getListeners();
+        assertTrue(remaining.hasKey(string(tcp_info.id)), "TLS listener stays registered after paired QUIC stop");
+        assertFalse(remaining.hasKey(string(quic_linfo.id)), "paired QUIC listener is removed after stop");
+
+        # Verify the TLS listener still answers HTTPS requests
+        RestClientIo::RestClientIo https_client({
+            "url": sprintf("https://127.0.0.1:%d", tcp_info.port),
+            "data": "auto",
+            "error_passthru": True,
+            "allow_any_response": True,
+            "protocol": "h1",
+            "ssl_verify_cert": False,
+        });
+        hash<auto> resp = https_client.restGet("/ping-after-quic-stop");
+        assertEq(200, resp.status_code, "TLS listener still serves HTTPS after paired QUIC stop");
+        assertEq("pong", resp.body, "TLS listener returns expected body after paired QUIC stop");
+
+        # Now stop the TLS listener and verify stopc fires exactly once with the TLS listener name
+        server.stopListenerID(tcp_info.id);
+        assertEq((tcp_info.name,), stopped_names,
+            sprintf("stopping TLS listener invokes stopc once with TLS listener name (got: %y)", stopped_names));
+    }
+}

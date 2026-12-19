@@ -27,7 +27,7 @@ derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaObject::releaseTypeC
 self-derived qlib/RestSchemaValidator.qm AbstractRestSchemaObject::setCachedField
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getFieldIntern
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaObject::getFieldIntern#2
-caller-code qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runTypeBuild  # the build: restricted callers give only closures of trusted classes to a shared schema, and restricted code that runs in a scope cannot change the object or open a scope
+caller-code qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::runTypeBuildIntern  # the build (the outermost one, which runTypeBuild() runs): restricted callers give only closures of trusted classes to a shared schema, and restricted code that runs in a scope cannot change the object or open a scope
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::undoTypeBuildWrites
 caller-input qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::holdTypeCacheOpaquely  # a weak reference, only in a build of the schema; a shared schema holds only shared schema objects
 derived-state qlib/RestSchemaValidator.qm AbstractRestSchemaValidator::releaseTypeCaches

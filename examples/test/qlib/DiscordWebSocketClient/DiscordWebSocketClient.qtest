@@ -16,6 +16,7 @@
 %requires HttpServer
 
 %requires json
+%requires ../../RefusedQuicPort.qm
 
 %exec-class Main
 
@@ -539,8 +540,10 @@ public class Main inherits QUnit::Test {
             \DiscordWebSocketConnection::discoverUrl(), base + "/invalid");
 
         # connection errors are raised
+        RefusedTcpPort refused();
+        on_exit refused.close();
         assertThrows("HTTPCLIENT-CONNECT-ERROR", \DiscordWebSocketConnection::discoverUrl(),
-            sprintf("http://localhost:%d/api/gateway", get_free_port()));
+            sprintf("http://127.0.0.1:%d/api/gateway", refused.port));
     }
 
     connectionTests() {

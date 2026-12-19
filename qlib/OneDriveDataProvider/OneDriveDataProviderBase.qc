@@ -318,7 +318,7 @@ string path = OneDriveDataProviderBase::getItemPathSegments("/Documents/My File.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceFolders: error: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceFolders: error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -339,7 +339,7 @@ string path = OneDriveDataProviderBase::getItemPathSegments("/Documents/My File.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceItems: error: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceItems: error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -359,7 +359,7 @@ string path = OneDriveDataProviderBase::getItemPathSegments("/Documents/My File.
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceDrives: error: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceDrives: error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -369,7 +369,9 @@ string path = OneDriveDataProviderBase::getItemPathSegments("/Documents/My File.
         int retries = 0;
         while (True) {
             try {
-                debug("REST %y %y body: %y", method, path, body);
+                if (isDebugEnabled()) {
+                    debug("REST %y %y body: %s", method, http_mask_url(path), http_get_value_summary(body));
+                }
                 switch (method.upr()) {
                     case "GET":
                         return rest.restGet(path, hdr);
@@ -423,7 +425,9 @@ string path = OneDriveDataProviderBase::getItemPathSegments("/Documents/My File.
         int retries = 0;
         while (True) {
             try {
-                debug("REST (raw) %y %y %d byte(s) %y", method, path, body.size(), content_type);
+                if (isDebugEnabled()) {
+                    debug("REST (raw) %y %y %d byte(s) %y", method, http_mask_url(path), body.size(), content_type);
+                }
                 return rest.restDoRawRequest(method, path, body, hdr);
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
@@ -514,7 +518,7 @@ string path = OneDriveDataProviderBase::getItemPathSegments("/Documents/My File.
                 LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
                 return False;
             }
-            warn("Technical error making REST call: %s: %s; retrying", ex.err, ex.desc);
+            warn("Technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
             return True;
         }
         # retry on rate limit (429)

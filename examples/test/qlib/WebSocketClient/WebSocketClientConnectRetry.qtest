@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof before handling HTTP client connections
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -35,6 +36,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires Mime
 %requires Logger
 %requires HttpServerUtil
@@ -77,6 +79,8 @@ class EchoWsHandler inherits WebSocketHandler {
 */
 class DropFirstRelay {
     public {
+        # No HTTP request exists yet when we drop the TLS connection.
+        string node = TestConnectionCount::loopbackAddress();
         #! Port the relay listens on
         int port;
     }
@@ -98,7 +102,7 @@ class DropFirstRelay {
     constructor(int backend_port, int drop_count) {
         self.backend_port = backend_port;
         self.drop_count = drop_count;
-        listener.bindINET("localhost", "0");
+        listener.bindINET(node, "0");
         listener.listen();
         port = listener.getSocketInfo().port;
         background acceptLoop();
@@ -141,7 +145,7 @@ class DropFirstRelay {
                 }
                 return;
             }
-            if (!c) {
+            if (!c || TestConnectionCount::rejectForeign(c)) {
                 continue;
             }
             ++conn_count;
@@ -158,7 +162,7 @@ class DropFirstRelay {
     private relay(Socket client) {
         Socket backend();
         try {
-            backend.connectINET("localhost", string(backend_port), 10s);
+            backend.connectINET("127.0.0.1", string(backend_port), 10s);
         } catch (hash<ExceptionInfo> ex) {
             try { client.close(); } catch (hash<ExceptionInfo> ex2) {}
             return;
@@ -240,7 +244,7 @@ class WebSocketClientConnectRetryTest inherits Test {
         });
         mServer.setHandler("ws-handler", "/ws", NOTHING, mWsHandler);
         mSslPort = mServer.addListener(<HttpListenerOptionInfo>{
-            "node": "localhost",
+            "node": "127.0.0.1",
             "service": 0,
             "cert": new SSLCertificate(CertPem),
             "key": new SSLPrivateKey(KeyPem),
@@ -252,10 +256,10 @@ class WebSocketClientConnectRetryTest inherits Test {
         delete mServer;
     }
 
-    #! Creates a WebSocket client pointed at \a port
-    private WebSocketClient getWsClient(int port, code cb, *int max_request_retries) {
+    #! Creates a WebSocket client pointed at the relay
+    private WebSocketClient getWsClient(DropFirstRelay relay, code cb, *int max_request_retries) {
         hash<auto> opts = {
-            "url": "wss://localhost:" + port + "/ws",
+            "url": "wss://" + relay.node + ":" + relay.port + "/ws",
             "logger": mLogger,
             "http_version": "2.0",
             "ssl_verify_cert": False,
@@ -274,7 +278,7 @@ class WebSocketClientConnectRetryTest inherits Test {
 
         list<auto> msgs = ();
         Counter cnt(1);
-        WebSocketClient wsc = getWsClient(relay.port, sub (*data msg) {
+        WebSocketClient wsc = getWsClient(relay, sub (*data msg) {
             if (exists msg) {
                 msgs += msg;
                 cnt.dec();
@@ -301,7 +305,7 @@ class WebSocketClientConnectRetryTest inherits Test {
         DropFirstRelay relay(mSslPort, 1000);
         on_exit relay.stop();
 
-        WebSocketClient wsc = getWsClient(relay.port, sub (*data msg) {}, 1);
+        WebSocketClient wsc = getWsClient(relay, sub (*data msg) {}, 1);
         on_exit delete wsc;
 
         assertThrows("HTTPCLIENT-CONNECT-ERROR", \wsc.connect());
@@ -314,7 +318,7 @@ class WebSocketClientConnectRetryTest inherits Test {
         DropFirstRelay relay(mSslPort, 1000);
         on_exit relay.stop();
 
-        WebSocketClient wsc = getWsClient(relay.port, sub (*data msg) {}, 0);
+        WebSocketClient wsc = getWsClient(relay, sub (*data msg) {}, 0);
         on_exit delete wsc;
 
         assertThrows("HTTPCLIENT-CONNECT-ERROR", \wsc.connect());
@@ -329,7 +333,7 @@ class WebSocketClientConnectRetryTest inherits Test {
 
         list<auto> msgs = ();
         Counter cnt(1);
-        WebSocketClient wsc = getWsClient(relay.port, sub (*data msg) {
+        WebSocketClient wsc = getWsClient(relay, sub (*data msg) {
             if (exists msg) {
                 msgs += msg;
                 cnt.dec();

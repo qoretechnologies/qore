@@ -35,7 +35,7 @@
 %requires(reexport) ConnectionProvider >= 1.4
 
 module FhirRestClient {
-    version = "1.0";
+    version = "1.1";
     desc = "FHIR REST client module for JSON-based FHIR servers";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -87,6 +87,12 @@ module FhirRestClient {
 */
 /** @page fhirrestclientrelnotes Release Notes
 
+
+    @section fhirrestclientv1_1 FhirRestClient v1.1
+    - the arguments of \c FHIR-REST-ERROR and \c FHIR-OPERATION-OUTCOME exceptions have the response headers masked as
+      by @ref RestClient::RestDiagnostics "RestDiagnostics", so a URL with credentials in a header such as \c Location
+      and credential headers are not given (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue
+      8885</a>)
 
     @section fhirrestclientv1_0 FhirRestClient v1.0
     - initial release

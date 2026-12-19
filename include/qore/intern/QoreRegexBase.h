@@ -39,6 +39,8 @@
 
 // base class for regex and regex substitution classes
 #include <pcre2.h>
+#include <cassert>
+#include <cstdint>
 #include <string>
 
 class ExceptionSink;
@@ -71,24 +73,13 @@ static inline bool qore_pcre2_expected_match_error(int rc) {
 //! Returns true for the PCRE2 match return codes that report a subject that is not valid UTF-8
 /** @ref PCRE2_ERROR_UTF8_ERR1 through @ref PCRE2_ERROR_UTF8_ERR21: the subject is tagged as UTF-8 but has invalid
     byte sequences.  No operation takes them as no match: a substitution would give the subject back unchanged, invalid
-    bytes included, as if nothing in it had matched, and a check that rejects a matching string would accept it; see
-    qore_pcre2_raise_invalid_subject() and qore_pcre2_check_match_error().
+    bytes included, as if nothing in it had matched (qore#6553), and a check that rejects a matching string would
+    accept it; see qore_pcre2_check_match_error().
  */
 static inline bool qore_pcre2_invalid_utf_error(int rc) {
     // PCRE2_ERROR_UTF8_ERR1 = -3 (highest), PCRE2_ERROR_UTF8_ERR21 = -23 (lowest) — see pcre2.h
     return rc <= PCRE2_ERROR_UTF8_ERR1 && rc >= PCRE2_ERROR_UTF8_ERR21;
 }
-
-//! Raises an INVALID-ENCODING exception for a subject that is not valid UTF-8 given to an operation that transforms it
-/** A substitution must fail closed on such a subject: giving it back unchanged would let a string that an escaping or
-    sanitizing substitution was meant to process pass through unprocessed (qore#6553).
-
-    @param rc the pcre2_match() return code, for which qore_pcre2_invalid_utf_error() is true
-    @param md the match data of the failed match, which gives the offset of the invalid byte sequence
-    @param op the name of the operation, for the exception's description
-    @param xsink the exception sink
- */
-DLLLOCAL void qore_pcre2_raise_invalid_subject(int rc, pcre2_match_data* md, const char* op, ExceptionSink* xsink);
 
 //! The size of the remaining subject from which PCRE2's interpreter does not look for the code unit that a match needs
 /** PCRE2's interpreter fails a match at once if the last literal code unit that every match of the pattern contains
@@ -186,13 +177,165 @@ DLLLOCAL int qore_pcre2_check_match_error(int rc, ExceptionSink* xsink, const ch
 
 #define check_re_options(a) (a & ~(PCRE2_CASELESS|PCRE2_DOTALL|PCRE2_EXTENDED|PCRE2_MULTILINE|PCRE2_UTF|PCRE2_UCP|PCRE2_UNGREEDY|PCRE2_DOLLAR_ENDONLY|PCRE2_ANCHORED|PCRE2_DUPNAMES))
 
-//! Advances the search past one validated UTF-8 character after an empty match, or past the end.
-static inline size_t qore_regex_after_empty_match(const char* text, size_t size, size_t offset) {
-    do {
-        ++offset;
-    } while (offset < size && (static_cast<unsigned char>(text[offset]) & 0xc0) == 0x80);
-    return offset;
-}
+//! The matches of a pattern on a subject, one after the other, as PCRE2 and Perl find them (a global match)
+/** Implements the global match loop of Perl's \c //g and \c s///g with PCRE2, for every core loop over the matches
+    of a pattern: the extraction functions and operators, the count, the split functions, the iterators and the
+    substitutions (qore#8957); it differs from the loop of PCRE2's pcre2demo.c only where that loop's results differ
+    from Perl's (see below):
+    - the first match is tried at the start of the subject, also when it is empty, and a match is tried at the end of
+      the subject after a non-empty match that ends there, so an empty match there is found;
+    - after an empty match, the next match is looked for from the same offset with @ref PCRE2_NOTEMPTY_ATSTART, so
+      a non-empty match that starts there is found (ex: \c (|a) on \c "aa" finds \c "", \c "a", \c "", \c "a" and
+      \c ""), and otherwise the first match after it, which PCRE2 looks for one character further on (a CR LF pair
+      when the pattern's newline convention makes it one newline and the pattern has no explicit CR or LF); this
+      match is not anchored, so that the JIT runs it (PCRE2 runs an anchored match with the interpreter), and the
+      matches are Perl's also where pcre2demo.c's anchored match and its own advance give others: a pattern with
+      \c \\G, or compiled with @ref PCRE2_ANCHORED, finds no match after an empty match that is not at the same
+      offset (ex: \c \\G(a?) on \c "aab" finds \c "a", \c "a" and \c ""), \c (*COMMIT) applies to the search
+      after an empty match, and with a CR LF newline convention, a pattern with an explicit CR or LF can match the LF
+      of a CR LF pair after an empty match before it (ex: \c (*CRLF)(\\n?) on \c "\r\n" finds \c "", \c "\n" and
+      \c "");
+    - the matches end after an empty match at the end of the subject, so no match is found twice;
+    - a match whose start is after its end or before the offset at which its successful match attempt started
+      (@ref pcre2_get_startchar()) raises a \c REGEX-ERROR exception: only \c \\K in a lookaround assertion gives
+      one, which PCRE2 10.38 and later refuse when the pattern is compiled, and which before 10.38 would give the
+      same match again and again (\c \\K in a lookbehind assertion), or a match with a negative length (\c \\K in
+      a lookahead assertion); a \c \\K in a lookaround assertion that leaves the match where it is (ex:
+      \c (?<=a\\K)b) does not.
+
+    The subject is checked for valid UTF-8 by the first match, and not again by the others
+    (@ref PCRE2_NO_UTF_CHECK).
+
+    The pattern must be compiled with @ref PCRE2_UTF (every Qore pattern is), and the subject and the match data must
+    not change while the object is used.
+*/
+class QoreRegexGlobalMatch {
+public:
+    //! Creates the object for the matches of \a code on \a subject
+    /** @param code the compiled pattern (with @ref PCRE2_UTF)
+        @param subject the subject (valid UTF-8, which the first match checks)
+        @param length the size of the subject in bytes
+        @param md the match data block for the results of the matches
+    */
+    DLLLOCAL QoreRegexGlobalMatch(const pcre2_code* code, const char* subject, size_t length, pcre2_match_data* md)
+            : code(code), subject(subject), length(length), md(md) {
+    }
+
+    //! Finds the next match
+    /** @param xsink if not nullptr, the exception sink for an error of the match (see qore_pcre2_check_match_error())
+
+        @return the pcre2_match() return code of the match (> 0: its ovector is in the match data) if there is one, 0
+        if there are no more matches, -1 for an error (an exception has been raised if \a xsink is not nullptr); after
+        0 or -1, there are no more matches
+    */
+    DLLLOCAL int next(ExceptionSink* xsink) {
+        if (done) {
+            return 0;
+        }
+        int rc = qore_pcre2_match(code, reinterpret_cast<PCRE2_SPTR8>(subject), length, start,
+            options | (utf_checked ? PCRE2_NO_UTF_CHECK : 0), md, &scan);
+        // rc == 0 means that the ovector was not large enough, which cannot happen with a match data block from
+        // pcre2_match_data_create_from_pattern()
+        assert(rc);
+        if (rc < 1) {
+            // no match from the start offset to the end of the subject (after an empty match: none but an empty
+            // match at the start offset, which PCRE2_NOTEMPTY_ATSTART excludes), or an error
+            done = true;
+            if (qore_pcre2_check_match_error(rc, xsink, subject, length)) {
+                assert(!xsink || *xsink);
+                return -1;
+            }
+            return 0;
+        }
+        // a match means that the subject is valid UTF-8
+        utf_checked = true;
+
+        const PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
+        // \K in a lookaround assertion, which PCRE2 refuses from 10.38 when the pattern is compiled, can put the start
+        // of a match after its end (in a lookahead assertion) or before the offset at which the successful match
+        // attempt started (in a lookbehind assertion), which can be before the start offset: PCRE2 before 10.38
+        // would then give a match with a negative length, or the same match again and again; such a match is
+        // refused, as PCRE2 10.38 and later refuse the pattern (qore#8957); \K elsewhere only moves the start of a
+        // match forward from the start of its attempt, and a lookbehind assertion without \K does not move it
+        const PCRE2_SIZE attempt = pcre2_get_startchar(md);
+        if (ovector[0] > ovector[1] || ovector[0] < attempt) [[unlikely]] {
+            done = true;
+            if (xsink) {
+                xsink->raiseException("REGEX-ERROR", "the match attempt at byte offset %zu gave a match that starts %s "
+                    "(\\K in a lookaround assertion, which PCRE2 10.38 and later refuse when the pattern is compiled)",
+                    static_cast<size_t>(attempt),
+                    ovector[0] > ovector[1] ? "after its end" : "before the start of its match attempt");
+            }
+            return -1;
+        }
+        // every match advances: a match starts at or after the start offset (after the start of its attempt), and
+        // after an empty match, PCRE2_NOTEMPTY_ATSTART excludes the only match that would not advance
+        assert(ovector[0] >= start && (!(options & PCRE2_NOTEMPTY_ATSTART) || ovector[1] > start));
+        if (ovector[0] == ovector[1]) {
+            // an empty match: the matches end at the end of the subject, and otherwise the next match is a
+            // non-empty match at the same offset or the first match after it
+            if (ovector[1] == length) {
+                done = true;
+            } else {
+                options = PCRE2_NOTEMPTY_ATSTART;
+            }
+        } else {
+            options = 0;
+        }
+        start = ovector[1];
+        return rc;
+    }
+
+    //! Returns the next split piece as a byte range, using the global matches as separators
+    /** Returns 1 for a piece, 0 at the end and -1 on error.  At the split limit, take the remaining bytes
+        without looking for another separator.
+    */
+    DLLLOCAL int nextPiece(size_t& offset, size_t& len, bool with_separator, ExceptionSink* xsink,
+            bool remainder = false) {
+        // An empty subject has no pieces. A separator ending at the end of the subject ends the last
+        // piece, even if the pattern could also match the empty string there (qore#8957, qore#9259).
+        if (done || start == length) {
+            return 0;
+        }
+        offset = start;
+        int rc = remainder ? 0 : next(xsink);
+        if (rc < 0) {
+            return -1;
+        }
+        if (!rc) {
+            done = true;
+            len = length - offset;
+        } else {
+            len = pcre2_get_ovector_pointer(md)[with_separator ? 1 : 0] - offset;
+        }
+        return 1;
+    }
+
+    //! Returns true if there are no more matches: next() returned 0 or -1, or its last match was the last one
+    DLLLOCAL bool isDone() const {
+        return done;
+    }
+
+private:
+    //! the pattern
+    const pcre2_code* code;
+    //! the subject
+    const char* subject;
+    //! the size of the subject in bytes
+    size_t length;
+    //! the match data block
+    pcre2_match_data* md;
+    //! the state of the matches on the subject, which look for the code unit that a match needs once (qore#8508)
+    QorePcre2SubjectScan scan;
+    //! the start offset of the next match
+    PCRE2_SIZE start = 0;
+    //! the options of the next match: 0, or PCRE2_NOTEMPTY_ATSTART after an empty match
+    uint32_t options = 0;
+    //! true if a match has checked the subject for valid UTF-8
+    bool utf_checked = false;
+    //! true if there are no more matches
+    bool done = false;
+};
 
 //! Returns an owned UTF-8 match buffer in the encoding of the original subject.
 DLLLOCAL QoreStringNode* qore_regex_subject_result(QoreStringNode* utf8, const QoreEncoding* encoding,

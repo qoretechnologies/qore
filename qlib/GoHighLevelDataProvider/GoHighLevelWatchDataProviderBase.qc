@@ -79,7 +79,7 @@ public class GoHighLevelWatchDataProviderBase inherits GoHighLevelDataProviderBa
 
     #! Logs an error raised during a polling cycle
     private logPollError(hash<ExceptionInfo> ex) {
-        log(LoggerLevel::ERROR, "Error polling %s: %s: %s", getEventName(), ex.err, ex.desc);
+        log(LoggerLevel::ERROR, "Error polling %s: %s: %s", getEventName(), ex.err, log_get_masked_exception_desc(ex));
     }
 
     #! Logs an informational message about a polling cycle

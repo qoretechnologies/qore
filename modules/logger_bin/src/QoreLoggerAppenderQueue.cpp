@@ -147,9 +147,8 @@ void QoreLoggerAppenderQueue::process(int64 ms, ExceptionSink* xsink) {
         const QoreValue params = rec->getKeyValue("params");
         {
             // make optimized call if possible
-            const QoreMethod* m = app->getClass()->findMethod("processEvent");
-            assert(m);
-            if (m->isBuiltin()) {
+            const QoreMethod* m = qore_logger_find_method(*app->getClass(), "processEvent");
+            if (m && m->isBuiltin()) {
                 ReferenceHolder<QoreLoggerAppender> aholder(
                     app->tryGetReferencedPrivateData<QoreLoggerAppender>(CID_LOGGERAPPENDER, xsink), xsink
                 );

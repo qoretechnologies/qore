@@ -55,7 +55,8 @@ const RateWindow = 1s;
 #! the window in milliseconds
 const RateWindowMs = 1000;
 
-#! more than the socket buffers of a loopback connection can hold, so that an HTTP/1.1 send waits for its client
+#! the size of the second message of the HTTP/1.1 cases: more than the default socket buffers of a loopback connection
+#! hold, but not more than what the buffers can grow to when the client reads fast (see h1SecondSize())
 const H1Payload = 32 * 1024 * 1024;
 
 #! the time by which the HTTP/1.1 client below the rate must be disconnected, far below the send timeout, in ms
@@ -67,9 +68,13 @@ const H1SteadyMinRate = 32 * 1024;
 #! how long that client reads, in milliseconds
 const H1SteadyMs = 8000;
 
-#! the first message of the case whose real client takes it: far more than the socket buffers of a loopback
+#! the first message of the case whose real client takes it: far more than the default socket buffers of a loopback
 #! connection hold, so that most of it has been taken by the client when its send ends
 const H1FirstSize = 16 * 1024 * 1024;
+
+#! the largest second message of the case whose real client took the first one, in bytes; a case that needs more is
+#! skipped (the server and the client of the test hold the message in one process, under parallel runs)
+const H1SecondMax = 128 * 1024 * 1024;
 
 #! far below the client's timeout (@ref HangGuard), which a disconnect that gets no answer waits for, in milliseconds
 const DisconnectBoundMs = 30000;
@@ -443,6 +448,52 @@ class WebSocketStreamSendStallTest inherits QUnit::Test {
         assertRegex("took less than the minimum rate", appender.messages.get(HangGuard).msg, "for its rate");
     }
 
+    #! Returns the size that the second message of the case whose real client takes the first one needs, in bytes
+    /** The client that takes the first message at once makes the kernel grow the receive buffer of its socket (to the
+        most that the system allows: the third value of \c net.ipv4.tcp_rmem on Linux, 32 MiB on some hosts), which
+        with the send buffer of the server's socket (\c net.ipv4.tcp_wmem) can hold all of a second message of
+        @ref H1Payload: the send then ends without a wait for the client, nothing is ever below the rate, and the
+        connection stays open (qore#9284).  The message must therefore be more than twice what the buffers can hold at
+        the most, wherever the limits of the system can be read, and at least @ref H1Payload.
+
+        @return the size in bytes; @ref H1Payload if the limits cannot be read
+    */
+    private int h1SecondSize() {
+        int limits = 0;
+        foreach string name in (("tcp_rmem", "tcp_wmem")) {
+            string path = "/proc/sys/net/ipv4/" + name;
+            if (!is_readable(path)) {
+                continue;
+            }
+            try {
+                # the minimum, the default and the maximum
+                File f();
+                f.open2(path, O_RDONLY);
+                on_exit f.close();
+                # not readLine(): a procfs sysctl file returns end of file for a read at a non-zero offset, and
+                # readLine() reads one byte at a time, so it gets only the first byte of the line
+                *string line = f.read(256);
+                if (line) {
+                    # the last value
+                    *list<*string> m = (line =~ x/(\d+)\s*$/);
+                    if (m[0]) {
+                        limits += int(m[0]);
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        if (!limits) {
+            @debug {
+                stderr.printf("the socket buffer limits of the system cannot be read: the second message is %d bytes, "
+                    "which the buffers may be able to hold (qore#9284)\n", H1Payload);
+            }
+            return H1Payload;
+        }
+        int size = 2 * limits;
+        return size < H1Payload ? H1Payload : size;
+    }
+
     #! the data that the real client takes does not count while a peer is simulated (qore#8078)
     /** The real client takes the whole first message, larger than the socket buffers can hold, so that the send of
         that message ends with megabytes taken by the real peer, and then takes nothing.  The simulated peer at a
@@ -452,8 +503,14 @@ class WebSocketStreamSendStallTest inherits QUnit::Test {
         more than a minute.  It flaked testH1SteadyBelowRate() when the socket buffers took the first message.
     */
     testH1SteadyBelowRateAfterMessage() {
+        int second_size = h1SecondSize();
+        if (second_size > H1SecondMax) {
+            testSkip(sprintf("the second message needs %d bytes, more than twice the largest socket buffers of the "
+                "system (net.ipv4.tcp_rmem and tcp_wmem maximums), and the most that the case sends is %d bytes",
+                second_size, H1SecondMax));
+        }
         handler.first_size = H1FirstSize;
-        handler.second_size = H1Payload;
+        handler.second_size = second_size;
         handler.setSendTimeout(HangGuard);
         handler.setSendMinRate(H1SteadyMinRate, RateWindow);
         call_function("dbg_http_ws_simulate_send_progress", H1SteadyMinRate / 4, RateWindowMs / 2);

@@ -606,6 +606,51 @@ class FileLocationHandlerUnknownSchemeTest inherits QUnit::Test {
                 }
             }
         }
+        # lent-object case (qore#8827; kills mutant M3: isLentToRestricted -> isCallerRestricted in
+        # getRestrictedDomainText()): a library module declaring FILESYSTEM creates an object in the host and lends
+        # it to a PO_NO_FILESYSTEM borrower; inside the lent method isCallerRestricted(DOM_FILESYSTEM) is False
+        # while isLentToRestricted(DOM_FILESYSTEM) is True; an option string with %EVAL= raises PERMISSION-DENIED for
+        # the borrower's EMBEDDED_LOGIC restriction, and the error names all the domains that the borrower is
+        # restricted from, so it must still name FILESYSTEM
+        {
+            TmpDir mdir("qore-flh-lent-");
+            string mpath = mdir.path + "/LentFlhProbe.qm";
+            {
+                File f();
+                f.open2(mpath, O_CREAT | O_TRUNC | O_WRONLY);
+                f.write("%modern\n"
+                    "%requires FileLocationHandler\n"
+                    "module LentFlhProbe {\n"
+                    "    domains = \"FILESYSTEM\";\n"
+                    "    version = \"1.0\";\n"
+                    "    desc = \"test lent helper\";\n"
+                    "    author = \"test\";\n"
+                    "    url = \"http://qore.org\";\n"
+                    "    license = \"MIT\";\n"
+                    "}\n"
+                    "public namespace LentFlhProbe {\n"
+                    "    public class LentFlhHelper {\n"
+                    "        hash<auto> readViaFlh(string loc) {\n"
+                    "            try {\n"
+                    "                FileLocationHandler::getTextFileFromLocation(loc);\n"
+                    "            } catch (hash<ExceptionInfo> ex) {\n"
+                    "                return {\"err\": ex.err, \"desc\": ex.desc};\n"
+                    "            }\n"
+                    "            return {};\n"
+                    "        }\n"
+                    "    }\n"
+                    "}\n");
+            }
+            load_module(mpath);
+            object helper = create_object("LentFlhProbe::LentFlhHelper");
+            Program p(PO_NEW_STYLE | PO_NO_FILESYSTEM | PO_NO_EMBEDDED_LOGIC);
+            p.parse("hash<auto> sub runLent(auto helper, string loc) { return helper.readViaFlh(loc); }", "lent-flh");
+            hash<auto> h = p.callFunction("runLent", helper, "http://localhost:1/f{a=(%EVAL=1+2)}");
+            assertEq("PERMISSION-DENIED", h.err, "lent object %EVAL= raises PERMISSION-DENIED");
+            assertEq("the option string of file location \"http://localhost:1/f\" cannot be parsed: the calling code "
+                "is restricted from the FILESYSTEM and EMBEDDED_LOGIC functional domains", h.desc,
+                "lent object PERMISSION-DENIED names FILESYSTEM and EMBEDDED_LOGIC (kills M3)");
+        }
         # an unknown option of the form of an option name is named
         assertThrows("LOCATION-ERROR", "unsupported read option\\(s\\): \\[\"no_such-opt\"\\]",
             \FileLocationHandler::getTextFileFromLocation(), "file:///nodir/f.txt{no_such-opt=1}");

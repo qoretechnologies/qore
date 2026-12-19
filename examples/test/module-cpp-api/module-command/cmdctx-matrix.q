@@ -5,8 +5,8 @@
 # mode and as a qcc executable; the modules cmdctxaware and cmdctxlegacy (examples/test/module-cpp-api/module-command)
 # must be in the module path
 
-#! the Program code that issues a command to the Program it runs in, and to a Program that it is given
-const IssueCode = "%modern
+#! the Program code that issues a command to the Program it runs in
+const IssueOwnCode = "%modern
 %requires CmdCtxUser
 %requires cmdctxaware
 public string sub caller_by_module() {
@@ -21,7 +21,14 @@ public sub issue_by_module(string mod, string cmd) {
 public sub issue_own(string mod, string cmd) {
     Program::issueModuleCmd(mod, cmd);
 }
-public sub issue_to(Program target, string mod, string cmd) {
+";
+
+#! the Program code that issues a command to the Program it runs in, and to a Program that it is given
+/** Program::issueModuleCmd() on a Program object is in the EMBEDDED_LOGIC functional domain, so a Program with
+    PO_NO_EMBEDDED_LOGIC cannot parse this code (qore#9125); the static Program::issueModuleCmd() that issue_own() uses
+    is exempt
+*/
+const IssueCode = IssueOwnCode + "public sub issue_to(Program target, string mod, string cmd) {
     target.issueModuleCmd(mod, cmd);
 }
 ";
@@ -51,10 +58,10 @@ string sub history(string mod) {
     }
 }
 
-#! creates a Program with the given parse options that has the issuing functions
-Program sub make_program(int po = 0) {
+#! creates a Program with the given parse options that has the issuing functions in \a code
+Program sub make_program(int po = 0, string code = IssueCode) {
     Program p(po);
-    p.parse(IssueCode, "issue-code");
+    p.parse(code, "issue-code");
     return p;
 }
 
@@ -127,7 +134,8 @@ printf("05 parse, restricted after:   %s | %s\n", parse_cmd("%module-cmd(cmdctxa
     printf("13 no-uncontrolled, thread:   %s\n", issue_in(r, "cmdctxaware", "thread"));
 }
 {
-    Program r = make_program(PO_NO_EMBEDDED_LOGIC);
+    # the code that issues a command to another Program object is refused to it at parse time (row 57)
+    Program r = make_program(PO_NO_EMBEDDED_LOGIC, IssueOwnCode);
     printf("14 no-embedded-logic, code:   %s\n", issue_in(r, "cmdctxaware", "code"));
 }
 printf("15 trusted, code and path:    %s %s\n", issue("cmdctxaware", "code"), issue("cmdctxaware", "path"));
@@ -271,7 +279,13 @@ string sub caller_in(Program p, string func) {
 {
     Program a = make_program();
     SandboxManager sm();
+    # a sandbox that trusts the code with uncontrolled APIs also allows the file system and the
+    # network: a policy that restricts them refuses the uncontrolled APIs whose modules do not
+    # enforce them (qore#7832 step 1, David's decision of 2026-11-28)
     sm.setUncontrolledApiPolicy(True);
+    sm.setFilesystemDefaultPolicy(True);
+    sm.setNetworkDefaultPolicy(True);
+    sm.setNetworkBindDefaultPolicy(True);
     a.setSandboxManager(sm);
     printf("50 trusting sandbox, record:   %s | %s\n", issue_in(a, "cmdctxaware", "record"), history("cmdctxaware"));
     printf("51 trusting sandbox, code:     %s\n", issue_in(a, "cmdctxaware", "code"));
@@ -294,7 +308,13 @@ string sub child_of(*SandboxManager sm) {
 {
     printf("54 child of restricted code:     %s\n", child_of(new SandboxManager()));
     SandboxManager trusting();
+    # a sandbox that trusts the code with uncontrolled APIs also allows the file system and the
+    # network: a policy that restricts them refuses the uncontrolled APIs whose modules do not
+    # enforce them (qore#7832 step 1, David's decision of 2026-11-28)
     trusting.setUncontrolledApiPolicy(True);
+    trusting.setFilesystemDefaultPolicy(True);
+    trusting.setNetworkDefaultPolicy(True);
+    trusting.setNetworkBindDefaultPolicy(True);
     printf("55 child of trusting sandbox:    %s\n", child_of(trusting));
 }
 
@@ -302,8 +322,26 @@ string sub child_of(*SandboxManager sm) {
 {
     Program n = make_program(PO_NO_UNCONTROLLED_APIS);
     SandboxManager sm();
+    # a sandbox that trusts the code with uncontrolled APIs also allows the file system and the
+    # network: a policy that restricts them refuses the uncontrolled APIs whose modules do not
+    # enforce them (qore#7832 step 1, David's decision of 2026-11-28)
     sm.setUncontrolledApiPolicy(True);
+    sm.setFilesystemDefaultPolicy(True);
+    sm.setNetworkDefaultPolicy(True);
+    sm.setNetworkBindDefaultPolicy(True);
     n.setSandboxManager(sm);
     printf("56 trusting sandbox, no-uncontrolled: %s | %s\n", issue_in(n, "cmdctxaware", "record"),
         history("cmdctxaware"));
+}
+
+# code restricted from embedded logic cannot issue a command to a Program object, not even its own (qore#9125): the
+# code is refused at parse time
+{
+    string result = "ok";
+    try {
+        make_program(PO_NO_EMBEDDED_LOGIC);
+    } catch (hash<ExceptionInfo> ex) {
+        result = ex.err + (ex.desc =~ /Program::issueModuleCmd\(\)/ ? " (Program::issueModuleCmd())" : " (?)");
+    }
+    printf("57 no-embedded-logic, Program object: %s\n", result);
 }

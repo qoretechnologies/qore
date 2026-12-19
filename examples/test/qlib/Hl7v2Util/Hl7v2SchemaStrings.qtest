@@ -76,6 +76,7 @@ public class Hl7v2SchemaStringsTest inherits QUnit::Test {
     }
 
     private serializedValuesTest() {
+        assertEq("1.0", Hl7v2SchemaValueSerializer::serialize(1.0));
         foreach hash<auto> i in (Texts.pairIterator()) {
             # in values and in hash keys, in lists and in hashes
             hash<auto> h = {

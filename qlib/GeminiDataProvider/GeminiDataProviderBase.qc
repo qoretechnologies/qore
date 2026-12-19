@@ -197,6 +197,8 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
         on_error {
             *hash<ExceptionInfo> mex = rest ? rest.maskDiagnosticException($1) : NOTHING;
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -269,7 +271,9 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
         int retries = 0;
         while (True) {
             try {
-                debug("REST %y %y body: %y", method, path, body);
+                if (isDebugEnabled()) {
+                    debug("REST %y %y body: %s", method, http_mask_url(path), http_get_value_summary(body));
+                }
                 switch (method) {
                     case "GET": return rest.restGet(path, hdr);
                     case "POST": return rest.restPost(path, body, hdr);
@@ -390,7 +394,7 @@ public class GeminiDataProviderBase inherits DataProvider::AbstractDataProvider 
                 LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
                 return False;
             }
-            warn("Technical error making REST call: %s: %s; retrying", ex.err, ex.desc);
+            warn("Technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
             return True;
         }
         # Handle rate limit (429)

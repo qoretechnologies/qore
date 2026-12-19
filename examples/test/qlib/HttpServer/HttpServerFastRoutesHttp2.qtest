@@ -10,6 +10,7 @@
 %requires HttpServer
 %requires HttpServerUtil
 %requires RestClientIo
+%requires HttpClientIo
 %requires ../../TestCertificates.qm
 %requires ../../HttpTestHeaders.qm
 
@@ -246,6 +247,19 @@ class HttpServerFastRoutesHttp2Test inherits QUnit::Test {
         assertEq(400, it.status_code);
         assertEq(invalid_before + 1, hs.getFastRouteInfo().fallbacks.invalid_text);
         assertEq("fast", get("/post?q=caf%C3%A9").body);
+        # a target with a "#", which a request target cannot have, is refused by the normal path (qore#9161)
+        # (with a stream of HttpClientIo, which sends the target as given; the REST client refuses a "#")
+        {
+            HttpClientIo::HttpClientConnectionManager m(<HttpClientIo::HttpClientConnectionManagerOptions>{
+                "accept_all_certs": True,
+                "protocol": "h2",
+                "max_connections_per_host": 1,
+            });
+            on_exit delete m;
+            assertEq(400, m.acquireStream("https://127.0.0.1:" + port).request("GET", "/post?q=a#&b", NOTHING,
+                NOTHING, 30s).status_code);
+        }
+        assertEq(invalid_before + 2, hs.getFastRouteInfo().fallbacks.invalid_text);
     }
 
     testLarge() {

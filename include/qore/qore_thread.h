@@ -374,6 +374,12 @@ DLLEXPORT int qore_deregister_process_end_callback(int64_t id);
     @return QFT_OK (0) if the thread was successfully registered, QFT_ERROR (-1) if an error occurred, or
     QFT_REGISTERED (-2) if it was already registered; see @ref q_register_foreign_thread_rv for more info
 
+    @note from the moment \c exit() begins to end the process until it has decided how, and from then on if it runs the
+    static destructors, the registration is refused with QFT_ERROR (since %Qore 3.0; qore#8294), and
+    q_libqore_exiting() returns true then: a thread registered after the decision could run while the static
+    destructors run; a thread that is registered before is counted, and \c exit() then ends the process with
+    \c _Exit(), without running them, in which case registrations are accepted again
+
     @note at the end of the process, a foreign thread that is still in a call into the Program of the script is waited
     for at most 10 seconds after the script and the library's own threads have ended (see QoreProgramHelper); the
     Program and the library are then left as they are to the thread, which is not interrupted, and the process ends
@@ -403,7 +409,8 @@ DLLEXPORT int q_register_foreign_thread();
 DLLEXPORT int q_deregister_foreign_thread();
 
 //! reserves a thread ID for later registration and returns the TID reserved; use q_release_reserved_foreign_thread_id() to release the reservation
-/** @return the TID reserved or -1 if an error occurred (thread table full)
+/** @return the TID reserved or -1 if an error occurred (thread table full, or the process is exiting and the calling
+    thread is not registered or is the signal thread: see q_register_foreign_thread())
 
     @since %Qore 0.8.7
  */

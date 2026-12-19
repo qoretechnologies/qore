@@ -36,8 +36,8 @@
           "message": "La maschera di polling da usare per trovare i file da verificare"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.desc": {
-          "source": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the value is a glob mask",
-          "message": "La maschera di polling da utilizzare; verrà considerata come una regex se `regex` è `true`, altrimenti il valore è una maschera glob"
+          "source": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the value is a glob mask. Backslash is literal in a glob, and `*` matches dotfiles.",
+          "message": "La maschera di polling da utilizzare; verrà considerata come una regex se `regex` è `true`, altrimenti il valore è una maschera glob. In una maschera glob la barra rovesciata è letterale e `*` corrisponde anche ai file il cui nome inizia con un punto."
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

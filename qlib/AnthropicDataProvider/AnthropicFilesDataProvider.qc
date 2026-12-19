@@ -255,6 +255,12 @@ public class AnthropicFileUploadDataProvider inherits AnthropicDataProviderCommo
     private *DataProvider::AbstractDataProviderType getResponseTypeImpl() { return ResponseType; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
+    /** Uploads the file of the request; a file without a name is sent as \c "upload", and a missing or empty
+        content type or \c "auto" is taken from the filename (\c application/octet-stream if its extension is not
+        known)
+
+        @throw PART-ERROR the filename or content type of the file contains a NUL, CR or LF character
+    */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # secret URL path segments of the client are masked in every exception that leaves this method, which sends
         # its request through the connection manager rather than through the request methods of the client
@@ -262,31 +268,34 @@ public class AnthropicFileUploadDataProvider inherits AnthropicDataProviderCommo
         on_error {
             *hash<ExceptionInfo> mex = rest ? rest.maskDiagnosticException($1) : NOTHING;
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
         hash<auto> file = req.file;
-        string filename = file.name ?? "upload";
-        string mime_type = file.mime_type ?? "application/octet-stream";
+        string filename = file.name.val() ? file.name : "upload";
+        # the FileDataType placeholder "auto" (or a missing or empty value) is resolved from the filename
+        string mime_type = (file.mime_type.val() && file.mime_type != "auto")
+            ? file.mime_type
+            : get_mime_type_from_ext(filename, MimeTypeOctetStream);
         # decode base64 content to binary
         binary content = file.content.typeCode() == NT_BINARY
             ? file.content
             : binary(parse_base64_string(file.content));
 
-        string mpboundary = MultiPartMessage::getBoundary();
-        # build multipart body
-        binary msg = binary();
-        msg += binary(sprintf("--%s\r\nContent-Disposition: form-data; name=\"file\"; "
-            "filename=\"%s\"\r\nContent-Type: %s\r\n\r\n",
-            mpboundary, filename, mime_type));
-        msg += content;
-        msg += binary("\r\n");
-        msg += binary(sprintf("--%s--\r\n", mpboundary));
+        # the part headers are written by the Mime module, which refuses a filename or content type with a NUL, CR
+        # or LF character (PART-ERROR) and escapes the filename, so they cannot add a part header or a parameter
+        # (qore#9094)
+        Mime::MultiPartFormDataMessage mpmsg();
+        mpmsg.addPart(content, "file", filename, mime_type);
+        hash<MessageInfo> mh = mpmsg.getMsgAndHeaders();
+        binary msg = mh.body;
 
         # build headers
         hash<auto> hdr = map {$1.key.lwr(): $1.value}, rest.getDefaultHeaders().pairIterator();
         hdr += FilesBetaHeader;
-        hdr."content-type" = sprintf("%s; boundary=\"%s\"", MimeTypeMultipartFormData, mpboundary);
+        hdr."content-type" = mh.hdr."Content-Type";
 
         # build full path with API version prefix
         *string base = rest.getConnectionPath();

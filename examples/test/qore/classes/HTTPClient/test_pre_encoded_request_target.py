@@ -106,6 +106,13 @@ class PreEncodedRequestTargetTest(unittest.TestCase):
         paths = ["/bad" + character + "path" for character in "{}|\\^[]`" + "".join(map(chr, range(1, 32)))]
         self.exchange([*paths, "/~recovered"], ["ERROR:URL-ENCODING-ERROR"] * len(paths) + ["OK"], "setter")
 
+    def test_rejected_octets_and_invalid_percent_encoding(self):
+        # the space, DEL, octets >= 0x80, the characters RFC 3986 does not allow, and a "%" that does not start a
+        # percent-encoded octet (qore#9098)
+        paths = ["/bad" + character + "path" for character in " \x7f\"<>#\u00e9"]
+        paths += ["/bad%", "/bad%G1", "/bad%4", "/bad%4g", "/bad?x=%zz"]
+        self.exchange([*paths, "/%41%2f?x=%7E"], ["ERROR:URL-ENCODING-ERROR"] * len(paths) + ["OK"], "constructor")
+
 
 if __name__ == "__main__":
     unittest.main()

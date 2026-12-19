@@ -36,8 +36,8 @@
           "message": "用於比對要輪詢檔案的輪詢遮罩"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.desc": {
-          "source": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the value is a glob mask",
-          "message": "要使用的輪詢遮罩；若 `regex` 為 `true`，則會被視為正則表達式，否則該值為 glob 遮罩"
+          "source": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the value is a glob mask. Backslash is literal in a glob, and `*` matches dotfiles.",
+          "message": "要使用的輪詢遮罩；若 `regex` 為 `true`，則會被視為正則表達式，否則該值為 glob 遮罩。在 glob 遮罩中，反斜線為字面字元，且 `*` 也會比對名稱以點開頭的檔案。"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

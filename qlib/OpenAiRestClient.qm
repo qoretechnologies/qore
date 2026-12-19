@@ -35,7 +35,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.7
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires HttpClientStreamingIo
@@ -44,7 +44,7 @@
 %requires QoreRagTypes
 
 module OpenAiRestClient {
-    version = "1.2";
+    version = "1.3";
     desc = "user module for calling OpenAi REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -130,9 +130,12 @@ stream.close();
     own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
     \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
     of a connection; a client or connection that does not set verification itself follows the process-wide TLS
-    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections have
-    no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
-    and \c SSL_CERT_DIR environment variables.
+    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections take
+    the trust options too (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store; a CA file that is not a PEM
+    certificate or holds a private key is refused when the connection is created, see
+    @ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); without them, they verify their
+    server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment
+    variables.
 
     @ref OpenAiRestClient::OpenAiLlmProvider "OpenAiLlmProvider" and the providers based on it give their client the
     TLS options of @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options", which include
@@ -140,7 +143,16 @@ stream.close();
 
     @section OpenAiRestClientRelnotes Release Notes
 
+    @subsection OpenAiRestClientv1_3 OpenAiRestClient v1.3
+    - @ref OpenAiRestClient::OpenAiLlmProvider "OpenAiLlmProvider" preserves explicit \c max_output_tokens,
+      \c reasoning and \c text options when converting a Chat Completions request to the Responses API
+      (<a href="https://github.com/qoretechnologies/qore/issues/9546">issue 9546</a>)
+
     @subsection OpenAiRestClientv1_2 OpenAiRestClient v1.2
+    - the embedder takes the TLS client options of \c options.restclient_options of its configuration for its REST
+      clients (the CA certificates, the trust store, the pinned certificate, the client certificate and key, and an
+      explicit verification opt-out), which were dropped; the server is still verified unless they opt out
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - the clients, connections and LLM providers verify the TLS certificate and host name of their server by default;
       \c ssl_verify_cert @ref False "False" opts out (see @ref openairestclient_tls_verification)
     - the OpenAI-compatible LLM providers make asynchronous chat calls, streamed or not, without holding a thread
@@ -1181,6 +1193,15 @@ class OpenAiAsyncSseObserver inherits DataProvider::Observer {
 
     Thread-safe: the REST client is lazy-initialized behind a mutex.
 
+    @par Responses request options
+    When converting a request to the Responses API, the provider keeps an explicit \c max_output_tokens.
+    If absent, it uses \c max_completion_tokens first, then \c max_tokens. Neither Chat Completions field
+    is sent to the Responses API.
+
+    The provider maps \c reasoning_effort to \c reasoning.effort and \c response_format to \c text.format
+    only when the corresponding Responses field is absent. Other options in \c reasoning and \c text, such as
+    \c summary and \c verbosity, are preserved.
+
     @par Reuse as the OpenAI-compatible base class
 
     This class is the reusable base for <b>any</b> OpenAI-compatible chat
@@ -1798,7 +1819,7 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
     }
 
     #! Selects the native API without changing other OpenAI-compatible servers
-    private hash<auto> prepareOpenAiWireRequest(hash<auto> body) {
+    private bool useOpenAiResponses(hash<auto> body) {
         string api = (getConfig().provider_options.openai_api ?? "auto").toString();
         if (!inlist(api, ("auto", "responses", "chat_completions"))) {
             throw "LLM-CONFIG-ERROR", "openai_api must be auto, responses, or chat_completions";
@@ -1807,14 +1828,20 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         bool modern_model = body.model.val() && openAiModelUsesMaxCompletionTokens(body.model);
         bool responses = api == "responses" || (api == "auto" && native_openai
             && modern_model && body.reasoning_effort != "none");
-        if ((native_openai || api == "responses") && body.reasoning_effort == "none" && body.model.val()) {
+        auto effort = responses && body.reasoning.typeCode() == NT_HASH && body.reasoning.hasKey("effort")
+            ? body.reasoning.effort : body.reasoning_effort;
+        if ((native_openai || api == "responses") && effort == "none" && body.model.val()) {
             *string lowest = getModelLowestReasoningEffort(body.model);
             if (lowest) {
                 throw "LLM-CONFIG-ERROR", sprintf("model %y cannot turn reasoning off; reasoning_effort none is "
                     "unsupported, and its lowest effort is %y", body.model, lowest);
             }
         }
-        if (responses) {
+        return responses;
+    }
+
+    private hash<auto> prepareOpenAiWireRequest(hash<auto> body) {
+        if (useOpenAiResponses(body)) {
             return {"responses": True, "target": <RestClient::RestRequestTarget>{
                     "mode": RestClient::RestPathMode::OriginAbsolute, "path": getOpenAiApiPath("responses")},
                 "body": chatCompletionToResponses(body)};
@@ -1884,14 +1911,19 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         body.input = input;
         body.store = False;
         body.include = ("reasoning.encrypted_content",);
-        if (exists body.max_completion_tokens || exists body.max_tokens) {
+        if (!body.hasKey("max_output_tokens") && (exists body.max_completion_tokens || exists body.max_tokens)) {
             body.max_output_tokens = body.max_completion_tokens ?? body.max_tokens;
-            remove body.max_completion_tokens;
-            remove body.max_tokens;
         }
+        remove body.max_completion_tokens;
+        remove body.max_tokens;
         if (exists body.reasoning_effort) {
-            body.reasoning = {"effort": remove body.reasoning_effort};
+            hash<auto!> reasoning = body.reasoning ?? {};
+            if (!reasoning.hasKey("effort")) {
+                reasoning.effort = body.reasoning_effort;
+            }
+            body.reasoning = reasoning;
         }
+        remove body.reasoning_effort;
         remove body.stream_options;
         if (body.tools) {
             list<auto> tools = ();
@@ -1918,10 +1950,14 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
             };
         }
         if (body.response_format) {
-            hash<auto> format = remove body.response_format;
-            body.text = {"format": format.type == "json_schema"
-                ? format.json_schema + {"type": "json_schema"} : format};
+            hash<auto!> text = body.text ?? {};
+            if (!text.hasKey("format")) {
+                hash<auto> format = body.response_format;
+                text.format = format.type == "json_schema" ? format.json_schema + {"type": "json_schema"} : format;
+            }
+            body.text = text;
         }
+        remove body.response_format;
         return body;
     }
 
@@ -2182,7 +2218,13 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                         push parts, {"type": "text", "text": part.text};
                     }
                 }
-                api_msg.content = parts;
+                if (parts) {
+                    api_msg.content = parts;
+                } else if (msg.content.val()) {
+                    api_msg.content = msg.content;
+                } else {
+                    api_msg.content = parts;
+                }
             } else if (msg.content.val()) {
                 api_msg.content = msg.content;
             }
@@ -2253,8 +2295,10 @@ public class OpenAiLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
     #! Compiles strict schemas and keeps restoration metadata off the wire
     private hash<auto> prepareStrictRequest(hash<auto> body) {
         hash<auto!> rv = {"tools": {}, "project": False};
+        # Do not project the response through a Chat Completions schema that will not be sent.
         if (body.response_format.type == "json_schema"
-                && body.response_format.json_schema.strict == True) {
+                && body.response_format.json_schema.strict == True
+                && !(body.text.typeCode() == NT_HASH && body.text.hasKey("format") && useOpenAiResponses(body))) {
             OpenAiStrictOutputSchema schema(body.response_format.json_schema.schema);
             body.response_format.json_schema.schema = schema.getSchema();
             rv.response_schema = schema;
@@ -2893,6 +2937,9 @@ public class OpenAiEmbedder inherits AbstractEmbedder {
         if (exists effective_connect) {
             opts.connect_timeout = effective_connect;
         }
+        # the TLS client options of options.restclient_options; the server's TLS certificate and host name are
+        # verified unless they opt out (qore#9124)
+        opts += HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
         return opts;
     }
 

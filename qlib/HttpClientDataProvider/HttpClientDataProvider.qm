@@ -33,11 +33,12 @@
 %requires(reexport) DataProvider >= 3.14
 %requires FileLocationHandler
 %requires(reexport) HttpClientIo
+%requires HttpServerUtil >= 1.12
 
 module HttpClientDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.2";
+    version = "1.4";
     desc = "user module providing a data provider API for HTTP servers";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -120,12 +121,33 @@ module HttpClientDataProvider {
 
     @section httpclientdataprovider_relnotes Release Notes
 
+    @subsection httpclientdataprovider_v1_4 HttpClientDataProvider v1.4
+    - the argument of an \c HTTP-CLIENT-RECEIVE-ERROR exception has the masked response headers under \c headers if
+      they cannot be masked as a hash, and the status message has the user information of its URLs masked, in the
+      description and in the argument
+      (<a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
+
+    @subsection httpclientdataprovider_v1_3 HttpClientDataProvider v1.3
+    - the argument of an \c HTTP-CLIENT-RECEIVE-ERROR exception has the response headers masked with
+      @ref HttpServer::http_mask_value() "http_mask_value()", so a URL with credentials in a header such as
+      \c Location and credential headers are not given
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+
     @subsection httpclientdataprovider_v1_2 HttpClientDataProvider v1.2
+    - the user name and password of the URL are sent percent-decoded, and refused if they cannot be sent
+      (<a href="https://github.com/qoretechnologies/qore/issues/9200">issue 9200</a>)
+    - the \c CONSTRUCTOR-ERROR for an invalid \c http_version option describes a string that is not valid in its
+      encoding instead of giving its invalid bytes (UTF-8) or raising \c ENCODING-CONVERSION-ERROR (UTF-16)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - the \c CONSTRUCTOR-ERROR of the constructor that takes a connection manager, a URL and options, for an option
       it does not support, names an option key that is not valid in its encoding as
       @ref DataProvider::AbstractDataProvider::getErrorNames() "AbstractDataProvider::getErrorNames()" writes it,
       where it gave its invalid bytes; the module requires DataProvider 3.14
       (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - a data provider created from an @ref Qore::HTTPClient "HTTPClient" keeps the client's CA certificates
+      (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store), and the TLS options are checked with
+      @ref HttpClientIo::http_client_tls_client_options() "http_client_tls_client_options()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - added the \c ssl_pinned_cert constructor option, and a data provider created from an
       @ref Qore::HTTPClient "HTTPClient" keeps the client's pinned server certificate
       (<a href="https://github.com/qoretechnologies/qore/issues/8723">issue 8723</a>)

@@ -31,11 +31,13 @@
 %requires yaml
 %requires Mime >= 1.7
 %requires HttpUtil
+# masks the request target in debug output
+%requires HttpServerUtil >= 1.12
 
 %modern
 
 module DataStreamClient {
-    version = "1.5.1";
+    version = "1.7";
     desc = "user module implementing client support for the DataStream protocol: YAML-encoded HTTP chunked transfers "
         "where each chunk is a unique data entity";
     author = "David Nichols <david@qore.org>";
@@ -156,6 +158,18 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
 
     @section datastreamclientrelnotes Release Notes
 
+    @subsection datastreamclient_v1_7 DataStreamClient v1.7
+    - the request information of a request that raises an exception has the user information of the URLs in its
+      response headers masked, as by @ref RestClient::RestClient::getSafeDiagnostic() "RestClient::getSafeDiagnostic()",
+      and the status message in the description of a \c DATASTREAM-CLIENT-RECEIVE-ERROR exception is masked in the
+      same way (<a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
+
+    @subsection datastreamclient_v1_6 DataStreamClient v1.6
+    - the arguments of \c SEND-ABORTED and \c DATASTREAM-CLIENT-RECEIVE-ERROR exceptions have the response headers
+      masked as by @ref RestClient::RestClient::getSafeDiagnostic() "RestClient::getSafeDiagnostic()", so a URL with
+      credentials in a header such as \c Location and credential headers are not given
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+
     @subsection datastreamclient_v1_5_1 DataStreamClient v1.5.1
     - a server-defined error rethrown by the client carries the HTTP response status in \c ex.arg.status_code
       and keeps its original code and description (issue #8114)
@@ -187,7 +201,8 @@ client.setMaxMessageSize(8 * 1024 * 1024);  # 8 MB
       @ref DataStreamClient::DataStreamClient::resetProtocolCache() "resetProtocolCache()"
     - updated copyright year to 2026
     - added \c %strict-args compile-time requirement
-    - added debug logging support
+    - added debug logging support; the debug output never contains credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9180">issue 9180</a>)
     - updated copyright year to 2025
     - added a connection class
 
@@ -397,8 +412,9 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
             timeout timeout_ms = 0, *reference<hash<auto>> info, *hash<auto> hdr) {
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {
+                # the query of the request target can carry a credential (qore#9180)
                 stdout.printf("DataStreamClient::recvDataStream() method=%y path=%y protocol=%y\n",
-                    method, path, protocol_mode);
+                    method, http_mask_url(path), protocol_mode);
             }
         }
         bool use_connect = (getEffectiveProtocol() == DataStreamProtocol::Connect);
@@ -422,6 +438,9 @@ rest.recvDataStream(recvcallback, endcallback, "GET", "/orders/1", body);
                 "request-serialization": ds,
             };
         }
+        # the response headers in the request information can hold a URL with credentials, so they are masked
+        # on an error as by RestClient, before the request body, which is the caller's data, is added (qore#9392)
+        on_error info = getSafeDiagnostic(info, hdr);
 
         # prepare path
         preparePath(\path);
@@ -537,10 +556,14 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
             *reference<hash<auto>> info, *hash<auto> hdr) {
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {
+                # the query of the request target can carry a credential (qore#9180)
                 stdout.printf("DataStreamClient::sendDataStream() method=%y path=%y protocol=%y\n",
-                    method, path, protocol_mode);
+                    method, http_mask_url(path), protocol_mode);
             }
         }
+        # the response headers in the request information can hold a URL with credentials, so they are masked
+        # on an error as by RestClient (qore#9392)
+        on_error info = getSafeDiagnostic(info, hdr);
         bool use_connect = (getEffectiveProtocol() == DataStreamProtocol::Connect);
 
         # Save originals for retry with DataStream v1 if Connect is rejected
@@ -668,8 +691,9 @@ hash<auto> h = rest.sendDataStream(callback, "POST", "/path");
         }
 
         if (send_aborted) {
+            # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
             throw "SEND-ABORTED", sprintf("receiver returned status code %d while sending chunked data; send was "
-                "aborted", rhdr.status_code), ("hdr": rhdr, "data": rmd);
+                "aborted", rhdr.status_code), ("hdr": getSafeDiagnostic(rhdr), "data": rmd);
         }
 
         return rhdr + ("body": rmd);
@@ -777,10 +801,14 @@ rest.sendRecvDataStream(send_callback, reccallback, "POST", "/path");
             *reference<hash<auto>> info, *hash<auto> hdr) {
         @debug {
             if (SandboxManager::isTerminalIoAllowed()) {
+                # the query of the request target can carry a credential (qore#9180)
                 stdout.printf("DataStreamClient::sendRecvDataStream() method=%y path=%y protocol=%y\n",
-                    method, path, protocol_mode);
+                    method, http_mask_url(path), protocol_mode);
             }
         }
+        # the response headers in the request information can hold a URL with credentials, so they are masked
+        # on an error as by RestClient (qore#9392)
+        on_error info = getSafeDiagnostic(info, hdr);
         bool use_connect = (getEffectiveProtocol() == DataStreamProtocol::Connect);
 
         # Save originals for retry with DataStream v1 if Connect is rejected
@@ -908,6 +936,9 @@ hash<auto> h = rest.sendRawStream(sender, "POST", uri_path, 20s);
         # the headers are set in an "auto!" local: a caller's literal may be narrowed (e.g. hash<string, int> for
         # {"X-Count": 1}), and adding the Accept header would throw
         *hash<auto!> req_hdr = hdr;
+        # the response headers in the request information can hold a URL with credentials, so they are masked
+        # on an error as by RestClient (qore#9392)
+        on_error info = getSafeDiagnostic(info, req_hdr);
         if (!req_hdr.Accept) {
             req_hdr.Accept = DataStreamMimeTypeYaml;
         }
@@ -959,6 +990,9 @@ hash<auto> h = rest.getRawStream(recv, "GET", uri_path, 20s);
         # the headers are set in an "auto!" local: a caller's literal may be narrowed (e.g. hash<string, int> for
         # {"X-Count": 1}), and adding the Content-Type header would throw
         *hash<auto!> req_hdr = hdr;
+        # the response headers in the request information can hold a URL with credentials, so they are masked
+        # on an error as by RestClient (qore#9392)
+        on_error info = getSafeDiagnostic(info, req_hdr);
         hash<auto> rvhdr;
         code mrecv_callback = sub (hash<auto> h) {
             if (h.hdr && !rvhdr)
@@ -1087,6 +1121,9 @@ rest.setContentEncoding("gzip");
     hash<auto> sendAndDecodeResponse(*data body, string m, string path, hash<auto> hdr,
             *reference<hash<auto>> info, *softbool decode_errors, *string assume_content_type, *string shdr,
             *code signer) {
+        # the response headers in the request information can hold a URL with credentials, so they are masked
+        # on an error as by RestClient (qore#9392)
+        on_error info = getSafeDiagnostic(info, hdr);
         /* we cannot just receive standard HTTP chunked data here since any Content-Encoding will not be
             respected, and any DataStream content encoding can only be applied to each chunk separately.  Therefore
             we have to intercept the chunked messages here to build the respose data and also capture the headers
@@ -1210,8 +1247,9 @@ rest.setContentEncoding("gzip");
         }
 
         if (send_aborted) {
+            # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
             throw "SEND-ABORTED", sprintf("receiver returned status code %d while sending chunked data; send was "
-                "aborted", rhdr.status_code), ("hdr": rhdr, "data": rmd);
+                "aborted", rhdr.status_code), ("hdr": getSafeDiagnostic(rhdr), "data": rmd);
         }
 
         hash<auto> rv = rhdr + {"body": rmd};
@@ -1234,8 +1272,11 @@ rest.setContentEncoding("gzip");
                     : sprintf("server-side error: %s", rv.body.desc),
                     ds_http_error_arg(rv.body.arg, rv.status_code);
             }
+            # the response headers can hold a URL with credentials, as in a Location header (qore#8885), and so can
+            # the status message (qore#9392)
+            *string msg = exists rhdr.status_message ? http_mask_text_url_user_info(rhdr.status_message) : NOTHING;
             throw "DATASTREAM-CLIENT-RECEIVE-ERROR", sprintf("HTTP status code %d received: message: %y",
-                rhdr.status_code, rhdr.status_message), rv;
+                rhdr.status_code, msg), getSafeDiagnostic(rv);
         }
 
         return rv;

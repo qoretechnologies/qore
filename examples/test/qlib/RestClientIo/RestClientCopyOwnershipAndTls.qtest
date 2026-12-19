@@ -169,6 +169,8 @@ public class RestClientCopyOwnershipAndTlsTest inherits QUnit::Test {
         addTestCase("Host-started copyWithUrl() cannot launder a host client through a tenant override (NB2)",
             \hostStartedCopyLaunderTest());
         addTestCase("Each condition of the copy owner rule (copyOwnerAllowed())", \copyOwnerRuleTest());
+        addTestCase("Copy owner rule with a trusted sandbox allowing uncontrolled APIs (S1)",
+            \copyOwnerTrustedSandboxTest());
         set_return_value(main());
     }
 
@@ -186,6 +188,16 @@ public class RestClientCopyOwnershipAndTlsTest inherits QUnit::Test {
     private Program makeCodeSafetyProgram() {
         SandboxManager sm();
         sm.setEnforcementLevel(QSEL_CODE_SAFETY);
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.setSandboxManager(sm);
+        p.loadModule("RestClient");
+        p.loadModule("RestClientIo");
+        return p;
+    }
+
+    private Program makeTrustedGovernedProgram() {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
         Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
         p.setSandboxManager(sm);
         p.loadModule("RestClient");
@@ -739,7 +751,8 @@ public class RestClientCopyOwnershipAndTlsTest inherits QUnit::Test {
 
             class TSync inherits RestClient {
                 public { *code fac; }
-                constructor(hash<auto> o, *softbool d, *hash<RestConnectionTlsCredentials> c) : RestClient(o, True, c) {}
+                constructor(hash<auto> o, *softbool d, *hash<RestConnectionTlsCredentials> c)
+                        : RestClient(o, True, c) {}
                 private AbstractRestClient copySelf(hash<auto> opts) {
                     if (fac) {
                         stash = fac();
@@ -874,9 +887,9 @@ public class RestClientCopyOwnershipAndTlsTest inherits QUnit::Test {
 
     #! Each condition of the owner rule of copyWithUrl() (RestClient::AbstractRestClient::copyOwnerAllowed())
     /** The rule: the copy keeps the owner of the original (C1), or the class of the original is not restricted (C2)
-        and the code is not restricted (C3) or the caller of copyWithUrl() owns the copy (C4).  The cases where only C1 or C2
-        decide are in hostStartedCopyLaunderTest() and restClientIoCopyOwnershipTest(); here are the others, for
-        both clients.
+        and the code is not restricted (C3) or the caller of copyWithUrl() owns the copy (C4).  The cases where only
+        C1 or C2 decide are in hostStartedCopyLaunderTest() and restClientIoCopyOwnershipTest(); here are the others,
+        for both clients.
     */
     copyOwnerRuleTest() {
         Program p = makeTenantProgram();
@@ -963,7 +976,8 @@ public class RestClientCopyOwnershipAndTlsTest inherits QUnit::Test {
             if (!io) {
                 # C1 with a trusted class whose copySelf() override constructs the copy itself (host code, so the
                 # host owns it): the tenant copies a lent client; allowed, the copy keeps its owner
-                CustomCtorTlsRestClient custom("tag", {"url": "http://127.0.0.1:1/custom", "token": "HOST-TOKEN"}, True);
+                CustomCtorTlsRestClient custom("tag",
+                    {"url": "http://127.0.0.1:1/custom", "token": "HOST-TOKEN"}, True);
                 assertEq("OK:CustomCtorTlsRestClient",
                     p.callFunction("tenant_copy", custom, "http://127.0.0.1:1/custom2"),
                     "C1: lent host subclass with its own copySelf()");
@@ -978,6 +992,109 @@ public class RestClientCopyOwnershipAndTlsTest inherits QUnit::Test {
             assertEq("OK:" + name, p.callFunction("tenant_copy", plain, "http://127.0.0.1:1/c4t"),
                 name + " C4: the caller owns the copy");
             delete host_c;
+        }
+    }
+
+    #! Pins the restricted-vs-sandboxed distinction in AbstractRestClient::copyOwnerAllowed() (S1, qore#8630)
+    /** A trusted (governed) sandbox that allows uncontrolled APIs has isSandboxed() == True and
+        isFromSandboxedProgram() == True, while isRestricted() == False and isFromRestrictedProgram() == False.
+        Both C2 (!isFromRestrictedProgram(original)) and C3 (!isRestricted()) must allow copies under such a sandbox.
+    */
+    copyOwnerTrustedSandboxTest() {
+        Program perm = makeTrustedGovernedProgram();
+        perm.parse("%modern
+            class PermIo inherits RestClientIo {
+                public { *code fac; }
+                constructor(hash<auto> o, *HttpClientIo::HttpClientConnectionManager m) : RestClientIo(o, m) {}
+                private RestClient::AbstractRestClient copySelf(hash<auto> opts) {
+                    return fac ? fac() : RestClientIo::copySelf(opts);
+                }
+            }
+
+            class PermSync inherits RestClient {
+                public { *code fac; }
+                constructor(hash<auto> o, *softbool d) : RestClient(o, True) {}
+                private AbstractRestClient copySelf(hash<auto> opts) {
+                    return fac ? fac() : RestClient::copySelf(opts);
+                }
+            }
+
+            hash<string, bool> sub check_sandbox() {
+                return {
+                    'sandboxed': SandboxManager::isSandboxed(),
+                    'restricted': SandboxManager::isRestricted(),
+                };
+            }
+
+            code sub perm_fac(bool io) {
+                if (io) {
+                    return RestClientIo sub () {
+                        return new RestClientIo({'url': 'http://127.0.0.1:1/perm-fac'});
+                    };
+                }
+                return RestClient sub () {
+                    return new RestClient({'url': 'http://127.0.0.1:1/perm-fac'}, True);
+                };
+            }
+
+            object sub mk_perm(bool io, *code fac) {
+                if (io) {
+                    PermIo c({'url': 'http://127.0.0.1:1/perm-io', 'token': 'PERM-IO-TOKEN'});
+                    c.fac = fac;
+                    return c;
+                }
+                PermSync c({'url': 'http://127.0.0.1:1/perm-sync', 'token': 'PERM-SYNC-TOKEN'}, True);
+                c.fac = fac;
+                return c;
+            }
+        ", "copy-owner-trusted-sandbox-test");
+
+        Program u(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        u.loadModule("RestClient");
+        u.loadModule("RestClientIo");
+        u.parse("%modern
+            code sub child_fac(bool io) {
+                if (io) {
+                    return RestClientIo sub () {
+                        return new RestClientIo({'url': 'http://127.0.0.1:1/child-fac'});
+                    };
+                }
+                return RestClient sub () {
+                    return new RestClient({'url': 'http://127.0.0.1:1/child-fac'}, True);
+                };
+            }
+        ", "copy-owner-trusted-sandbox-child");
+
+        # Premise: the governed Program is sandboxed, not restricted
+        hash<string, bool> sb = perm.callFunction("check_sandbox");
+        assertTrue(sb.sandboxed, "trusted-sandbox premise: isSandboxed() is True");
+        assertFalse(sb.restricted, "trusted-sandbox premise: isRestricted() is False");
+
+        foreach bool io in ((True, False)) {
+            string name = io ? "RestClientIo" : "RestClient";
+
+            # C3 with a trusted sandbox: host copies a trusted host client whose override returns a copy owned by
+            # the trusted-sandbox Program (C1 false, C4 false).  claimFreshCopy() runs on the copy under the trusted
+            # sandbox, so isRestricted() is False (allowed) while isSandboxed() is True (kills 'sandboxed' mutant).
+            auto host_c = io
+                ? new HostFacIo({"url": "http://127.0.0.1:1/host", "token": "HOST-TOKEN"})
+                : new HostFacSync({"url": "http://127.0.0.1:1/host", "token": "HOST-TOKEN"}, True);
+            host_c.fac = perm.callFunction("perm_fac", io);
+            assertEq("OK", tryCopy(host_c, "http://127.0.0.1:1/s1-c3"),
+                name + " C3: copy governed by a trusted sandbox allowing uncontrolled APIs");
+            delete host_c;
+
+            # C2 with a trusted sandbox: host copies a client whose class is declared in the trusted-sandbox Program
+            # and whose override returns a copy owned by an unsandboxed child Program (C1 false, C4 false).
+            # isFromRestrictedProgram(original) is False (allowed) while isFromSandboxedProgram(original) is True
+            # (kills 'clssandboxed' mutant).
+            object perm_c = perm.callFunction("mk_perm", io, u.callFunction("child_fac", io));
+            assertTrue(SandboxManager::isFromSandboxedProgram(perm_c),
+                name + " premise: isFromSandboxedProgram(perm_c) is True");
+            assertFalse(SandboxManager::isFromRestrictedProgram(perm_c),
+                name + " premise: isFromRestrictedProgram(perm_c) is False");
+            assertEq("OK", tryCopy(perm_c, "http://127.0.0.1:1/s1-c2"),
+                name + " C2: class declared in a trusted sandbox allowing uncontrolled APIs");
         }
     }
 }

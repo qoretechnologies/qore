@@ -143,6 +143,11 @@ nothing FastResponseSlot::setDefaults(hash<auto> headers) [flags=NAMED_ARGS] {
     std::vector<std::pair<std::string, std::string>> base;
     ConstHashIterator hi(headers);
     while (hi.next()) {
+        // the name is checked first, as the errors below name the header: no character of a name that is not allowed
+        // is given
+        if (q_check_http_field_name(hi.getKey(), strlen(hi.getKey()), false, "HTTP-FAST-ROUTE-ERROR", xsink)) {
+            return QoreValue();
+        }
         QoreValue v = hi.get();
         if (v.getType() != NT_STRING) {
             fast_route_error(xsink, "header \"%s\" must be a string, got type '%s'", hi.getKey(),

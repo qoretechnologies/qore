@@ -68,6 +68,9 @@ class PerfBuildTargetsTest(unittest.TestCase):
         self.assertEqual("QUnit-qmod", targets.target_of("QUnit"))
         self.assertEqual("DataProvider-qmod", targets.target_of("DataProvider"))
         self.assertEqual("json", targets.target_of("json"))
+        # C++ test modules in examples/test/module-cpp-api/CMakeLists.txt are resolved directly
+        self.assertEqual("uncontrolledprobe", targets.target_of("uncontrolledprobe"))
+        self.assertEqual("restrictedbuiltinprobe", targets.target_of("restrictedbuiltinprobe"))
         # a module from the image (not in this tree) has no target
         self.assertIsNone(targets.target_of("process"))
         self.assertIsNone(targets.target_of("xml"))
@@ -87,7 +90,11 @@ class PerfBuildTargetsTest(unittest.TestCase):
                              env={"PATH": "/usr/bin:/bin", "QORE_EXCLUDE_PERF_TESTS": "1"})
         self.assertEqual(0, out.returncode, out.stderr)
         self.assertEqual(sorted(perf_tests()), sorted(str(ROOT / line) for line in out.stdout.split()))
-        self.assertRegex(build, r"perf-build-targets\.py build \$\{PERF_TESTS\}\)")
+        self.assertRegex(
+            build,
+            r"perf-build-targets\.py build \$\{PERF_TESTS\} \$\{EARLY_CHECK_QTESTS\} bin/qore-data-provider-i18n\)",
+        )
+        self.assertIn("examples/test/docker_test/whole-tree-checks.txt", build)
         self.assertRegex(build, r"make -j\$\{MAKE_JOBS\} \$\{PERF_TARGETS\}")
         self.assertRegex(test, r"qore_ci_suite \"[^\"]*\" \./run_tests\.sh -P\n")
         # the partial build is not installed

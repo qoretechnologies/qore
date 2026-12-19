@@ -36,8 +36,8 @@
           "message": "Маска glob для збігу файлів під час опитування"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.desc": {
-          "source": "The glob mask to use to match files to poll; will be treated as a regex if `regex` is `true`",
-          "message": "Маска glob для збігу файлів під час опитування; оброблятиметься як регулярний вираз, якщо `regex` має значення `true`"
+          "source": "The glob mask for files to poll. Backslash is literal in a glob, and `*` matches dotfiles. Set `regex` to `true` for a regular expression.",
+          "message": "Маска glob для файлів, що опитуються. У glob-масці зворотна коса риска є буквальним символом, а `*` також відповідає файлам, ім'я яких починається з крапки. Щоб використати регулярний вираз, встановіть для `regex` значення `true`."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
           "source": "Atomic file transfer",
@@ -50,6 +50,30 @@
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.desc": {
           "source": "Use an atomic transfer mechanism with `local_dir` where remote files are first moved to a temporary location (specified by `tempfile_template`) and then moved to the final location when they have been fully transferred.\n\nThis ensures that files will never be read until they are fully transferred",
           "message": "Використовувати механізм атомарного перенесення з `local_dir`, за якого віддалені файли спочатку переміщуються в тимчасове розташування (вказане в `tempfile_template`), а потім переміщуються до остаточного розташування після їхнього повного передавання.\n\nЦе гарантує, що файли ніколи не будуть прочитані до повного завершення їхнього передавання"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.display_name": {
+          "source": "Binary mode",
+          "message": "Двійковий режим"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.short_desc": {
+          "source": "Deliver polled file contents as binary data",
+          "message": "Передавати вміст опитуваних файлів як двійкові дані"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.desc": {
+          "source": "If `true` (the default for `FtpPoller`), polled file contents are delivered in the event `data` field as `binary` data with the exact bytes from the server; if `false`, file contents are delivered as a `string` (using `encoding` if set). Note that `SftpPoller` defaults to `false`",
+          "message": "Якщо `true` (типово для `FtpPoller`), вміст опитуваних файлів передається у полі події `data` як `binary` з точними байтами із сервера; якщо `false`, вміст файлу передається як `string` (з використанням `encoding`, якщо задано). Зауважте, що для `SftpPoller` типове значення `false`"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.display_name": {
+          "source": "Text encoding",
+          "message": "Кодування тексту"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.short_desc": {
+          "source": "The character encoding for text files when binary mode is disabled",
+          "message": "Кодування символів для текстових файлів, коли двійковий режим вимкнено"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.desc": {
+          "source": "The character encoding to tag file `data` strings with when `binary` is `false`; ignored when `binary` is `true` (the default)",
+          "message": "Кодування символів для позначення рядків `data`, коли `binary` має значення `false`; ігнорується, коли `binary` має значення `true` (типово)"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.display_name": {
           "source": "Local directory",

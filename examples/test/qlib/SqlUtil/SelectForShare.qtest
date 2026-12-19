@@ -33,6 +33,11 @@
 %define NoSqlite3
 %endtry
 
+# OracleTable's constructor reads Oracle's system catalogs through the oracle module
+%try-module oracle
+%define NoOracle
+%endtry
+
 %exec-class SelectForShareTest
 
 #! Minimal offline mock SQL statement for testing getStatement* transaction handling
@@ -194,7 +199,9 @@ class SelectForShareTest inherits QUnit::Test {
     constructor() : QUnit::Test("SelectForShare", "1.0", \ARGV) {
         addTestCase("offline: PostgreSQL SQL generation and option validation", \offlinePgsqlTest());
         addTestCase("offline: MySQL and MariaDB SQL generation", \offlineMysqlTest());
-        addTestCase("offline: refusing drivers (Oracle, MSSQL, Sybase, SQLite3, Firebird)", \offlineRefusingDriversTest());
+        addTestCase("offline: refusing drivers (MSSQL, Sybase, SQLite3, Firebird)", \offlineRefusingDriversTest());
+        addTestCase("offline: refusing driver Oracle", \offlineOracleRefusalTest());
+        addTestCase("offline: Oracle table input errors precede the driver check", \offlineOracleInputErrorTest());
         addTestCase("offline: transaction acquisition on select/getStatement/getRowIterator", \offlineTransactionTest());
         addTestCase("live: SQLite3 in-memory refusal leaves no transaction open", \liveSqlite3RefusalTest());
         addTestCase("live: PostgreSQL shared lock semantics", sub () {
@@ -428,13 +435,29 @@ class SelectForShareTest inherits QUnit::Test {
         }
     }
 
+    offlineOracleRefusalTest() {
+        ForShareMockDatasource ds("oracle", "Oracle Database 19c Release 19.0.0.0.0");
+%ifdef NoOracle
+        # without the oracle module, the table cannot be created, and the error names the missing module
+        assertThrows("MISSING-ORACLE-DRIVER", "requires the oracle module", sub () { new OracleTable(ds, "items"); });
+        testSkip("oracle module unavailable: OracleTable's constructor reads Oracle's system catalogs through it");
+%endif
+        checkRefusingDriver("Oracle", new OracleTable(ds, "items"));
+    }
+
+    offlineOracleInputErrorTest() {
+        # the constructor checks its options and the table name, and resolves a database link, before it checks the
+        # oracle module: these errors are the same with and without the module
+        ForShareMockDatasource ds("oracle", "Oracle Database 19c Release 19.0.0.0.0");
+        assertThrows("OPTION-ERROR", sub () { new OracleTable(ds, "items", {"no_such_table_option": True}); });
+        assertThrows("IDENTIFIER-ERROR", "database link name", sub () { new OracleTable(ds, "items@BAD LINK"); });
+        # the mock finds no database link (selectRow() returns no row)
+        assertThrows("TABLE-ERROR", "dblink \"NO_SUCH_LINK\" is unknown",
+            sub () { new OracleTable(ds, "items@no_such_link"); });
+    }
+
     offlineRefusingDriversTest() {
         list<hash<auto>> drivers = (
-            {
-                "label": "Oracle",
-                "table": new OracleTable(
-                    new ForShareMockDatasource("oracle", "Oracle Database 19c Release 19.0.0.0.0"), "items"),
-            },
             {
                 "label": "SQL Server",
                 "table": new MssqlTable(
@@ -457,48 +480,50 @@ class SelectForShareTest inherits QUnit::Test {
         );
 
         foreach hash<auto> d in (drivers) {
-            AbstractTable t = d.table;
-            t.setupTable(makeTableDesc());
-            string label = d.label;
-            assertFalse(t.supportsSharedRowLocks(), label + ": supportsSharedRowLocks()");
-            assertThrows("FORSHARE-NOT-SUPPORTED", \t.getSelectSql(), ({"columns": ("id", "val"), "forshare": True},),
-                label + ": getSelectSql(forshare: True)");
-            assertThrows("FORSHARE-NOT-SUPPORTED", \t.getSelectSql(),
-                ({"columns": ("id", "val"), "forshare": True, "lock_wait": "nowait"},),
-                label + ": getSelectSql(forshare + lock_wait)");
-            assertThrows("FORSHARE-NOT-SUPPORTED", \t.selectRow(), ({"columns": ("id", "val"), "forshare": True},),
-                label + ": selectRow(forshare: True)");
-            assertFalse(t.getDatasource().currentThreadInTransaction(),
-                label + ": refused selectRow leaves no transaction open");
-            assertThrows("FORSHARE-NOT-SUPPORTED", \t.selectRows(), ({"columns": ("id", "val"), "forshare": True},),
-                label + ": selectRows(forshare: True)");
-            assertFalse(t.getDatasource().currentThreadInTransaction(),
-                label + ": refused selectRows leaves no transaction open");
-            assertThrows("FORSHARE-NOT-SUPPORTED", \t.select(), ({"columns": ("id", "val"), "forshare": True},),
-                label + ": select(forshare: True)");
-            assertFalse(t.getDatasource().currentThreadInTransaction(),
-                label + ": refused select leaves no transaction open");
-            assertThrows("FORSHARE-NOT-SUPPORTED", \t.getStatement(), ({"columns": ("id", "val"), "forshare": True},),
-                label + ": getStatement(forshare: True)");
-            assertFalse(t.getDatasource().currentThreadInTransaction(),
-                label + ": refused getStatement leaves no transaction open");
-            assertEq(0, cast<ForShareMockDatasource>(t.getDatasource()).begin_count,
-                label + ": refused selects never call beginTransaction()");
-            # forshare: False is allowed and emits no locking clause
-            string plain = t.getSelectSql({"columns": ("id", "val"), "forshare": False});
-            assertEq(-1, plain.find("for share"), label + ": plain SQL has no for share");
-            assertEq(-1, plain.find("lock in share mode"), label + ": plain SQL has no lock in share mode");
-            # conflicting options still raise OPTION-ERROR (and superquery / subquery raise OPTION-ERROR)
-            assertThrows("OPTION-ERROR", \t.getSelectSql(),
-                ({"columns": ("id", "val"), "forshare": True, "forupdate": True},),
-                label + ": forshare + forupdate");
-            assertThrows("OPTION-ERROR", \t.getSelectSql(),
-                ({"columns": ("id", "val"), "superquery": {"columns": ("id",), "forshare": True}},),
-                label + ": superquery forshare");
-            assertThrows("SELECT-ERROR", \t.getSelectSql(),
-                ({"columns": ("id", "val"), "union": {"columns": ("id", "val"), "forshare": True}},),
-                label + ": union operand forshare");
+            checkRefusingDriver(d.label, d.table);
         }
+    }
+
+    private checkRefusingDriver(string label, AbstractTable t) {
+        t.setupTable(makeTableDesc());
+        assertFalse(t.supportsSharedRowLocks(), label + ": supportsSharedRowLocks()");
+        assertThrows("FORSHARE-NOT-SUPPORTED", \t.getSelectSql(), ({"columns": ("id", "val"), "forshare": True},),
+            label + ": getSelectSql(forshare: True)");
+        assertThrows("FORSHARE-NOT-SUPPORTED", \t.getSelectSql(),
+            ({"columns": ("id", "val"), "forshare": True, "lock_wait": "nowait"},),
+            label + ": getSelectSql(forshare + lock_wait)");
+        assertThrows("FORSHARE-NOT-SUPPORTED", \t.selectRow(), ({"columns": ("id", "val"), "forshare": True},),
+            label + ": selectRow(forshare: True)");
+        assertFalse(t.getDatasource().currentThreadInTransaction(),
+            label + ": refused selectRow leaves no transaction open");
+        assertThrows("FORSHARE-NOT-SUPPORTED", \t.selectRows(), ({"columns": ("id", "val"), "forshare": True},),
+            label + ": selectRows(forshare: True)");
+        assertFalse(t.getDatasource().currentThreadInTransaction(),
+            label + ": refused selectRows leaves no transaction open");
+        assertThrows("FORSHARE-NOT-SUPPORTED", \t.select(), ({"columns": ("id", "val"), "forshare": True},),
+            label + ": select(forshare: True)");
+        assertFalse(t.getDatasource().currentThreadInTransaction(),
+            label + ": refused select leaves no transaction open");
+        assertThrows("FORSHARE-NOT-SUPPORTED", \t.getStatement(), ({"columns": ("id", "val"), "forshare": True},),
+            label + ": getStatement(forshare: True)");
+        assertFalse(t.getDatasource().currentThreadInTransaction(),
+            label + ": refused getStatement leaves no transaction open");
+        assertEq(0, cast<ForShareMockDatasource>(t.getDatasource()).begin_count,
+            label + ": refused selects never call beginTransaction()");
+        # forshare: False is allowed and emits no locking clause
+        string plain = t.getSelectSql({"columns": ("id", "val"), "forshare": False});
+        assertEq(-1, plain.find("for share"), label + ": plain SQL has no for share");
+        assertEq(-1, plain.find("lock in share mode"), label + ": plain SQL has no lock in share mode");
+        # conflicting options still raise OPTION-ERROR (and superquery / subquery raise OPTION-ERROR)
+        assertThrows("OPTION-ERROR", \t.getSelectSql(),
+            ({"columns": ("id", "val"), "forshare": True, "forupdate": True},),
+            label + ": forshare + forupdate");
+        assertThrows("OPTION-ERROR", \t.getSelectSql(),
+            ({"columns": ("id", "val"), "superquery": {"columns": ("id",), "forshare": True}},),
+            label + ": superquery forshare");
+        assertThrows("SELECT-ERROR", \t.getSelectSql(),
+            ({"columns": ("id", "val"), "union": {"columns": ("id", "val"), "forshare": True}},),
+            label + ": union operand forshare");
     }
 
     offlineTransactionTest() {
@@ -604,7 +629,7 @@ class SelectForShareTest inherits QUnit::Test {
             rit.close();
             ds.commit();
 
-            # getStatementNoExec and getStatementNoExecWithInfo must NOT begin a transaction
+            # getStatementNoExec, getStatementNoExecWithInfo, and getRowIteratorNoExec must NOT begin a transaction
             AbstractSQLStatement nst = t.getStatementNoExec(sh);
             assertEq(base_begins + 3, ds.begin_count, lock_opt + ": getStatementNoExec does not begin tx");
             assertFalse(ds.in_tx);
@@ -614,6 +639,11 @@ class SelectForShareTest inherits QUnit::Test {
             assertEq(base_begins + 3, ds.begin_count, lock_opt + ": getStatementNoExecWithInfo does not begin tx");
             assertFalse(ds.in_tx);
             nsinfo.result.close();
+
+            AbstractSQLStatement nrit = t.getRowIteratorNoExec(sh);
+            assertEq(base_begins + 3, ds.begin_count, lock_opt + ": getRowIteratorNoExec does not begin tx");
+            assertFalse(ds.in_tx);
+            nrit.close();
 
             # failed getStatement / getStatementWithInfo / getRowIterator roll back an implicitly started transaction
             ds.fail_select = True;
@@ -867,13 +897,29 @@ class SelectForShareTest inherits QUnit::Test {
                 assertNothing(setup_err, sprintf("worker setup error: %y", setup_err));
                 assertTrue(exists worker_pid && worker_pid > 0, "FOR UPDATE worker backend pid obtained");
                 if (started_ok && exists worker_pid && worker_pid > 0) {
+                    assertFalse(waitForPgsqlBlocked(observer, holder_pid, holder_pid, new Counter(0)),
+                        "negative control: unblocked holder pid is not reported as blocked");
                     assertTrue(waitForPgsqlBlocked(observer, worker_pid, holder_pid, done),
                         "FOR UPDATE is blocked by FOR SHARE holder in pg_blocking_pids");
                     assertEq(1, done.getCount(), "FOR UPDATE worker has not finished while blocked");
+                    if (tb.supportsLockWait("nowait")) {
+                        bool nowait_blocked = False;
+                        try {
+                            tb.selectRow({"where": {"id": LockedRow}, "forupdate": True, "lock_wait": "nowait"});
+                        } catch (hash<ExceptionInfo> ex) {
+                            assertTrue(tb.isLockNotAvailable(ex), sprintf("%s: %s", ex.err, ex.desc));
+                            nowait_blocked = True;
+                        }
+                        b.rollback();
+                        assertTrue(nowait_blocked,
+                            "FOR UPDATE NOWAIT from another session confirms FOR SHARE lock is still held");
+                    }
                 }
                 # Release session A's shared lock; worker must unblock and acquire the row
                 a.rollback();
                 assertEq(0, done.waitForZero(10s), "FOR UPDATE unblocks after FOR SHARE is released");
+                assertFalse(waitForPgsqlBlocked(observer, worker_pid, holder_pid, done),
+                    "negative control: finished FOR UPDATE worker is not reported as blocked");
                 assertNothing(worker_err, sprintf("worker error: %y", worker_err));
                 assertEq(LockedRow, worker_result.id.toInt());
             }
@@ -929,9 +975,23 @@ class SelectForShareTest inherits QUnit::Test {
                     assertTrue(waitForPgsqlBlocked(observer, worker_pid, holder_pid, upd_done),
                         "UPDATE is blocked by FOR SHARE holder in pg_blocking_pids");
                     assertEq(1, upd_done.getCount(), "UPDATE worker has not finished while blocked");
+                    if (tb.supportsLockWait("nowait")) {
+                        bool nowait_blocked = False;
+                        try {
+                            tb.selectRow({"where": {"id": LockedRow}, "forupdate": True, "lock_wait": "nowait"});
+                        } catch (hash<ExceptionInfo> ex) {
+                            assertTrue(tb.isLockNotAvailable(ex), sprintf("%s: %s", ex.err, ex.desc));
+                            nowait_blocked = True;
+                        }
+                        b.rollback();
+                        assertTrue(nowait_blocked,
+                            "FOR UPDATE NOWAIT from another session confirms FOR SHARE lock is still held (UPDATE)");
+                    }
                 }
                 a.rollback();
                 assertEq(0, upd_done.waitForZero(10s), "UPDATE unblocks after FOR SHARE is released");
+                assertFalse(waitForPgsqlBlocked(observer, worker_pid, holder_pid, upd_done),
+                    "negative control: finished UPDATE worker is not reported as blocked");
                 assertNothing(upd_err, sprintf("UPDATE worker error: %y", upd_err));
                 assertEq(1, upd_rows);
             }
@@ -947,8 +1007,9 @@ class SelectForShareTest inherits QUnit::Test {
             try {
                 tw.selectRow({"where": {"id": LockedRow}, "forupdate": True});
             } catch (hash<ExceptionInfo> ex) {
-                assertTrue(tw.isLockNotAvailable(ex) || ex.desc =~ /lock wait timeout/i,
-                    sprintf("%s: %s", ex.err, ex.desc));
+                assertTrue(tw.isLockNotAvailable(ex), sprintf("%s: %s", ex.err, ex.desc));
+                assertEq(1205, sqlutil_get_vendor_error_code(ex),
+                    "FOR UPDATE lock wait timeout vendor code is 1205");
                 got_forupdate_timeout = True;
             }
             assertTrue(got_forupdate_timeout, "FOR UPDATE blocked by FOR SHARE on MySQL/MariaDB");
@@ -964,8 +1025,9 @@ class SelectForShareTest inherits QUnit::Test {
             try {
                 tw.update({"val": 99}, {"id": LockedRow});
             } catch (hash<ExceptionInfo> ex) {
-                assertTrue(tw.isLockNotAvailable(ex) || ex.desc =~ /lock wait timeout/i,
-                    sprintf("%s: %s", ex.err, ex.desc));
+                assertTrue(tw.isLockNotAvailable(ex), sprintf("%s: %s", ex.err, ex.desc));
+                assertEq(1205, sqlutil_get_vendor_error_code(ex),
+                    "UPDATE lock wait timeout vendor code is 1205");
                 got_update_timeout = True;
             }
             assertTrue(got_update_timeout, "UPDATE blocked by FOR SHARE on MySQL/MariaDB");
@@ -1133,7 +1195,8 @@ class SelectForShareTest inherits QUnit::Test {
             fu_stmt.close();
             a.rollback();
 
-            # getStatementNoExec and getStatementNoExecWithInfo prepare without executing or acquiring any row lock
+            # getStatementNoExec, getStatementNoExecWithInfo, and getRowIteratorNoExec prepare without executing or
+            # acquiring any row lock
             foreach string lock_opt in ("forshare", "forupdate") {
                 AbstractSQLStatement noexec_nobind = ta.getStatementNoExec({lock_opt: True});
                 assertFalse(a.currentThreadInTransaction(),
@@ -1144,6 +1207,11 @@ class SelectForShareTest inherits QUnit::Test {
                 assertFalse(a.currentThreadInTransaction(),
                     "getStatementNoExecWithInfo(" + lock_opt + ") without binds does not start transaction");
                 noexec_info_nobind.result.close();
+
+                AbstractSQLStatement noexec_rit_nobind = ta.getRowIteratorNoExec({lock_opt: True});
+                assertFalse(a.currentThreadInTransaction(),
+                    "getRowIteratorNoExec(" + lock_opt + ") without binds does not start transaction");
+                noexec_rit_nobind.close();
 
                 AbstractSQLStatement noexec = ta.getStatementNoExec({"where": {"id": LockedRow}, lock_opt: True});
                 if (tb.supportsLockWait("nowait")) {
@@ -1164,6 +1232,17 @@ class SelectForShareTest inherits QUnit::Test {
                     b.rollback();
                 }
                 noexec_info.result.close();
+                a.rollback();
+
+                AbstractSQLStatement noexec_rit = ta.getRowIteratorNoExec(
+                    {"where": {"id": LockedRow}, lock_opt: True});
+                if (tb.supportsLockWait("nowait")) {
+                    assertEq(10, tb.selectRow({"where": {"id": LockedRow}, "forupdate": True,
+                        "lock_wait": "nowait"}).val.toInt(),
+                        "getRowIteratorNoExec(" + lock_opt + ") does not lock the row");
+                    b.rollback();
+                }
+                noexec_rit.close();
                 a.rollback();
             }
         }

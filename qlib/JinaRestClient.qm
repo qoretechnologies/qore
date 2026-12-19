@@ -26,13 +26,13 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.8
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires QoreRagTypes
 
 module JinaRestClient {
-    version = "1.1";
+    version = "1.2";
     desc = "user module for calling Jina AI REST services for search and content processing";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -97,11 +97,20 @@ printf("%Y\n", ans.body);
     own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
     \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
     of a connection; a client or connection that does not set verification itself follows the process-wide TLS
-    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections have
-    no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
-    and \c SSL_CERT_DIR environment variables.
+    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections take
+    the trust options too (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store; a CA file that is not a PEM
+    certificate or holds a private key is refused when the connection is created, see
+    @ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); without them, they verify their
+    server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment
+    variables.
 
     @section JinaRestClientRelnotes Release Notes
+
+    @subsection JinaRestClientv1_2 JinaRestClient v1.2
+    - the connection uses the host, port and scheme of its URL (a gateway or a local server); only a placeholder
+      URL of its scheme selects the service's own endpoint, so a credential is not sent to the public endpoint
+      when the URL names another host, and the update callbacks of the connection keep that URL (<a
+      href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
 
     @subsection JinaRestClientv1_1 JinaRestClient v1.1
     - initial release
@@ -290,7 +299,7 @@ public class JinaRestConnection inherits RestClient::RestConnection {
 
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, JinaRestConnection::fixPingOptions(options)) {
+            : RestConnection(name, description, RestConnection::selectEndpointUrl(url, DefaultUrl, (JinaRestClientBase::DefaultUrl,), name), attributes, JinaRestConnection::fixPingOptions(options)) {
     }
 
     constructor(hash<auto> config, *hash<auto> attr)
@@ -315,7 +324,7 @@ public class JinaRestConnection inherits RestClient::RestConnection {
         # a caller's configuration hash may be narrowed (ex: hash<string, string>), and setting the URL or the
         # options would throw
         hash<auto!> config = config0;
-        config.url = DefaultUrl;
+        config = RestConnection::endpointConfig(config, DefaultUrl);
         config.opts = JinaRestConnection::fixPingOptions(config.opts ?? {});
         return config;
     }
@@ -324,8 +333,13 @@ public class JinaRestConnection inherits RestClient::RestConnection {
     /** @param update_options the callback that persists corrected connection settings */
     setUpdateOptionsCode(*code update_options) {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
-        if (update_options && url != DefaultUrl && url != JinaRestClientBase::DefaultUrl) {
-            doUpdateOptions(self, {"url": DefaultUrl});
+        if (update_options) {
+            # a URL that names a host of its own is kept; only a placeholder is replaced
+            string endpoint_url = RestConnection::selectEndpointUrl(url, DefaultUrl,
+                (JinaRestClientBase::DefaultUrl,), name);
+            if (url != endpoint_url) {
+                doUpdateOptions(self, {"url": endpoint_url});
+            }
         }
     }
 
@@ -534,6 +548,9 @@ public class JinaEmbedder inherits AbstractEmbedder {
         if (exists effective_connect) {
             opts.connect_timeout = effective_connect;
         }
+        # the TLS client options of options.restclient_options; the server's TLS certificate and host name are
+        # verified unless they opt out (qore#9124)
+        opts += HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
         return opts;
     }
 
@@ -564,6 +581,13 @@ public class JinaEmbedderFactory inherits AbstractEmbedderFactory {
 }
 
 #! Jina AI-backed reranker — calls the Jina <tt>/rerank</tt> endpoint
+/** The @ref RerankerConfig fields: \c api_key (required), \c url and \c model (optional), and:
+    - \c options.restclient_options (optional): options for the REST client, of which only its TLS client
+      options are used (see @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions"): the CA certificates
+      (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store), the pinned certificate (\c ssl_pinned_cert), the
+      client certificate and key, and an explicit verification opt-out; the server's TLS certificate and host name
+      are verified unless they opt out
+*/
 public class JinaReranker inherits AbstractReranker {
     public {
         const DefaultModel = JinaRestClient::JinaRestClientBase::DefaultRerankModel;
@@ -633,12 +657,17 @@ public class JinaReranker inherits AbstractReranker {
             init_mutex.lock();
             on_exit init_mutex.unlock();
             if (!rest_client) {
-                hash<auto> opts = {
+                # the options have values of different types (the TLS options), so the hash must not take the narrow
+                # type of its initial value
+                hash<auto!> opts = {
                     "apikey": config.api_key,
                 };
                 if (config.url.val()) {
                     opts.url = config.url;
                 }
+                # the TLS client options of options.restclient_options; the server's TLS certificate and host name are
+                # verified unless they opt out (qore#9124)
+                opts += HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
                 rest_client = new JinaRestClient::JinaRestClientIo(opts);
             }
         }

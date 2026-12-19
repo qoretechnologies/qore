@@ -46,7 +46,7 @@ public class HashDataType inherits QoreDataType {
 
         #! allow other fields
         *AbstractDataProviderType default_other_field_type =
-            AbstractDataProviderType::get(AbstractDataProviderType::anyType);
+            Priv::get_data_type(AbstractDataProviderType::anyType);
 
         #! default other field type set mamnually?
         bool manual_default_other_field_type = False;
@@ -378,8 +378,8 @@ auto v = t.getDefaultValue();
                     value += value_copy;
                 }
             } else if (fields) {
-                throw "TYPE-VALUE-ERROR", sprintf("Error in type %y: unsupported fields in value: %y; known "
-                    "fields: %y", getName(), keys value_copy, keys fields);
+                throw "TYPE-VALUE-ERROR", sprintf("Error in type %y: unsupported fields in value: %s; known "
+                    "fields: %y", getName(), AbstractDataProvider::getErrorNames(keys value_copy), keys fields);
             }
         }
         # Validate required field groups
@@ -409,7 +409,7 @@ auto v = t.getDefaultValue();
     bool isAssignableFrom(AbstractDataProviderType t) {
         # a recursive type compares a pair of types again while the pair is being compared; the pair is assignable as
         # far as the comparison in progress goes, so that the comparison of two recursive types terminates
-        string pair = self.uniqueHash() + ":" + t.uniqueHash();
+        string pair = get_object_unique_hash(self) + ":" + get_object_unique_hash(t);
         if (assignable_pairs{pair}) {
             return True;
         }

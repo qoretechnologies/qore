@@ -500,7 +500,7 @@ set(QORE_QM_METADATA_DEPENDS qore astparser)
 | `QORE_METADATA_DIR_OVERRIDE` | Override the default metadata directory |
 | `QORE_QM_METADATA_EXECUTABLE` | Path to `qore-extract-qm-metadata` script |
 | `QORE_QM_METADATA_SUBDIR` | Subdirectory name for `QORE_USER_MODULE` extraction |
-| `QORE_QM_METADATA_ENV` | Optional environment for build-tree extraction |
+| `QORE_QM_METADATA_ENV` | Optional environment for build-tree extraction; a module built outside the Qore tree that sets it replaces the default (module build directory and Qore library directory as `LD_LIBRARY_PATH`) |
 | `QORE_QM_METADATA_DEPENDS` | Optional build dependencies for metadata targets |
 
 ## Files

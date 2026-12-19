@@ -33,7 +33,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.7
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires HttpClientStreamingIo
@@ -41,7 +41,7 @@
 %requires QoreLlmTypes
 
 module AnthropicRestClient {
-    version = "1.0";
+    version = "1.1.1";
     desc = "user module for calling Anthropic Claude REST API services";
     author = "David Nichols <david@qore.org>";
     url = "https://qore.org";
@@ -115,15 +115,29 @@ stream.close();
     own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
     \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
     of a connection; a client or connection that does not set verification itself follows the process-wide TLS
-    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections have
-    no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
-    and \c SSL_CERT_DIR environment variables.
+    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections take
+    the trust options too (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store; a CA file that is not a PEM
+    certificate or holds a private key is refused when the connection is created, see
+    @ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); without them, they verify their
+    server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment
+    variables.
 
     @ref AnthropicRestClient::AnthropicLlmProvider "AnthropicLlmProvider" gives its client the TLS options of
     @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options", which include client
     certificates and a pinned certificate, or else the same TLS options from \c provider_options.
 
     @section AnthropicRestClientRelnotes Release Notes
+
+    @subsection AnthropicRestClientv1_1 AnthropicRestClient v1.1
+    - assistant turns with tool calls or reasoning blocks send their
+      @ref QoreLlmUtils::ChatMessage::content_parts "content_parts" blocks (including \c cache_control markers) and
+      fall back to \c content when \c content_parts yields no blocks; empty system messages are omitted instead of
+      sending \c system: ""
+      (<a href="https://github.com/qoretechnologies/qore/issues/9075">issue 9075</a>)
+    - tool-result messages marked with @ref QoreLlmUtils::ContentPart::cache_control "ContentPart::cache_control"
+      emit \c cache_control on the \c tool_result block, and tool messages carrying text in \c content_parts send
+      that text (falling back to \c content)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9324">issue 9324</a>)
 
     @subsection AnthropicRestClientv1_0 AnthropicRestClient v1.0
     - initial release
@@ -1258,8 +1272,10 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         come out of the \c max_tokens of the call.
 
         Evidence:
+        - https://platform.claude.com/docs/en/build-with-claude/thinking ("Configuring thinking"):
+          Fable 5.2 and Mythos 5.2 support only adaptive thinking
         - https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting: "Models marked Always on
-          cannot turn thinking off": Claude Fable 5 and 5.1, Claude Mythos 5 and 5.1, Claude Mythos Preview and Claude
+          cannot turn thinking off": Claude Fable and Mythos (5, 5.1 and 5.2), Claude Mythos Preview and Claude
           Opus 5.5 reject \c thinking \c {"type": "disabled"}
         - https://platform.claude.com/docs/en/build-with-claude/effort: on Claude Opus 5.5, "Adaptive thinking is
           always on and can't be turned off", and "At lower effort levels, Claude still thinks on sufficiently
@@ -1271,7 +1287,7 @@ public class AnthropicLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
 
         @param model the model ID; a snapshot date suffix is ignored
 
-        @return @ref True for Claude Fable 5 and 5.1, Claude Mythos 5, 5.1 and Preview, Claude Opus 5.5 and Claude
+        @return @ref True for Claude Fable and Mythos (5, 5.1 and 5.2), Mythos Preview, Claude Opus 5.5 and Claude
         Sonnet 5.5; @ref False for other models, including models that have not been verified
 
         @par Example
@@ -1290,17 +1306,15 @@ bool always_on = AnthropicLlmProvider::reasoningAlwaysOn("claude-opus-5-5"); # T
         models.
 
         Evidence:
-        - https://platform.claude.com/docs/en/build-with-claude/thinking ("Response prefill and forced tool use"):
-          &ldquo;The exceptions are Claude Opus 5.5, Claude Sonnet 5.5, Claude Fable 5.1, and Claude Mythos 5.1, which reject
-          forced tool use on every request with a 400 error. On those models, use <tt>tool_choice: {&quot;type&quot;: &quot;auto&quot;}</tt> with
-          strict tool use or structured outputs instead.&rdquo;
+        - https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools ("Forcing tool use"):
+          Opus 5.5, Sonnet 5.5 and both the 5.1 and 5.2 versions of Fable and Mythos reject both forced types
         - measured on Bedrock on 2026-10-13: Claude Opus 5.5 and Claude Sonnet 5.5 answer a forced tool choice with
           HTTP 400 ("tool_choice: type "tool" and "any" are not supported for this model"), and Claude Opus 5 answers
           it with the tool call; Claude Fable 5.1 and Claude Mythos 5.1 were not available to measure
 
         @param model the model ID; a snapshot date suffix is ignored
 
-        @return @ref True for Claude Opus 5.5, Claude Sonnet 5.5, Claude Fable 5.1 and Claude Mythos 5.1
+        @return @ref True for Claude Opus 5.5, Claude Sonnet 5.5, and Claude Fable and Mythos (5.1 and 5.2)
 
         @par Example
         @code{.py}
@@ -1310,13 +1324,13 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
         @since AnthropicRestClient 1.0
     */
     public static bool rejectsForcedToolChoice(string model) {
-        return model.lwr() =~ /^claude-(opus-5-5|sonnet-5-5|fable-5-1|mythos-5-1)(-[0-9]{8})?$/;
+        return model.lwr() =~ /^claude-(opus-5-5|sonnet-5-5|(fable|mythos)-5-[12])(-[0-9]{8})?$/;
     }
 
     #! True for the Claude models whose thinking is always on, whatever the request says
     private static bool thinkingIsAlwaysOn(string model) {
         string id = model.lwr();
-        return id =~ /^claude-(fable|mythos)-5(-1)?(-[0-9]{8})?$/
+        return id =~ /^claude-(fable|mythos)-5(-[12])?(-[0-9]{8})?$/
             || id =~ /^claude-mythos-preview(-[0-9]{8})?$/
             || id =~ /^claude-opus-5-5(-[0-9]{8})?$/;
     }
@@ -1454,9 +1468,10 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
         foreach hash<QoreLlmUtils::ChatMessage> msg in (messages) {
             if (msg.role == "system") {
                 # push, not +=: a message's text blocks are one prompt, not one per block
-                push system_prompts, msg.content_parts
+                auto sys_blocks = msg.content_parts
                     ? contentPartsToAnthropicSystem(msg.content_parts)
-                    : msg.content;
+                    : NOTHING;
+                push system_prompts, sys_blocks ? sys_blocks : msg.content;
                 continue;
             }
 
@@ -1470,11 +1485,15 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
             }
 
             if (msg.role == "tool") {
-                push pending_tool_results, {
+                hash<auto!> tool_result = {
                     "type": "tool_result",
                     "tool_use_id": msg.tool_call_id,
-                    "content": msg.content ?? "",
+                    "content": toolMessageContent(msg),
                 };
+                if (*hash<auto> cc = toolMessageCacheControl(msg)) {
+                    tool_result.cache_control = cc;
+                }
+                push pending_tool_results, tool_result;
                 continue;
             }
 
@@ -1487,7 +1506,12 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
                 foreach auto reasoning_block in (msg.reasoning_blocks) {
                     push content_blocks, reasoning_block;
                 }
-                if (msg.content.val()) {
+                list<auto> part_blocks = msg.content_parts
+                    ? contentPartsToAnthropicBlocks(msg.content_parts)
+                    : ();
+                if (part_blocks) {
+                    content_blocks += part_blocks;
+                } else if (msg.content.val()) {
                     push content_blocks, {
                         "type": "text", "text": msg.content,
                     };
@@ -1508,10 +1532,13 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
             }
 
             if (msg.content_parts) {
+                list<auto> blocks = contentPartsToAnthropicBlocks(
+                    msg.content_parts);
                 push api_messages, {
                     "role": msg.role,
-                    "content": contentPartsToAnthropicBlocks(
-                        msg.content_parts),
+                    "content": blocks
+                        ? blocks
+                        : (msg.content.val() ? msg.content : blocks),
                 };
             } else {
                 push api_messages, {
@@ -1845,6 +1872,34 @@ bool rejects = AnthropicLlmProvider::rejectsForcedToolChoice("claude-sonnet-5-5"
             push blocks, block;
         }
         return blocks ? blocks : "";
+    }
+
+    private static string toolMessageContent(hash<QoreLlmUtils::ChatMessage> msg) {
+        if (msg.content_parts) {
+            list<string> texts = ();
+            foreach hash<QoreLlmUtils::ContentPart> part in (msg.content_parts) {
+                if (part.type == "text" && part.text.val()) {
+                    push texts, part.text;
+                }
+            }
+            if (texts) {
+                return texts.join("\n");
+            }
+        }
+        return msg.content ?? "";
+    }
+
+    private static *hash<auto> toolMessageCacheControl(hash<QoreLlmUtils::ChatMessage> msg) {
+        if (msg.content_parts) {
+            *hash<auto> cc;
+            foreach hash<QoreLlmUtils::ContentPart> part in (msg.content_parts) {
+                if (part.cache_control.typeCode() == NT_HASH) {
+                    cc = part.cache_control;
+                }
+            }
+            return cc;
+        }
+        return NOTHING;
     }
 
     private static list<hash<auto>> contentPartsToAnthropicBlocks(

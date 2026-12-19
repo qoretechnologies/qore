@@ -32,11 +32,19 @@ public namespace DataProvider {
 public class AbstractPipelineMetricsCollector {
     #! Returns the minimum time interval in milliseconds between metrics reports
     /** @return the interval in milliseconds; 0 to disable time-based reporting
+
+        A queue of the pipeline that is processing records reports their metrics to the pipeline's collector at least
+        once in this interval, also when it does not go idle (a queue kept busy by blocks of records, by a slower
+        child queue or by a slow source); it reports them after a record, so a record that takes longer than the
+        interval is reported once it has been processed
     */
     abstract int getIntervalMs();
 
     #! Returns the minimum number of records between metrics reports
     /** @return the record interval; 0 to disable record-count-based reporting
+
+        A queue of the pipeline reports the metrics of the records that it processes to the pipeline's collector at
+        least once for this number of records (a block of records is reported as a whole)
     */
     abstract int getRecordInterval();
 

@@ -107,10 +107,13 @@ int64_t QoreSandboxCharge::remaining() const {
 }
 
 //! Marks the current thread as over a memory limit: its next cancellation point raises SANDBOX-MEMORY-LIMIT
+/** Without a lock: the charge is made by an allocation, which can happen while the thread holds the thread list's
+    lock (qore#9440)
+*/
 static void qore_sb_flag_over_limit() {
     int tid = q_gettid();
     if (tid > 0 && tid < MAX_QORE_THREADS) {
-        thread_list.requestSandboxLimit(tid);
+        thread_list.requestSandboxLimitSelf(tid);
     }
 }
 

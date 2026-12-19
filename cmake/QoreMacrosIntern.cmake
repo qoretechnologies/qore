@@ -75,7 +75,9 @@ function(qore_aot_runtime_identity_targets)
         set(_qari_domain_byproducts ${_QARI_DOMAIN_TABLE})
     endif()
     # The target runs in every build, and its scripts rewrite their outputs only when their content changes; it touches
-    # a stamp after them, from which run_tests.sh tells whether the build has a change of a script (qore#7902).
+    # a stamp after them, from which run_tests.sh tells whether the build has a change of a script (qore#7902).  Keep
+    # ${_qari_ran} out of BYPRODUCTS so Ninja implementations with per-edge restat (such as Alpine's samurai) do not
+    # treat touching ${_qari_ran} as updating ${_QARI_STAMP} / ${_QARI_HEADER} on an unchanged build (qore#9394).
     set(_qari_ran ${CMAKE_BINARY_DIR}/CMakeFiles/qcc-format-version.stamp)
     add_custom_target(qcc-format-version
         ${_qari_domain_command}
@@ -89,7 +91,7 @@ function(qore_aot_runtime_identity_targets)
             -DOUTPUT=${_QARI_HEADER}
             -P ${_QORE_MACROS_INTERN_DIR}/QoreWriteAOTRuntimeIdentity.cmake
         COMMAND ${CMAKE_COMMAND} -E touch ${_qari_ran}
-        BYPRODUCTS ${_qari_domain_byproducts} ${_QARI_STAMP} ${_QARI_HEADER} ${_qari_ran}
+        BYPRODUCTS ${_qari_domain_byproducts} ${_QARI_STAMP} ${_QARI_HEADER}
         COMMENT "Checking the qcc format-version fingerprint and the AOT runtime identity"
         VERBATIM
     )
@@ -330,6 +332,7 @@ macro(create_git_revision)
     # Build-time refresh: re-run on every build so the embedded hash always
     # matches HEAD.  ALL ensures it runs even when no other target depends
     # on it; libqore is wired to depend on this target in CMakeLists.txt.
+    # Declare the header so Ninja checks its consumers after the refresh in the same build (#9121).
     # It touches a stamp after the script, from which run_tests.sh tells whether
     # the build has a change of the script (qore#7902).
     add_custom_target(UpdateGitRevision ALL
@@ -338,7 +341,7 @@ macro(create_git_revision)
             -DOUTPUT_FILE=${_git_rev_file}
             -P ${CMAKE_SOURCE_DIR}/cmake/UpdateGitRevision.cmake
         COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/CMakeFiles/UpdateGitRevision.stamp
-        BYPRODUCTS ${CMAKE_BINARY_DIR}/CMakeFiles/UpdateGitRevision.stamp
+        BYPRODUCTS "${_git_rev_file}" ${CMAKE_BINARY_DIR}/CMakeFiles/UpdateGitRevision.stamp
         COMMENT "Updating git-revision.h with source revision"
         VERBATIM)
 endmacro()

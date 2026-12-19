@@ -324,18 +324,23 @@ class FetchTest(unittest.TestCase):
                     self.assertFalse(report.with_suffix(".json").exists())
 
     def test_macos_completed_failed_build(self):
-        # The logged build command emitted its exit status, so its compiler output is complete.
-        trace = ("=== Building Qore on macOS ===\n"
-                 f"-- Build files have been written to: {MACOS_SRC}/build\n"
-                 f"{MACOS_SRC}/lib/thread.cpp:9:1: warning: missing case [-Wswitch]\n"
-                 f"the build failed (exit code 2): cmake --build {MACOS_SRC}/build --parallel 4\n"
-                 "Job's log exceeded limit of 4194304 bytes.\n")
-        api = GitLab([{"id": 6, "name": "test-macos", "status": "failed"}], {(6, "trace"): trace})
-        self.addCleanup(api.close)
-        rc, report = self.run_fetch(api)
-        self.assertEqual(cbw.WARNINGS_FOUND, rc)
-        data = json.loads(report.with_suffix(".json").read_text())
-        self.assertEqual(["lib/thread.cpp"], [w["file"] for w in data["macos-release"]])
+        # The logged build command emitted its end (ci-build-log.sh: a failed build, a build that wrote no exit status,
+        # or a build whose log file is incomplete, whose output the trace still has), so its compiler output in the
+        # trace is complete.
+        for end in ("the build failed (exit code 2)", "the build did not end normally (it wrote no exit status)",
+                    "the build log is incomplete (tee exit 1)"):
+            with self.subTest(end=end):
+                trace = ("=== Building Qore on macOS ===\n"
+                         f"-- Build files have been written to: {MACOS_SRC}/build\n"
+                         f"{MACOS_SRC}/lib/thread.cpp:9:1: warning: missing case [-Wswitch]\n"
+                         f"{end}: cmake --build {MACOS_SRC}/build --parallel 4\n"
+                         "Job's log exceeded limit of 4194304 bytes.\n")
+                api = GitLab([{"id": 6, "name": "test-macos", "status": "failed"}], {(6, "trace"): trace})
+                self.addCleanup(api.close)
+                rc, report = self.run_fetch(api)
+                self.assertEqual(cbw.WARNINGS_FOUND, rc, end)
+                data = json.loads(report.with_suffix(".json").read_text())
+                self.assertEqual(["lib/thread.cpp"], [w["file"] for w in data["macos-release"]], end)
 
     def test_macos_trace_reports_reused_build(self):
         api = GitLab([{"id": 6, "name": "test-macos", "status": "success"}],
@@ -397,6 +402,32 @@ class FetchTest(unittest.TestCase):
         self.assertEqual(["lib/QoreLib.cpp", "include/qore/intern/QoreLibIntern.h"],
                          [w["file"] for w in data["macos-release"]])
 
+    def test_failed_macos_without_artifact_and_precompile_trace_in_summary(self):
+        # Mutant M12: test-macos failed with no artifact and a trace ending before compile must appear in the
+        # missing-failed-log summary
+        api = GitLab([{"id": 6, "name": "test-macos", "status": "failed"}],
+                     {(6, "trace"): "section_start:1:step_script\n=== Installing Rust toolchain ===\n"
+                                    "curl: (22) error\nsection_end:2:step_script\n"
+                                    "ERROR: Job failed: exit status 1\n"})
+        self.addCleanup(api.close)
+        rc, _ = self.run_fetch(api)
+        self.assertEqual(0, rc)
+        out = self.stdout.getvalue()
+        self.assertIn("job failed before the compiler log was available", out)
+        self.assertIn("missing build log(s) from failed build job(s): macos-release (test-macos)", out)
+
+    def test_failed_linux_build_with_log_still_reports_warnings(self):
+        # A failed Linux build that produced build.log with warnings still reports them and exits WARNINGS_FOUND
+        api = GitLab([{"id": 1, "name": "build-ubuntu-amd64", "status": "failed"}],
+                     {(1, "build/build.log"): SAMPLE_LOG})
+        self.addCleanup(api.close)
+        rc, _ = self.run_fetch(api)
+        self.assertEqual(cbw.WARNINGS_FOUND, rc)
+        out = self.stdout.getvalue()
+        self.assertIn("ubuntu-amd64-debug", out)
+        self.assertIn("-Wattributes", out)
+        self.assertIn("-Wformat-security", out)
+
 
 class CiConfigTest(unittest.TestCase):
     def test_builds_keep_their_logs(self):
@@ -422,9 +453,16 @@ class CiConfigTest(unittest.TestCase):
             types = {t.lower() for t in re.findall(r"-DCMAKE_BUILD_TYPE=(?:\$\{CMAKE_BUILD_TYPE:-)?(\w+)", script)}
             self.assertEqual(1, len(types), f"{scripts[0]} configures one build type: {types}")
             build_type = types.pop()
+            # a job that sets CMAKE_BUILD_TYPE makes that build, if its script takes it (build.sh); the others keep the
+            # build type of their script
+            job_type = re.search(r'^    CMAKE_BUILD_TYPE: "(\w+)"$', body, re.M)
+            if job_type:
+                self.assertIn("${CMAKE_BUILD_TYPE:-", script, f"{scripts[0]} takes the job's build type")
+                build_type = job_type.group(1).lower()
+            else:
+                self.assertNotIn("CMAKE_BUILD_TYPE", body, f"{job} keeps the build type of its script")
             self.assertIn(build_type, ("debug", "release"))
             self.assertTrue(label.endswith(f"-{build_type}"), f"{label}: {job} makes a {build_type} build")
-            self.assertNotIn("CMAKE_BUILD_TYPE", body, f"{job} keeps the build type of its script")
             paths = re.search(r"^\s+artifacts:\n(?:\s+when:.*\n)?\s+paths:\n(?P<paths>(?:\s+- .*\n)+)", body, re.M)
             self.assertTrue(paths, f"{job} keeps artifacts")
             kept = [p.strip()[2:].strip() for p in paths.group("paths").splitlines()]
@@ -434,6 +472,11 @@ class CiConfigTest(unittest.TestCase):
     def test_the_gcc_release_build_is_checked(self):
         # warnings that only the optimizations of a release build find (qore#7757) are reported from build-perf
         self.assertEqual(("build-perf", "build/build.log"), cbw.BUILD_JOBS["ubuntu-amd64-release"])
+
+    def test_the_arm64_gcc_release_build_is_checked(self):
+        # the aarch64 release build with gcc, whose frames build-alpine-arm64 checks (qore#8725)
+        self.assertEqual(("build-alpine-arm64", "build/build.log"), cbw.BUILD_JOBS["alpine-arm64-release"])
+        self.assertEqual(("build-alpine-arm64", "build/compile-memory.txt"), cbw.MEMORY_JOBS["alpine-arm64-release"])
 
     def test_parallel_compiler_output_is_grouped(self):
         make = shutil.which("gmake") or shutil.which("make")
@@ -470,8 +513,9 @@ class CiConfigTest(unittest.TestCase):
                 self.assertIn(command.split(";")[0].split()[1], lines[1])
 
     def test_logged_build_status_under_errexit(self):
-        # the build scripts run with set -e (build.sh) and call the helper without a condition: it still returns the
-        # command's status, which ends the script with it
+        # the build scripts that run with set -e and call the helper without a condition (test-macos.sh, build-perf.sh,
+        # build-separate-units.sh; build.sh tests its status instead): it still returns the command's status, which
+        # ends the script with it
         with tempfile.TemporaryDirectory(prefix="qore-cbw-log-") as tmp:
             log = Path(tmp) / "build.log"
             for shell in ("sh", "bash"):
@@ -483,6 +527,100 @@ class CiConfigTest(unittest.TestCase):
                 self.assertIn("the build failed (exit code 7)", result.stdout, shell)
                 self.assertNotIn("not-reached", result.stdout, shell)
                 self.assertEqual("", result.stderr, shell)
+
+    def test_logged_build_status_is_not_tee_s(self):
+        # under set -e, with sh, bash and dash (no pipefail): the status of a logged build is the command's, and a tee
+        # that fails (a stand-in that copies the output to stdout but writes nothing to the log file, as GNU tee does
+        # when it cannot write the file: ENOSPC, EIO) does not end the script before the helper's message: a failed
+        # build is reported with its own status, and a build that passed fails because its log is incomplete (the
+        # warning check would read a log without its output); a build that ends without writing its status (its
+        # group subshell killed) is reported as failed, not passed and not ended silently
+        for shell in ("sh", "bash") + (("dash",) if shutil.which("dash") else ()):
+            with tempfile.TemporaryDirectory(prefix="qore-cbw-log-") as tmp:
+                log = Path(tmp) / "build.log"
+                stub = Path(tmp) / "bin"
+                stub.mkdir()
+                status = Path(tmp) / "status"
+                status.mkdir()
+                env = {**os.environ, "QORE_SRC_DIR": "/src/qore", "TMPDIR": str(status)}
+                # tee's own status, whatever it is (GNU tee exits 1; another tee, or a signal, gives another)
+                for tee_rc, command, rc, message in (
+                        (1, "echo failing; exit 7", 7, "the build failed (exit code 7): sh -c"),
+                        (1, "echo compiling; exit 0", 1, "the build log is incomplete (tee exit 1): sh -c"),
+                        (2, "echo failing; exit 7", 7, "the build failed (exit code 7): sh -c"),
+                        (2, "echo compiling; exit 0", 2, "the build log is incomplete (tee exit 2): sh -c")):
+                    (stub / "tee").write_text(f"#!/bin/sh\ncat\nexit {tee_rc}\n")
+                    (stub / "tee").chmod(0o755)
+                    result = subprocess.run(
+                        [shell, "-c", f'set -e; . "{ROOT}/test/docker_test/ci-build-log.sh"; '
+                         f'qore_ci_build_logged "{log}" sh -c "{command}"; echo reached'],
+                        capture_output=True, text=True,
+                        env={**env, "PATH": str(stub) + os.pathsep + os.environ.get("PATH", "")})
+                    self.assertEqual(rc, result.returncode, f"{shell}: {result.stdout}{result.stderr}")
+                    # the output is shown, the log has only its header, and the helper's message is the only one
+                    self.assertIn(command.split(";")[0].split()[1], result.stdout, shell)
+                    self.assertEqual(["qore-ci-build-log source-dir=/src/qore"], log.read_text().splitlines(), shell)
+                    self.assertIn(message, result.stdout, shell)
+                    self.assertEqual(1, sum(line.startswith("the build ") for line in result.stdout.splitlines()),
+                                     shell)
+                    self.assertNotIn("reached", result.stdout, shell)
+                    self.assertEqual([], os.listdir(status), shell)
+                # the log file cannot be written (its directory does not exist): called as a command of its own under
+                # set -e (test-macos.sh, build-perf.sh, build-separate-units.sh), the header write ends the script and
+                # the build does not run; with its status tested (build.sh's "|| build_rc=$?", in which set -e does
+                # not apply), the build runs and the helper reports the incomplete log with tee's status.  No status
+                # file is left behind in either case (it is made after the header)
+                missing = Path(tmp) / "missing" / "build.log"
+                result = subprocess.run(
+                    [shell, "-c", f'set -e; . "{ROOT}/test/docker_test/ci-build-log.sh"; '
+                     f'qore_ci_build_logged "{missing}" sh -c "echo compiling"; echo reached'],
+                    capture_output=True, text=True, env=env)
+                self.assertNotEqual(0, result.returncode, f"{shell}: {result.stdout}{result.stderr}")
+                self.assertNotIn("reached", result.stdout, shell)
+                self.assertNotIn("compiling", result.stdout, shell)
+                self.assertIn(str(missing), result.stderr, shell)
+                self.assertEqual([], os.listdir(status), shell)
+                result = subprocess.run(
+                    [shell, "-c", f'set -e; . "{ROOT}/test/docker_test/ci-build-log.sh"; build_rc=0; '
+                     f'qore_ci_build_logged "{missing}" sh -c "echo compiling" || build_rc=$?; '
+                     'echo "reached build_rc=$build_rc"'],
+                    capture_output=True, text=True, env=env)
+                self.assertEqual(0, result.returncode, f"{shell}: {result.stdout}{result.stderr}")
+                self.assertIn("compiling", result.stdout, shell)
+                self.assertRegex(result.stdout, r"the build log is incomplete \(tee exit ([1-9]\d*)\): sh -c echo "
+                                 r"compiling\nreached build_rc=\1\n", shell)
+                self.assertIn(str(missing), result.stderr, shell)
+                self.assertEqual([], os.listdir(status), shell)
+                # the same with a build that fails: its own status and message
+                result = subprocess.run(
+                    [shell, "-c", f'set -e; . "{ROOT}/test/docker_test/ci-build-log.sh"; build_rc=0; '
+                     f'qore_ci_build_logged "{missing}" sh -c "echo failing; exit 7" || build_rc=$?; '
+                     'echo "reached build_rc=$build_rc"'],
+                    capture_output=True, text=True, env=env)
+                self.assertEqual(0, result.returncode, f"{shell}: {result.stdout}{result.stderr}")
+                self.assertIn("the build failed (exit code 7): sh -c echo failing; exit 7\nreached build_rc=7\n",
+                              result.stdout, shell)
+                self.assertNotIn("the build log is incomplete", result.stdout, shell)
+                self.assertEqual([], os.listdir(status), shell)
+                # the status is never written: the group subshell of the pipe (the command's parent) is killed, which
+                # leaves the status file empty, or, after the command removed it, missing
+                for command in ("echo started; kill -9 $PPID",
+                                'echo started; ls \"$TMPDIR\"; rm -f \"$TMPDIR\"/qore-ci-build-status.*; '
+                                'kill -9 $PPID'):
+                    result = subprocess.run(
+                        [shell, "-c", f'set -e; . "{ROOT}/test/docker_test/ci-build-log.sh"; '
+                         f"qore_ci_build_logged \"{log}\" sh -c '{command}'; echo reached"],
+                        capture_output=True, text=True, env=env)
+                    self.assertEqual(255, result.returncode, f"{shell} {command}: {result.stdout}{result.stderr}")
+                    self.assertIn("started", result.stdout, shell)
+                    if "ls" in command:
+                        # the status file is in TMPDIR
+                        self.assertRegex(result.stdout, r"\nqore-ci-build-status\.\w{6}\n", shell)
+                    self.assertIn("the build did not end normally (it wrote no exit status): sh -c", result.stdout,
+                                  shell)
+                    self.assertNotIn("reached", result.stdout, shell)
+                    # the status file is removed (or was)
+                    self.assertEqual([], os.listdir(status), f"{shell} {command}")
 
     def test_job_allows_only_the_warning_exit_code(self):
         text = CI.read_text()
@@ -514,6 +652,78 @@ class CiConfigTest(unittest.TestCase):
             job_body = re.search(rf"^{re.escape(job)}:\n(?P<body>(?:(?: .*)?\n)+)", text, re.M).group("body")
             self.assertRegex(job_body, r"(?m)^\s+artifacts:\n\s+when: always\b",
                              f"{job} must set artifacts: when: always so build logs are uploaded on failure")
+
+    def test_build_scripts_delete_objects_on_failure_and_keep_logs(self):
+        """SF1: both build.sh and build-perf.sh must delete *.o on failure so artifacts:when:always stays under the
+        artifact size limit while preserving build.log (and compile-memory.txt for build.sh)."""
+        import stat
+
+        for script_name in ("build.sh", "build-perf.sh"):
+            with self.subTest(script=script_name):
+                script_src = (ROOT / "examples" / "test" / "docker_test" / script_name).read_text(encoding="utf-8")
+                with tempfile.TemporaryDirectory() as td:
+                    td_path = Path(td)
+                    src_dir = td_path / "src"
+                    docker_dir = src_dir / "test" / "docker_test"
+                    bin_dir = td_path / "bin"
+                    docker_dir.mkdir(parents=True)
+                    bin_dir.mkdir(parents=True)
+
+                    def write_exec(path, content):
+                        path.write_text(content, encoding="utf-8")
+                        path.chmod(path.stat().st_mode | stat.S_IXUSR)
+
+                    script_path = docker_dir / script_name
+                    write_exec(script_path, script_src)
+                    write_exec(docker_dir / "github-auth.sh", "#!/bin/sh\n:\n")
+                    write_exec(docker_dir / "print-ci-provenance.sh", "#!/bin/sh\nexit 0\n")
+                    write_exec(docker_dir / "ci-build-deps.sh", "qore_ci_install_build_deps() { :; }\n")
+                    write_exec(docker_dir / "ci-compiler.sh", "qore_ci_use_compiler() { :; }\n")
+                    write_exec(docker_dir / "qmod-cache.sh",
+                               "qore_qmod_cache_setup() { :; }\nqore_qmod_cache_finish() { :; }\n")
+                    write_exec(docker_dir / "ci-build-log.sh",
+                               'qore_ci_build_logged() { log="$1"; shift; "$@" > "$log" 2>&1; }\n')
+                    write_exec(docker_dir / "ci-compile-memory.py",
+                               'import sys\nif len(sys.argv) >= 4 and sys.argv[1] == "report":\n'
+                               '    open(sys.argv[3], "w").write("peak: 1 MiB\\n")\n')
+                    write_exec(docker_dir / "perf-build-targets.py", 'print("qore")\n')
+                    write_exec(src_dir / "run_tests.sh", "#!/bin/sh\necho examples/test/perf.qtest\n")
+                    write_exec(bin_dir / "pkg-config", "#!/bin/sh\nexit 0\n")
+                    write_exec(bin_dir / "tree-sitter", "#!/bin/sh\nexit 0\n")
+                    write_exec(bin_dir / "protoc", "#!/bin/sh\nexit 0\n")
+                    write_exec(bin_dir / "qore", "#!/bin/sh\necho /usr/lib/qore-modules\n")
+                    write_exec(bin_dir / "cmake", "#!/bin/sh\nexit 0\n")
+                    # the scripts install missing build dependencies with the system's package manager: stub every one
+                    # so the test never installs packages and does not depend on the host's image (Alpine has no Eigen3)
+                    for tool in ("apt-get", "apk", "dnf", "yum", "cargo"):
+                        write_exec(bin_dir / tool, "#!/bin/sh\nexit 0\n")
+                    write_exec(bin_dir / "make",
+                               "#!/bin/sh\nmkdir -p CMakeFiles/libqore.dir\n"
+                               "echo obj > CMakeFiles/libqore.dir/foo.cpp.o\n"
+                               "echo 'lib/Foo.cpp:1:1: warning: test [-Wtest]'\n"
+                               "exit 2\n")
+
+                    outside_dir = src_dir / "other"
+                    outside_dir.mkdir(parents=True)
+                    outside_obj = outside_dir / "keep.o"
+                    outside_obj.write_text("keep\n", encoding="utf-8")
+
+                    env = os.environ.copy()
+                    env["PATH"] = str(bin_dir) + os.pathsep + env.get("PATH", "")
+                    env["QORE_SRC_DIR"] = str(src_dir)
+                    env["INSTALL_PREFIX"] = "/usr"
+                    env["ENV_FILE"] = str(td_path / "nonexistent-env.sh")
+                    res = subprocess.run(["sh", str(script_path)], env=env, capture_output=True, text=True)
+                    self.assertNotEqual(0, res.returncode, f"{script_name} should fail when make fails")
+                    obj_file = src_dir / "build" / "CMakeFiles" / "libqore.dir" / "foo.cpp.o"
+                    build_log = src_dir / "build" / "build.log"
+                    self.assertFalse(obj_file.exists(), f"{script_name} left *.o behind on failure")
+                    self.assertTrue(outside_obj.exists(), f"{script_name} deleted *.o outside build/")
+                    self.assertTrue(build_log.exists(), f"{script_name} lost build.log on failure")
+                    self.assertIn("warning: test", build_log.read_text(encoding="utf-8"))
+                    if script_name == "build.sh":
+                        self.assertTrue((src_dir / "build" / "compile-memory.txt").exists(),
+                                        "build.sh lost compile-memory.txt on failure")
 
 
 if __name__ == "__main__":

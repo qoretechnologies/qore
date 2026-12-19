@@ -117,7 +117,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             webhook_id = response.id;
 
             log(LoggerLevel::INFO, "ShipStationBaseEventDataProvider: registered webhook %y (ID: %d) for %s events",
-                webhook_info.url, webhook_id, getEventType());
+                DataProviderWebhook::getMaskedUrl(webhook_info.url), webhook_id, getEventType());
         } catch (hash<ExceptionInfo> ex) {
             # Clean up local webhook on failure
             if (webhook_info) {
@@ -168,7 +168,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                     webhook_id);
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "ShipStationBaseEventDataProvider: error deleting ShipStation webhook: %s",
-                    get_exception_string(ex));
+                    http_get_masked_exception_string(ex));
             }
             remove webhook_id;
         }
@@ -205,7 +205,7 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
             event_data = fetchResourceData(payload.resource_url);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::ERROR, "handleWebhookEvent: error fetching resource data: %s",
-                get_exception_string(ex));
+                http_get_masked_exception_string(ex));
             return;
         }
 
@@ -276,7 +276,8 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                 return response.orders[0];
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "tryFetchRealOrder: error fetching order: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "tryFetchRealOrder: error fetching order: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex));
         }
         return NOTHING;
     }
@@ -306,7 +307,8 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                 return response.shipments[0];
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "tryFetchRealShipment: error fetching shipment: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "tryFetchRealShipment: error fetching shipment: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex));
         }
         return NOTHING;
     }

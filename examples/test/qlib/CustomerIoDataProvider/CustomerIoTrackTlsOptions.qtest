@@ -1,0 +1,109 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  The Customer.io data providers create the clients of the Track API, another server than the App API, themselves;
+    they were created without any TLS option of the App API client, so that a private CA or trust store was not
+    used, and a pinned App API client's Track API client followed the process-wide verification mode (qore#9124).
+    They now take the TLS options of the App API client for the Track API URL (RestClientIo::getTlsOptionsForUrl()):
+    its trust options, with which the Track API is verified; a pin or a verification opt-out of the App API client
+    applies only to the App API's origin, and the Track API is then verified whatever the process-wide mode.
+
+    The Track API URLs are fixed, so the test checks the options of the clients; no request is made.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires RestClientIo
+%requires CustomerIoRestClient
+%requires CustomerIoDataProvider
+%requires ../../ServiceTlsTestPki.qm
+%exec-class CustomerIoTrackTlsOptionsTest
+
+#! Exposes the client of the Track API v2
+class TestProvider inherits CustomerIoDataProvider::CustomerIoDataProvider {
+    constructor(CustomerIoRestClient::CustomerIoRestClientIo rest) : CustomerIoDataProvider(rest) {}
+
+    RestClientIo::RestClientIo trackV2() {
+        return getTrackV2RestClient();
+    }
+}
+
+class CustomerIoTrackTlsOptionsTest inherits QUnit::Test {
+    private {
+        *TmpDir tmp;
+        *ServiceTlsPki pki;
+    }
+
+    constructor() : QUnit::Test("Customer.io Track API TLS options", "1.0") {
+        addTestCase("trust and pin", \trustAndPin());
+        addTestCase("verification options without a pin", \noPin());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!ServiceTlsPki::unavailable()) {
+            tmp = new TmpDir("cio-track-tls-");
+            pki = new ServiceTlsPki(tmp.path);
+        }
+    }
+
+    globalTearDown() {
+        delete tmp;
+    }
+
+    private checkPki() {
+        if (*string why = ServiceTlsPki::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    private TestProvider provider(hash<auto> tls) {
+        TestProvider p(new CustomerIoRestClient::CustomerIoRestClientIo({"app_api_key": "test-key"} + tls));
+        p.setTrackApiCredentials("site", "tracking-key", "eu");
+        return p;
+    }
+
+    private list<hash<auto>> trackOptions(TestProvider p) {
+        return (p.getTrackRestClient().getConstructorOptions(), p.trackV2().getConstructorOptions());
+    }
+
+    #! the trust options are kept, the pin of the App API is not given to the Track API, which is verified
+    trustAndPin() {
+        checkPki();
+        foreach hash<auto> opts in (trackOptions(provider({"ssl_ca_file": pki.ca_file,
+                "ssl_pinned_cert": pki.localhost_cert, "ssl_verify_cert": False}))) {
+            string what = $# ? "Track API v2" : "Track API";
+            assertEq(pki.ca_file, opts.ssl_ca_file, what + ": the CA file");
+            assertFalse(exists opts.ssl_pinned_cert, what + ": no pin");
+            # the opt-out relies on the pin, so the client of another server verifies it
+            assertEq(True, opts.ssl_verify_cert, what + ": verified");
+        }
+        SSLTrustStore ts = pki.trustStore();
+        foreach hash<auto> opts in (trackOptions(provider({"ssl_trust_store": ts}))) {
+            string what = $# ? "Track API v2" : "Track API";
+            assertEq(ts.getId(), opts.ssl_trust_store.getId(), what + ": the trust store");
+        }
+    }
+
+    #! without a pin, an opt-out of the App API client applies to its own origin only: the Track API is verified
+    noPin() {
+        foreach hash<auto> optout in ({"ssl_verify_cert": False}, {"accept_all_certs": True},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}) {
+            foreach hash<auto> opts in (trackOptions(provider(optout))) {
+                string what = sprintf("%s: %y", $# ? "Track API v2" : "Track API", optout);
+                assertEq(True, opts.ssl_verify_cert, what + ": verified");
+                assertFalse(exists opts.accept_all_certs, what + ": no opt-out");
+                assertFalse(exists opts.ssl_verify_mode, what + ": no opt-out");
+            }
+        }
+        foreach hash<auto> opts in (trackOptions(provider({}))) {
+            string what = $# ? "Track API v2" : "Track API";
+            assertFalse(exists opts.ssl_verify_cert, what + ": the process-wide mode");
+        }
+    }
+}

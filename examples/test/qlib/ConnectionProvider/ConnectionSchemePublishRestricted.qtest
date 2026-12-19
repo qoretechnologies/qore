@@ -1,0 +1,487 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%prepend-module-path "${SCRIPT_DIR}"
+%requires QUnit
+%requires ConnectionProvider
+%requires PublishRelayFixture
+
+%exec-class ConnectionSchemePublishRestrictedTest
+
+#! the publisher of ConnectionSchemeCache::publishStableRegistrySnapshot() that restricted or sandboxed code gives
+#! runs without the lock of the scheme registry (qore#9320)
+/** The publisher ran with the lock of the registry held for every caller, so restricted code could stop every scheme
+    lookup and registration of the process for as long as its publisher ran.  For each restricted kind, the publisher
+    parks on a gate while another thread looks up and registers a scheme: both must complete while it is parked (a
+    bounded wait that fails instead of hanging), and the call then raises CONNECTION-SCHEME-SNAPSHOT-STALE, as the
+    registry changed while the publisher ran.  Trusted code's publisher still runs with registration excluded: the
+    registration that another thread makes while the publisher runs completes only after the publisher returns.
+*/
+public class ConnectionSchemePublishRestrictedTest inherits QUnit::Test {
+    public {
+        #! the restricted kinds
+        const Kinds = (
+            # a default sandbox (restricting: refuses uncontrolled APIs)
+            "default",
+            # a trusted (governed) sandbox that allows uncontrolled APIs
+            "uncontrolled",
+            # code restricted by PO_NO_PROCESS_CONTROL only, with no sandbox manager
+            "po-no-proc-only",
+            # a publisher of a default sandbox's code that trusted code (the test) gives
+            "relayed",
+            # code restricted by PO_NO_PROCESS_CONTROL only that calls a module, which calls the registry with a
+            # callback of its own
+            "module-relay",
+        );
+
+        #! the code of the restricted Programs of the module-relay kind: the module makes the calls
+        const RelaySource = "
+%requires PublishRelayFixture
+auto sub hold(int revision, Counter entered, Counter gate, timeout bound) {
+    return relay_hold(revision, entered, gate, bound);
+}
+auto sub publish(int revision, Counter runs) {
+    return relay_publish(revision, runs);
+}
+auto sub publish_throw(int revision) {
+    return relay_throw(revision);
+}
+auto sub load(string scheme, Counter entered, Counter gate, timeout bound) {
+    return relay_load(scheme, entered, gate, bound);
+}
+";
+
+        #! the bound of a wait for another thread that does not wait for anything when the registry works
+        const Bound = 30s;
+
+        #! the code of the restricted Programs
+        #! the callbacks of the restricted Programs
+        const MakeSource = "
+code sub make_hold(Counter entered, Counter gate, timeout bound) {
+    return string sub () {
+        entered.dec();
+        if (gate.waitForZero(bound)) {
+            return \"gate not opened\";
+        }
+        return \"published\";
+    };
+}
+
+
+code sub make_throw() {
+    return string sub () {
+        throw \"PUBLISHER-ERROR\", \"the publisher raised\";
+    };
+}
+
+
+code sub make_loader(Counter entered, Counter gate, timeout bound) {
+    return *hash<ConnectionSchemeInfo> sub (string scheme) {
+        entered.dec();
+        gate.waitForZero(bound);
+        return HttpConnection::ConnectionScheme;
+    };
+}
+
+
+code sub make_publish(Counter runs) {
+    return string sub () {
+        runs.dec();
+        return \"published\";
+    };
+}
+";
+
+        #! the calls of the restricted Programs that call the registry themselves
+        const Source = "
+auto sub hold(int revision, Counter entered, Counter gate, timeout bound) {
+    return ConnectionSchemeCache::publishStableRegistrySnapshot(revision, string sub () {
+        entered.dec();
+        # the gate is opened by the test; a wait that ends without it makes the result tell so
+        if (gate.waitForZero(bound)) {
+            return \"gate not opened\";
+        }
+        return \"published\";
+    });
+}
+
+
+auto sub publish(int revision, Counter runs) {
+    return ConnectionSchemeCache::publishStableRegistrySnapshot(revision, make_publish(runs));
+}
+
+
+auto sub publish_throw(int revision) {
+    return ConnectionSchemeCache::publishStableRegistrySnapshot(revision, make_throw());
+}
+
+
+auto sub load(string scheme, Counter entered, Counter gate, timeout bound) {
+    return ConnectionSchemeCache::getSchemeImpl(scheme, False, make_loader(entered, gate, bound));
+}
+
+";
+    }
+
+    private {
+        #! a sequence for unique scheme names
+        int seq;
+
+        #! the prefix of the schemes that the test registers
+        string prefix = "pub9320-" + get_random_string(6).lwr() + "-";
+    }
+
+    constructor() : Test("ConnectionSchemePublishRestrictedTest", "1.0") {
+        foreach string kind in (Kinds) {
+            addTestCase(kind + ": a parked publisher does not stop lookups and registrations",
+                bindCase(\parkedPublisherTest(), kind));
+            addTestCase(kind + ": an unchanged registry publishes", bindCase(\unchangedTest(), kind));
+            addTestCase(kind + ": a stale revision is refused before the publisher runs",
+                bindCase(\staleBeforeTest(), kind));
+            addTestCase(kind + ": a call under a trusted publisher keeps the lock",
+                bindCase(\nestedUnderTrustedTest(), kind));
+            addTestCase(kind + ": an exception of the publisher leaves the registry unlocked",
+                bindCase(\throwingPublisherTest(), kind));
+            addTestCase(kind + ": a parked scheme loader does not stop lookups and registrations",
+                bindCase(\parkedLoaderTest(), kind));
+        }
+        addTestCase("trusted: the publisher excludes registration", \trustedExclusionTest());
+        set_return_value(main());
+    }
+
+    #! a restricted publisher parks on a gate; a lookup and a registration on another thread complete while it is
+    #! parked, and the call then raises CONNECTION-SCHEME-SNAPSHOT-STALE, as the registration changed the registry
+    parkedPublisherTest(string kind) {
+        string label = kind + " parked";
+        Program p = makeProgram(kind);
+        string scheme = prefix + (++seq) + "-parked";
+        on_exit ConnectionSchemeCache::deregisterScheme(scheme);
+
+        Counter entered(1);
+        Counter gate(1);
+        Counter done(2);
+        # the threads have ended when the row ends, after the publisher was released (on_exit blocks run in reverse)
+        on_exit done.waitForZero(Bound);
+        # the publisher is released also when an assertion fails before the gate is opened
+        on_exit if (gate.getCount()) {
+            gate.dec();
+        }
+
+        int revision = ConnectionSchemeCache::getRegistryRevision();
+        Queue res();
+        background sub () {
+            on_exit done.dec();
+            try {
+                res.push({"ok": True, "val": kind == "relayed"
+                    ? ConnectionSchemeCache::publishStableRegistrySnapshot(revision,
+                        p.callFunction("make_hold", entered, gate, Bound))
+                    : p.callFunction("hold", revision, entered, gate, Bound)});
+            } catch (hash<ExceptionInfo> ex) {
+                *hash<auto> arg = ex.arg.typeCode() == NT_HASH ? ex.arg : NOTHING;
+                res.push({
+                    "ok": False,
+                    "err": ex.err,
+                    "snapshot_revision": arg.snapshot_revision,
+                    "current_revision": arg.current_revision,
+                });
+            }
+        }();
+        if (entered.waitForZero(Bound)) {
+            done.dec();
+            fail(label + ": the publisher does not run");
+        }
+
+        # another thread looks up and registers a scheme while the publisher is parked
+        Queue lq();
+        background sub () {
+            on_exit done.dec();
+            try {
+                lq.push(exists ConnectionSchemeCache::getScheme(scheme) ? "found" : "not found");
+                lq.push(ConnectionSchemeCache::registerScheme(scheme, HttpConnection::ConnectionScheme)
+                    ? "registered" : "not registered");
+            } catch (hash<ExceptionInfo> ex) {
+                lq.push(ex.err);
+            }
+        }();
+        # bounded: on a registry whose lock the publisher holds, the other thread waits until the gate opens
+        assertEq("not found", tryGet(lq), label + ": a lookup completes while the publisher is parked");
+        assertEq("registered", tryGet(lq), label + ": a registration completes while the publisher is parked");
+        assertEq(1, gate.getCount(), label + ": the publisher is still parked");
+
+        gate.dec();
+        # the registration while the publisher ran makes the snapshot stale: the revision that it captured and the one
+        # after the registration are given
+        assertEq({
+            "ok": False,
+            "err": "CONNECTION-SCHEME-SNAPSHOT-STALE",
+            "snapshot_revision": revision,
+            "current_revision": ConnectionSchemeCache::getRegistryRevision(),
+        }, tryGet(res), label + ": the call raises CONNECTION-SCHEME-SNAPSHOT-STALE");
+        assertTrue(ConnectionSchemeCache::getRegistryRevision() > revision,
+            label + ": the registration advanced the revision");
+    }
+
+    #! a restricted publisher with no concurrent change of the registry publishes
+    unchangedTest(string kind) {
+        Program p = makeProgram(kind);
+        Counter runs(1);
+        int revision = ConnectionSchemeCache::getRegistryRevision();
+        assertEq("published", callPublish(kind, p, revision, runs), kind + ": the result is the publisher's");
+        assertEq(0, runs.getCount(), kind + ": the publisher ran once");
+        assertEq(revision, ConnectionSchemeCache::getRegistryRevision(), kind + ": the revision is unchanged");
+    }
+
+    #! a restricted caller's stale revision is refused before its publisher runs
+    staleBeforeTest(string kind) {
+        Program p = makeProgram(kind);
+        string scheme = prefix + (++seq) + "-stale-before";
+        on_exit ConnectionSchemeCache::deregisterScheme(scheme);
+        int revision = ConnectionSchemeCache::getRegistryRevision();
+        assertTrue(ConnectionSchemeCache::registerScheme(scheme, HttpConnection::ConnectionScheme));
+        Counter runs(1);
+        assertThrows("CONNECTION-SCHEME-SNAPSHOT-STALE", sub () { callPublish(kind, p, revision, runs); },
+            NOTHING, kind + ": a stale revision is refused");
+        assertEq(1, runs.getCount(), kind + ": the publisher does not run");
+    }
+
+    #! a restricted call made in a trusted publisher, which holds the lock of the registry, does not release the lock
+    #! of the outer call: it publishes with the lock held, and the outer call keeps its exclusion
+    nestedUnderTrustedTest(string kind) {
+        Program p = makeProgram(kind);
+        Counter runs(1);
+        int revision = ConnectionSchemeCache::getRegistryRevision();
+        hash<auto> rv = ConnectionSchemeCache::publishStableRegistrySnapshot(revision, hash<auto> sub () {
+            return {
+                "inner": callPublish(kind, p, revision, runs),
+                # the outer publisher still excludes registration: the revision is the one checked
+                "revision": ConnectionSchemeCache::getRegistryRevision(),
+            };
+        });
+        assertEq({"inner": "published", "revision": revision}, rv, kind + ": the inner call publishes");
+        assertEq(0, runs.getCount(), kind + ": the inner publisher ran once");
+        # the lock of the registry was released by the outer call only: a registration on another thread completes
+        string scheme = prefix + (++seq) + "-nested";
+        on_exit ConnectionSchemeCache::deregisterScheme(scheme);
+        Queue q();
+        background sub () {
+            try {
+                q.push(ConnectionSchemeCache::registerScheme(scheme, HttpConnection::ConnectionScheme)
+                    ? "registered" : "not registered");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        assertEq("registered", tryGet(q), kind + ": the registry is unlocked after the outer call");
+    }
+
+    #! a restricted publisher that raises an exception: the exception is the caller's, and the registry is not locked
+    throwingPublisherTest(string kind) {
+        Program p = makeProgram(kind);
+        int revision = ConnectionSchemeCache::getRegistryRevision();
+        assertThrows("PUBLISHER-ERROR", sub () {
+            if (kind == "relayed") {
+                ConnectionSchemeCache::publishStableRegistrySnapshot(revision, p.callFunction("make_throw"));
+            } else {
+                p.callFunction("publish_throw", revision);
+            }
+        }, NOTHING, kind + ": the publisher's exception is raised");
+        string scheme = prefix + (++seq) + "-throw";
+        on_exit ConnectionSchemeCache::deregisterScheme(scheme);
+        Queue q();
+        background sub () {
+            try {
+                q.push(ConnectionSchemeCache::registerScheme(scheme, HttpConnection::ConnectionScheme)
+                    ? "registered" : "not registered");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        }();
+        assertEq("registered", tryGet(q), kind + ": another thread registers a scheme");
+    }
+
+    #! the scheme loader of a caller restricted from process control, or a restricted loader that trusted code
+    #! relays, parks on a gate: a lookup and a registration on another thread complete while it is parked, and the
+    #! scheme that it gives is not registered process-wide
+    parkedLoaderTest(string kind) {
+        string label = kind + " loader";
+        Program p = makeProgram(kind);
+        string scheme = prefix + (++seq) + "-loader";
+        string other = prefix + (++seq) + "-other";
+        on_exit ConnectionSchemeCache::deregisterScheme(other);
+        on_exit ConnectionSchemeCache::deregisterScheme(scheme);
+
+        Counter entered(1);
+        Counter gate(1);
+        Counter done(2);
+        on_exit done.waitForZero(Bound);
+        on_exit if (gate.getCount()) {
+            gate.dec();
+        }
+        Queue res();
+        background sub () {
+            on_exit done.dec();
+            try {
+                *hash<auto> rv = kind == "relayed"
+                    ? ConnectionSchemeCache::getSchemeImpl(scheme, False,
+                        p.callFunction("make_loader", entered, gate, Bound))
+                    : p.callFunction("load", scheme, entered, gate, Bound);
+                res.push(exists rv ? "loaded" : "not loaded");
+            } catch (hash<ExceptionInfo> ex) {
+                res.push(ex.err);
+            }
+        }();
+        if (entered.waitForZero(Bound)) {
+            done.dec();
+            fail(label + ": the loader does not run");
+        }
+
+        Queue lq();
+        background sub () {
+            on_exit done.dec();
+            try {
+                lq.push(exists ConnectionSchemeCache::getScheme(other) ? "found" : "not found");
+                lq.push(ConnectionSchemeCache::registerScheme(other, HttpConnection::ConnectionScheme)
+                    ? "registered" : "not registered");
+            } catch (hash<ExceptionInfo> ex) {
+                lq.push(ex.err);
+            }
+        }();
+        assertEq("not found", tryGet(lq), label + ": a lookup completes while the loader is parked");
+        assertEq("registered", tryGet(lq), label + ": a registration completes while the loader is parked");
+        assertEq(1, gate.getCount(), label + ": the loader is still parked");
+
+        gate.dec();
+        assertEq("loaded", tryGet(res), label + ": the caller gets the loader's scheme");
+        assertFalse(ConnectionSchemeCache::get().hasKey(scheme), label + ": the scheme is not registered process-wide");
+    }
+
+    #! trusted code's publisher runs with registration excluded: a registration on another thread completes only
+    #! after the publisher returns
+    /** The other thread holds a Mutex that the publisher takes once the other thread has it: with the lock of the
+        registry held by the publisher, the registration waits for that lock while the publisher waits for the Mutex,
+        so Qore's deadlock detection raises THREAD-DEADLOCK in the thread whose lock call closes the cycle, whichever
+        it is, and the registration does not complete before the publisher returns.  Without the exclusion, the
+        registration completes and releases the Mutex, and only then does the publisher return.  Which thread blocks
+        first is not controlled; either way, the order of the events decides, not a timeout.
+    */
+    trustedExclusionTest() {
+        string scheme = prefix + (++seq) + "-trusted";
+        on_exit ConnectionSchemeCache::deregisterScheme(scheme);
+        Mutex m();
+        Counter entered(1);
+        Counter has_m(1);
+        Counter done(2);
+        # the threads have ended when the row ends, after the publisher was released (on_exit blocks run in reverse)
+        on_exit done.waitForZero(Bound);
+        # the publisher is released also when an assertion fails before the other thread takes the Mutex
+        on_exit if (has_m.getCount()) {
+            has_m.dec();
+        }
+        Queue events();
+
+        int revision = ConnectionSchemeCache::getRegistryRevision();
+        background sub () {
+            on_exit done.dec();
+            try {
+                ConnectionSchemeCache::publishStableRegistrySnapshot(revision, nothing sub () {
+                    entered.dec();
+                    if (has_m.waitForZero(Bound)) {
+                        events.push("publisher returned: no other thread");
+                        return;
+                    }
+                    # the event is pushed in the publisher, before the lock of the registry is released
+                    try {
+                        m.lock();
+                        m.unlock();
+                        events.push("publisher returned: locked");
+                    } catch (hash<ExceptionInfo> ex) {
+                        events.push("publisher returned: " + ex.err);
+                    }
+                });
+            } catch (hash<ExceptionInfo> ex) {
+                events.push("publisher raised: " + ex.err);
+            }
+        }();
+        if (entered.waitForZero(Bound)) {
+            done.dec();
+            fail("trusted: the publisher does not run");
+        }
+        background sub () {
+            on_exit done.dec();
+            m.lock();
+            on_exit m.unlock();
+            has_m.dec();
+            try {
+                events.push(ConnectionSchemeCache::registerScheme(scheme, HttpConnection::ConnectionScheme)
+                    ? "registered" : "not registered");
+            } catch (hash<ExceptionInfo> ex) {
+                events.push("registration raised: " + ex.err);
+            }
+        }();
+        list<auto> order = (tryGet(events), tryGet(events));
+        if (order[0] == "publisher returned: THREAD-DEADLOCK") {
+            # the publisher's lock call closed the cycle: the registration completes after it returns
+            assertEq(("publisher returned: THREAD-DEADLOCK", "registered"), order,
+                "trusted: the registration completes after the publisher returns");
+            assertTrue(ConnectionSchemeCache::get().hasKey(scheme), "trusted: the scheme is registered");
+        } else {
+            # the registration's lock call closed the cycle: it raises, and the publisher then takes the Mutex
+            assertEq(("registration raised: THREAD-DEADLOCK", "publisher returned: locked"), order,
+                "trusted: the registration waited for the lock of the registry that the publisher holds");
+            assertFalse(ConnectionSchemeCache::get().hasKey(scheme), "trusted: the scheme is not registered");
+        }
+    }
+
+    #! calls publishStableRegistrySnapshot() with a publisher of \a p: from \a p, or from the test (trusted code) for
+    #! the relayed kind
+    private auto callPublish(string kind, Program p, int revision, Counter runs) {
+        return kind == "relayed"
+            ? ConnectionSchemeCache::publishStableRegistrySnapshot(revision, p.callFunction("make_publish", runs))
+            : p.callFunction("publish", revision, runs);
+    }
+
+    #! returns a Program of a restricted kind with the code of the test
+    private Program makeProgram(string kind) {
+        int po = PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES | PO_NO_CHILD_PO_RESTRICTIONS;
+        if (kind == "po-no-proc-only" || kind == "module-relay") {
+            po |= PO_NO_PROCESS_CONTROL;
+        }
+        Program p(po);
+        if (kind != "po-no-proc-only" && kind != "module-relay") {
+            SandboxManager sm();
+            if (kind == "uncontrolled") {
+                sm.setUncontrolledApiPolicy(True);
+            }
+            p.setSandboxManager(sm);
+        }
+        p.parse("%modern\n%requires ConnectionProvider\n" + MakeSource + (kind == "module-relay" ? RelaySource : Source),
+            "pub9320-" + kind);
+        return p;
+    }
+
+    #! returns the next value of \a q, or a string that tells that none arrived within @ref Bound
+    private auto tryGet(Queue q) {
+        try {
+            return q.get(Bound);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+        return sprintf("no result within %d ms", Bound);
+    }
+
+    #! returns a test case that calls the given method with the given kind; the arguments of a closure created in a
+    #! loop would be the loop's variables, which have their last values when the case runs
+    private code bindCase(code method, string kind) {
+        return sub () {
+            method(kind);
+        };
+    }
+}

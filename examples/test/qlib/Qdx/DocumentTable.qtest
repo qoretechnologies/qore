@@ -106,6 +106,8 @@ public class DocumentTableTests inherits QUnit::Test {
         assertRegex("<td class=\"qore\"><b>Type</b></td>", out);
         assertRegex("<td class=\"qore\"><b>Description</b></td>", out);
         assertRegex("td.qore", out, "the header style block is emitted once per page");
+        assertRegex("td\\.qore \\{ background-color: #a11b58; color: white; \\}", out,
+            "the header cells have the crimson of the Qore logo (qore#9431)");
 
         out = dth.process("    |int|a 64-bit signed integer\n");
         assertRegex("<td>int</td>", out);

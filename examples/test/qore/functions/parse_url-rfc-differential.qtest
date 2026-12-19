@@ -1,0 +1,208 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ParseUrlRfcDifferentialTest
+
+#! checks parse_url() against a reference of RFC 3986 section 3.2 that does not use parse_url() or any helper of it
+/** A URL that parse_url() accepts must give the host, the port, the user information and the path that the RFC gives
+    for its authority (which ends at the first "/", "?" or "#"; user information is the text before the last "@" of
+    the authority); a URL for which the lenient reading of release 2.2.1 would give another host must be refused
+    with \c PARSE-URL-ERROR (qore#8845, qore#8827)
+*/
+class ParseUrlRfcDifferentialTest inherits QUnit::Test {
+    public {
+        #! the characters of the URLs that are enumerated: the delimiters of the authority and of user information, a
+        #! percent sign and the brackets of an IP literal
+        const Alphabet = ("a", ":", "@", "/", "?", "#", "1", "%", "[", "]");
+
+        #! every URL of up to this many characters after "http://" is checked
+        const ExhaustiveLength = 5;
+
+        #! the length of the URLs of the sample of the larger space and the size of the sample
+        const SampleLength = 6;
+        const SampleSize = 20000;
+
+        #! the forms of the issue and of the issues whose passwords the lenient reading was made for (#3457, #4568,
+        #! #4673): refused, as the text before the "/" or "?" would be read as user information
+        const RefusedForms = (
+            "http://u:p/w@h/x",
+            "http://u:p?w@h/x",
+            "http://h/a:b@evil",
+            "http://h?a:b@evil",
+            "http://h#a:b@evil",
+            "https://user:pa/ss@host",
+            "https://user:pa?ss@host",
+        );
+
+        #! the same passwords given percent-encoded, which are accepted with the RFC authority
+        const EncodedForms = (
+            ("http://u:p%2Fw@h/x", {"protocol": "http", "username": "u", "password": "p%2Fw", "host": "h",
+                "path": "/x"}),
+            ("http://u:p%3Fw@h/x", {"protocol": "http", "username": "u", "password": "p%3Fw", "host": "h",
+                "path": "/x"}),
+        );
+    }
+
+    constructor() : Test("ParseUrlRfcDifferentialTest", "1.0", \ARGV) {
+        addTestCase("forms of the issue", \formsTest());
+        addTestCase("every short URL", \exhaustiveTest());
+        addTestCase("sample of longer URLs", \sampleTest());
+        set_return_value(main());
+    }
+
+    formsTest() {
+        foreach string url in (RefusedForms) {
+            assertThrows("PARSE-URL-ERROR", \parse_url(), (url,), url);
+        }
+        foreach list<auto> c in (EncodedForms) {
+            assertEq(c[1], parse_url(c[0]), c[0]);
+        }
+        # the host is the host of the authority, which ends at the first "/" or "?", also with an "@" after it
+        assertEq("us", parse_url("http://us/er@h/").host);
+        assertEq("/er@h/", parse_url("http://us/er@h/").path);
+        assertEq("a", parse_url("http://a?b@c?d@e").host);
+        assertEq("a", parse_url("http://a/b@c/d@e").host);
+        # a URL without a host in its authority has no host, and a URL with only user information is refused
+        assertEq(NOTHING, parse_url("http://@/x").host);
+        foreach string url in ("http://a@", "http://@", "http://:1") {
+            assertThrows("PARSE-URL-ERROR", \parse_url(), (url,), url);
+        }
+        # IPv6 hosts in brackets, with user information, a port, and an "@" after the authority
+        assertEq({"protocol": "http", "path": "/x", "username": "u", "host": "::1", "port": 80},
+            parse_url("http://u@[::1]:80/x"));
+        assertEq({"protocol": "http", "path": "/x@y", "username": "u", "password": "p", "host": "::1"},
+            parse_url("http://u:p@[::1]/x@y"));
+        assertEq({"protocol": "http", "path": "?q@z", "host": "::1", "port": 80}, parse_url("http://[::1]:80?q@z"));
+    }
+
+    exhaustiveTest() {
+        hash<string, auto> r = checkAll(ExhaustiveLength);
+        assertEq(0, r.failures.size(), "mismatches: " + r.failures.join(" | "));
+        # a run that refuses or accepts nothing checks nothing
+        assertTrue(r.accepted > 10000, "accepted: " + r.accepted);
+        assertTrue(r.refused > 10000, "refused: " + r.refused);
+    }
+
+    sampleTest() {
+        hash<string, auto> r = checkSample(SampleLength, SampleSize);
+        assertEq(0, r.failures.size(), "mismatches: " + r.failures.join(" | "));
+        assertTrue(r.accepted > 500, "accepted: " + r.accepted);
+        assertTrue(r.refused > 500, "refused: " + r.refused);
+    }
+
+    private hash<string, auto> checkAll(int max_len) {
+        hash<string, auto> r = {"accepted": 0, "refused": 0, "failures": ()};
+        enumerate(\r, "", max_len);
+        return r;
+    }
+
+    private enumerate(reference<hash<string, auto>> r, string cur, int left) {
+        if (!cur.empty()) {
+            check(\r, cur);
+        }
+        if (!left) {
+            return;
+        }
+        foreach string c in (Alphabet) {
+            enumerate(\r, cur + c, left - 1);
+        }
+    }
+
+    #! a fixed linear congruential sequence: the same sample on every run and in every execution mode
+    private hash<string, auto> checkSample(int len, int count) {
+        hash<string, auto> r = {"accepted": 0, "refused": 0, "failures": ()};
+        int state = 20261219;
+        for (int i = 0; i < count; ++i) {
+            string cur;
+            for (int j = 0; j < len; ++j) {
+                state = (state * 1103515245 + 12345) & 0x7fffffff;
+                cur += Alphabet[(state >> 8) % Alphabet.size()];
+            }
+            check(\r, cur);
+        }
+        return r;
+    }
+
+    private check(reference<hash<string, auto>> r, string rest) {
+        string url = "http://" + rest;
+        hash<auto> h;
+        try {
+            h = parse_url(url);
+        } catch (hash<ExceptionInfo> ex) {
+            # only a refusal of the URL is an acceptable error
+            if (ex.err != "PARSE-URL-ERROR") {
+                r.failures += url + " raised " + ex.err;
+            } else {
+                ++r.refused;
+            }
+            return;
+        }
+        ++r.accepted;
+        hash<string, auto> e = rfcAuthority(rest);
+        string host = h.host ?? "";
+        # an empty host of the RFC authority (ex: "http://@/x") is no host: parse_url() must not give one
+        if (e.host.empty()) {
+            if (!host.empty()) {
+                r.failures += sprintf("%s host '%s' not ''", url, host);
+            }
+            return;
+        }
+        if (host.val() && host[0] == "[") {
+            host = host.substr(1, host.length() - 2);
+        }
+        string ehost = e.host;
+        if (ehost[0] == "[" && ehost[ehost.length() - 1] == "]") {
+            ehost = ehost.substr(1, ehost.length() - 2);
+        }
+        if (host != ehost) {
+            r.failures += sprintf("%s host '%s' not '%s'", url, host, ehost);
+        } else if ((h.path ?? "") != e.path) {
+            r.failures += sprintf("%s path '%s' not '%s'", url, h.path ?? "", e.path);
+        } else if (e.hasKey("port") && h.port != e.port) {
+            r.failures += sprintf("%s port %y not %d", url, h.port, e.port);
+        } else if (!e.hasKey("port") && h.port) {
+            r.failures += sprintf("%s port %d not given", url, h.port);
+        } else {
+            string u = (h.username ?? "") + (exists h.password ? ":" + h.password : "");
+            if (u != e.userinfo) {
+                r.failures += sprintf("%s user information '%s' not '%s'", url, u, e.userinfo);
+            }
+        }
+    }
+
+    #! the authority of "http://" + rest by RFC 3986 section 3.2: it ends at the first "/", "?" or "#"; the user
+    #! information is the text before its last "@"; the port is the digits after the last ":" of the rest
+    private hash<string, auto> rfcAuthority(string rest) {
+        int end = rest.length();
+        foreach string d in ("/", "?", "#") {
+            int i = rest.find(d);
+            if (i >= 0 && i < end) {
+                end = i;
+            }
+        }
+        string auth = rest.substr(0, end);
+        int at = auth.rfind("@");
+        hash<string, auto> rv;
+        rv.userinfo = at >= 0 ? auth.substr(0, at) : "";
+        rv.path = rest.substr(end);
+        string hostport = at >= 0 ? auth.substr(at + 1) : auth;
+        int colon = hostport.rfind(":");
+        if (colon >= 0) {
+            string digits = hostport.substr(colon + 1);
+            if (digits =~ /^[0-9]+$/) {
+                rv.port = digits.toInt();
+                hostport = hostport.substr(0, colon);
+            } else if (digits.empty()) {
+                hostport = hostport.substr(0, colon);
+            }
+        }
+        rv.host = hostport;
+        return rv;
+    }
+}

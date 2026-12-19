@@ -60,6 +60,19 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
 
         #! schema cache lock
         static Mutex m();
+
+        #! Why the capabilities could not be created, if they could not (see initBuild())
+        static *string build_error;
+
+        #! The capabilities that build the type caches as trusted library code, for any caller (qore#8971)
+        /** Created when the module is initialized, before any caller's code runs; see DataProvider::runLibraryBuild()
+            and initBuild(); \c build_error is why they could not be created, if they could not
+        */
+        static *code request_build = GoogleDataProviderBase::initBuild(\GoogleDataProviderBase::buildRequestInfo());
+        static *code input_schema_build = GoogleDataProviderBase::initBuild(
+            \GoogleDataProviderBase::buildInputSchemas());
+        static *code output_schema_build = GoogleDataProviderBase::initBuild(
+            \GoogleDataProviderBase::buildOutputSchemas());
     }
 
     #! Creates the object
@@ -364,15 +377,29 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
     static hash<auto> getRequestInfo(string api) {
         # Resolve metadata before taking the type-cache lock: runtime discovery for another API
         # must never hold this lock while waiting for the network.
-        hash<auto> api_info = GoogleDataProviderBase::getSchemaInfo(api);
+        GoogleDataProviderBase::getSchemaInfo(api);
         *hash<auto> rv;
         if (rv = request_map{api}) {
             return rv;
         }
+        # the types depend only on the module's own metadata (the Discovery document of the API, which is in the
+        # cache now), not on the caller: they are built as library code, so that a caller that a sandbox with an
+        # isolation domain governs does not own them, and freeze() accepts them (qore#8971)
+        return DataProvider::runLibraryBuild(request_build,
+            \GoogleDataProviderBase::buildRequestInfo(), (api,), build_error);
+    }
+
+    #! Builds and caches the request types of an API from its cached Discovery document
+    /** Runs as library code (see DataProvider::runLibraryBuild()): its only input is the name of
+        the API, which it looks up in the cache of Discovery documents; the types are built into local variables, and
+        are published, frozen, in one store under the lock, which keeps the first value that a thread stored
+    */
+    private:internal static hash<auto> buildRequestInfo(string api) {
+        hash<auto> api_info = GoogleDataProviderBase::getCachedSchemaInfo(api);
 
         AutoLock al(m);
         # check again in the lock
-        if (rv = request_map{api}) {
+        if (*hash<auto> rv = request_map{api}) {
             return rv;
         }
 
@@ -395,6 +422,38 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
 
         # save the schema info
         return request_map{api} = requests;
+    }
+
+    #! Returns the Discovery document of an API that is in the cache; a build of the type caches reads its input here
+    /** @throw GOOGLE-SCHEMA-UNAVAILABLE the document of the API has not been cached (getSchemaInfo() caches it first)
+    */
+    private:internal static hash<auto> getCachedSchemaInfo(string api) {
+        if (*hash<auto> info = info_map{api}) {
+            return info;
+        }
+        throw "GOOGLE-SCHEMA-UNAVAILABLE", sprintf("no Discovery document is cached for Google API %y", api);
+    }
+
+    #! Creates the capability that runs a build of a type cache as library code; records why if it cannot be created
+    /** The method is called by name, so that the module can be loaded by any %Program; the capability can only be
+        created by code that no restricting sandbox governs.  If it cannot be created (the code that loaded the
+        module first cannot create one), the reason is kept in \c build_error, and a domain tenant's or a restricted
+        caller's first fill of a cache fails with \c DATA-PROVIDER-LIBRARY-BUILD-ERROR that names it (see
+        DataProvider::runLibraryBuild()), instead of with the error of \c freeze().
+
+        The memory of the types that the builds keep for the life of the process is charged to no caller; a caller
+        can start a build for each API whose Discovery document it fetches (under its own network policy), so the
+        total is bounded by the catalog of Google's Discovery APIs.
+
+        @param callback the build, which takes the name of the API and no code or object of the caller
+    */
+    private:internal static *code initBuild(code callback) {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall", callback);
+        } catch (hash<ExceptionInfo> ex) {
+            # no capability: recorded, so that the failure of a later fill names it
+            build_error = sprintf("%s: %s", ex.err, ex.desc);
+        }
     }
 
     #! Process requests
@@ -435,15 +494,23 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
 
     #! Returns all output schemas for the given API
     static hash<string, AbstractDataProviderType> getApi(string api) {
-        hash<auto> api_info = GoogleDataProviderBase::getSchemaInfo(api);
+        GoogleDataProviderBase::getSchemaInfo(api);
         *hash<string, AbstractDataProviderType> rv;
         if (rv = output_schema_map{api}) {
             return rv;
         }
+        # built as library code for any caller, as the request types are (qore#8971)
+        return DataProvider::runLibraryBuild(output_schema_build,
+            \GoogleDataProviderBase::buildOutputSchemas(), (api,), build_error);
+    }
+
+    #! Builds and caches the output schemas of an API from its cached Discovery document (see buildRequestInfo())
+    private:internal static hash<string, AbstractDataProviderType> buildOutputSchemas(string api) {
+        hash<auto> api_info = GoogleDataProviderBase::getCachedSchemaInfo(api);
 
         AutoLock al(m);
         # check again in the lock
-        if (rv = output_schema_map{api}) {
+        if (*hash<string, AbstractDataProviderType> rv = output_schema_map{api}) {
             return rv;
         }
 
@@ -452,15 +519,23 @@ public class GoogleDataProviderBase inherits DataProvider::AbstractDataProvider 
 
     #! Returns all input schemas for the given API
     static hash<string, AbstractDataProviderType> getInputSchemasForApi(string api) {
-        hash<auto> api_info = GoogleDataProviderBase::getSchemaInfo(api);
+        GoogleDataProviderBase::getSchemaInfo(api);
         *hash<string, AbstractDataProviderType> rv;
         if (rv = input_schema_map{api}) {
             return rv;
         }
+        # built as library code for any caller, as the request types are (qore#8971)
+        return DataProvider::runLibraryBuild(input_schema_build,
+            \GoogleDataProviderBase::buildInputSchemas(), (api,), build_error);
+    }
+
+    #! Builds and caches the input schemas of an API from its cached Discovery document (see buildRequestInfo())
+    private:internal static hash<string, AbstractDataProviderType> buildInputSchemas(string api) {
+        hash<auto> api_info = GoogleDataProviderBase::getCachedSchemaInfo(api);
 
         AutoLock al(m);
         # check again in the lock
-        if (rv = input_schema_map{api}) {
+        if (*hash<string, AbstractDataProviderType> rv = input_schema_map{api}) {
             return rv;
         }
 
@@ -533,6 +608,7 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
         string disc_url = GoogleDataProviderBase::getUrlForApi(api);
         hash<UrlInfo> url_info = parse_url(disc_url);
         # the Discovery service's TLS certificate and host name are verified with the system's CA certificates
+        # tls-options: none - the Discovery service, verified with the system's CAs
         RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options({
             # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
             "url": sprintf("%s://%s", url_info.protocol, format_url_host(url_info.host)),
@@ -762,6 +838,7 @@ hash<auto> calendar = GoogleDataProviderBase::getSchemaInfo("calendar");
 
         hash<UrlInfo> url_info = parse_url(DiscoveryUrlBase);
         # the Discovery service's TLS certificate and host name are verified with the system's CA certificates
+        # tls-options: none - the Discovery service, verified with the system's CAs
         RestClientIo::RestClientIo rest(RestClient::rest_service_tls_options({
             # parse_url() returns an IPv6 address literal without its brackets (qore#8645)
             "url": sprintf("%s://%s", url_info.protocol, format_url_host(url_info.host)),

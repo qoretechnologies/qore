@@ -533,6 +533,7 @@ QoreListNode* split_with_quote(ExceptionSink* xsink, const char* pat, size_t pat
         if (!l) {
             return nullptr;
         }
+        // the conversion tags each field by the rule of every part of a string (qore#9024, qore#8762)
         return convert_list_encoding(*l, enc, xsink);
     }
 
@@ -907,8 +908,14 @@ const RE_Ungreedy = PCRE2_UNGREEDY;
 */
 const RE_DollarEndOnly = PCRE2_DOLLAR_ENDONLY;
 
-//! anchors the pattern; the pattern is forced to match only at the start of the subject string, equivalent to prefixing with \c ^
-/** @since %Qore 3.0
+//! anchors the pattern; the pattern is forced to match only at the position where the search for a match starts
+/** For a single match, this is the start of the subject string, which is equivalent to prefixing the pattern with
+    \c ^ (without @ref RE_MultiLine).  In a global match (@ref RE_Global, and the functions that find every match),
+    each match must start at the end of the previous one, as with \c \\G, so the matches are consecutive and end
+    after an empty match: <tt>"aab".regexExtract("(a?)", RE_Global | RE_Anchored)</tt> gives
+    <tt>("a", "a", "")</tt> (see @ref qore_regex_global_matches)
+
+    @since %Qore 3.0
 */
 const RE_Anchored = PCRE2_ANCHORED;
 
@@ -1000,6 +1007,10 @@ hashdecl Qore::UnicodeByteOrderInfo {
 
     For floating-point arguments, a precision specifier may be given by including a period "." and another digit
     string, which indicates the number of digits to appear after the decimal point.
+
+    Floating-point conversions use the requested format without adding a trailing \c .0. For example,
+    <tt>sprintf("%.0f", 91.67)</tt> returns \c "92" and <tt>sprintf("%g", 42.0)</tt> returns \c "42".
+    Use \c "%s" for the ordinary string representation of a float, such as \c "42.0".
 
     The field width and the precision of the \c s, \c w, \c p, \c d, \c o, \c x, \c X and floating-point
     conversions are at most 2147482623: a larger one raises a \c SPRINTF-ERROR exception, as does a conversion of an
@@ -1461,6 +1472,9 @@ string substr = substr(str, -10);
     @throw INVALID-ENCODING this exception could be thrown if a character offset calculation fails due to invalid encoding of multi-byte character data
 
     @note equivalent to <string>::substr(softint)
+
+    @note a substring of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding is tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
  */
 string substr(softstring str, softint start) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
    QoreStringNode* rv = str->substr(start, xsink);
@@ -1487,6 +1501,9 @@ string substr = substr(str, 10, -2);
     @throw INVALID-ENCODING this exception could be thrown if a character offset calculation fails due to invalid encoding of multi-byte character data
 
     @note equivalent to <string>::substr(softint, softint)
+
+    @note a substring of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding is tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
  */
 string substr(softstring str, softint start, softint len) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
    QoreStringNode* rv = str->substr(start, len, xsink);
@@ -1810,6 +1827,9 @@ list<string> t = split("/", "a/b/", False, True); # returns ("a", "b", "")
 
     @note equivalent to <string>::split(string, bool, bool)
 
+    @note the elements of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding are tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
+
     @since %Qore 3.0 added the \c keep_trailing_empty parameter
  */
 list<string> split(string separator, string str, bool with_separator = False, bool keep_trailing_empty = False) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
@@ -1970,8 +1990,7 @@ string convert_encoding(string str, string encoding) [flags=RET_VALUE_ONLY,NAMED
    const QoreEncoding* enc = QEM.findCreate(encoding);
    // a string in a generic Unicode encoding (ex: "UTF-16", "UTF-32") that starts with a byte order mark is converted
    // to its own encoding too, which resolves the byte order mark (qore#8709)
-   if (enc == str->getEncoding() && (!qore_encoding_private::get(*enc)->isGenericUnicode()
-         || !qore_encoding_private::get(*enc)->startsWithBom(str->c_str(), str->size()))) {
+   if (!qore_string_private::get(*str)->needsEncodingConversion(enc)) {
       // the string is not converted, but it must be valid in its encoding as converted text is
       qore_offset_t off = q_string_invalid_offset(*str);
       if (off >= 0) {
@@ -2311,7 +2330,6 @@ string result = regex_subst("abc 123 def 456", "\\d+", string sub (hash<RegexMat
     @throw REGEX-OPTION-ERROR invalid option flag
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string arguments have different
     @ref character_encoding "character encodings" and an error occurs during encoding conversion
-    @throw REGEX-SUBST-ERROR infinite recursion detected with global substitution on empty pattern
     @throw INVALID-ENCODING \a str is not valid in its encoding: a string that is not valid UTF-8 cannot be matched, and
     is not returned unchanged
 
@@ -2344,7 +2362,10 @@ string regex_subst(string str, string pattern, code<string(hash<RegexMatchInfo>)
     @param pattern the regular expression to use for matching, elements should be given in parentheses
     @param options regular expression options; see @ref regex_constants for possible values
 
-    @return a list of substrings in a string based on matching patterns defined by a regular expression or @ref nothing if no match was made; a match whose sole capturing group is empty returns <tt>("",)</tt>, and with @ref Qore::RE_Global "RE_Global" each subsequent match begins at the end of the whole match (advancing one code point after a zero-length match)
+    @return a list of substrings in a string based on matching patterns defined by a regular expression or
+    @ref nothing if no match was made; with @ref Qore::RE_Global "RE_Global" the list has an element for every
+    capturing group of every match, with @ref nothing for a group that a match does not set (see
+    @ref qore_regex_global_matches)
 
     @par Example:
     @code{.py}
@@ -2637,31 +2658,41 @@ chomp(\str);
 nothing chomp() [flags=RUNTIME_NOOP] {
 }
 
-//! Removes byte characters from the start and end of a string and returns the new string (also see the @ref trim "trim operator")
-/** By default (if the second argument is omitted or passed as an empty string) the following whitespace byte characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters, pass a string as the second argument specifying the byte characters to be removed.
+//! Removes characters from the start and end of a string and returns the new string (also see the @ref trim "trim operator")
+/** By default (if the second argument is omitted or passed as an empty string) the following whitespace characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters (including multi-byte characters), pass a string as the second argument specifying the characters to be removed.
 
     @param str the string to trim
-    @param chars the characters to trim from the start and end of the string (default:  \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
+    @param chars the characters to trim from the start and end of the string (default: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
 
     @return the trimmed string
 
     @par Example:
     @code{.py}
 string tstr = trim(str);
+
+# stateful encodings (e.g. ISO-2022-JP, UTF-7) are converted as a whole before trimming,
+# so an invalid byte sequence anywhere in the string raises ENCODING-CONVERSION-ERROR:
+string bad = binary_to_string(<20611b2442ff>, "ISO-2022-JP");
+trim(bad); # throws ENCODING-CONVERSION-ERROR
     @endcode
+
+    If \a str is empty, the function returns without validating \a chars.
+
+    @throw INVALID-ENCODING if decoding a non-stateful string fails while reading \a chars, validating a multi-byte \a str, or examining a character at the start or end of \a str
+    @throw ENCODING-CONVERSION-ERROR if \a str or \a chars uses a stateful encoding (such as \c ISO-2022-JP or \c UTF-7) and conversion fails. Each stateful argument is converted as a whole when examined, so an invalid byte sequence anywhere in that argument can cause the error.
  */
 string trim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
    SimpleRefHolder<QoreStringNode> rv(str->copy());
    return rv->trim(xsink, chars) ? QoreValue() : rv.release();
 }
 
-//! Removes byte characters from the start and end of a reference to an lvalue containing a string and returns string after processing (also see the @ref trim "trim operator")
-/** By default (if the second argument is omitted or passed as an empty string) the following whitespace byte characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters, pass a string as the second argument specifying the byte characters to be removed.
+//! Removes characters from the start and end of a reference to an lvalue containing a string and returns the string after processing (also see the @ref trim "trim operator")
+/** By default (if the second argument is omitted or passed as an empty string) the following whitespace characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters (including multi-byte characters), pass a string as the second argument specifying the characters to be removed.
 
     This variant accepts variable references, in which case it will modify the string in place and also return the modified string.
 
-    @param str a reference to an lvalue continaing the string value to process; if the lvalue does not have a string value @ref nothing is returned
-    @param chars the characters to trim from the start and end of the string (default:  \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
+    @param str a reference to an lvalue containing the string value to process; if the lvalue does not have a string value @ref nothing is returned
+    @param chars the characters to trim from the start and end of the string (default: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
 
     @return the trimmed string
 
@@ -2669,6 +2700,11 @@ string trim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
     @code{.py}
 trim(\str);
     @endcode
+
+    If \a str is empty, the function returns without validating \a chars.
+
+    @throw INVALID-ENCODING if decoding a non-stateful string fails while reading \a chars, validating a multi-byte \a str, or examining a character at the start or end of \a str
+    @throw ENCODING-CONVERSION-ERROR if \a str or \a chars uses a stateful encoding (such as \c ISO-2022-JP or \c UTF-7) and conversion fails. Each stateful argument is converted as a whole when examined, so an invalid byte sequence anywhere in that argument can cause the error.
  */
 *string trim(reference<string> str, *string chars) [flags=NAMED_ARGS] {
    QoreTypeSafeReferenceHelper ref(str, xsink);
@@ -2689,8 +2725,8 @@ trim(\str);
 nothing trim() [flags=RUNTIME_NOOP] {
 }
 
-//! Removes byte characters from the start of a string and returns the new string
-/** By default (if the second argument is omitted or passed as an empty string) the following whitespace byte characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters, pass a string as the second argument specifying the byte characters to be removed.
+//! Removes characters from the start of a string and returns the new string
+/** By default (if the second argument is omitted or passed as an empty string) the following whitespace characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters (including multi-byte characters), pass a string as the second argument specifying the characters to be removed.
 
     @param str the string to trim
     @param chars the characters to trim from the start of the string (default:  \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
@@ -2701,15 +2737,26 @@ nothing trim() [flags=RUNTIME_NOOP] {
     @code{.py}
 string tstr = ltrim(" ABC ");
 # returns string "ABC "
+
+# for stateful encodings (e.g. ISO-2022-JP, UTF-7), ltrim() converts the entire string first,
+# so an invalid sequence anywhere in the string raises ENCODING-CONVERSION-ERROR even after
+# the leading whitespace:
+string bad = binary_to_string(<20611b2442ff>, "ISO-2022-JP");
+ltrim(bad); # throws ENCODING-CONVERSION-ERROR
     @endcode
+
+    If \a str is empty, the function returns without validating \a chars.
+
+    @throw INVALID-ENCODING if decoding a non-stateful string fails while reading \a chars or examining a character at the start of \a str
+    @throw ENCODING-CONVERSION-ERROR if \a str or \a chars uses a stateful encoding (such as \c ISO-2022-JP or \c UTF-7) and conversion fails. Each stateful argument is converted as a whole when examined, so an invalid byte sequence anywhere in that argument can cause the error.
  */
 string ltrim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
    SimpleRefHolder<QoreStringNode> rv(str->copy());
    return rv->trimLeading(xsink, chars) ? QoreValue() : rv.release();
 }
 
-//! Removes byte characters from the start of a reference to an lvalue containing a string and returns string after processing
-/** By default (if the second argument is omitted or passed as an empty string) the following whitespace byte characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters, pass a string as the second argument specifying the byte characters to be removed.
+//! Removes characters from the start of a reference to an lvalue containing a string and returns the string after processing
+/** By default (if the second argument is omitted or passed as an empty string) the following whitespace characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters (including multi-byte characters), pass a string as the second argument specifying the characters to be removed.
 
     This variant accepts variable references, in which case it will modify the string in place and also return the modified string.
 
@@ -2722,6 +2769,11 @@ string ltrim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
     @code{.py}
 ltrim(\str);
     @endcode
+
+    If \a str is empty, the function returns without validating \a chars.
+
+    @throw INVALID-ENCODING if decoding a non-stateful string fails while reading \a chars or examining a character at the start of \a str
+    @throw ENCODING-CONVERSION-ERROR if \a str or \a chars uses a stateful encoding (such as \c ISO-2022-JP or \c UTF-7) and conversion fails. Each stateful argument is converted as a whole when examined, so an invalid byte sequence anywhere in that argument can cause the error.
  */
 *string ltrim(reference<string> str, *string chars) [flags=NAMED_ARGS] {
    QoreTypeSafeReferenceHelper ref(str, xsink);
@@ -2736,11 +2788,11 @@ ltrim(\str);
    return rv->trimLeading(xsink, chars) ? QoreValue() : rv->refSelf();
 }
 
-//! Removes byte characters from the end of a string and returns the new string
-/** By default (if the second argument is omitted or passed as an empty string) the following whitespace byte characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters, pass a string as the second argument specifying the byte characters to be removed.
+//! Removes characters from the end of a string and returns the new string
+/** By default (if the second argument is omitted or passed as an empty string) the following whitespace characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters (including multi-byte characters), pass a string as the second argument specifying the characters to be removed.
 
     @param str the string to trim
-    @param chars the characters to trim from the end of the string (default:  \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
+    @param chars the characters to trim from the end of the string (default: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
 
     @return the trimmed string
 
@@ -2750,20 +2802,23 @@ string tstr = rtrim(str);
 # returns string " ABC"
     @endcode
 
-    @bug it is not possible to trim multi-byte characters from strings using this function; each byte is treated as a character.  No encoding conversions are done even if the \a chars argument has a different @ref character_encoding "character encoding" than the \a str argument.
+    If \a str is empty, the function returns without validating \a chars.
+
+    @throw INVALID-ENCODING if decoding a non-stateful string fails while reading \a chars, validating a multi-byte \a str, or examining a character at the end of \a str
+    @throw ENCODING-CONVERSION-ERROR if \a str or \a chars uses a stateful encoding (such as \c ISO-2022-JP or \c UTF-7) and conversion fails. Each stateful argument is converted as a whole when examined, so an invalid byte sequence anywhere in that argument can cause the error.
  */
 string rtrim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
    SimpleRefHolder<QoreStringNode> rv(str->copy());
    return rv->trimTrailing(xsink, chars) ? QoreValue() : rv.release();
 }
 
-//! Removes byte characters from the end of a reference to an lvalue containing a string and returns string after processing
-/** By default (if the second argument is omitted or passed as an empty string) the following whitespace byte characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters, pass a string as the second argument specifying the byte characters to be removed.
+//! Removes characters from the end of a reference to an lvalue containing a string and returns the string after processing
+/** By default (if the second argument is omitted or passed as an empty string) the following whitespace characters are removed: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character). To trim other characters (including multi-byte characters), pass a string as the second argument specifying the characters to be removed.
 
-    This variant accepts variable references, in which case it will modify the string in place and also return the modified string.
+    This variant accepts variable references, in which case it will modify the string in place and also return the modified string. If an \c INVALID-ENCODING exception is raised while decoding trailing characters, the referenced string is left unchanged.
 
     @param str a reference to an lvalue containing the string value to process; if the lvalue does not have a string value @ref nothing is returned
-    @param chars the characters to trim from the end of the string (default:  \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
+    @param chars the characters to trim from the end of the string (default: \c " ", \c "\n", \c "\r", \c "\t", \c "\v" (vertical tab, ASCII 11), and \c "\0" (null character))
 
     @return the trimmed string
 
@@ -2772,7 +2827,10 @@ string rtrim(string str, *string chars) [flags=PURE,HOST_PORTABLE,NAMED_ARGS] {
 rtrim(\str);
     @endcode
 
-    @bug it is not possible to trim multi-byte characters from strings using this function; each byte is treated as a character.  No encoding conversions are done even if the \a chars argument has a different @ref character_encoding "character encoding" than the \a str argument.
+    If \a str is empty, the function returns without validating \a chars.
+
+    @throw INVALID-ENCODING if decoding a non-stateful string fails while reading \a chars, validating a multi-byte \a str, or examining a character at the end of \a str
+    @throw ENCODING-CONVERSION-ERROR if \a str or \a chars uses a stateful encoding (such as \c ISO-2022-JP or \c UTF-7) and conversion fails. Each stateful argument is converted as a whole when examined, so an invalid byte sequence anywhere in that argument can cause the error.
  */
 *string rtrim(reference<string> str, *string chars) [flags=NAMED_ARGS] {
    QoreTypeSafeReferenceHelper ref(str, xsink);
@@ -2800,7 +2858,15 @@ rtrim(\str);
 string column = trunc_str(str, 80, dsp.getOSEncoding());
     @endcode
 
-    @throw ENCODING-CONVERSION-ERROR this exception could be thrown if an explicit @ref character_encoding "character encoding" was given and an error occurs during encoding conversion
+    The result has the encoding of the text that is truncated: a string in a generic Unicode encoding (\c "UTF-16" or
+    \c "UTF-32") that starts with a byte order mark is converted to its own encoding first, also without an
+    \a encoding argument, and a converted text whose first character is a literal \c U+FEFF or \c U+FFFE is tagged
+    with the explicit big-endian encoding (ex: \c "UTF-16BE"), so that the character is not read as a byte order mark
+    (see @ref utf16_byte_order)
+
+    @throw ENCODING-CONVERSION-ERROR an explicit @ref character_encoding "character encoding" was given and an error
+    occurs during encoding conversion, or the string is in a generic Unicode encoding and starts with a byte order
+    mark, and the text after it is not valid (also without an \a encoding argument)
     @throw INVALID-ENCODING the part of the string within the length is not valid in its multi-byte @ref character_encoding "character encoding"
 
     @since %Qore 3.0 a string with an invalid character within the length raises \c INVALID-ENCODING instead of being truncated before it
@@ -2813,6 +2879,9 @@ string trunc_str(softstring str, softint length, *string encoding) [flags=RET_VA
    TempEncodingHelper tmp(str, enc, xsink);
    if (!tmp)
       return QoreValue();
+   // the encoding of the text: a converted text whose first character looks like a byte order mark is tagged with
+   // the explicit big-endian form of a generic Unicode encoding, which the result keeps (qore#8722)
+   const QoreEncoding* tenc = tmp->getEncoding();
 
    // the whole string is within the length
    bool whole = tmp->strlen() <= static_cast<size_t>(length);
@@ -2879,7 +2948,7 @@ string trunc_str(softstring str, softint length, *string encoding) [flags=RET_VA
       if (!size || (size < 0 && whole)) {
          // an invalid character within the length (qore#6604), as for the other string functions (qore#6595)
          xsink->raiseException("INVALID-ENCODING", "trunc_str(): the string is not valid %s: invalid byte sequence "
-            "at byte offset " QLLD, enc->getCode(), sl);
+            "at byte offset " QLLD, tenc->getCode(), sl);
          return QoreValue();
       }
       if (size < 0 || ((sl + size) > length)) {
@@ -2890,7 +2959,7 @@ string trunc_str(softstring str, softint length, *string encoding) [flags=RET_VA
       ++i;
    }
 
-   return new QoreStringNode(tmp->c_str(), sl, enc);
+   return new QoreStringNode(tmp->c_str(), sl, tenc);
 }
 
 //! Returns a new string with a repeated string element and optionally removing trailing characters
@@ -3433,7 +3502,9 @@ flush();
     @endcode
  */
 nothing flush() [dom=TERMINAL_IO] {
-   fflush(stdout);
+   if (!qore_program_output(1, nullptr, 0, xsink)) {
+      fflush(stdout);
+   }
 }
 
 //! tries to parse a string value as a boolean

@@ -43,6 +43,7 @@
 #include "qore/intern/QC_FutureImpl.h"
 #include "qore/intern/RSet.h"
 #include "qore/intern/QoreSandboxLimits.h"
+#include "qore/intern/QoreForkHandlers.h"
 
 #include <cerrno>
 #include <csignal>
@@ -499,10 +500,21 @@ hashdecl ScanWaitInfo {
     \c source, the \c callstack and those of the exceptions in \c next) with the file names of the sources only, as
     their directories are external information; see @ref no-external-info "%no-external-info"
 
+    Code with a restricted view of the process (sandboxed code, tenants, code restricted with
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO", and library code that acts for code restricted from thread
+    information) that receives an exception (in a catch block, for example) is given the location of the exception
+    (\c file, \c line, \c endline, \c source and \c offset) and the locations of the entries of its \c callstack
+    redacted to \c <builtin>:-1 where they are in code of %Programs that it does not see, in the exception and in the
+    exceptions in \c next; every entry of the call stack is kept, and a redacted entry has a \c programid only if
+    the %Program of its code is visible, as in @ref Qore::get_thread_call_stack() "get_thread_call_stack()" (see
+    @ref sandbox_runtime_introspection).  Code that sees every location, such as the host that catches an exception
+    raised in restricted code, gets all locations
+
     @since %Qore 0.8.13
 
     @since %Qore 3.0 the locations name the files without their directories for code restricted with
-    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"
+    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO", and the locations in code that a restricted view of the
+    process does not see are redacted
 */
 hashdecl ExceptionInfo {
     //! exception type: \c "User" or \c "System"; see @ref exception_type_constants
@@ -1176,6 +1188,30 @@ int getppid() [flags=RET_VALUE_ONLY;dom=EXTERNAL_INFO] {
 #else
    return missing_function_error("getppid", xsink);
 #endif
+}
+
+//! Returns the number of times that the process was copied with \c fork() since the library was initialized
+/** The value is 0 in the process that initialized the library, and grows by one in the child process of each
+    \c fork(), whichever code calls it (@ref Qore::fork() "fork()" or native code); it never changes in a parent
+    process.  Code that keeps state of the threads of the process, which a child process does not have, compares the
+    value that it saved with the current one to find out that it runs in a child process: unlike the PID (see
+    @ref Qore::getpid() "getpid()"), it is no external information, so every caller can read it
+
+    @return the number of times that the process was copied with \c fork() since the library was initialized
+
+    @par Example:
+    @code{.py}
+int gen = get_fork_generation();
+# ...
+if (gen != get_fork_generation()) {
+    # the child process of a fork(): the threads started before are gone
+}
+    @endcode
+
+    @since %Qore 3.0
+ */
+int get_fork_generation() [flags=RET_VALUE_ONLY] {
+   return static_cast<int64>(qore_fork_get_generation());
 }
 
 //! Creates a copy of the current process with a new PID
@@ -2267,11 +2303,11 @@ nothing set_global_http2_mode(string mode) [flags=NAMED_ARGS;dom=PROCESS] {
     }
     const char* mode_str = mode->c_str();
     int mode_val;
-    if (!strcasecmp(mode_str, "auto")) {
+    if (!qore_ascii_strcasecmp(mode_str, "auto")) {
         mode_val = HTTP2_MODE_AUTO;
-    } else if (!strcasecmp(mode_str, "disabled")) {
+    } else if (!qore_ascii_strcasecmp(mode_str, "disabled")) {
         mode_val = HTTP2_MODE_DISABLED;
-    } else if (!strcasecmp(mode_str, "required")) {
+    } else if (!qore_ascii_strcasecmp(mode_str, "required")) {
         mode_val = HTTP2_MODE_REQUIRED;
     } else {
         xsink->raiseException("SET-GLOBAL-HTTP2-MODE-ERROR",
@@ -2463,6 +2499,8 @@ int qore_add_module_to_blacklist(string name, string message = "by an API call")
 /** @param name the name of the module
     @param message the message that will be included in any exception when the module is attempted to be loaded
 
+    @return always 0: the module is in the blacklist (an error raises an exception instead)
+
     @throw BLACKLIST-ERROR the module is already loaded or its load is in progress (in any thread), so it cannot be
     blacklisted
     @throw BLACKLIST-ERROR the module name contains a NUL character; see @ref path_nul_characters
@@ -2493,6 +2531,9 @@ int qore_add_module_to_blacklist_ex(string name, string message = "by an API cal
     if (rc_local == -1) {
         xsink->raiseException("BLACKLIST-ERROR", "Cannot blacklist module \"%s\", as it is already loaded or its "
             "load is in progress", n->c_str());
+        return QoreValue();
     }
+    // added now or already in the blacklist (qore#9318)
+    return 0;
 }
 ///@}

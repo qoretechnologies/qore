@@ -147,8 +147,8 @@ double yaml_parse_float(const char* val, size_t len, ExceptionSink* xsink) {
         return special;
     }
     bool sign = (*val == '-' || *val == '+');
-    if ((len == static_cast<size_t>(5 + sign)) && (!strcasecmp(val + sign, "@nan@")
-        || !strcasecmp(val + sign, "@inf@"))) {
+    if ((len == static_cast<size_t>(5 + sign)) && (!qore_ascii_strcasecmp(val + sign, "@nan@")
+        || !qore_ascii_strcasecmp(val + sign, "@inf@"))) {
         if (val[1 + sign] == 'n' || val[1 + sign] == 'N') {
             return (double)NAN;
         }
@@ -186,7 +186,7 @@ QoreNumberNode* yaml_parse_number(const char* val, size_t len, ExceptionSink* xs
 
     // check for @inf@ and @nan@
     if (len >= static_cast<size_t>(5 + sign)
-            && (!strncasecmp(val + sign, "@nan@", 5) || !strncasecmp(val + sign, "@inf@", 5))) {
+            && (!qore_ascii_strncasecmp(val + sign, "@nan@", 5) || !qore_ascii_strncasecmp(val + sign, "@inf@", 5))) {
         const char* p = val + sign + 5;
         if (p == end) {
             return new QoreNumberNode(val);
@@ -243,7 +243,7 @@ QoreValue yaml_try_parse_number(const char* val, size_t len, ExceptionSink* xsin
     bool sign = (*val == '-' || *val == '+');
 
     // check for @inf@ and @nan@
-    if (!strncasecmp(val + sign, "@nan@", 5) || !strncasecmp(val + sign, "@inf@", 5)) {
+    if (!qore_ascii_strncasecmp(val + sign, "@nan@", 5) || !qore_ascii_strncasecmp(val + sign, "@inf@", 5)) {
         if (len == static_cast<size_t>(5 + sign)) {
             if (val[1 + sign] == 'n' || val[1 + sign] == 'N')
                 return (double)NAN;

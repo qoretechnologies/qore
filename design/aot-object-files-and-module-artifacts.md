@@ -551,10 +551,16 @@ or the installed `qcc-format.stamp` changes. The rule records the identity
 compiled when it reports none. Depending on the qcc executable alone was not
 enough: installing a new libqore does not always reinstall qcc, so the qmods
 kept the previous library's identity and the new library refused them. The
-AOT environment's `LD_LIBRARY_PATH` (`QORE_GET_AOT_LIBRARY_PATH()`) puts the
-directory of `QORE_LIBRARY` ahead of the configure-time `LD_LIBRARY_PATH`, so a
-path naming another Qore build tree cannot make qcc compile for that tree's
-library. `examples/test/ir/CMakeBuildHelpers.qc` (`CMakeBuildHelpers-*.qtest`) ("external AOT qmods
+AOT environment's `LD_LIBRARY_PATH` (`QORE_GET_AOT_LIBRARY_PATH()`) is the
+module build directory and the directory of `QORE_LIBRARY` only. The
+configure-time `LD_LIBRARY_PATH` is not used: a path naming another Qore build
+tree could make qcc compile for that tree's library, and a reconfigure with a
+different environment (an install runs one) changed the generated commands, so
+CMake removed the compiled qmods and the metadata before the install. A module
+that needs other loader directories sets `QORE_QM_METADATA_ENV` (the complete
+`NAME=VALUE` list used for the metadata extraction and the qcc runs) before
+`qore_external_user_module()`/`qore_external_binary_module()`, which then
+leaves it as set. `examples/test/ir/CMakeBuildHelpers.qc` (`CMakeBuildHelpers-*.qtest`) ("external AOT qmods
 rebuild for a new Qore library ...") covers both.
 
 Inputs of an aggregated `.qmod` (`qcc -m --from-objects`) are not checked
@@ -1285,6 +1291,28 @@ and the order of its 256-entry kind table *is* the on-disk expression-tree
 format. A file is excused only when it cannot change what qcc emits or how an
 emitted object is read back; the IR interpreter qualifies only because the
 compiler's outlining pass no longer calls into it.
+
+The sources that decide parse-time choices are audited the same way. Which
+variant of an overloaded function or method a call binds to, which conversion an
+argument needs and the type of an expression are decided while a program is
+parsed, and qcc bakes the result into the object, so a change to the type
+matching or the overload scoring changes objects without touching a codegen
+file. `cmake/QoreParseDecisionSources.cmake` lists them: the families
+`QoreTypeInfo*`, `QoreTypeSpec*` (which includes the match registry and its
+handlers) and `QoreParseTypeInfo*` are globbed, and `Function.h`/`Function.cpp`
+(overload scoring and variant resolution), `QoreArithmeticParseType.h` and the
+declarations that the match handlers compare (`QoreClassIntern.h` and
+`QoreClass.cpp` for classes, `typed_hash_decl_private.h` and `TypedHashDecl.cpp`
+for hashdecls, `qore_enum_decl_private.h` and `QoreEnumDecl.cpp` for enums) are
+named. The configure fails naming any of them that is missing from
+`_qcc_format_sources` (qore#9142); `examples/test/cmake/test_parse_decision_fingerprint.py`
+runs the same check against `CMakeLists.txt` and against a list with one source
+removed. `QoreTypeSpecMatchHandlers.cpp` is `#include`d by the registry, so it
+is listed explicitly, as the fingerprint's custom command does not scan
+depfiles. A file that holds only declaration lifetime or the runtime's own
+state, such as `QoreTypeTombstone.cpp`, `QoreTypeOwner.h` and `QoreType.cpp`,
+is not a parse decision and stays out, as does `HashDeclList.cpp`, which only
+resolves the parent pointers of hashdecls that the match reads.
 
 Both halves of the binary format belong in the fingerprint, not just the
 writer. The reader checks that a `.qo` is within its supported version

@@ -36,8 +36,8 @@
           "message": "Masque d'interrogation pour faire correspondre les fichiers à interroger"
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.bWFzaw.desc": {
-          "source": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the value is a glob mask",
-          "message": "Le masque d'interrogation à utiliser ; sera traité comme une expression régulière si `regex` est `true`, sinon la valeur est un masque glob"
+          "source": "The polling mask to use; will be treated as a regex if `regex` is `true`, otherwise the value is a glob mask. Backslash is literal in a glob, and `*` matches dotfiles.",
+          "message": "Le masque d'interrogation à utiliser ; sera traité comme une expression régulière si `regex` est `true`, sinon la valeur est un masque glob. Dans un masque glob, la barre oblique inverse est littérale, et `*` correspond aussi aux fichiers dont le nom commence par un point."
         },
         "app.RmlsZXN5c3RlbQ.action.ZmlsZS1yZWNlaXZlZA.option.cG9sbF9pbnRlcnZhbA.display_name": {
           "source": "Poll interval",

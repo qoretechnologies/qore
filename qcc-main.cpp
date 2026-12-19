@@ -53,7 +53,6 @@
 #include <cerrno>
 #include <dirent.h>
 #include <dlfcn.h>
-#include <fstream>
 #include <limits>
 #include <map>
 #include <memory>
@@ -90,6 +89,173 @@ static std::vector<std::pair<std::string, std::string>> file_prefix_maps;
 #define QORE_QCC_INSTALL_LIBDIR ""
 #endif
 
+#ifdef QORE_QCC_TEST_HOOKS
+//! Runs a command of a test hook of qcc with /bin/sh -c and waits for it to end
+/** @param command the shell command
+    @param arg the command's first positional parameter (\c $1), or nullptr for none
+    @param what the hook, for the error message
+    @param error the error message if the command cannot be run or fails
+
+    @return false with \a error set if the command cannot be run or fails
+*/
+static bool qcc_run_test_command(const char* command, const char* arg, const char* what, std::string& error) {
+    char sh_arg0[] = "sh";
+    char sh_arg1[] = "-c";
+    std::string command_copy(command);
+    std::string arg_copy(arg ? arg : "");
+    // with an argument: sh -c <command> sh <arg>, so that the argument is $1
+    char* const argv[] = {sh_arg0, sh_arg1, &command_copy[0], arg ? sh_arg0 : nullptr, arg ? &arg_copy[0] : nullptr,
+        nullptr};
+    pid_t pid;
+    int rc;
+    {
+        // the command gets a copy of the environment, which must not change while it is copied; the lock is not held
+        // while the command runs
+        QoreEnvironmentReadLock env_lock;
+        rc = posix_spawn(&pid, "/bin/sh", nullptr, nullptr, argv, environ);
+    }
+    if (rc) {
+        error = std::string("cannot run qcc ") + what + " test command '" + command_copy + "': " + strerror(rc);
+        return false;
+    }
+    int status = 0;
+    while (waitpid(pid, &status, 0) < 0) {
+        if (errno != EINTR) {
+            error = std::string("cannot wait for qcc ") + what + " test command '" + command_copy + "': "
+                + strerror(errno);
+            return false;
+        }
+    }
+    if (!WIFEXITED(status) || WEXITSTATUS(status)) {
+        error = std::string("qcc ") + what + " test command failed (status " + std::to_string(status) + "): "
+            + command_copy;
+        return false;
+    }
+    return true;
+}
+#endif
+
+//! A test hook right after qcc opened a file, while the file is open (qore#8715)
+/** With a qcc built with QORE_QCC_TEST_HOOKS, runs the command of \c QORE_QCC_TEST_FILE_OPEN_COMMAND, if set, with
+    the file's path as its \c $1: a test checks with it that a process that qcc starts while it holds a file open does
+    not inherit the descriptor.  A command that cannot be run or fails is reported on stderr; the file stays open.
+*/
+static void qcc_test_file_opened(const char* path) {
+#ifdef QORE_QCC_TEST_HOOKS
+    QoreEnvironmentValue command_holder("QORE_QCC_TEST_FILE_OPEN_COMMAND");
+    const char* command = command_holder.c_str();
+    if (!command || !*command) {
+        return;
+    }
+    std::string error;
+    if (!qcc_run_test_command(command, path, "file-open", error)) {
+        fprintf(stderr, "error: %s\n", error.c_str());
+    }
+#else
+    (void)path;
+#endif
+}
+
+#ifdef QORE_QCC_TEST_HOOKS
+//! A test hook: true if qcc_fopen() fails to make the stream of \a path, as fdopen() does without memory (qore#8715)
+/** With a qcc built with QORE_QCC_TEST_HOOKS, \c QORE_QCC_TEST_FDOPEN_FAIL names a part of a path: the stream of a
+    file whose path contains it is not made, so that a test sees that qcc_fopen() closes the descriptor and keeps the
+    error.
+*/
+static bool qcc_test_fdopen_fails(const char* path) {
+    QoreEnvironmentValue fail_holder("QORE_QCC_TEST_FDOPEN_FAIL");
+    const char* fail = fail_holder.c_str();
+    return fail && *fail && strstr(path, fail);
+}
+#endif
+
+//! Opens a file of qcc as fopen() does, with a descriptor that is close-on-exec when it is created
+/** The processes that qcc starts (the compiler, the linker and test commands; the library starts compiler processes
+    from threads of its own) must not inherit the descriptors of the files that qcc reads and writes (qore#8715).  The
+    descriptor is opened with O_CLOEXEC and the flags that \a mode gives (\c r, \c w or \c a, optionally with \c +;
+    \c b is accepted and ignored), and the stream is made with fdopen(): an \c e in the mode of fopen() is not
+    honoured by every C library.
+
+    @return the stream, or nullptr with errno set (no descriptor is left open)
+*/
+static FILE* qcc_fopen(const char* path, const char* mode) {
+    bool plus = strchr(mode, '+');
+    int flags;
+    switch (mode[0]) {
+        case 'r':
+            flags = plus ? O_RDWR : O_RDONLY;
+            break;
+        case 'w':
+            flags = (plus ? O_RDWR : O_WRONLY) | O_CREAT | O_TRUNC;
+            break;
+        case 'a':
+            flags = (plus ? O_RDWR : O_WRONLY) | O_CREAT | O_APPEND;
+            break;
+        default:
+            errno = EINVAL;
+            return nullptr;
+    }
+    int fd;
+    do {
+        fd = ::open(path, flags | O_CLOEXEC, 0666);
+    } while (fd < 0 && errno == EINTR);
+    if (fd < 0) {
+        return nullptr;
+    }
+    FILE* f;
+#ifdef QORE_QCC_TEST_HOOKS
+    // test hook: the stream cannot be made, as without memory for it
+    if (qcc_test_fdopen_fails(path)) {
+        f = nullptr;
+        errno = ENOMEM;
+    } else
+#endif
+    f = fdopen(fd, mode);
+    if (!f) {
+        // the descriptor is closed, and the error of fdopen() kept
+        int err = errno;
+        ::close(fd);
+        errno = err;
+        return nullptr;
+    }
+    qcc_test_file_opened(path);
+    return f;
+}
+
+//! Reads a whole file into \a text with a close-on-exec descriptor (std::ifstream cannot open one; qore#8715)
+/** Reads up to the end of the input, so that \a path can be a pipe too.
+
+    @return false if the file cannot be opened or read (errno set)
+*/
+static bool qcc_read_text_file(const char* path, std::string& text) {
+    std::unique_ptr<FILE, int (*)(FILE*)> f(qcc_fopen(path, "rb"), fclose);
+    if (!f) {
+        return false;
+    }
+    char buf[16384];
+    size_t n;
+    while ((n = fread(buf, 1, sizeof(buf), f.get())) > 0) {
+        text.append(buf, n);
+    }
+    return !ferror(f.get());
+}
+
+//! Splits \a text into its lines, as std::getline() does: without the newlines, and a last line without a newline
+//! is a line too
+static std::vector<std::string> qcc_split_lines(const std::string& text) {
+    std::vector<std::string> lines;
+    size_t pos = 0;
+    while (pos < text.size()) {
+        size_t end = text.find('\n', pos);
+        if (end == std::string::npos) {
+            end = text.size();
+        }
+        lines.emplace_back(text, pos, end - pos);
+        pos = end + 1;
+    }
+    return lines;
+}
+
 //! Check if a path is a directory
 static bool is_directory(const char* path) {
     struct stat st;
@@ -100,6 +266,90 @@ static bool is_directory(const char* path) {
 static bool is_file(const std::string& path) {
     struct stat st;
     return stat(path.c_str(), &st) == 0 && S_ISREG(st.st_mode);
+}
+
+//! Detects whether \a path is the main .qm entry file of a separated module directory (<dir>/<Mod>/<Mod>.qm
+//! with at least one sibling .qc or .ql file), matching ModuleManager's qore_explicit_source_is_separated_main()
+//! (qore#9265). On success, sets \a out_dir to the separated module directory and returns true.
+static bool detect_separated_module_dir_from_qm(const char* path, std::string& out_dir) {
+    out_dir.clear();
+    if (!path || !*path) {
+        return false;
+    }
+    std::string p(path);
+    if (p.size() <= 3 || p.compare(p.size() - 3, 3, ".qm") != 0 || !is_file(p)) {
+        return false;
+    }
+    size_t last_slash = p.rfind('/');
+    std::string dir;
+    std::string stem;
+    if (last_slash == std::string::npos) {
+        dir = ".";
+        stem = p.substr(0, p.size() - 3);
+    } else {
+        dir = (last_slash == 0) ? "/" : p.substr(0, last_slash);
+        stem = p.substr(last_slash + 1, p.size() - last_slash - 4);
+    }
+    if (stem.empty()) {
+        return false;
+    }
+    // Lexically strip trailing slashes and "/." components so equivalent spellings such as
+    // "chosen/SymPair/./SymPair.qm" resolve their parent basename to "SymPair" without
+    // dereferencing symlinks; fall back to realpath() when the parent is "." or ends in ".." (qore#9265)
+    std::string dir_for_base = dir;
+    while (true) {
+        while (dir_for_base.size() > 1 && dir_for_base.back() == '/') {
+            dir_for_base.pop_back();
+        }
+        if (dir_for_base.size() >= 2 && dir_for_base.compare(dir_for_base.size() - 2, 2, "/.") == 0) {
+            dir_for_base.erase(dir_for_base.size() - 2);
+            if (dir_for_base.empty()) {
+                dir_for_base = "/";
+                break;
+            }
+            continue;
+        }
+        break;
+    }
+    std::string dir_base;
+    if (dir_for_base == "." || dir_for_base == ".."
+            || (dir_for_base.size() >= 3 && dir_for_base.compare(dir_for_base.size() - 3, 3, "/..") == 0)) {
+        char resolved[PATH_MAX];
+        if (!realpath(dir_for_base.c_str(), resolved)) {
+            return false;
+        }
+        std::string rp(resolved);
+        size_t rs = rp.rfind('/');
+        dir_base = (rs == std::string::npos) ? rp : rp.substr(rs + 1);
+    } else {
+        size_t ds = dir_for_base.rfind('/');
+        dir_base = (ds == std::string::npos) ? dir_for_base : dir_for_base.substr(ds + 1);
+    }
+    if (dir_base != stem) {
+        return false;
+    }
+    DIR* d = opendir(dir.c_str());
+    if (!d) {
+        return false;
+    }
+    bool has_component = false;
+    while (struct dirent* ent = readdir(d)) {
+        const char* name = ent->d_name;
+        size_t nlen = strlen(name);
+        if (nlen > 3 && (strcmp(name + nlen - 3, ".qc") == 0 || strcmp(name + nlen - 3, ".ql") == 0)) {
+            std::string full = dir + "/" + name;
+            if (is_file(full)) {
+                has_component = true;
+                break;
+            }
+        }
+    }
+    closedir(d);
+    if (!has_component) {
+        return false;
+    }
+    out_dir = dir;
+    return true;
 }
 
 static int64_t file_size(const std::string& path) {
@@ -272,10 +522,14 @@ static void collect_qcc_link_paths(std::vector<std::string>& include_dirs,
         // This two-line file is generated only for development builds and is
         // never installed. Read it here in the standalone compiler, before any
         // user program executes; installed SDKs use the derived paths below.
-        std::ifstream paths(join_path(loaded_libdir, "qcc-build-paths.conf"));
-        std::string version, source_include;
-        if (std::getline(paths, version) && version == "qcc-build-paths-v1"
-                && std::getline(paths, source_include) && !source_include.empty()) {
+        // read with a close-on-exec descriptor (qore#8715)
+        std::string paths_text;
+        std::vector<std::string> paths;
+        if (qcc_read_text_file(join_path(loaded_libdir, "qcc-build-paths.conf").c_str(), paths_text)) {
+            paths = qcc_split_lines(paths_text);
+        }
+        if (paths.size() >= 2 && paths[0] == "qcc-build-paths-v1" && !paths[1].empty()) {
+            const std::string& source_include = paths[1];
             add_qore_include_candidate(include_dirs, join_path(loaded_libdir, "include"));
             add_qore_include_candidate(include_dirs, source_include[0] == '/' ? source_include
                 : join_path(loaded_libdir, source_include.c_str()));
@@ -420,7 +674,7 @@ static bool qcc_check_cancel(const char* operation) {
 // cannot pick one up mid-write.
 static bool write_depfile_atomic(const char* path, const std::string& content) {
     std::string tmp = std::string(path) + ".tmp." + std::to_string(getpid());
-    FILE* f = fopen(tmp.c_str(), "w");
+    FILE* f = qcc_fopen(tmp.c_str(), "w");
     if (!f) {
         fprintf(stderr, "error: --depfile: cannot open '%s' for writing: %s\n",
             tmp.c_str(), strerror(errno));
@@ -1886,7 +2140,7 @@ static int parse_options_cmdline(int argc, char** argv) {
 }
 
 static bool read_file(const char* path, std::string& content) {
-    FILE* f = fopen(path, "rb");
+    FILE* f = qcc_fopen(path, "rb");
     if (!f) {
         fprintf(stderr, "error: cannot open '%s': %s\n", path, strerror(errno));
         return false;
@@ -5486,7 +5740,7 @@ static bool json_file_call_relocation_summary(FILE* f, const QOLinkPlan& plan,
 static bool write_qo_link_map(const std::string& path, const std::string& output,
         const std::string& aggregate_symbol, const std::vector<QOLinkInputInfo>& inputs,
         const QOLinkPlan& plan, std::string& error) {
-    FILE* f = fopen(path.c_str(), "w");
+    FILE* f = qcc_fopen(path.c_str(), "w");
     if (!f) {
         error = "cannot open qo link map '" + path + "': " + strerror(errno);
         return false;
@@ -6937,7 +7191,8 @@ static bool write_generated_file_if_changed(const std::string& path,
     std::string pattern = dir + "/." + basename_no_ext(path) + ".tmp.XXXXXX";
     std::vector<char> tmp(pattern.begin(), pattern.end());
     tmp.push_back('\0');
-    int fd = mkstemp(tmp.data());
+    // close-on-exec atomically (qore#8715)
+    int fd = mkostemp(tmp.data(), O_CLOEXEC);
     if (fd < 0) {
         error = "cannot create temporary file for '" + path + "': " + strerror(errno);
         return false;
@@ -6950,6 +7205,7 @@ static bool write_generated_file_if_changed(const std::string& path,
         error = "cannot open temporary file for '" + path + "': " + strerror(e);
         return false;
     }
+    qcc_test_file_opened(tmp.data());
     if (!content.empty()
             && fwrite(content.data(), 1, content.size(), f) != content.size()) {
         int e = errno;
@@ -6975,7 +7231,7 @@ static bool write_generated_file_if_changed(const std::string& path,
 
 static bool read_file_required(const std::string& path, std::string& content,
         std::string& error) {
-    FILE* f = fopen(path.c_str(), "rb");
+    FILE* f = qcc_fopen(path.c_str(), "rb");
     if (!f) {
         error = "cannot open '" + path + "': " + strerror(errno);
         return false;
@@ -8180,36 +8436,7 @@ static bool qcc_run_test_hook(const char* marker, const char* command_var, const
     if (!command || !*command) {
         return true;
     }
-    char sh_arg0[] = "sh";
-    char sh_arg1[] = "-c";
-    std::string command_copy(command);
-    char* const argv[] = {sh_arg0, sh_arg1, &command_copy[0], nullptr};
-    pid_t pid;
-    int rc;
-    {
-        // the command gets a copy of the environment, which must not change while it is copied; the lock is not held
-        // while the command runs
-        QoreEnvironmentReadLock env_lock;
-        rc = posix_spawn(&pid, "/bin/sh", nullptr, nullptr, argv, environ);
-    }
-    if (rc) {
-        error = std::string("cannot run qcc ") + what + " test command '" + command_copy + "': " + strerror(rc);
-        return false;
-    }
-    int status = 0;
-    while (waitpid(pid, &status, 0) < 0) {
-        if (errno != EINTR) {
-            error = std::string("cannot wait for qcc ") + what + " test command '" + command_copy + "': "
-                + strerror(errno);
-            return false;
-        }
-    }
-    if (!WIFEXITED(status) || WEXITSTATUS(status)) {
-        error = std::string("qcc ") + what + " test command failed (status " + std::to_string(status) + "): "
-            + command_copy;
-        return false;
-    }
-    return true;
+    return qcc_run_test_command(command, nullptr, what, error);
 }
 #endif
 
@@ -8310,7 +8537,7 @@ static bool touch_qcc_file(const char* path, std::string& error) {
         return true;
     }
 
-    FILE* f = fopen(path, "ab");
+    FILE* f = qcc_fopen(path, "ab");
     if (!f) {
         error = "cannot open stamp '" + std::string(path) + "': " + strerror(errno);
         return false;
@@ -8731,20 +8958,16 @@ static int run_check_module_sources(int nargs, char** args) {
             qmods.emplace_back(args[i]);
             continue;
         }
-        std::ifstream list(args[i] + 1);
-        if (!list) {
+        // read with a close-on-exec descriptor (qore#8715)
+        std::string list;
+        if (!qcc_read_text_file(args[i] + 1, list)) {
             fprintf(stderr, "error: --check-module-sources: cannot read the module list '%s'\n", args[i] + 1);
             return 1;
         }
-        std::string line;
-        while (std::getline(list, line)) {
+        for (std::string& line : qcc_split_lines(list)) {
             if (!line.empty()) {
                 qmods.emplace_back(std::move(line));
             }
-        }
-        if (list.bad()) {
-            fprintf(stderr, "error: --check-module-sources: cannot read the module list '%s'\n", args[i] + 1);
-            return 1;
         }
     }
 
@@ -8757,7 +8980,7 @@ static int run_check_module_sources(int nargs, char** args) {
         std::string stamp = qmod + ".sources.stamp";
         struct stat sb;
         if (stat(stamp.c_str(), &sb)) {
-            FILE* f = fopen(stamp.c_str(), "w");
+            FILE* f = qcc_fopen(stamp.c_str(), "w");
             if (!f) {
                 fprintf(stderr, "error: --check-module-sources: cannot write '%s': %s\n", stamp.c_str(),
                     strerror(errno));
@@ -8783,7 +9006,7 @@ static int run_check_module_sources(int nargs, char** args) {
             case QoreAOTModuleCheck::STALE: {
                 printf("qcc: AOT module '%s' is out of date: %s%s%s%s\n", qmod.c_str(), reason.c_str(),
                     dependency.empty() ? "" : " ('", dependency.c_str(), dependency.empty() ? "" : "')");
-                FILE* f = fopen(stamp.c_str(), "w");
+                FILE* f = qcc_fopen(stamp.c_str(), "w");
                 if (!f || fprintf(f, "%s: %s\n", reason.c_str(), dependency.c_str()) < 0 || fclose(f)) {
                     fprintf(stderr, "error: --check-module-sources: cannot write '%s': %s\n", stamp.c_str(),
                         strerror(errno));
@@ -10192,7 +10415,7 @@ static int link_script_objects_to_executable(const std::string& output,
         }
     }
 
-    FILE* glue = fopen(glue_path.c_str(), "w");
+    FILE* glue = qcc_fopen(glue_path.c_str(), "w");
     if (!glue) {
         fprintf(stderr,
             "error: %s link failed for output '%s': cannot write glue file '%s': %s\n",
@@ -11694,7 +11917,8 @@ int main(int argc, char** argv) {
         return 0;
     }
 
-    const char* source_file = argv[optind];
+    const char* raw_source_file = argv[optind];
+    const char* source_file = raw_source_file;
 
     if (depfile_dir) {
         fprintf(stderr,
@@ -11722,8 +11946,29 @@ int main(int argc, char** argv) {
         return 1;
     }
 
-    // Check if input is a directory (split module)
+    // Check if input is a directory (split module), or the main .qm entry file of a
+    // separated module directory (<dir>/<Mod>/<Mod>.qm with sibling .qc/.ql files; qore#9265).
+    // Check raw_source_file before realpath() resolution first so a symlinked main .qm
+    // preserves its requested parent directory and siblings (matching ModuleManager's
+    // qore_explicit_source_is_separated_main()), then fall back to the resolved path so
+    // ordinary aliases (e.g. alias.qm -> RealMod/RealMod.qm) continue to work.
+    std::string split_module_dir;
     bool is_split_module = is_directory(source_file);
+    if (!is_split_module && !context_dir && !archive_mode && !from_objects) {
+        if (detect_separated_module_dir_from_qm(raw_source_file, split_module_dir)
+                || detect_separated_module_dir_from_qm(source_file, split_module_dir)) {
+            char* resolved_dir = realpath(split_module_dir.c_str(), nullptr);
+            if (resolved_dir) {
+                split_module_dir = resolved_dir;
+                free(resolved_dir);
+            }
+            is_split_module = true;
+            source_file = split_module_dir.c_str();
+            if (verbose) {
+                printf("Auto-detected split module directory '%s' from main .qm input\n", source_file);
+            }
+        }
+    }
 
     // Script-context mode.  When `-c` is used and
     // the input is neither a `.qm` nor a directory AND no

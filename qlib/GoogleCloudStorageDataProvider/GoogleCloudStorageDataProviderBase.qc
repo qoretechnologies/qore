@@ -349,7 +349,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceBuckets: error: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceBuckets: error: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -372,6 +372,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         if (!rest) {
             return;
         }
+        # tls-options: none - the manager of the provider's client, with its TLS options
         return new GoogleCloudStorageRestClient::GoogleCloudStorageRestClientIo({
             "url": rest.getUrl(),
             "headers": getGcsHeaders(),
@@ -415,7 +416,9 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         int retries = 0;
         while (True) {
             try {
-                debug("GCS %s %y body: %y", method, full_path, body);
+                if (isDebugEnabled()) {
+                    debug("GCS %s %y body: %s", method, http_mask_url(full_path), http_get_value_summary(body));
+                }
                 return rest.restDoRequest(method, full_path, body, getGcsHeaders(hdr));
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
@@ -455,7 +458,9 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
         int retries = 0;
         while (True) {
             try {
-                debug("GCS (raw) %s %y %d byte(s) %y", method, full_path, body.size(), content_type);
+                if (isDebugEnabled()) {
+                    debug("GCS (raw) %s %y %d byte(s) %y", method, http_mask_url(full_path), body.size(), content_type);
+                }
                 return rest.restDoRawRequest(method, full_path, body, getGcsHeaders(hdr));
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
@@ -554,7 +559,7 @@ public class GoogleCloudStorageDataProviderBase inherits DataProvider::AbstractD
                 LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
                 return False;
             }
-            warn("Technical error making REST call: %s: %s; retrying", ex.err, ex.desc);
+            warn("Technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
             return True;
         }
         if (ex.err != "REST-RESPONSE-ERROR") {

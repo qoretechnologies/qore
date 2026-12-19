@@ -303,7 +303,7 @@ void HttpClientPingPollOperationPriv::validateResponse(const QoreHashNode* out, 
         }
 
         if (!validate_header_prefix.empty()) {
-            if (strncasecmp(hdr_str, validate_header_prefix.c_str(),
+            if (qore_ascii_strncasecmp(hdr_str, validate_header_prefix.c_str(),
                     validate_header_prefix.size()) != 0) {
                 SimpleRefHolder<QoreStringNode> desc(new QoreStringNode);
                 desc->sprintf("expected header '%s' to start with '%s', got '%s'",

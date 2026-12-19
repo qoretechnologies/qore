@@ -68,7 +68,7 @@ ModuleName/
 
     @anchor separated_module_paths
     A separated module can also be required by the path of its directory or of its <tt>.qm</tt> file
-    (<tt>%requires ../lib/ModuleName</tt> or <tt>%requires ../lib/ModuleName/ModuleName.qm</tt>); either path loads the
+    (<tt>%%requires ../lib/ModuleName</tt> or <tt>%%requires ../lib/ModuleName/ModuleName.qm</tt>); either path loads the
     whole module.
 
     The <tt>.qm</tt> file is parsed first, then the other files in the bytewise order of their names.  Parse directives
@@ -1357,7 +1357,14 @@ ModuleName/
 
     Module loading does not serialize on a process-global lock.  Each module is initialized by one thread, and other
     threads that need the same module wait for that thread; a wait that would close a cycle between threads raises a
-    \c CIRCULAR-MODULE-DEPENDENCY exception instead of deadlocking.
+    \c CIRCULAR-MODULE-DEPENDENCY exception instead of deadlocking.  The cycle check also follows the waits for the
+    values of @ref Qore::Thread::LazySharedValue "LazySharedValue" and
+    @ref Qore::Thread::LazySharedMap "LazySharedMap" objects that other threads build: a module whose initialization
+    waits for a value whose builder waits for the same module raises \c SHARED-INIT-CYCLE instead of deadlocking,
+    whichever wait closes the cycle: only the order of the threads causes such a cycle, and another order of the same
+    loads can succeed.  The check covers the waits for module loads, for the attach of child modules and for these
+    values; a wait for another lock, such as the parse lock of the %Program that a module is loaded into, is not seen
+    by it.
 
     Because loading a module can call into a module that is already loaded (for example to import Java classes
     through it), a module must never hold one of its private locks across the start of a module load, whether the
@@ -1376,7 +1383,7 @@ ModuleName/
 
     Binary modules are merged into @ref Qore::Program "Program" objects in the same way as the static system namespace objects are imported.  It is possible to import a binary module and be able to use only part of its functionality, for example, if the importing @ref Qore::Program "Program" cannot access the filesystem, and the module has functions that access the filesystem, only the functions that access the filesystem will not be available.  User modules are either completely imported or not at all; their functions and methods can declare @ref function_domains "functional domains" as builtin functions and methods do, which a %Program that may not use them cannot reference.
 
-    Please note that as of version 0.7.0 onwards, the source code for binary modules has been split from the main %Qore library source code into separate projects; see <a href="http://www.qore.org">%Qore's home page</a> for more information.
+    Please note that as of version 0.7.0 onwards, the source code for binary modules has been split from the main %Qore library source code into separate projects; see <a href="http://www.qore.org">%Qore's home page</a> for more information.  For versioning rules when making security behaviour changes in binary or user modules, see @ref module_security_versioning.
 
     @section user_modules User Modules
 
@@ -1455,10 +1462,39 @@ cmake -S . -B build -DQORE_BUILD_AOT_MODULES=OFF
     declares their namespace @ref mod_public "public", as they are not the module's own declarations.  A module whose
     declarations the @ref Qore::Program "Program" inherited, reinjected into it, declares them again in its source:
     the @ref Qore::Program "Program" keeps the inherited classes, constants, enums and typedefs, and the module exports
-    them as its own.  The declaration in the source is not compared with the inherited one: when it differs, for
-    example a typedef of another type, the inherited declaration is kept and the parsed one dropped without an error,
-    and the difference only shows where the declaration is used.  The same applies when code outside a module declares
-    again a declaration that the parent @ref Qore::Program "Program's" own code made.
+    them as its own.  A class, constant or enum in the source is not compared with the inherited one: when it
+    differs, the inherited declaration is kept and the parsed one dropped without an error, and the difference only
+    shows where the declaration is used.  A typedef in the source must have the type of the inherited typedef (an
+    inherited enum, a copy of the module's, is the same enum as the module's in this comparison): a typedef of another
+    type is a parse error, as the module's code would otherwise use a type that it does not declare.
+    The same applies when code outside a module declares again a declaration that the parent
+    @ref Qore::Program "Program's" own code made.  A public constant or enum of
+    another module that a @ref Qore::Program "Program" has, because it requires that module, with or without
+    \c reexport, or because it inherited it, is kept in the same way when a module's source or code outside a module
+    declares it again as public; the module does not export it, as it is not its own declaration.  A constant declared
+    again in this way must have the value of the other module's constant: they are compared once the constants of the
+    parse are initialized, and a redeclaration with another value is a parse error that names both modules.  The
+    values are compared as the \c === operator compares them (the same type and value: the keys of a hash in any
+    order, a date the same instant in any time zone, a string the same characters in any encoding, \c 0.0 and
+    \c -0.0 the same), except that <tt>\@nan\@</tt> is the same as <tt>\@nan\@</tt>, also in a list or a hash; lists and hashes nested
+    more than 256 levels deep are not compared, and such a redeclaration cannot be compared at parse time.  The
+    value of the redeclaration must be known at parse time: an expression of literals, other constants, operators and
+    builtin pseudo-methods that have no side effects (such as \c val()) on such values is evaluated for the
+    comparison (only the redeclaration, which is not used afterwards; no other constant is evaluated earlier than
+    before); a redeclaration whose value is not known at parse time (ex: a call of a function, or of a pseudo-method
+    that may raise an exception, such as \c find()) cannot be compared at parse time and is a parse error, also when it
+    would be the same value.  An enum declared again in this way must have the base type of the other module's enum and
+    its members with their values in the same order; its @ref enum_member_values "member values" are initialized as
+    those of an enum declared new are (a bare member name names a member of the redeclaration, and a qualified
+    reference to a member of the enum is checked as one to the member of the redeclaration of that name, so that a
+    reference to a member not declared before it is an error) and it is compared once the enums of the parse are
+    initialized, with the rule of the values of a constant (a member whose value is <tt>\@nan\@</tt> or <tt>\@nan\@n</tt> is the
+    same as a member of its type with that value), and another enum is a parse error that names both modules (a redeclaration whose values cannot be
+    initialized reports that error instead, and is not compared).  A class of another module declared again is a
+    parse error that names both modules, also when the declaration is the same, as in Qore 2.2.1: a class cannot be
+    compared with another one (the same API can have other code), so a module uses the other module's class instead
+    of declaring it again.  A hashdecl, typedef or function of another module that is declared again is a duplicate,
+    and the parse fails.
 
     Note that global variables exported from a module's @ref Qore::Program "Program" object are exported as
     references; each global variable declared in a module is unique, and they reside in the module's
@@ -1593,10 +1629,17 @@ different Qore library and cannot be run with this one; rebuild it with the qcc 
     Modules built outside of the %Qore source tree with the %Qore CMake support (\c qore_user_modules() and
     \c qore_external_user_module()) recompile their AOT modules whenever \c qcc, the %Qore library or the installed
     qcc format fingerprint changes, so rebuilding such a module after installing a new %Qore library is enough.
-    \c qcc compiles them with the directory of the %Qore library found by \c find_package(Qore) ahead of the
-    configure-time \c LD_LIBRARY_PATH, so a library path that names another %Qore build tree does not make it
-    compile for that tree's library, and the build fails before compiling any module when \c qcc reports no AOT
-    runtime identity.
+    \c qcc compiles them, and the module metadata is extracted, with an \c LD_LIBRARY_PATH of the module's build
+    directory and the directory of the %Qore library found by \c find_package(Qore) only.  The \c LD_LIBRARY_PATH of the
+    environment that runs CMake is not used, so a library path that names another %Qore build tree cannot make
+    \c qcc compile for that tree's library, and reconfiguring from an environment with another \c LD_LIBRARY_PATH (ex:
+    when installing) does not change the generated commands, which would otherwise make CMake discard the compiled
+    modules.  The build fails before compiling any module when \c qcc reports no AOT runtime identity.  A module that
+    needs other library directories to load (ex: a dependency of one of its binary modules in a directory that is not
+    a system one) sets \c QORE_QM_METADATA_ENV before it calls \c qore_external_user_module() or
+    \c qore_external_binary_module(): the list of \c NAME=VALUE entries (ex: \c QORE_MODULE_DIR, \c QORE_INCLUDE_DIR
+    and \c LD_LIBRARY_PATH) replaces the default environment completely, for the metadata extraction and the AOT
+    compilation.
 
     @subsection aot_module_source_fallback Loading the Source of an AOT Module That Cannot Be Loaded
 
@@ -1786,8 +1829,18 @@ xcrun notarytool submit MyModule.zip --keychain-profile my-notary-profile --wait
       constants of the declared domains (such as @ref Qore::BuildHost "BuildHost"), directly or with reflection,
       for a sandboxed caller too; the same
       calls that the caller's code makes are checked against the caller's restrictions, also when the caller gives its
-      code (a call reference or a closure) to the module to call.  The module's own functions and methods that declare
-      a domain are checked against the code that calls the module when they are entered: code restricted from the domain
+      code (a call reference or a closure) to the module to call.  The domains that the module's code uses for its
+      caller are checked where they are used (see @ref sandbox_caller_domains_where_used): a call of a builtin
+      function or method of the \c EXTERNAL_INFO domain that the code of a module that does not declare the domain
+      makes for a sandboxed caller restricted from it is refused, also when its variant was fixed when the module was
+      parsed, and the module's process-information variables read empty for it (qore#9153).  A builtin call
+      reference that the code of one module creates and the code of another runs has the domains of the module whose
+      code calls it, if the call runs in that module's %Program, else those of the module whose code created it; and
+      module code that runs for such a caller in a thread that the caller did not start (a worker thread of the
+      module) is checked as on the caller's thread, as is the code of other modules that it calls (qore#9153).  The
+      module's own
+      functions and methods that declare a domain are checked against the code that calls the module when they are
+      entered: code restricted from the domain
       cannot reach them through other code of the module either (a function or method of the module that does not
       declare the domain, a call that the module resolves at run time, a call reference that the module creates, or a
       thread that the module starts, whose calling code is the code that called the module when the thread was
@@ -2286,4 +2339,62 @@ public namespace Bar {
 
     For an example of this, see the example program <tt>examples/httpserver.qr</tt> where the main @ref Qore::Program "Program"
     calls HttpServer::waitStop() before exiting the application object's constructor for this reason.
+
+    @section module_security_versioning Security Behaviour Changes and Module Versioning
+
+    When a security behaviour change is made in a module — such as enforcing a new sandboxing or parse-option check,
+    tightening access control, or changing a default to fail closed — bump the owning module's <b>minor</b> version
+    component so downstream applications and libraries can declare a minimum version floor with
+    @ref requires "%requires" and cannot silently run against an unhardened copy of the module.  Version bumps are
+    evaluated relative to <tt>origin/develop</tt>: a module version already on <tt>develop</tt> counts as published,
+    so a further security behaviour change bumps the minor version again (for example, <tt>ConnectionProvider</tt>
+    <tt>3.2</tt> is on <tt>develop</tt>, so the next security change bumps it to <tt>3.3</tt>; otherwise
+    <tt>%%requires ConnectionProvider &gt;= 3.2</tt> would accept a <tt>develop</tt> build without the fix).  Only a
+    version bumped on a branch that has not yet merged to <tt>develop</tt> absorbs further changes: a later security
+    or behaviour change in the same cycle, before the merge, adds its release-note line to that same version section
+    and does not bump again.  No automated checker enforces this rule; it is enforced during code review.
+
+    - <b>User modules (<tt>qlib/</tt>):</b> increment the minor component of the \c version attribute in the module's
+      \c module declaration block (e.g. <tt>version = "3.3";</tt>) and add a release-note entry under the new version
+      in the module's release-notes <tt>\@page</tt>.
+    - <b>External binary modules (separate repositories):</b> a binary module reports its version via
+      <tt>mod_info.version = PACKAGE_VERSION;</tt> in its <tt>&lt;mod&gt;_qore_module_desc(QoreModuleInfo&amp; mod_info)</tt>
+      descriptor function (see <tt>qore/ModuleManager.h</tt>).  External binary modules get <tt>PACKAGE_VERSION</tt>
+      from the version argument of <tt>qore_external_binary_module()</tt> (<tt>cmake/QoreMacros.cmake</tt>), usually
+      built from <tt>VERSION_MAJOR</tt>/<tt>VERSION_MINOR</tt>/<tt>VERSION_PATCH</tt> or
+      <tt>project(... VERSION ...)</tt>; increment the minor component of that version and add a release-note entry
+      under the new version in the module's release notes.
+    - <b>Bundled binary modules (<tt>modules/</tt> in the %Qore repository):</b> bundled modules also set
+      <tt>mod_info.version = PACKAGE_VERSION;</tt> in <tt>&lt;mod&gt;_qore_module_desc()</tt> (see for example
+      <tt>modules/json/src/json-module.cpp</tt>), but their version comes from %Qore's top-level <tt>VERSION</tt> via
+      <tt>qore_binary_module_qore(&lt;name&gt; "${VERSION}" ...)</tt> and is not bumped independently per change.
+      Document the security change under the section for the current %Qore version in
+      <tt>modules/&lt;module&gt;/docs/release-notes.dox.tmpl</tt> (or <tt>release-notes.doxygen.tmpl</tt> where used);
+      downstream code floors on the %Qore release version
+      (<tt>%%requires &lt;Module&gt; &gt;= &lt;Qore version&gt;</tt>).
+    - <b>Release notes:</b> always add an entry to the module's own release notes under the new version; add a
+      bullet to @ref release_notes (\c _updated_modules) <b>only</b> when released %Qore behaviour changes (unreleased
+      functionality gets no language release-notes entry).
+
+    @par Example: User Module Security Version Bump and Downstream Floor
+    @parblock
+    In the owning user module (<tt>qlib/MyModule/MyModule.qm</tt>, bumping from <tt>1.1</tt> to <tt>1.2</tt>):
+    @code{.py}
+module MyModule {
+    version = "1.2";
+    desc = "example user module";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+    @endcode
+
+    Add a matching release-note entry under the new version in the module's release-notes page (for example,
+    <tt>\@section mymodule_1_2 MyModule Version 1.2</tt> in <tt>qlib/MyModule/MyModule.qm</tt>).
+
+    Downstream code that relies on the security fix can then floor on the hardened version:
+    @code{.py}
+%requires MyModule >= 1.2
+    @endcode
+    @endparblock
 */

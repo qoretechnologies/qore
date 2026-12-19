@@ -32,7 +32,7 @@
 %requires json
 
 module QoreGuardrails {
-    version = "1.0.0";
+    version = "1.2.0";
     desc = "user module providing input and output guardrails for AI-powered "
         "chat endpoints including PII detection, prompt injection detection, "
         "topic restriction, and output format enforcement";
@@ -79,15 +79,26 @@ module QoreGuardrails {
     - @ref QoreGuardrails::OutputFormatEnforcer "OutputFormatEnforcer" --
       pattern-based output validation (length, forbidden patterns)
 
+    A configuration that would leave a rule checking less than it says is rejected with a
+    \c GUARDRAIL-CONFIG-ERROR exception when the engine or the rule is created: an unknown global option or a value
+    of another type, an unknown rule type, severity, direction, parameter or parameter value, a numeric parameter
+    outside its range (@ref QoreGuardrails::RuleTypeInfo::param_ranges "RuleTypeInfo::param_ranges"), and a regular
+    expression that does not compile; see
+    @ref QoreGuardrails::GuardrailEngine::constructor() "GuardrailEngine::constructor()"
+
     @par Example: Evaluate input guardrails
     @code{.py}
 %requires QoreGuardrails
 %modern
 
 GuardrailEngine engine((
-    <GuardrailRuleConfig>{"type": "pii", "enabled": True, "severity": "critical",
-        "params": {"action": "redact"}},
-    <GuardrailRuleConfig>{"type": "prompt_injection", "enabled": True, "severity": "critical"},
+    <GuardrailRuleConfig>{
+        "type": "pii",
+        "enabled": True,
+        "severity": GS_CRITICAL,
+        "params": {"action": "redact"},
+    },
+    <GuardrailRuleConfig>{"type": "prompt_injection", "enabled": True, "severity": GS_CRITICAL},
 ));
 hash<GuardrailResult> result = engine.evaluateInput("My SSN is 123-45-6789");
 if (!result.passed) {
@@ -96,6 +107,21 @@ if (!result.passed) {
     @endcode
 
     @section qoreguardrailsrelnotes QoreGuardrails Module Release Notes
+
+    @subsection qoreguardrails_1_2 QoreGuardrails Module Version 1.2
+    - security: @ref QoreGuardrails::GuardrailEngine "GuardrailEngine" and the rules raise
+      \c GUARDRAIL-CONFIG-ERROR for a configuration that they cannot enforce as written (an unknown global option,
+      rule severity, direction, parameter, value or PII type, the unimplemented ONNX toxicity mode, an out-of-range,
+      NaN or infinite number, or an invalid custom PII pattern), so a mistyped rule no longer runs as a weaker check
+      (<a href="https://github.com/qoretechnologies/qore/issues/9529">issue 9529</a>)
+
+    @subsection qoreguardrails_1_1 QoreGuardrails Module Version 1.1
+    - security: a violation of @ref QoreGuardrails::PiiDetector "PiiDetector" names the type of the PII that it found,
+      no longer the value, with every action, and @ref QoreGuardrails::GuardrailEngine "GuardrailEngine" removes what
+      a redacting rule redacts from the violations of the rules before it in the chain, whose LLM reasons or errors
+      can quote the text, also when a critical violation ends the chain before the redacting rule runs; values that
+      overlap (a phone number in a card number) are redacted as one, leaving no part of either in the text
+      (<a href="https://github.com/qoretechnologies/qore/issues/9478">issue 9478</a>)
 
     @subsection qoreguardrails_1_0 QoreGuardrails Module Version 1.0
     - initial release

@@ -173,8 +173,8 @@ public class HttpPersistentRequestEnd {
                 # an exception raised by the target is ignored
                 try {
                     if (*HttpServer::HttpListenerInterface listener = i.listener) {
-                        listener.logError("onPersistentRequestEnd() of %s raised an exception: %s", t.className(),
-                            get_exception_string(ex));
+                        listener.logError("onPersistentRequestEnd() of %s raised an exception: %s", get_class_name(t),
+                            log_get_masked_exception_string(ex));
                     }
                 } catch () {
                     # the listener has been deleted

@@ -191,10 +191,14 @@ Provides: qore-yaml-module = %{version}-%{release}
 Obsoletes: qore-yaml-module < %{version}
 Provides: qore-linenoise-module = %{version}-%{release}
 Obsoletes: qore-linenoise-module < %{version}
+# /usr/share/qore/metadata/ moved from qore-devel to qore-stdlib for runtime
+# use by LSP/IDE, MCP and AI tools without requiring qore-devel (qore#9493).
+Conflicts: %{name}-devel < %{version}-%{release}
 
 %description stdlib
-Native and AOT-compiled standard modules, source fallbacks, resources and
-translations. This package includes JSON, YAML and CPU ONNX inference.
+Native and AOT-compiled standard modules, source fallbacks, resources,
+translations and runtime JSON API metadata. This package includes JSON, YAML
+and CPU ONNX inference.
 
 %package devel
 Summary: Qore headers, native compiler and module development tools
@@ -392,9 +396,10 @@ QORE_BINARY=$PWD/build/qore QORE_TEST_QMOD_DIR=$PWD/build/qlib-qmod \
 build/qore -b --enable-debug -l ml -e 'if (!ML::ml_get_capabilities().has_onnx) { throw "PACKAGE-TEST-ERROR", "ONNX is required"; }'
 build/qore -b --enable-debug modules/ml/test/ml.qtest -v
 build/qore -b --enable-debug modules/dataframe/test/parquet-read-api.qtest -v
-cmake --build build --target qore-mongodb-bson-array-test qore-mongodb-bson-encoding-test -- %{?_smp_mflags}
+cmake --build build --target qore-mongodb-bson-array-test qore-mongodb-bson-encoding-test qore-mongodb-error-mask-test -- %{?_smp_mflags}
 build/modules/mongodb/qore-mongodb-bson-array-test
 build/modules/mongodb/qore-mongodb-bson-encoding-test
+build/modules/mongodb/qore-mongodb-error-mask-test
 QORE_TEST_BUILD_DIR=$PWD/build QORE_TEST_CXXFLAGS="%{optflags} -DNDEBUG" \
     python3 -B -W error examples/test/cmake/test_ignored_qpp_parameters.py -v
 QORE_TEST_BUILD_DIR=$PWD/build \
@@ -418,10 +423,10 @@ QORE_TEST_BUILD_DIR=$PWD/build \
 %license COPYING.MIT COPYING.LGPL debian/copyright
 %license modules/json/third-party/jsoncons/LICENSE linenoise.LICENSE wcwidth.LICENSE
 %dir %{_datadir}/qore
-%dir %{_datadir}/qore/metadata
 %{module_dir}/
 %{_datadir}/qore-modules/
 %{_datadir}/qore/i18n/
+%{_datadir}/qore/metadata/
 
 %files devel -f rpm-devel-extra.files
 %{_bindir}/qpp
@@ -439,7 +444,6 @@ QORE_TEST_BUILD_DIR=$PWD/build \
 %{_libdir}/cmake/Qore/
 %{_libdir}/qore/
 %{_includedir}/qore/
-%{_datadir}/qore/metadata/
 %{_datadir}/qore/treesitter/
 %if %{with docs}
 %{_datadir}/qore/qore.tag

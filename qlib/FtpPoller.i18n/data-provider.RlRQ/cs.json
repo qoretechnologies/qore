@@ -36,8 +36,8 @@
           "message": "Maska typu glob pro vyhledávání souborů k sledování"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bWFzaw.desc": {
-          "source": "The glob mask to use to match files to poll; will be treated as a regex if `regex` is `true`",
-          "message": "Maska typu glob pro vyhledávání souborů k sledování; bude zpracována jako regulární výraz, pokud je `regex` `true`"
+          "source": "The glob mask for files to poll. Backslash is literal in a glob, and `*` matches dotfiles. Set `regex` to `true` for a regular expression.",
+          "message": "Maska typu glob pro soubory k sledování. Zpětné lomítko je v masce glob doslovný znak a `*` odpovídá i souborům, jejichž název začíná tečkou. Pro regulární výraz nastavte `regex` na `true`."
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.display_name": {
           "source": "Atomic file transfer",
@@ -50,6 +50,30 @@
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YXRvbWljX3RyYW5zZmVy.desc": {
           "source": "Use an atomic transfer mechanism with `local_dir` where remote files are first moved to a temporary location (specified by `tempfile_template`) and then moved to the final location when they have been fully transferred.\n\nThis ensures that files will never be read until they are fully transferred",
           "message": "Použít mechanismus atomického přenosu s `local_dir`, kde jsou vzdálené soubory nejprve přesunuty do dočasného umístění (určeného pomocí `tempfile_template`) a poté přesunuty do konečného umístění, jakmile jsou plně přeneseny.\n\nTo zajišťuje, že soubory nebudou nikdy čteny dříve, než jsou plně přeneseny"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.display_name": {
+          "source": "Binary mode",
+          "message": "Binární režim"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.short_desc": {
+          "source": "Deliver polled file contents as binary data",
+          "message": "Doručovat obsah sledovaných souborů jako binární data"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.YmluYXJ5.desc": {
+          "source": "If `true` (the default for `FtpPoller`), polled file contents are delivered in the event `data` field as `binary` data with the exact bytes from the server; if `false`, file contents are delivered as a `string` (using `encoding` if set). Note that `SftpPoller` defaults to `false`",
+          "message": "Pokud je `true` (výchozí pro `FtpPoller`), obsah sledovaných souborů je doručen v poli události `data` jako `binary` s přesnými bajty ze serveru; pokud je `false`, obsah souboru je doručen jako `string` (s použitím `encoding`, je-li nastaveno). Poznámka: `SftpPoller` má výchozí hodnotu `false`"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.display_name": {
+          "source": "Text encoding",
+          "message": "Kódování textu"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.short_desc": {
+          "source": "The character encoding for text files when binary mode is disabled",
+          "message": "Znakové kódování textových souborů při vypnutém binárním režimu"
+        },
+        "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.ZW5jb2Rpbmc.desc": {
+          "source": "The character encoding to tag file `data` strings with when `binary` is `false`; ignored when `binary` is `true` (the default)",
+          "message": "Znakové kódování pro označení řetězců v poli `data`, když je `binary` nastaveno na `false`; ignorováno, když je `binary` nastaveno na `true` (výchozí)"
         },
         "app.RlRQ.action.ZnRwLWZpbGUtZXZlbnQ.option.bG9jYWxfZGly.display_name": {
           "source": "Local directory",

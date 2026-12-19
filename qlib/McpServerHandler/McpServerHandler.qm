@@ -27,14 +27,14 @@
 %requires json
 %requires Mime
 %requires Util
-%requires HttpServerUtil
+%requires HttpServerUtil >= 1.7
 %requires ServerSentEventHandler
 # McpSubscriptionStream closes its stream through HttpServerAsyncIo::AbstractSseConnection;
 # ServerSentEventHandler does not reexport the module, so it must be required here for the
 # type to resolve when this module is loaded from source
 %requires HttpServerAsyncIo
 %requires JsonRpcHandler
-%requires Logger
+%requires Logger >= 1.3
 %requires DataProvider
 %requires(reexport) McpClient
 %try-module uuid
@@ -44,7 +44,7 @@
 %modern
 
 module McpServerHandler {
-    version = "1.1";
+    version = "1.3";
     desc = "McpServerHandler module for use with the Qore HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -196,7 +196,7 @@ module McpServerHandler {
     - \c tasks/get: Get task status by ID
     - \c tasks/result: Block until task completes and return result
     - \c tasks/cancel: Cancel a running task
-    - \c tasks/list: List all tasks for the session
+    - \c tasks/list: List the caller's tasks of the session
 
     To execute a tool call as a background task, send the \c task augmentation with
     \c tools/call (\c _meta.task is accepted from older clients for backwards compatibility).
@@ -211,6 +211,64 @@ module McpServerHandler {
     Tasks created by a modern (stateless) request are held in a session-free store and
     survive without a session, while requests on earlier protocol versions use the
     session-scoped store and require a session.
+
+    @subsection mcpserverhandler_task_owner Task Owners, Session Owners and Task IDs
+    Every task belongs to the caller that created it: when a task is created, the handler records the owner identity
+    of the request (@ref McpServerHandler::McpServerHandler::getTaskOwner() "getTaskOwner()") as the
+    @ref McpServerHandler::McpTaskInfo::owner "owner" of the task.  By default it is the authenticated principal of
+    the request (@ref McpServerHandler::McpServerHandler::getRequestPrincipal() "getRequestPrincipal()") or, for a
+    request without one, its session; a modern request without an authenticated principal has neither, and its tasks
+    are accessible to every request without an identity that knows their ID.
+
+    Every request for an existing task must come from its owner, as decided by
+    @ref McpServerHandler::McpServerHandler::isTaskOwner() "isTaskOwner()": \c tasks/get, \c tasks/update,
+    \c tasks/cancel, \c tasks/result, \c tasks/list (which lists only the caller's tasks), a \c tools/call whose
+    \c clientOperationId names an existing task (the keys are scoped by owner, so the same key of another caller
+    creates a new task), \c notifications/cancelled, and the \c notifications/tasks notifications of a
+    \c subscriptions/listen stream, which only the streams of the owner get.  A task of another owner gets exactly
+    the same answer as a task ID that does not exist, so a caller cannot find out whether another caller's task
+    exists.  A task resumed by \c tasks/update runs with the request context of its creator.
+
+    An application that identifies its callers in another way, such as by tenant, reimplements
+    @ref McpServerHandler::McpServerHandler::getTaskOwner() "getTaskOwner()" to return its owner identity, and
+    @ref McpServerHandler::McpServerHandler::isTaskOwner() "isTaskOwner()" to compare it in another way than by
+    equality.  Both are called outside the handler's locks, with the request context as the handler's methods get
+    it; an exception that they raise when a task is accessed is logged and the task is treated as not owned by the
+    caller.
+
+    @code{.py}
+class TenantMcpServer inherits McpServerHandler {
+    constructor(LoggerInterface logger, AbstractAuthenticator auth) : McpServerHandler(logger, auth) {
+    }
+
+    # the tasks of a tenant are shared by its users
+    *string getTaskOwner(hash<auto> cx) {
+        return cx.tenant ? "tenant:" + cx.tenant : McpServerHandler::getTaskOwner(cx);
+    }
+}
+    @endcode
+
+    Task IDs are \c "task-" followed by 128 random bits from a cryptographically secure random number generator in
+    hexadecimal, so they cannot be guessed, and they hold no information about the host
+    (@ref McpServerHandler::McpServerHandler::generateTaskId() "generateTaskId()").
+
+    A legacy session belongs to the caller that opened it, with \c initialize or with an event stream (\c GET)
+    without a session: the handler records the owner identity of the request
+    (@ref McpServerHandler::McpServerHandler::getSessionOwner() "getSessionOwner()"), which by default is
+    @ref McpServerHandler::McpServerHandler::getTaskOwner() "getTaskOwner()" for the request without its session, so
+    that an application's own owner identity applies to sessions as well: the authenticated principal, or none.
+    Every legacy request that names a session, in the \c Mcp-Session-Id header or in the \c session query parameter
+    (\c POST, \c GET and \c DELETE), must come from its owner, as decided by
+    @ref McpServerHandler::McpServerHandler::isSessionOwner() "isSessionOwner()"; a session of another owner gets
+    exactly the same answer as a session that does not exist (HTTP 404).  A session opened by a request without an
+    identity is accessible to every request without an identity that knows its ID.
+
+    The methods that an application may already override to add its own checks keep their signatures and are still
+    called for every request: @ref McpServerHandler::McpServerHandler::generateTaskId() "generateTaskId()",
+    \c requireModernTask(), \c getModernTaskByOperationId(),
+    @ref McpServerHandler::McpServerHandler::getSessionId() "getSessionId()" and \c handleLegacyRequest().  The owner
+    checks are made after them; the idempotency key that \c getModernTaskByOperationId() gets is scoped to the owner
+    identity of the request, and is not the key as the client sent it.
 
     @subsection McpServer_intro_cancel Cancellation
     A tool implementation (or a resource reader or prompt handler) learns that its request was cancelled in one
@@ -253,6 +311,20 @@ hash<auto> sub myTool(*hash<auto> args) {
     The server can request LLM completions from the client using \c requestSampling()
     and user input using \c requestElicitationForm() (requires client capability support).
 
+    @subsection mcpserverhandler_tool_errors The Errors of Application Code
+    The exceptions that application code raises, that is a tool, a resource reader or a prompt handler, reach the
+    client through @ref McpServerHandler::McpServerHandler::formatToolError() "formatToolError()": as an \c isError
+    tool result, as the error of a failed task (\c tasks/get and \c tasks/result), or as a JSON-RPC error response
+    of \c resources/read and \c prompts/get.  The description and the argument of an exception can hold sensitive
+    data, such as a URL with user information, a token that a server echoed or the names of internal hosts, and the
+    client passes them on to a model, so by default the client gets only the error code: the description is
+    replaced with @ref McpServerHandler::McpServerHandler::ToolErrorMaskedDesc "ToolErrorMaskedDesc", and the
+    argument is removed (an integer argument, the JSON-RPC error code of the response, is kept).  The whole
+    exception, masked as with @ref HttpServer::http_get_masked_exception_string() "http_get_masked_exception_string()",
+    is in the log of the handler.  An application that wants its clients to get more detail reimplements
+    @ref McpServerHandler::McpServerHandler::formatToolError() "formatToolError()"; an exception that it raises is
+    logged and the masked error is given.
+
     @subsection mcpserverhandler_credentials The Credentials of a Request
     The code that the handler calls with the request context gets it without the credentials of the request when it
     is the code of a %Program that a sandbox that does not trust its code governs, also when trusted code registered it
@@ -277,7 +349,91 @@ hash<auto> sub myTool(*hash<auto> args) {
     The opt-in is the handler's, not that of one consumer: it gives the \c Authorization field to every code of a
     restricted %Program that the handler calls with the request.
 
+    @subsection mcpserverhandler_upstream_errors Upstream HTTP Errors in Errors for the Client
+    The client gets the error code and the description of the exception of a failed tool call (in its \c isError
+    result, and in the result of a failed task), resource read, prompt request or protocol error (in the JSON-RPC
+    error, which for a resource read and a protocol error also gives the argument of the exception).  An error of
+    application code is given as @ref McpServerHandler::McpServerHandler::formatToolError() "formatToolError()"
+    returns it (see @ref mcpserverhandler_tool_errors), which by default gives only its error code.  The code that
+    the handler calls often fails with the error of an upstream HTTP request, whose texts can hold credentials, such
+    as a token that a service echoes in an error, so every exception text, also one that a reimplemented
+    @ref McpServerHandler::McpServerHandler::formatToolError() "formatToolError()" returns, is made safe for the
+    client first:
+    - the error code and the description are masked with @ref HttpServer::http_mask_data() "http_mask_data()" and
+      then cut to 2048 characters, followed by <tt>... \<N characters omitted\></tt>.  Keyword masking can change a
+      description that only mentions a credential word: a tool's own <tt>token expired</tt> is given as
+      <tt>token \<masked\></tt>
+    - an integer error code is given as it is; an error code that is neither a string nor an integer, such as the
+      hash or the list that an upstream JSON error can give, is given as a masked and bounded text, as a structured
+      body is (below)
+    - the description of a \c REST-RESPONSE-ERROR exception with a hash argument is replaced by a summary of the
+      response, such as
+      <tt>HTTP 401 Unauthorized response received; its body is not given (text/plain, string of 52 bytes)</tt>,
+      where the size is that of the description:
+      the REST client gives the body of an error response that it cannot deserialize as the description, and a
+      credential in free text, such as \c "Session \<id\> expired", has no form that masking can find; the status
+      message and the content type are masked
+    - the text of an upstream message body is never given, for the same reason: only its type and size, as with
+      @ref HttpServer::http_get_value_summary() "http_get_value_summary()" (such as <tt>string of 52 bytes</tt>);
+      a structured body (a hash or a list, as a deserialized JSON, YAML or XML body is) is given masked and cut down
+      with @ref HttpServer::http_get_masked_excerpt() "http_get_masked_excerpt()" (the values of sensitive keys,
+      such as \c password, \c token and \c authorization, the credentials that http_mask_data() finds in its
+      strings, and each string cut to its first 100 characters) and then cut to 1024 characters with the same
+      marker
+    - when the argument of a tool's exception has the response body of an upstream HTTP request (the
+      \c response-body or \c response_body_raw key, as the REST and HTTP clients and data providers give it), the
+      description is followed by the body in parentheses, as above (for \c response_body_raw, the structured
+      \c body beside it, if any)
+    - the argument of an exception that the JSON-RPC error gives has the text of each message body in it
+      (\c body, \c deserialized_body, \c decoded_body, \c response-body, \c response_body_raw,
+      \c response-body-raw, \c request_body and \c request-body, in any case), in hashes and lists at any level
+      down to 8, replaced by its type and size (a hash or a list below that level by its shape only, and the
+      elements after the first 1000 not at all), and is then masked and cut down in the same way, and given as a hash
+      or a list if its text has at most 1024 characters, or else as a text cut to that size; an integer argument,
+      which is the JSON-RPC error code, is given as it is
+    - the exception is thrown again as a new exception, without the chained exceptions of the original, so a
+      handler with debugging enabled, which gives the whole exception, gives only the safe texts; the original
+      exception, with its location, is logged (masked) by the handler first
+    - if the error cannot be made safe, the client gets a fixed error instead: the error code (masked) if it is a
+      string, or else \c MCP-SERVER-ERROR, with a description that refers to the server log, and a failed task
+      always ends as failed
+
+    Masking by keyword and by the forms of known credentials cannot find every credential, so these are given as
+    masking leaves them:
+    - the error code, the description and the argument of an error that an upstream service gives in its own error
+      body, which the REST client raises with the service's error code, description and argument (a JSON \c err /
+      \c desc / \c arg body), are free text and data masked only by the forms that http_mask_data() finds and by
+      the names of sensitive keys: a credential in them with no such form is given
+    - the string values in a structured body are masked by the names of their keys and by the forms that
+      http_mask_data() finds: a credential under a neutral key, such as an OAuth \c error_description of
+      \c "token \<id\> was revoked" with an unlabelled token, is given (only its first 100 characters)
+    - response headers with neutral names in an argument are given as they are
+    - the names of the keys of a structured argument or body are given as they are, and so is a binary value of at
+      most 100 bytes under a key that is not one of the body keys above
+    - a message body under a key that is not one of the body keys above is masked only by keyword
+
     @section McpServerHandler_relnotes McpServerHandler Release Notes
+
+    @subsection McpServerHandler_1_3 McpServerHandler v1.3
+    - the server-sent event connections and subscription streams, and the types of the generated tool schemas, are
+      keyed by the identity of the object (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by
+      its \c uniqueHash() method, which their class can declare, so that one cannot replace another
+      (<a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+
+    @subsection McpServerHandler_1_2 McpServerHandler v1.2
+    - fixed giving credentials to the client: the error code, description and argument of the exception of a failed
+      tool call, task, resource read, prompt request or protocol error, and the upstream HTTP response body that a
+      tool error gives, are masked by keyword and limited in size, the text of an upstream message body is given by
+      its size only, under the body keys of an argument at any level, the description of a
+      \c REST-RESPONSE-ERROR, which can be the body of the response, is replaced by a summary of the response, also
+      before an application's @ref McpServerHandler::McpServerHandler::formatToolError() "formatToolError()" sees
+      it, and an error whose code is not a string or an
+      integer is given as a text; upstream error texts and structured bodies are masked by keyword only (see
+      @ref mcpserverhandler_upstream_errors;
+      <a href="https://github.com/qoretechnologies/qore/issues/9390">issue 9390</a>)
 
     @subsection McpServerHandler_1_1 McpServerHandler v1.1
     - the resource readers, prompt handlers and methods of a restricted %Program that the handler calls, and restricted

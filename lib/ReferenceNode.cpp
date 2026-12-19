@@ -32,6 +32,42 @@
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/RuntimeConfig.h"
 
+#ifdef DEBUG
+#include "qore/intern/QoreAllocFailure.h"
+#endif
+
+//! makes the node of a step of a reference's path that takes both operands, releasing them if the allocation fails
+/** the caller gives the operands up; a std::bad_alloc leaves none of them held (qore#8958)
+*/
+template <class N>
+static QoreValue make_path_node(const QoreProgramLocation* loc, QoreValue left, QoreValue right,
+        ExceptionSink* xsink) {
+    try {
+#ifdef DEBUG
+        qore_dbg_rt_helper_creation_fail_point();
+#endif
+        return QoreValue(new N(loc, left, right));
+    } catch (...) {
+        left.discard(xsink);
+        right.discard(xsink);
+        throw;
+    }
+}
+
+//! makes the reference to the lvalue expression \a nv, which it takes over; a std::bad_alloc releases it (qore#8958)
+static ReferenceNode* make_reference(QoreValue nv, const QoreTypeInfo* ref_target_type, QoreObject* self,
+        const void* lvalue_id, const qore_class_private* qc, ExceptionSink* xsink) {
+    try {
+#ifdef DEBUG
+        qore_dbg_rt_helper_creation_fail_point();
+#endif
+        return new ReferenceNode(nv, ref_target_type, self, lvalue_id, qc);
+    } catch (...) {
+        nv.discard(xsink);
+        throw;
+    }
+}
+
 static bool parse_lvalue_root_read_only(QoreValue n) {
     while (n.hasNode()) {
         if (n.getType() == NT_VARREF) {
@@ -122,7 +158,8 @@ QoreValue ParseReferenceNode::doPartialEval(QoreValue n, QoreObject*& self, cons
                 }
                 if (*xsink)
                     return QoreValue();
-                return new QoreSquareBracketsOperatorNode(loc, nl_holder.release(), rh.takeReferencedValue());
+                return make_path_node<QoreSquareBracketsOperatorNode>(loc, nl_holder.release(),
+                    rh.takeReferencedValue(), xsink);
             }
         }
         {
@@ -135,6 +172,11 @@ QoreValue ParseReferenceNode::doPartialEval(QoreValue n, QoreObject*& self, cons
                     assert(!nl);
                     return QoreValue();
                 }
+                // capture the class context only on member/hash-dereference paths so plain variable
+                // references pay no context-lookup cost (qore#8736)
+                if (!qc) {
+                    qc = runtime_get_class();
+                }
                 ValueHolder nl_holder(nl, xsink);
                 ValueEvalOptimizedRefHolder rh(xsink);
                 if (resolved) {
@@ -145,7 +187,8 @@ QoreValue ParseReferenceNode::doPartialEval(QoreValue n, QoreObject*& self, cons
                 }
                 if (*xsink)
                     return QoreValue();
-                return new QoreHashObjectDereferenceOperatorNode(loc, nl_holder.release(), rh.takeReferencedValue());
+                return make_path_node<QoreHashObjectDereferenceOperatorNode>(loc, nl_holder.release(),
+                    rh.takeReferencedValue(), xsink);
             }
         }
     }
@@ -213,7 +256,8 @@ QoreValue ParseReferenceNode::doPartialEval(QoreValue n, RuntimeConfig& rc, Qore
                 }
                 if (*xsink)
                     return QoreValue();
-                return new QoreSquareBracketsOperatorNode(loc, nl_holder.release(), rh.takeReferencedValue());
+                return make_path_node<QoreSquareBracketsOperatorNode>(loc, nl_holder.release(),
+                    rh.takeReferencedValue(), xsink);
             }
         }
         {
@@ -226,6 +270,11 @@ QoreValue ParseReferenceNode::doPartialEval(QoreValue n, RuntimeConfig& rc, Qore
                     assert(!nl);
                     return QoreValue();
                 }
+                // capture the class context only on member/hash-dereference paths so plain variable
+                // references pay no context-lookup cost (qore#8736)
+                if (!qc) {
+                    qc = rc.getClass() ? rc.getClass() : runtime_get_class();
+                }
                 ValueHolder nl_holder(nl, xsink);
                 ValueEvalOptimizedRefHolder rh(xsink);
                 if (resolved) {
@@ -236,7 +285,8 @@ QoreValue ParseReferenceNode::doPartialEval(QoreValue n, RuntimeConfig& rc, Qore
                 }
                 if (*xsink)
                     return QoreValue();
-                return new QoreHashObjectDereferenceOperatorNode(loc, nl_holder.release(), rh.takeReferencedValue());
+                return make_path_node<QoreHashObjectDereferenceOperatorNode>(loc, nl_holder.release(),
+                    rh.takeReferencedValue(), xsink);
             }
         }
     }
@@ -256,7 +306,7 @@ ReferenceNode* ParseReferenceNode::evalToRef(ExceptionSink* xsink) const {
     //  lvalue_id);
     if (nv) {
         const QoreTypeInfo* refti = ref_target_type;
-        return new ReferenceNode(nv, refti, self, lvalue_id, qc);
+        return make_reference(nv, refti, self, lvalue_id, qc, xsink);
     }
     return nullptr;
 }
@@ -268,7 +318,7 @@ ReferenceNode* ParseReferenceNode::evalToRef(RuntimeConfig& rc, ExceptionSink* x
     const qore_class_private* qc = nullptr;
     QoreValue nv = doPartialEval(lvexp, rc, self, lvalue_id, qc, xsink);
     return nv
-        ? new ReferenceNode(nv, ref_target_type, self, lvalue_id, qc)
+        ? make_reference(nv, ref_target_type, self, lvalue_id, qc, xsink)
         : nullptr;
 }
 
@@ -306,7 +356,7 @@ ReferenceNode* ParseReferenceNode::evalToRefWithResolvedPathKeys(RuntimeConfig* 
         : doPartialEval(lvexp, self, lvalue_id, qc, xsink, &resolved);
     assert(*xsink || resolved.pos == count);
     return nv
-        ? new ReferenceNode(nv, ref_target_type, self, lvalue_id, qc)
+        ? make_reference(nv, ref_target_type, self, lvalue_id, qc, xsink)
         : nullptr;
 }
 
@@ -332,9 +382,13 @@ ReferenceNode* ParseReferenceNode::evalToRefWithResolvedSelector(QoreValue selec
             assert(!left);
             return nullptr;
         }
+        if (!qc) {
+            qc = runtime_get_class();
+        }
 
-        QoreValue nv(new QoreHashObjectDereferenceOperatorNode(loc, left, selector.refSelf()));
-        return new ReferenceNode(nv, ref_target_type, self, lvalue_id, qc);
+        QoreValue nv = make_path_node<QoreHashObjectDereferenceOperatorNode>(loc, left, selector.refSelf(),
+            xsink);
+        return make_reference(nv, ref_target_type, self, lvalue_id, qc, xsink);
     }
 
     auto* sb = lvexp.hasNode()
@@ -350,8 +404,8 @@ ReferenceNode* ParseReferenceNode::evalToRefWithResolvedSelector(QoreValue selec
             return nullptr;
         }
 
-        QoreValue nv(new QoreSquareBracketsOperatorNode(loc, left, selector.refSelf()));
-        return new ReferenceNode(nv, ref_target_type, self, lvalue_id, qc);
+        QoreValue nv = make_path_node<QoreSquareBracketsOperatorNode>(loc, left, selector.refSelf(), xsink);
+        return make_reference(nv, ref_target_type, self, lvalue_id, qc, xsink);
     }
 
     return evalToRef(xsink);
@@ -380,9 +434,13 @@ ReferenceNode* ParseReferenceNode::evalToRefWithResolvedSelector(RuntimeConfig& 
             assert(!left);
             return nullptr;
         }
+        if (!qc) {
+            qc = rc.getClass() ? rc.getClass() : runtime_get_class();
+        }
 
-        QoreValue nv(new QoreHashObjectDereferenceOperatorNode(loc, left, selector.refSelf()));
-        return new ReferenceNode(nv, ref_target_type, self, lvalue_id, qc);
+        QoreValue nv = make_path_node<QoreHashObjectDereferenceOperatorNode>(loc, left, selector.refSelf(),
+            xsink);
+        return make_reference(nv, ref_target_type, self, lvalue_id, qc, xsink);
     }
 
     auto* sb = lvexp.hasNode()
@@ -398,8 +456,8 @@ ReferenceNode* ParseReferenceNode::evalToRefWithResolvedSelector(RuntimeConfig& 
             return nullptr;
         }
 
-        QoreValue nv(new QoreSquareBracketsOperatorNode(loc, left, selector.refSelf()));
-        return new ReferenceNode(nv, ref_target_type, self, lvalue_id, qc);
+        QoreValue nv = make_path_node<QoreSquareBracketsOperatorNode>(loc, left, selector.refSelf(), xsink);
+        return make_reference(nv, ref_target_type, self, lvalue_id, qc, xsink);
     }
 
     return evalToRef(rc, xsink);

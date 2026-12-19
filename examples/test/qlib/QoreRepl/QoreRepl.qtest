@@ -50,6 +50,18 @@ public class QoreReplTest inherits QUnit::Test {
         addTestCase("Command: /help", \testCommandHelp());
         addTestCase("Command: /vars", \testCommandVars());
         addTestCase("Command: /reset", \testCommandReset());
+        addTestCase("Command: /reset of a given Program needs the program_factory option",
+            \testResetGivenProgramNeedsFactory());
+        addTestCase("Command: /reset of a given Program uses the program_factory option",
+            \testResetGivenProgramFactory());
+        addTestCase("Command: /reset of a Program that sandboxed code created", \testResetTenantProgram());
+        addTestCase("Command: /reset keeps the locked options of a factory's Program", \testResetLockedProgram());
+        addTestCase("Command: /reset refuses a factory's wrong result", \testResetFactoryErrors());
+        addTestCase("program_factory option is checked when the REPL is created", \testProgramFactoryOption());
+        addTestCase("a subclass cannot set the REPL's Program", \testSubclassCannotSetProgram());
+        addTestCase("Command: /reset keeps the parse options of the REPL's Program", \testResetKeepsParseOptions());
+        addTestCase("program option needs the REPL's parse options", \testProgramOptionParseOptions());
+        addTestCase("Command: /version reports the module version", \testVersionCommand());
         addTestCase("Command: /clear", \testCommandClear());
         addTestCase("Command: /quit, /exit, /q", \testCommandQuit());
         addTestCase("Command: unknown", \testCommandUnknown());
@@ -374,6 +386,263 @@ public class QoreReplTest inherits QUnit::Test {
         result = repl.eval("/vars");
         assertRegex("x", result.value, "Should still show x");
         assertRegex("name", result.value, "Should show name variable");
+    }
+
+    #! /reset replaces a Program given with the program option with one that has its parse options and its sandbox
+    #! the parse options of the Programs of these tests: the REPL's, and no restriction of the file system
+    const GivenOptions = PO_NEW_STYLE | PO_ALLOW_REPARSE | PO_ALLOW_STATEMENT_NO_EFFECT;
+
+    #! an input that reads this script: a sandbox that denies the file system refuses it at run time
+    private string readInput() {
+        return sprintf("ReadOnlyFile::readTextFile(%y).size()", get_script_path());
+    }
+
+    #! /reset cannot replace a Program given without the program_factory option, and keeps it
+    testResetGivenProgramNeedsFactory() {
+        Program pgm(GivenOptions, True);
+        QoreRepl repl({"program": pgm, "history_file": NOTHING});
+        repl.eval("our int kept = 42;");
+        hash<auto> rv = repl.eval("/reset");
+        assertEq("REPL-ERROR", rv.error.err, "/reset of a given Program without a factory");
+        assertRegex("program_factory", rv.error.desc, "the error names the option");
+        assertTrue(repl.getProgram() == pgm, "the REPL keeps the given Program");
+        assertEq(42, repl.eval("kept").value, "the given Program keeps its state");
+        assertEq(2, repl.eval("1 + 1").value, "the REPL still evaluates code");
+    }
+
+    #! /reset replaces a given Program with the one that the program_factory option returns
+    testResetGivenProgramFactory() {
+        # a sandbox that refuses what the parse options allow: the file system; checked by the refusal
+        SandboxManager sm();
+        code make = Program sub () {
+            Program p(new ParseOptions(GivenOptions).merge("no-class-defs"), True);
+            p.setSandboxManager(sm);
+            return p;
+        };
+        Program pgm = make();
+        int calls = 0;
+        QoreRepl repl({"program": pgm, "program_factory": Program sub () { ++calls; return make(); },
+            "history_file": NOTHING});
+        string class_def = "class ReplResetClass {}";
+        assertEq("FILESYSTEM-ACCESS-DENIED", repl.eval(readInput()).error.err, "the sandbox refuses the file system");
+        assertEq("PARSE-EXCEPTION", repl.eval(class_def).error.err, "the given Program cannot define classes");
+        repl.eval("our int gone = 1;");
+        assertEq("Program state reset", repl.eval("/reset").value, "/reset succeeds");
+        assertEq(1, calls, "/reset called the factory once");
+        Program reset = repl.getProgram();
+        assertTrue(reset != pgm, "/reset replaced the Program");
+        assertEq("FILESYSTEM-ACCESS-DENIED", repl.eval(readInput()).error.err,
+            "the sandbox refuses the file system after /reset");
+        assertEq("PARSE-EXCEPTION", repl.eval(class_def).error.err, "the new Program cannot define classes");
+        assertNothing(reset.getGlobalVariable("gone"), "the new Program has none of the old one's state");
+        assertEq(2, repl.eval("1 + 1").value, "the new Program evaluates code");
+        # a second reset calls the factory again
+        assertEq("Program state reset", repl.eval("/reset").value, "a second /reset succeeds");
+        assertEq(2, calls, "a second /reset called the factory again");
+        assertEq("FILESYSTEM-ACCESS-DENIED", repl.eval(readInput()).error.err,
+            "the sandbox refuses the file system after a second /reset");
+        # control: without the sandbox, the same input reads the file
+        QoreRepl open_repl({"program": new Program(GivenOptions, True), "history_file": NOTHING});
+        assertEq(Type::Int, open_repl.eval(readInput()).value.type(), "a Program without the sandbox reads the file");
+    }
+
+    #! a Program that sandboxed code creates keeps that code's sandbox without a manager of its own; /reset cannot
+    #! copy it, so it needs the factory of that code, whose Program has the same sandbox
+    testResetTenantProgram() {
+        SandboxManager sm();
+        sm.setMaxThreads(2);
+        Program tenant(PO_NEW_STYLE, True);
+        tenant.setSandboxManager(sm);
+        tenant.parse(sprintf("%%requires QoreRepl
+const Opts = %d;
+Program sub make() { return new Program(Opts, True); }
+code sub factory() { return Program sub () { return new Program(Opts, True); }; }
+hash<auto> sub tenant_repl(string read, string threads) {
+    QoreRepl::QoreRepl r({\"history_file\": NOTHING});
+    hash<auto> rv.reset = r.eval(\"/reset\").value;
+    rv.read = r.eval(read).error.err;
+    rv.threads = r.eval(threads).error.err;
+    return rv;
+}
+", GivenOptions), "tenant");
+        # more threads than the sandbox allows at once; each ends by itself
+        string threads = "(map background usleep(100ms), xrange(4)).size()";
+        Program tp = tenant.callFunction("make");
+        assertNothing(tp.getSandboxManager(), "the tenant's Program has no manager of its own");
+
+        # a host REPL given the tenant's Program, without a factory: /reset is refused, the sandbox stays
+        QoreRepl repl({"program": tp, "history_file": NOTHING});
+        assertEq("FILESYSTEM-ACCESS-DENIED", repl.eval(readInput()).error.err,
+            "the tenant's sandbox governs its Program in a host REPL");
+        assertEq("REPL-ERROR", repl.eval("/reset").error.err, "/reset without the tenant's factory");
+        assertEq("FILESYSTEM-ACCESS-DENIED", repl.eval(readInput()).error.err,
+            "the tenant's sandbox still governs the REPL's Program");
+        assertEq("THREAD-CREATION-FAILURE", repl.eval(threads).error.err, "the tenant's thread limit applies");
+
+        # with the tenant's factory: the new Program has the tenant's sandbox
+        repl = new QoreRepl({"program": tenant.callFunction("make"), "program_factory": tenant.callFunction("factory"),
+            "history_file": NOTHING});
+        assertEq("Program state reset", repl.eval("/reset").value, "/reset with the tenant's factory");
+        assertEq("FILESYSTEM-ACCESS-DENIED", repl.eval(readInput()).error.err,
+            "the tenant's sandbox governs the Program after /reset");
+        assertEq("THREAD-CREATION-FAILURE", repl.eval(threads).error.err,
+            "the tenant's thread limit applies after /reset");
+
+        # a REPL that the tenant creates: the Program that /reset creates is the tenant's too
+        assertEq({"reset": "Program state reset", "read": "FILESYSTEM-ACCESS-DENIED",
+            "threads": "THREAD-CREATION-FAILURE"}, tenant.callFunction("tenant_repl", readInput(), threads),
+            "a tenant's REPL is sandboxed after /reset");
+
+        # control: a host REPL runs the threads and reads the file
+        QoreRepl host({"history_file": NOTHING});
+        assertEq(Type::Int, host.eval(readInput()).value.type(), "a host REPL reads the file");
+        # last: the REPL refuses new input while the threads run
+        assertEq(4, host.eval(threads).value, "a host REPL starts the threads");
+        host.getProgram().waitForThreads();
+    }
+
+    #! the factory gives the new Program the locked options of the given one
+    testResetLockedProgram() {
+        code make = Program sub (bool lock) {
+            Program p(GivenOptions | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_FILESYSTEM, True);
+            if (lock) {
+                p.lockOptions();
+            }
+            return p;
+        };
+        # a parse directive that loosens the options, in an input that is a statement
+        string allow = "%allow-injection\nour int allowed = 1;";
+        QoreRepl locked({"program": make(True), "program_factory": Program sub () { return make(True); },
+            "history_file": NOTHING});
+        assertEq("PARSE-EXCEPTION", locked.eval(allow).error.err, "the given Program's options are locked");
+        assertEq("Program state reset", locked.eval("/reset").value, "/reset succeeds");
+        hash<auto> rv = locked.eval(allow);
+        assertEq("PARSE-EXCEPTION", rv.error.err, "the options are locked after /reset");
+        assertRegex("locked", rv.error.desc, "the directive is refused as the options are locked");
+        # control: without the lock, the directive is accepted after /reset
+        QoreRepl unlocked({"program": make(False), "program_factory": Program sub () { return make(False); },
+            "history_file": NOTHING});
+        assertEq("Program state reset", unlocked.eval("/reset").value, "/reset succeeds");
+        assertNothing(unlocked.eval(allow).error, "an unlocked Program accepts the directive");
+    }
+
+    #! /reset refuses a factory's result that the REPL cannot use, and keeps its Program
+    testResetFactoryErrors() {
+        # each check has a Program of its own: the REPLs number their evaluations from 1 in their Program
+        code check = sub (string what, code make_factory, string err, string desc_re) {
+            Program pgm(GivenOptions, True);
+            QoreRepl repl({"program": pgm, "program_factory": make_factory(pgm), "history_file": NOTHING});
+            hash<auto> rv = repl.eval("/reset");
+            assertEq(err, rv.error.err, what);
+            assertRegex(desc_re, rv.error.desc, what);
+            assertTrue(repl.getProgram() == pgm, what + ": the REPL keeps its Program");
+            assertEq(2, repl.eval("1 + 1").value, what + ": the REPL still evaluates code");
+        };
+        check("a result that is not a Program", code sub (Program pgm) { return auto sub () { return 1; }; },
+            "REPL-ERROR", "expecting a Program");
+        check("no result", code sub (Program pgm) { return sub () {}; }, "REPL-ERROR", "expecting a Program");
+        check("the current Program", code sub (Program pgm) { return Program sub () { return pgm; }; },
+            "REPL-ERROR", "current Program");
+        check("a Program without PO_ALLOW_REPARSE", code sub (Program pgm) {
+            return Program sub () { return new Program(PO_NEW_STYLE | PO_ALLOW_STATEMENT_NO_EFFECT, True); };
+        }, "REPL-ERROR", "PO_ALLOW_REPARSE");
+        check("an exception of the factory", code sub (Program pgm) {
+            return Program sub () { throw "FACTORY-ERROR", "no Program"; };
+        }, "FACTORY-ERROR", "no Program");
+    }
+
+    #! the program_factory option needs the program option and a closure or call reference
+    testProgramFactoryOption() {
+        assertThrows("REPL-ERROR", "missing", sub () {
+            QoreRepl repl({"program_factory": Program sub () { return new Program(GivenOptions, True); },
+                "history_file": NOTHING});
+        }, NOTHING, "program_factory without program");
+        assertThrows("REPL-ERROR", "closure or call reference", sub () {
+            QoreRepl repl({"program": new Program(GivenOptions, True), "program_factory": "make",
+                "history_file": NOTHING});
+        }, NOTHING, "program_factory that is not code");
+    }
+
+    #! only QoreRepl sets its Program: a subclass cannot give it one that its creator did not
+    testSubclassCannotSetProgram() {
+        Program p(PO_NEW_STYLE, True);
+        p.loadModule("QoreRepl");
+        assertThrows("PARSE-EXCEPTION", "pgm", \p.parse(), ("class R inherits QoreRepl::QoreRepl {
+    constructor() : QoreRepl::QoreRepl({\"history_file\": NOTHING}) {}
+    setProgram(Program p) { pgm = p; }
+}", "subclass"), "a subclass assigns the REPL's Program");
+        # control: the same subclass that reads the Program with getProgram() is parsed
+        Program ok(PO_NEW_STYLE, True);
+        ok.loadModule("QoreRepl");
+        ok.parse("class R inherits QoreRepl::QoreRepl {
+    constructor() : QoreRepl::QoreRepl({\"history_file\": NOTHING}) {}
+    Program program() { return getProgram(); }
+}
+Program sub get() { return (new R()).program(); }", "subclass");
+        assertEq(Type::Object, ok.callFunction("get").type(), "a subclass reads the REPL's Program");
+    }
+
+    #! /reset keeps the parse options given to a REPL that creates its own Program
+    testResetKeepsParseOptions() {
+        QoreRepl repl({"parse_options": PO_NEW_STYLE | PO_NO_FILESYSTEM, "history_file": NOTHING});
+        string read = sprintf("ReadOnlyFile::readTextFile(%y)", get_script_path());
+        assertEq("INVALID-METHOD", repl.eval(read).error.err, "the REPL's Program cannot use the file system");
+        assertFalse(exists repl.eval("/reset").error, "/reset succeeds");
+        assertEq("INVALID-METHOD", repl.eval(read).error.err, "the Program after /reset cannot use the file system");
+        assertEq(2, repl.eval("1 + 1").value, "the Program after /reset evaluates expressions");
+        assertEq(3, repl.eval("1 + 2").value, "the Program after /reset parses each input again");
+
+        # a sandbox manager that the host gives the REPL's own Program is kept: it refuses what the parse options allow
+        QoreRepl own({"history_file": NOTHING});
+        assertEq(Type::Int, own.eval(readInput()).value.type(), "the REPL's own Program reads the file");
+        SandboxManager sm();
+        own.getProgram().setSandboxManager(sm);
+        assertEq("FILESYSTEM-ACCESS-DENIED", own.eval(readInput()).error.err, "the host's sandbox refuses the file");
+        assertEq("Program state reset", own.eval("/reset").value, "/reset succeeds");
+        assertEq("FILESYSTEM-ACCESS-DENIED", own.eval(readInput()).error.err,
+            "the host's sandbox refuses the file after /reset");
+        assertEq(2, own.eval("1 + 1").value, "the Program after /reset evaluates code");
+
+        # an extended restriction (above the 64 bits of getParseOptions()) given to the REPL's own Program is kept
+        QoreRepl ext({"history_file": NOTHING});
+        assertNothing(ext.eval("class ReplExtA {}").error, "the REPL's own Program defines a class");
+        ext.getProgram().setParseOptions(new ParseOptions().merge("no-class-defs"));
+        assertEq("PARSE-EXCEPTION", ext.eval("class ReplExtB {}").error.err, "the extended restriction applies");
+        assertEq("Program state reset", ext.eval("/reset").value, "/reset succeeds");
+        assertEq("PARSE-EXCEPTION", ext.eval("class ReplExtC {}").error.err,
+            "the extended restriction applies after /reset");
+    }
+
+    #! a Program given with the program option needs the parse options that the REPL uses
+    testProgramOptionParseOptions() {
+        assertThrows("REPL-ERROR", "PO_ALLOW_REPARSE", sub () {
+            QoreRepl repl({"program": new Program(PO_NEW_STYLE | PO_ALLOW_STATEMENT_NO_EFFECT, True),
+                "history_file": NOTHING});
+        }, NOTHING, "a Program without PO_ALLOW_REPARSE");
+        # a Program with only PO_ALLOW_REPARSE evaluates expressions, which the REPL wraps in a function
+        {
+            QoreRepl repl({"program": new Program(PO_NEW_STYLE | PO_ALLOW_REPARSE, True), "history_file": NOTHING});
+            assertEq(2, repl.eval("1 + 1").value, "a Program with PO_ALLOW_REPARSE evaluates an expression");
+            repl.eval("our int n = 0;");
+            repl.eval("++n;");
+            repl.eval("++n;");
+            assertEq(2, repl.getProgram().getGlobalVariable("n"), "each run executes only the new input");
+        }
+        QoreRepl repl({"program": new Program(PO_NEW_STYLE | PO_ALLOW_REPARSE | PO_ALLOW_STATEMENT_NO_EFFECT, True),
+            "history_file": NOTHING});
+        assertEq(2, repl.eval("1 + 1").value, "a Program with both options evaluates an expression");
+        assertEq(3, repl.eval("1 + 2").value, "a Program with both options evaluates a second expression");
+    }
+
+    #! /version reports the version of the module
+    testVersionCommand() {
+        QoreRepl repl({"history_file": NOTHING});
+        string version = get_module_hash().QoreRepl.version;
+        assertEq("1.5", version, "the module's version");
+        assertEq(version, QoreRepl::Version, "QoreRepl::Version is the module's version");
+        # the public class constant is kept for its callers, as the same version
+        assertEq(version, QoreRepl::QoreRepl::Version, "QoreRepl::QoreRepl::Version is the module's version");
+        assertEq(sprintf("QoreRepl %s (Qore %s)", version, Qore::VersionString), repl.eval("/version").value);
     }
 
     #! Test /reset command

@@ -33,14 +33,19 @@
 %modern
 
 # use SqlUtil
-%requires(reexport) SqlUtil
+%requires(reexport) SqlUtil >= 3.12
+
+# requires the DataProvider module, for the description of a value that is not valid in its encoding
+%requires DataProvider >= 3.14
 
 module BulkSqlUtil {
-    version = "1.6";
+    version = "1.8";
     desc = "user module performing bulk DML operations with SqlUtil";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
+    # the module\'s code operates on the datasource of its caller
+    domains = "DATABASE";
 }
 
 /** @mainpage BulkSqlUtil Module
@@ -117,6 +122,24 @@ module BulkSqlUtil {
 
     @section bulksqlutil_relnotes Release Notes
 
+    @subsection bulksqlutil_v1_8 BulkSqlUtil v1.8
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
+      (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a table or database object that the host lent it gets the same
+      outcome whether or not the object has already read its description from the database
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
+
+    @subsection bulksqlutil_v1_7 BulkSqlUtil v1.7
+    - code whose sandbox refuses SQL text creates no object of a subclass of
+      @ref BulkSqlUtil::AbstractBulkOperation "AbstractBulkOperation" that sandboxed code declares
+      (\c DB-SANDBOX-ERROR) (see @ref sandbox_raw_sql;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - the table of @ref BulkSqlUtil::AbstractBulkOperation "AbstractBulkOperation" and the statement of
+      @ref BulkSqlUtil::BulkInsertOperation "BulkInsertOperation" are \c private:internal (subclasses read the table
+      with @ref BulkSqlUtil::AbstractBulkOperation::getTable() "getTable()", which is final), so that a subclass that
+      restricted code or a tenant declares over a table that it was lent gets no statement of the table's connection,
+      and the SQL that a table class of its own gives is not run on a lent table's connection (see
+      @ref sqlutil_sandbox_subclasses; <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
+
     @subsection bulksqlutil_v1_6 BulkSqlUtil v1.6
     - added the opt-in \c "bulk_load" policy and \c "bulk_load_options" for driver-native inserts; see
       @ref native_bulk_load
@@ -135,6 +158,12 @@ module BulkSqlUtil {
     - added @ref BulkSqlUtil::AbstractBulkOperation::queueData() "AbstractBulkOperation::queueData()" support for
       @ref Qore::SQL::ColumnarResult "ColumnarResult", hash-of-\c buffer<T> column blocks, and \c DataFrame input
       for bulk insert and upsert operations
+    - the errors of the \c "upsert_strategy" and \c "bulk_load" options describe a value that is not valid in its
+      encoding instead of giving its invalid bytes or raising \c ENCODING-CONVERSION-ERROR; the module requires
+      DataProvider 3.14 (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the error of a record with a different field set describes a field name that is not valid in its encoding
+      instead of giving its invalid bytes
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
 
     @subsection bulksqlutil_v1_3_1 BulkSqlUtil v1.3.1
     - fixed a bug executing bulk upsert operations with constant data

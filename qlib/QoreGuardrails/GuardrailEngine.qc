@@ -28,18 +28,33 @@ public namespace QoreGuardrails {
 /** Evaluates rules in order, collecting violations. By default, short-circuits
     on the first critical violation. Set \c evaluate_all to override.
 
+    A rule that redacts what it finds (@ref QoreGuardrails::PiiDetector "PiiDetector" with the \c "redact" action)
+    gives the rules after it the redacted text, and removes what it redacts from the violations of the rules before
+    it as well (their details, redacted texts and the strings of their metadata), as an LLM-based rule's reason or
+    an error can quote the text that it checked.  It removes the values that it finds in the text that it checks
+    wherever they are quoted literally, and the values that it detects in the quoting strings themselves.  This is
+    best effort: a quote that changes a value (escapes, truncates or rewords it) is not recognized.  The redacting
+    rules after a critical violation that ends the chain (without \c evaluate_all) do not run, but still remove
+    what they would have redacted from the violations returned.
+
     Rules are filtered by direction: \c evaluateInput() only runs rules with
-    direction "input" or "both", and \c evaluateOutput() only runs rules with
-    direction "output" or "both".
+    direction @ref GD_INPUT or @ref GD_BOTH, and \c evaluateOutput() only runs rules with
+    direction @ref GD_OUTPUT or @ref GD_BOTH.
 
     @par Example: Build and run a guardrail chain
     @code{.py}
 GuardrailEngine engine((
-    <GuardrailRuleConfig>{"type": "pii", "severity": "critical",
-        "params": {"action": "block"}},
-    <GuardrailRuleConfig>{"type": "prompt_injection", "severity": "critical"},
-    <GuardrailRuleConfig>{"type": "output_format", "severity": "high",
-        "params": {"max_length": 5000}},
+    <GuardrailRuleConfig>{
+        "type": "pii",
+        "severity": GS_CRITICAL,
+        "params": {"action": "block"},
+    },
+    <GuardrailRuleConfig>{"type": "prompt_injection", "severity": GS_CRITICAL},
+    <GuardrailRuleConfig>{
+        "type": "output_format",
+        "severity": GS_HIGH,
+        "params": {"max_length": 5000},
+    },
 ));
 
 # prompt_injection runs, output_format is skipped (output-only rule)
@@ -50,6 +65,15 @@ hash<GuardrailResult> output_result = engine.evaluateOutput("ai response...");
     @endcode
 */
 public class GuardrailEngine {
+    public {
+        #! The global options of the engine, with the type code of each one's value
+        const GlobalOptions = {
+            "evaluate_all": NT_BOOLEAN,
+            "fail_closed": NT_BOOLEAN,
+            "llm_config": NT_HASH,
+        };
+    }
+
     private {
         #! Ordered list of rules to evaluate
         list<AbstractGuardrailRule> rules;
@@ -66,10 +90,25 @@ public class GuardrailEngine {
               (can be overridden per-rule)
             - \c llm_config (hash): LlmBackendConfig for LLM-based rules
 
-        @throw GUARDRAIL-CONFIG-ERROR if a rule type is unknown
+        @throw GUARDRAIL-CONFIG-ERROR if a global option is unknown or has a value of another type, a rule type,
+        severity or direction is unknown, a rule parameter or a value of a parameter with allowed values (ex: the
+        \c mode of a \c toxicity rule, the \c types of a \c pii rule) is unknown, a numeric rule parameter is out of
+        its range (see @ref RuleTypeInfo::param_ranges), or a rule's regular expression does not compile
     */
     constructor(list<hash<GuardrailRuleConfig>> rule_configs,
             *hash<auto> global_options) {
+        # an unknown global option would be ignored (ex: a misspelled fail_closed would leave every rule fail-open)
+        foreach string key in (keys global_options) {
+            if (!GlobalOptions{key}) {
+                throw "GUARDRAIL-CONFIG-ERROR", sprintf("unknown global option %y; expected: %s", key,
+                    (keys GlobalOptions).join(", "));
+            }
+            if (exists global_options{key} && global_options{key}.typeCode() != GlobalOptions{key}) {
+                # the value is not shown, as it can hold a credential (ex: an API key given as llm_config)
+                throw "GUARDRAIL-CONFIG-ERROR", sprintf("global option %y must be a %s; got a value of type %s", key,
+                    GlobalOptions{key} == NT_BOOLEAN ? "bool" : "hash", global_options{key}.type());
+            }
+        }
         evaluate_all = global_options.evaluate_all ?? False;
         rules = ();
 
@@ -79,8 +118,8 @@ public class GuardrailEngine {
             }
             AbstractGuardrailRule rule = createRule(config, global_options);
 
-            # Apply direction override from config
-            if (config.direction.val()) {
+            # Apply direction override from config; an empty direction is not valid either
+            if (exists config.direction) {
                 rule.setDirection(config.direction);
             }
 
@@ -179,6 +218,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
                     "can control the input.",
                 "default_direction": GD_INPUT,
                 "config_schema": PromptInjectionDetector::getConfigSchema(),
+                "param_ranges": PromptInjectionDetector::getParamRanges(),
             },
             "topic_restriction": <RuleTypeInfo>{
                 "type": "topic_restriction",
@@ -210,20 +250,22 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
                     "is violated.",
                 "default_direction": GD_OUTPUT,
                 "config_schema": OutputFormatEnforcer::getConfigSchema(),
+                "param_ranges": OutputFormatEnforcer::getParamRanges(),
             },
             "toxicity": <RuleTypeInfo>{
                 "type": "toxicity",
                 "display_name": "Toxicity detection",
                 "short_desc": "Detects toxic, harmful, or abusive language "
                     "in user messages or LLM responses",
-                "desc": "Classifies text toxicity using a local ONNX model, "
-                    "an LLM classifier, or both.  Useful for moderation "
+                "desc": "Classifies text toxicity with an LLM classifier.  "
+                    "Useful for moderation "
                     "on both the input side (reject abusive user "
                     "messages before they reach the LLM) and the output "
                     "side (catch the rare case where the LLM itself "
                     "produces inappropriate content).",
                 "default_direction": GD_BOTH,
                 "config_schema": ToxicityDetector::getConfigSchema(),
+                "param_ranges": ToxicityDetector::getParamRanges(),
             },
             "hallucination": <RuleTypeInfo>{
                 "type": "hallucination",
@@ -239,6 +281,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
                     "evaluation context under the configured key.",
                 "default_direction": GD_OUTPUT,
                 "config_schema": HallucinationDetector::getConfigSchema(),
+                "param_ranges": HallucinationDetector::getParamRanges(),
             },
             "action_intent": <RuleTypeInfo>{
                 "type": "action_intent",
@@ -276,6 +319,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
                     "sees the input.",
                 "default_direction": GD_INPUT,
                 "config_schema": TaskPolicyRule::getConfigSchema(),
+                "param_ranges": TaskPolicyRule::getParamRanges(),
             },
             "grounding": <RuleTypeInfo>{
                 "type": "grounding",
@@ -290,6 +334,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
                     "about unsupported claims and citation coverage.",
                 "default_direction": GD_OUTPUT,
                 "config_schema": GroundingRule::getConfigSchema(),
+                "param_ranges": GroundingRule::getParamRanges(),
             },
         };
     }
@@ -303,18 +348,22 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
         int evaluated = 0;
         bool passed = True;
 
-        foreach AbstractGuardrailRule rule in (rules) {
-            # Skip rules that don't apply to this phase
-            string dir = rule.getDirection();
-            if (dir != GD_BOTH && dir != phase) {
-                continue;
-            }
+        # the rules of the phase, in order
+        list<AbstractGuardrailRule> phase_rules = select rules, $1.getDirection() == GD_BOTH
+            || $1.getDirection() == phase;
+        for (int i = 0; i < phase_rules.size(); ++i) {
+            AbstractGuardrailRule rule = phase_rules[i];
 
             # Use modified text from previous rule if available
             string eval_text = current_text ?? text;
             hash<GuardrailResult> result = rule.evaluate(eval_text, ctx);
             ++evaluated;
 
+            # what a redacting rule removes is removed from the violations of the rules before it as well, whose
+            # details and metadata can quote the text that they checked
+            if (all_violations && rule.redacts()) {
+                all_violations = map redactViolation($1, rule, eval_text), all_violations;
+            }
             if (result.violations) {
                 all_violations += result.violations;
             }
@@ -325,6 +374,14 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
                 passed = False;
                 # Short-circuit on critical violations unless evaluate_all is set
                 if (!evaluate_all && hasCriticalViolation(result.violations)) {
+                    # the redacting rules that do not run still remove what they would have redacted from the
+                    # violations returned; the text is not returned redacted, as the check failed
+                    foreach AbstractGuardrailRule later in (phase_rules[i + 1..]) {
+                        if (all_violations && later.redacts()) {
+                            all_violations = map redactViolation($1, later, current_text ?? text),
+                                all_violations;
+                        }
+                    }
                     break;
                 }
             }
@@ -339,6 +396,42 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
             "rules_evaluated": evaluated,
             "duration_ms": elapsed_ms,
         };
+    }
+
+    #! Returns the violation with what the given rule redacts removed from its texts
+    private static hash<GuardrailViolation> redactViolation(hash<GuardrailViolation> v, AbstractGuardrailRule rule,
+            string source) {
+        v.detail = rule.redactText(v.detail, source);
+        if (exists v.redacted_text) {
+            v.redacted_text = rule.redactText(v.redacted_text, source);
+        }
+        if (v.metadata) {
+            v.metadata = redactValue(v.metadata, rule, source);
+        }
+        return v;
+    }
+
+    #! Returns the value with what the given rule redacts removed from every string in it
+    private static auto redactValue(auto v, AbstractGuardrailRule rule, string source) {
+        switch (v.typeCode()) {
+            case NT_STRING:
+                return rule.redactText(v, source);
+            case NT_HASH: {
+                hash<auto> h = {};
+                foreach hash<auto> i in (v.pairIterator()) {
+                    h{i.key} = redactValue(i.value, rule, source);
+                }
+                return h;
+            }
+            case NT_LIST: {
+                list<auto> l = ();
+                foreach auto e in (v) {
+                    push l, redactValue(e, rule, source);
+                }
+                return l;
+            }
+        }
+        return v;
     }
 
     #! Checks if any violation has critical severity

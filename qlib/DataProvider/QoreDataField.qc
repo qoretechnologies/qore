@@ -55,11 +55,11 @@ public class QoreDataField inherits AbstractDataField {
         checkString(False, h, "display_name", "short_desc");
         checkHash(False, h, "attr");
         if (h.type instanceof Qore::Reflection::Type) {
-            type = AbstractDataProviderType::get(h.type);
+            type = Priv::get_data_type(h.type);
         } else if (h.type instanceof AbstractDataProviderType) {
             type = h.type;
         } else if (h.type instanceof hash<DataTypeInfo>) {
-            type = AbstractDataProviderType::get(h.type);
+            type = Priv::get_data_type(h.type);
         } else {
             throw "QORE-DATA-FIELD-ERROR", sprintf("missing or invalid key \"type\"; expecting type \"Type\" or "
                 "\"AbstractDataProviderType\"; got %y instead (hash: %y)", h.type.fullType(), h);
@@ -109,7 +109,7 @@ public class QoreDataField inherits AbstractDataField {
         name = mem.getName();
         display_name = AbstractDataField::getDisplayName(name);
         # the type must be set before the default value, which is checked against it
-        type = AbstractDataProviderType::get(mem.getType());
+        type = Priv::get_data_type(mem.getType());
         if (exists (auto dv = mem.getDefaultValue())) {
             setDefaultValue(dv);
         }
@@ -124,7 +124,7 @@ public class QoreDataField inherits AbstractDataField {
             self.desc = desc;
             short_desc = AbstractDataField::getShortDescription(desc);
         }
-        self.type = AbstractDataProviderType::get(type);
+        self.type = Priv::get_data_type(type);
         if (exists default_value) {
             setDefaultValue(default_value);
         }

@@ -246,6 +246,23 @@ public:
         bool streaming, AbstractAsyncAction* action, int max_streams,
         ExceptionSink* xsink);
 
+    //! Accounts for streaming request body bytes before pushing them on @a stream_id
+    DLLLOCAL void prepareStreamSendData(int64_t stream_id, int64_t bytes);
+
+    //! Rolls back pre-accounted streaming request body bytes if the push failed
+    DLLLOCAL void rollbackStreamSendData(int64_t stream_id, int64_t bytes);
+
+    //! Stamps streaming request upload completion and advances recv_start_us before sending FIN; returns stamped ts
+    DLLLOCAL int64_t prepareStreamSendEnd(int64_t stream_id, int64_t& saved_recv_start_us,
+            int64_t& saved_recv_last_us);
+
+    //! Rolls back pre-stamped streaming request upload completion if sending FIN failed
+    DLLLOCAL void rollbackStreamSendEnd(int64_t stream_id, int64_t stamped_us, int64_t saved_recv_start_us,
+            int64_t saved_recv_last_us);
+
+    //! Marks streaming request upload complete on @a stream_id and emits send stats/warnings
+    DLLLOCAL void finishStreamSendData(int64_t stream_id);
+
     // --- Accessors ---
 
     DLLLOCAL bool isClosed() const {
@@ -591,6 +608,13 @@ private:
     int stream_blocked_waiters = 0;
     int active_stream_count = 0;
     int submits_in_progress = 0;
+
+    // QUIC client request IDs increase by four, but submissions can report them out of order.  Keep only
+    // gaps below the largest reported ID while submissions overlap, never a record per completed request.
+    int64_t highest_submitted_id = -4;
+    std::map<int64_t, int64_t> submit_gaps;  // inclusive last ID -> inclusive first ID
+    DLLLOCAL bool awaitingRegistrationLocked(const std::string& sid) const;
+
     int quic_stream_limit = 0;
 
     //! Stream completion actions: stream_id string -> ref'd action
@@ -598,6 +622,26 @@ private:
         are called directly on the I/O thread without execValue().
     */
     std::unordered_map<std::string, AbstractAsyncAction*> stream_actions;
+
+    //! Per-stream transfer timing for socket warning / usage accounting (protected by stream_lock)
+    struct StreamTiming {
+        int64_t send_start_us = 0;
+        int64_t send_done_us = 0;
+        int64_t send_bytes = 0;
+        bool send_recorded = false;
+        bool is_streaming_send = false;
+        bool is_connect = false;
+        bool connect_headers_done = false;
+        int64_t recv_start_us = 0;
+        int64_t recv_bytes = 0;
+        int64_t recv_accounted_bytes = 0;
+        int64_t recv_accounted_us = 0;
+        int64_t recv_last_us = 0;
+    };
+    std::unordered_map<std::string, StreamTiming> stream_timings;
+
+    //! Syncs QUIC-packet-written client request send progress from QuicSession into stream_timings
+    DLLLOCAL void syncClientSendProgress(ExceptionSink* xsink);
 
     //! Completed raw streaming actions kept briefly for post-header parser install
     std::unordered_map<std::string, ChannelAction*> completed_channel_actions;
@@ -697,7 +741,18 @@ private:
         belongs to no request
     */
     DLLLOCAL AbstractAsyncAction* takeResponseAction(const std::string& sid, QoreHashNode* output, bool& buffered,
-            ExceptionSink* xsink);
+            int64_t chunk_bytes, StreamTiming& completed_timing, bool& have_completed_timing,
+            int64_t& chunk_usage_bytes, int64_t& chunk_usage_us, ExceptionSink* xsink);
+
+    DLLLOCAL AbstractAsyncAction* takeResponseAction(const std::string& sid, QoreHashNode* output, bool& buffered,
+            ExceptionSink* xsink) {
+        StreamTiming ignored_timing;
+        bool ignored_have = false;
+        int64_t ignored_bytes = 0;
+        int64_t ignored_us = 0;
+        return takeResponseAction(sid, output, buffered, 0, ignored_timing, ignored_have,
+            ignored_bytes, ignored_us, xsink);
+    }
 
     //! Removes @a sid from @ref stream_actions (or moves an SSE-eligible ChannelAction to
     //! @ref completed_channel_actions) and decrements @ref active_stream_count; stream_lock must be held.

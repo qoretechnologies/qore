@@ -59,6 +59,8 @@ public class ElevenLabsCreateVoiceDataProvider inherits ElevenLabsDataProviderBa
     }
 
     #! Makes a request and returns the response
+    /** @throw PART-ERROR a field name contains a NUL, CR or LF character
+    */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         return doMultipartPost("v1/voices/add", req).body;
     }

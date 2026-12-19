@@ -154,6 +154,8 @@ class HttpServerAcceptErrorBodyTest inherits QUnit::Test {
         addTestCase("HTTP/1.1: the text body of an error that a handler returns", \returnedErrorTest());
         addTestCase("HTTP/1.1: an error body with a Content-Type, or binary, that a handler returns",
             \returnedTypedErrorTest());
+        addTestCase("HTTP/1.1: the error response of the server to a request that no handler takes",
+            \noHandlerTest());
         set_return_value(main());
     }
 
@@ -246,12 +248,44 @@ class HttpServerAcceptErrorBodyTest inherits QUnit::Test {
         }
     }
 
-    #! sends a request with the given Accept field lines and returns the response
-    private hash<auto> sendRequest(string method, string path, list<auto> accept) {
+    noHandlerTest() {
+        # the server's own 501 response gives the request's Content-Type value, which the client chose: it is
+        # negotiated, and escaped in an HTML body, as the other error texts (qore#8746)
+        string content_type = "<b>x</b>";
+        foreach list<auto> c in (Cases) {
+            string desc = sprintf("%y", c[0]);
+            hash<auto> resp = sendRequest("GET", "/nohandler", c[0], content_type);
+            assertEq(501, resp.hdr.status_code, desc);
+            if (c[1]) {
+                assertRegex("^<html>", resp.body, desc);
+                assertRegex("^" + MimeTypeHtml + ";", resp.hdr."content-type", desc);
+                assertRegex("no handler has been registered for .*content-type=&quot;&lt;b&gt;x&lt;/b&gt;&quot;",
+                    resp.body, desc);
+                assertNRegex("<b>", resp.body, desc);
+            } else {
+                assertRegex("^no handler has been registered for .*, content-type=\"<b>x</b>\"$", resp.body, desc);
+                assertNRegex("<html>|&lt;", resp.body, desc);
+                assertRegex("^" + MimeTypeText + ";", resp.hdr."content-type", desc);
+            }
+            # a HEAD request gets the Content-Type of the GET request, and the Content-Length of its body
+            hash<auto> hdr = sendRequest("HEAD", "/nohandler", c[0], content_type).hdr;
+            assertEq(501, hdr.status_code, desc + " HEAD");
+            assertRegex("^" + (c[1] ? MimeTypeHtml : MimeTypeText) + ";", hdr."content-type", desc + " HEAD");
+            if (exists hdr."content-length") {
+                assertEq(resp.body.size(), int(hdr."content-length"), desc + " HEAD Content-Length");
+            }
+        }
+    }
+
+    #! sends a request with the given Accept field lines (and Content-Type) and returns the response
+    private hash<auto> sendRequest(string method, string path, list<auto> accept, *string content_type) {
         Socket s();
         s.connect("127.0.0.1:" + port, 10s);
         on_exit s.close();
         string req = sprintf("%s %s HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n", method, path);
+        if (content_type) {
+            req += sprintf("Content-Type: %s\r\n", content_type);
+        }
         foreach string line in (accept) {
             req += sprintf("Accept: %s\r\n", line);
         }

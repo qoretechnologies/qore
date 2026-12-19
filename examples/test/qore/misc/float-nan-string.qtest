@@ -96,23 +96,23 @@ public class FloatNanStringTest inherits QUnit::Test {
     printfNanTest() {
         float n = -@nan@;
         float p = @nan@;
-        assertEq("-nan.0", sprintf("%f", n));
-        assertEq("nan.0", sprintf("%f", p));
-        assertEq("-nan.0", sprintf("%.3f", n));
-        assertEq("+nan.0", sprintf("%+f", p));
-        assertEq("-nan.0", sprintf("%+f", n));
-        assertEq("      -nan.0", sprintf("%10f", n));
-        assertEq("       nan.0", sprintf("%10f", p));
-        assertEq("-nan      .0|", sprintf("%-10f|", n));
+        assertEq("-nan", sprintf("%f", n));
+        assertEq("nan", sprintf("%f", p));
+        assertEq("-nan", sprintf("%.3f", n));
+        assertEq("+nan", sprintf("%+f", p));
+        assertEq("-nan", sprintf("%+f", n));
+        assertEq("      -nan", sprintf("%10f", n));
+        assertEq("       nan", sprintf("%10f", p));
+        assertEq("-nan      |", sprintf("%-10f|", n));
         # a '0' flag does not pad a NaN with zeros
-        assertEq("      -nan.0", sprintf("%010f", n));
-        assertEq("     nan.0", sprintf("% 8f", p));
-        assertEq("    +nan.0", sprintf("%+8.2f", p));
-        assertEq("-NAN.0", sprintf("%E", n));
-        assertEq("NAN.0", sprintf("%G", p));
-        assertEq("-nan.0", sprintf("%g", n));
-        assertEq("-nan.0", sprintf("%e", n));
-        assertEq("-nan.0", sprintf("%a", n));
+        assertEq("      -nan", sprintf("%010f", n));
+        assertEq("     nan", sprintf("% 8f", p));
+        assertEq("    +nan", sprintf("%+8.2f", p));
+        assertEq("-NAN", sprintf("%E", n));
+        assertEq("NAN", sprintf("%G", p));
+        assertEq("-nan", sprintf("%g", n));
+        assertEq("-nan", sprintf("%e", n));
+        assertEq("-nan", sprintf("%a", n));
         # finite values are unchanged
         assertEq("1.500", sprintf("%.3f", 1.5));
         assertEq("  -2.25", sprintf("%7.2f", -2.25));

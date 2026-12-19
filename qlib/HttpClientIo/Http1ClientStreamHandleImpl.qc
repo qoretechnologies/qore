@@ -96,7 +96,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
             h1conn.closeUnclaimedUpgrade(stream_id);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "closing the connection of upgrade stream %d failed: %s: %s", stream_id, ex.err,
-                ex.desc);
+                log_get_masked_exception_desc(ex));
         }
     }
 
@@ -187,9 +187,10 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
                 request_body_streaming = False;
                 remove data_channel;
                 throw "HTTPCLIENT-NOT-READY",
-                    "connection is not ready for async streaming request";
+                    "connection is not ready for async streaming request", getNotReadyArg();
             }
             timeout ready_wait = getReadyWait();
+            int wait_start = clock_get_monotonic_us();
             # resets the streaming state of the request when its wait for the connection ends it
             code reset = sub () {
                 streaming = False;
@@ -209,7 +210,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
             if (!ready) {
                 reset();
                 # the reservation is released; the connection keeps connecting for other waiters (#6429, #6430)
-                throwConnectWaitExpired(ready_wait);
+                throwConnectWaitExpired(ready_wait, wait_start);
             }
         }
 
@@ -228,6 +229,8 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         log(LoggerLevel::DEBUG, "starting streaming request: %s %s (body_streaming=%y)",
             method, http_client_diagnostic_target(path), body_streaming);
 
+        # test hook (a debug build of the library only; see HttpClientStreamHandle::dbgSetBeforeSubmitHook())
+        callBeforeSubmitHookIfSet();
         bool cancelled;
         try {
             cancelled = recordSubmittedStream(h1conn.submitRequestStreaming(method, path, headers, body,
@@ -284,6 +287,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
         # Wait for connection to become ready
         if (!conn.isReady()) {
             timeout ready_wait = getReadyWait();
+            int wait_start = clock_get_monotonic_us();
             # resets the streaming state of the request when its wait for the connection ends it
             code reset = sub () {
                 streaming = False;
@@ -301,7 +305,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
             if (!ready) {
                 reset();
                 # the reservation is released; the connection keeps connecting for other waiters (#6429, #6430)
-                throwConnectWaitExpired(ready_wait);
+                throwConnectWaitExpired(ready_wait, wait_start);
             }
         }
 

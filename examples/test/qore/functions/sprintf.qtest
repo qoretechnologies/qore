@@ -28,6 +28,7 @@ public class YamlObj {
 
 public class SprintfTest inherits QUnit::Test {
     constructor() : Test("Sprintf test", "1.0") {
+        addTestCase("explicit float conversions", \floatConversions());
         addTestCase("separators", \separators());
         addTestCase("broken sprintf test", \brokenSprintf());
         addTestCase("Test 1", \test(), NOTHING);
@@ -40,6 +41,18 @@ public class SprintfTest inherits QUnit::Test {
 
         # Return for compatibility with test harness that checks return value.
         set_return_value(main());
+    }
+
+    #! A floating-point conversion has exactly the requested precision and padding (qore#9482).
+    floatConversions() {
+        assertEq("92|1E+10|inf|INF|1.50|1e+10",
+            sprintf("%.0f|%.0E|%f|%F|%.2f|%.0e", 91.67, 1e10, @inf@, @inf@, 1.5, 1e10));
+        assertEq("x,+0092|-0   |42|1E+10", vsprintf("x,%+05.0F|%-5.0f|%g|%G", (91.67, -0.0, 42.0, 1e10)));
+        assertEq("0x1p+0|0X1P+0", sprintf("%.0a|%.0A", 1.0, 1.0));
+        assertEq("92|92|92", sprintf("%.0f|%.0f|%.0f", 91.67n, 92, 91.67));
+        assertEq("92|-INF", sprintf_bounded("%.0f|%F", 91.67, -@inf@));
+        assertEq("1E+10|42", vsprintf_bounded("%.0E|%g", (1e10, 42.0)));
+        assertEq("42.0|42.0|42", sprintf("%s|%n|%g", 42.0, 42.0, 42.0));
     }
 
     #! The longest field widths and precisions are formatted, or raise an exception when their output cannot be

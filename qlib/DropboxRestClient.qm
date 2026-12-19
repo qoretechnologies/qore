@@ -29,7 +29,7 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.8
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 %requires json
@@ -359,7 +359,9 @@ public class DropboxRestClient inherits RestClient::RestClient, DropboxRestClien
         content_lock.lock();
         on_exit content_lock.unlock();
         if (!content) {
-            content = cast<DropboxRestClient>(copyWithUrl(ContentUrl));
+            # the content host is another origin: the TLS opt-out, pin and client certificate of this client apply only to
+            # its own (qore#9124)
+            content = cast<DropboxRestClient>(copyForOtherOrigin(ContentUrl));
         }
         return content;
     }
@@ -427,7 +429,9 @@ public class DropboxRestClientIo inherits RestClientIo::RestClientIo, DropboxRes
         content_lock.lock();
         on_exit content_lock.unlock();
         if (!content) {
-            content = cast<DropboxRestClientIo>(copyWithUrl(ContentUrl));
+            # the content host is another origin: the TLS opt-out, pin and client certificate of this client apply only to
+            # its own (qore#9124)
+            content = cast<DropboxRestClientIo>(copyForOtherOrigin(ContentUrl));
         }
         return content;
     }
@@ -579,10 +583,14 @@ public class DropboxRestConnection inherits RestClient::RestConnection {
         See @ref ConnectionProvider::AbstractConnection::constructor() for \c attributes and \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description,
+                RestConnection::selectEndpointUrl(url, DefaultUrl, NOTHING, name), attributes, options) {
     }
 
     #! Creates the DropboxRestConnection object
@@ -596,18 +604,14 @@ public class DropboxRestConnection inherits RestClient::RestConnection {
     }
 
     #! Returns config with the correct URL
-    /** Dropbox is a single-tenant SaaS API reached at one fixed host, so a URL is neither required from the user
-        nor useful to vary; anything else would produce requests that cannot be signed or served
+    /** The default host is used for a placeholder URL.
 
         @param config the configuration supplied by the caller
 
         @return the configuration with the Dropbox URL applied
     */
     private static hash<auto> getConfig(hash<auto> config) {
-        if (!config.url || config.url != DefaultUrl) {
-            config.url = DefaultUrl;
-        }
-        return config;
+        return RestConnection::endpointConfig(config, DefaultUrl);
     }
 
     #! Returns \c "dropbox"

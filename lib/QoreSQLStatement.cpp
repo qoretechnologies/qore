@@ -495,6 +495,10 @@ int QoreSQLStatement::prepareIntern(ExceptionSink* xsink) {
 }
 
 int QoreSQLStatement::prepare(const QoreString& n_str, const QoreListNode* args, ExceptionSink* xsink) {
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return -1;
+    }
     DBActionHelper dba(*this, xsink);
     if (!dba)
         return -1;
@@ -509,6 +513,10 @@ int QoreSQLStatement::prepare(const QoreString& n_str, const QoreListNode* args,
 }
 
 int QoreSQLStatement::prepareRaw(const QoreString& n_str, ExceptionSink* xsink) {
+    // SQL text of code whose sandbox refuses it (qore#9135)
+    if (qore_check_caller_raw_sql(xsink)) {
+        return -1;
+    }
     DBActionHelper dba(*this, xsink);
     if (!dba)
         return -1;

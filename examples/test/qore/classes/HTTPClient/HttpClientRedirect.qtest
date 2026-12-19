@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof before handling client connections
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -30,6 +31,7 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires ../../../TestSocketDir.qm
 %requires Util
@@ -39,6 +41,7 @@
 %requires HttpServer
 %requires AsyncSocketIo
 %requires ../../../TestCertificates.qm
+%requires ../../../RefusedQuicPort.qm
 
 %exec-class HttpClientRedirectTest
 
@@ -248,6 +251,9 @@ class TlsResettingPeer {
             } catch (hash<ExceptionInfo> ex) {
                 # the listener was closed
                 return;
+            }
+            if (TestConnectionCount::rejectForeign(s)) {
+                continue;
             }
             string id;
             {
@@ -1042,11 +1048,9 @@ public class HttpClientRedirectTest inherits QUnit::Test {
         hash<SocketPollResultInfo> result = execOp(hc, hc.startPollSendRecv("GET", "/ctl-bad"), False);
         assertEq("HTTP-CLIENT-UNKNOWN-PROTOCOL", result.ex.err);
         # a connection failure for the redirect target is reported by the controller
-        Socket closed_listener();
-        closed_listener.bind("127.0.0.1:0");
-        int closed_port = closed_listener.getSocketInfo().port;
-        closed_listener.close();
-        peer_a.setRedirect("/ctl-refused", 302, sprintf("http://127.0.0.1:%d/x", closed_port));
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        peer_a.setRedirect("/ctl-refused", 302, sprintf("http://127.0.0.1:%d/x", refused.port));
         result = execOp(hc, hc.startPollSendRecv("GET", "/ctl-refused"), False);
         assertTrue(exists result.ex);
         assertEq("GET /ok", hc.get("/ok"));
@@ -1188,7 +1192,7 @@ public class HttpClientRedirectTest inherits QUnit::Test {
         on_exit {
             listener.close();
         }
-        *Socket s = listener.accept(20s);
+        *Socket s = TestConnectionCount::acceptOwn(listener, 20s);
         if (!s) {
             served.push("<no connection>");
             return;

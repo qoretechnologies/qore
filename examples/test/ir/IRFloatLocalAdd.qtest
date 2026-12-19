@@ -19,8 +19,10 @@
 #! += on float locals in native code
 /** <tt>local += value</tt> on a local declared \c float of the frame is a native float add (AddAssignFloat) when the
     value is proven to be a float, an int or a bool: a constant, a typed arithmetic result, a typed local, or the call
-    of a user function or static method whose variant is fixed at parse time and returns float.  Every other float
-    lvalue and operand takes the generic lvalue path (qore_rt_lv_path_compound()).  The scenario must print in every
+    of a user function or static method whose variant is fixed at parse time and returns float; and, for a local known
+    to be assigned, the result of a call without arguments through a code<float()> local, which AddAssignFloat
+    converts as += does (a char as its one-character string).  Every other float lvalue and operand takes the generic
+    lvalue path (qore_rt_lv_path_compound()).  The scenario must print in every
     tier and as a compiled executable what the AST tier prints, with and without the native add (including -0.0,
     infinities, NaN, overflow, int rounding and no fused multiply-add); the LLVM IR of the functions shows where the
     lvalue path is used.
@@ -43,16 +45,16 @@ class IRFloatLocalAddTest inherits QUnit::Test {
         #! the functions whose += is a native float add
         const Native = ("localAdd", "constantAdd", "intAdd", "boolAdd", "falseAdd", "productAdd", "callAdd",
             "loopAdd", "resultAdd", "unassignedAdd", "unassignedLoopAdd", "selfAdd", "badReturnAdd",
-            "unassignedResult", "tryAdd");
+            "unassignedResult", "tryAdd", "callbackAdd");
 
         #! the functions whose += takes the lvalue path: operands read from a global and a thread-local variable,
         #! whose parse does not prove them assigned, a call whose variant is chosen at runtime, a call of another
         #! Program's function, a local that remove leaves without a value, an optional and a soft float, an untyped
-        #! operand, a callback's result (its signature does not prove the value), a reference, a thread-local
-        #! variable, a local passed by reference in the operand; the += of capturedAdd() and otherThreadAdd() is in a
-        #! closure, whose LLVM function has no name of its own to look for
+        #! operand, a reference, a thread-local variable, a local passed by reference in the operand; the += of
+        #! capturedAdd() and otherThreadAdd() is in a closure, whose LLVM function has no name of its own to look for
+        #! (callbackAdd() adds a callback's result natively, converting a char as += does: see IRFloatCallbackAdd)
         const Generic = ("variableAdd", "overloadAdd", "moduleAdd", "removedAdd", "optionalAdd", "softAdd",
-            "mixedAdd", "callbackAdd", "referenceAdd", "threadLocalAdd", "rhsChangesLocal");
+            "mixedAdd", "referenceAdd", "threadLocalAdd", "rhsChangesLocal");
     }
 
     constructor() : QUnit::Test("IRFloatLocalAddTest", "1.0", \ARGV) {
@@ -80,44 +82,44 @@ class IRFloatLocalAddTest inherits QUnit::Test {
 
     testAst() {
         list<string> lines = astOutput().split("\n");
-        assertEq("local -0.0: 0.0 -0.0 1.5 -1.5 1.7976931348623157e+308 -1.7976931348623157e+308 "
-            "4.9406564584124654e-324 inf.0 -inf.0 nan", lines[1]);
+        assertEq("local -0: 0 -0 1.5 -1.5 1.7976931348623157e+308 -1.7976931348623157e+308 "
+            "4.9406564584124654e-324 inf -inf nan", lines[1]);
         assertEq("local 1.7976931348623157e+308: 1.7976931348623157e+308 1.7976931348623157e+308 "
-            "1.7976931348623157e+308 1.7976931348623157e+308 inf.0 0.0 1.7976931348623157e+308 inf.0 -inf.0 nan",
+            "1.7976931348623157e+308 1.7976931348623157e+308 inf 0 1.7976931348623157e+308 inf -inf nan",
             lines[4]);
-        assertEq("local inf.0: inf.0 inf.0 inf.0 inf.0 inf.0 inf.0 inf.0 inf.0 nan nan", lines[7]);
+        assertEq("local inf: inf inf inf inf inf inf inf inf nan nan", lines[7]);
         assertEq("local nan: nan nan nan nan nan nan nan nan nan nan", lines[9]);
-        assertEq("constant: 2.5 2.5 4.0 1.0 1.7976931348623157e+308 -1.7976931348623157e+308 2.5 inf.0 "
-            "-inf.0 nan", lines[10]);
-        assertEq("int: 6.0 6.0 7.5 4.5 1.7976931348623157e+308 -1.7976931348623157e+308 6.0 inf.0 -inf.0 "
-            "nan 9007199254740992.0 -9.2233720368547758e+18", lines[11]);
-        assertEq("zero: 0.0 0.0 -0.0", lines[12]);
-        assertEq("bool: 1.0 1.0 2.5 -0.5 1.7976931348623157e+308 -1.7976931348623157e+308 1.0 inf.0 -inf.0 "
+        assertEq("constant: 2.5 2.5 4 1 1.7976931348623157e+308 -1.7976931348623157e+308 2.5 inf "
+            "-inf nan", lines[10]);
+        assertEq("int: 6 6 7.5 4.5 1.7976931348623157e+308 -1.7976931348623157e+308 6 inf -inf "
+            "nan 9007199254740992 -9.2233720368547758e+18", lines[11]);
+        assertEq("zero: 0 0 -0", lines[12]);
+        assertEq("bool: 1 1 2.5 -0.5 1.7976931348623157e+308 -1.7976931348623157e+308 1 inf -inf "
             "nan", lines[13]);
-        assertEq("product: 0.0 0.0", lines[14]);
+        assertEq("product: 0 0", lines[14]);
         assertEq("call: 65542.75 65542.75 65544.25 65541.25 1.7976931348623157e+308 "
-            "-1.7976931348623157e+308 65542.75 inf.0 -inf.0 nan", lines[15]);
-        assertEq("loop: -0.0 32923.199999999924 inf.0", lines[16]);
-        assertEq("result: 1.75 3.0 2.0 -0.0 1.0 -0.0", lines[17]);
-        assertEq("unassigned: 0.0 2.5 0.0 <nothing null>", lines[18]);
-        assertEq("self: 3.0 6.0 5.0 -0.0 6.0 2.0", lines[19]);
-        assertEq("variables: 2.0 4.5 1.5 0.5 3.0 -0.0", lines[20]);
-        assertEq("bad-return: 3.5 <string \"ok\"> 2.0 <string \"ok\"> 1.5 <string \"RUNTIME-TYPE-ERROR\"> "
+            "-1.7976931348623157e+308 65542.75 inf -inf nan", lines[15]);
+        assertEq("loop: -0 32923.199999999924 inf", lines[16]);
+        assertEq("result: 1.75 3 2 -0 1 -0", lines[17]);
+        assertEq("unassigned: 0 2.5 0 <nothing null>", lines[18]);
+        assertEq("self: 3 6 5 -0 6 2", lines[19]);
+        assertEq("variables: 2 4.5 1.5 0.5 3 -0", lines[20]);
+        assertEq("bad-return: 3.5 <string \"ok\"> 2 <string \"ok\"> 1.5 <string \"RUNTIME-TYPE-ERROR\"> "
             "1.5 <string \"RUNTIME-TYPE-ERROR\">", lines[21]);
-        assertEq("unassigned-result: 0.0 0.0 2.5 2.5", lines[22]);
+        assertEq("unassigned-result: 0 0 2.5 2.5", lines[22]);
         assertEq("try: 5.5 <string \"ok\"> 1.5 <string \"FLOAT-ADD-STEP\">", lines[23]);
-        assertEq("overload: 4.0 2.5", lines[24]);
-        assertEq("module: 3.0 1.5", lines[25]);
-        assertEq("removed: 0.0 2.5", lines[26]);
-        assertEq("optional: 0.0 2.5 4.0", lines[27]);
-        assertEq("soft: 4.0 6.5 0.0", lines[28]);
-        assertEq("mixed: 3.5 4.0 4.0 6.5 0.0 2.5", lines[29]);
-        assertEq("callback: 1.75 3.5 6.5 0.0", lines[30]);
-        assertEq("reference: 4.0 4.0", lines[31]);
+        assertEq("overload: 4 2.5", lines[24]);
+        assertEq("module: 3 1.5", lines[25]);
+        assertEq("removed: 0 2.5", lines[26]);
+        assertEq("optional: 0 2.5 4", lines[27]);
+        assertEq("soft: 4 6.5 0", lines[28]);
+        assertEq("mixed: 3.5 4 4 6.5 0 2.5", lines[29]);
+        assertEq("callback: 1.75 3.5 6.5 0", lines[30]);
+        assertEq("reference: 4 4", lines[31]);
         assertEq("captured: 6.5", lines[32]);
-        assertEq("thread-local: 4.0 4.0", lines[33]);
-        assertEq("other-thread: 1000.0", lines[34]);
-        assertEq("rhs-changes-local: 10.0", lines[35]);
+        assertEq("thread-local: 4 4", lines[33]);
+        assertEq("other-thread: 1000", lines[34]);
+        assertEq("rhs-changes-local: 10", lines[35]);
         assertEq(36, lines.size());
     }
 

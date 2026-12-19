@@ -10,6 +10,9 @@ class RestDiagnosticsTest inherits QUnit::Test {
     constructor() : Test("REST diagnostics credential redaction", "1.0") {
         addTestCase("nested errors redact headers and echoed credentials", \redactionTest());
         addTestCase("headers named like credentials and declared headers are sensitive", \sensitiveNameTest());
+        addTestCase("URL-bearing headers have their user information and sensitive query values masked",
+            \urlHeaderTest());
+        addTestCase("URLs in other strings have their user information masked outside of bodies", \textUrlTest());
         set_return_value(main());
     }
     private redactionTest() {
@@ -84,5 +87,77 @@ class RestDiagnosticsTest inherits QUnit::Test {
         # the credential of a header with a scheme is replaced on its own too
         assertEq("rejected <redacted>", RestDiagnostics::redact("rejected custom-credential",
             {"X-Custom-Token": "Custom custom-credential"}));
+    }
+
+    #! the user information of a URL in a URL-bearing header is masked whole, the values of sensitive query
+    #! parameters are masked, and the other query values are kept (qore#8885)
+    private urlHeaderTest() {
+        string pw = "ab c\"d8885";
+        hash<auto> safe = RestDiagnostics::redact({
+            "status_code": 302,
+            "headers": {
+                "Location": "https://user:" + pw + "@h.invalid/x?token=t8885&page=2",
+                "Link": ("<http://user:" + pw + "@h.invalid/a?page=3>; rel=next",),
+                "Refresh": "0; url=http://user:" + pw + "@h.invalid/r",
+                "X-Other": "page=4",
+            },
+            "redirects": ({"location": "/missing?sig=s8885&page=3"},),
+            "body": {"location": "body-location"},
+        });
+        assertEq("https://<masked>@h.invalid/x?token=<masked>&page=2", safe.headers.Location);
+        assertEq(("<http://<masked>@h.invalid/a?page=3>; rel=next",), safe.headers.Link);
+        assertEq("0; url=http://<masked>@h.invalid/r", safe.headers.Refresh);
+        assertEq("page=4", safe.headers."X-Other");
+        assertEq("/missing?sig=<masked>&page=3", safe.redirects[0].location);
+        assertEq("body-location", safe.body.location, "a body value is not a header");
+    }
+
+    #! the user information of a URL in a string that is not the value of a URL header (qore#9392)
+    private textUrlTest() {
+        string secret = "DIAGTXTSECRET";
+        foreach string pw in (secret, "ab " + secret, "ab\"" + secret, "a<b>" + secret, "ab@" + secret,
+                "ab>, " + secret) {
+            string url = sprintf("http://user:%s@h.invalid/x", pw);
+            hash<auto> resp = {
+                "status_code": 404,
+                "headers": {
+                    "X-Location": url,
+                    "Content-Disposition": "attachment; filename=\"" + url + "\"",
+                    "Link": "<" + url + ">; rel=next",
+                },
+                "message": "moved to " + url,
+                "errors": ({"reason": "see " + url},),
+                "raw": binary("see " + url),
+                "body": {"url": url},
+            };
+            hash<auto> safe = RestDiagnostics::redact(resp);
+            assertEq(-1, sprintf("%y", safe - "body").find(secret), sprintf("password %y", pw));
+            assertEq("http://<masked>@h.invalid/x", safe.headers."X-Location", sprintf("X-Location (%y)", pw));
+            assertEq("moved to http://<masked>@h.invalid/x", safe.message, sprintf("message (%y)", pw));
+            assertEq("see http://<masked>@h.invalid/x", safe.errors[0].reason, sprintf("nested (%y)", pw));
+            assertEq("see http://<masked>@h.invalid/x", safe.raw.toString(), sprintf("binary (%y)", pw));
+            # a body is the caller's data, as in the info hash given back to the caller
+            assertEq(url, safe.body.url, sprintf("body (%y)", pw));
+            assertEq("<a href=\"" + url + "\">", RestDiagnostics::redact({"response-body": "<a href=\"" + url
+                + "\">"})."response-body", sprintf("response-body (%y)", pw));
+            # a header or trailer named like a body key, in a hash of fields
+            foreach string fields in ("headers", "response-headers", "response-headers-raw", "trailers",
+                    "request_headers") {
+                foreach string name in ("body", "Body", "response-body") {
+                    hash<auto> masked = RestDiagnostics::redact({fields: {name: url}});
+                    assertEq("http://<masked>@h.invalid/x", masked{fields}{name}, sprintf("%s %s (%y)", fields, name,
+                        pw));
+                }
+            }
+            # the forms of URLs after a special scheme without "//"
+            foreach string form in ("http:u:%s@h.invalid/x", "http:/u:%s@h.invalid/x", "HTTP:\\u:%s@h.invalid/x") {
+                assertEq(-1, sprintf("%y", RestDiagnostics::redact({"x-info": sprintf(form, pw)})).find(secret),
+                    sprintf("%s (%y)", form, pw));
+            }
+            # a masked binary value stays binary
+            assertEq(Type::Binary, safe.raw.type(), sprintf("binary type (%y)", pw));
+        }
+        # a binary value without a URL with user information is kept as it is
+        assertEq(<0102>, RestDiagnostics::redact({"raw": <0102>}).raw);
     }
 }

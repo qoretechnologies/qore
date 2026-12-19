@@ -41,6 +41,7 @@
 %requires ServerSentEventHandler
 
 %requires json
+%requires ../../RefusedQuicPort.qm
 
 %exec-class Main
 
@@ -405,10 +406,9 @@ public class Main inherits QUnit::Test {
         handler.requests.get(30s);
 
         # a closed port
-        HttpServer tmp(<HttpServerOptionInfo>{});
-        int closed_port = tmp.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
-        tmp.stop();
-        prov = new ServerSentEventClientDataProvider({"url": "sse://localhost:" + closed_port});
+        RefusedTcpPort refused();
+        on_exit refused.close();
+        prov = new ServerSentEventClientDataProvider({"url": "sse://127.0.0.1:" + refused.port});
         assertThrows("HTTPCLIENT-CONNECT-ERROR", \prov.observersReady());
         assertEq(0, handler.requests.size());
     }

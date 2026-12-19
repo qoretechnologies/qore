@@ -115,6 +115,10 @@ static int check_expression_declaration(int first_line, int last_line, int first
     do {                                                        \
         (Current).native_parse_info = {};                        \
         (Current).has_semantic_policy = false;                   \
+        (Current).local_decl = false;                            \
+        (Current).global_decl = false;                           \
+        (Current).implicit_lo = -1;                              \
+        (Current).implicit_hi = -1;                              \
         if (N) {                                                \
             (Current).first_line = YYRHSLOC(Rhs, 1).first_line; \
             (Current).first_col  = YYRHSLOC(Rhs, 1).first_col;  \
@@ -127,6 +131,20 @@ static int check_expression_declaration(int first_line, int last_line, int first
                     (Current).has_semantic_policy = true;        \
                 }                                               \
                 (Current).native_parse_info.merge(YYRHSLOC(Rhs, yyi).native_parse_info); \
+                if (YYRHSLOC(Rhs, yyi).local_decl) {             \
+                    (Current).local_decl = true;                \
+                }                                               \
+                if (YYRHSLOC(Rhs, yyi).global_decl) {            \
+                    (Current).global_decl = true;               \
+                }                                               \
+                if (YYRHSLOC(Rhs, yyi).implicit_lo >= 0) {       \
+                    if ((Current).implicit_lo < 0 || YYRHSLOC(Rhs, yyi).implicit_lo < (Current).implicit_lo) { \
+                        (Current).implicit_lo = YYRHSLOC(Rhs, yyi).implicit_lo; \
+                    }                                           \
+                    if (YYRHSLOC(Rhs, yyi).implicit_hi > (Current).implicit_hi) { \
+                        (Current).implicit_hi = YYRHSLOC(Rhs, yyi).implicit_hi; \
+                    }                                           \
+                }                                               \
                 if (YYRHSLOC(Rhs, yyi).depth > yydepth) {       \
                     yydepth = YYRHSLOC(Rhs, yyi).depth;         \
                 }                                               \
@@ -760,29 +778,21 @@ public:
         }
     }
 
-    DLLLOCAL static const QoreTypeInfo* inferBaseType(qore_type_t vt) {
-        switch (vt) {
-            case NT_INT:
-                return bigIntTypeInfo;
-            case NT_STRING:
-                return stringTypeInfo;
-            case NT_FLOAT:
-                return floatTypeInfo;
-            case NT_NUMBER:
-                return numberTypeInfo;
-            default:
-                return nullptr;
-        }
-    }
-
     DLLLOCAL void init(const QoreTypeInfo* bt, EnumMemberList* m) {
         checkName();
 
+        // if the base type is taken from the value of the first member, which is an expression, it is set when the
+        // value is evaluated (qore_enum_decl_private::parseInit())
+        bool infer_base_type = false;
         // If no explicit base type, infer from the first member value
         if (!bt && m && !m->members.empty()) {
             for (auto& member : m->members) {
                 if (member->has_value) {
-                    bt = inferBaseType(member->value.getType());
+                    if (member->value.isValue()) {
+                        bt = qore_enum_decl_private::getBaseTypeForValueType(member->value.getType());
+                    } else {
+                        infer_base_type = true;
+                    }
                     break;
                 }
             }
@@ -807,23 +817,26 @@ public:
         // Create the enum declaration
         qore_enum_decl_private* priv = new qore_enum_decl_private(loc);
         enumdecl = priv->newEnumDecl(name->getIdentifier(), bt);
+        // the member value expressions are resolved with the parse options of the declaration (qore#9207)
+        priv->setParseWarnOptions(qore_program_private::getParseWarnOptions(getProgram()));
+        if (infer_base_type) {
+            priv->setInferBaseType();
+        }
 
         // Add members
         if (m) {
             for (auto& member : m->members) {
                 if (member->has_value) {
-                    // Validate that member value type matches enum base type
-                    const QoreTypeInfo* memberType = inferBaseType(member->value.getType());
-                    if (memberType && memberType != bt) {
-                        parse_error(*loc, "enum member '%s' value type '%s' does not match enum base "
-                            "type '%s'", member->name,
-                            QoreTypeInfo::getName(memberType), QoreTypeInfo::getName(bt));
+                    // the type of a literal value is checked here; that of an expression when it is evaluated, as
+                    // are all values if the base type is taken from the value of an expression
+                    if (!infer_base_type && member->value.isValue()) {
+                        priv->parseCheckMemberValueType(member->name, member->value, member->loc);
                     }
                     // Transfer ownership of the value to parseAddMember
                     QoreValue val = member->value;
                     member->value = QoreValue();  // Clear without discarding - we're transferring ownership
                     member->has_value = false;    // Mark as no longer having value
-                    priv->parseAddMember(member->name, val);
+                    priv->parseAddMember(member->name, val, member->loc);
                     // Don't discard - ownership was transferred to parseAddMember
                 } else {
                     // Auto-value not yet supported - need to compute next value based on base type
@@ -934,7 +947,14 @@ struct GVarDecl {
 
     DLLLOCAL virtual void add(qore_ns_private& ns) = 0;
 
-    DLLLOCAL virtual AbstractQoreNode* makeVar() = 0;
+    //! Returns the variable references of the declaration in an expression
+    /** @param discard true if the declaration is in a disabled @debug/@assert statement, which is discarded: then no
+        variable is declared (qore#9184)
+    */
+    DLLLOCAL virtual AbstractQoreNode* makeVar(bool discard) = 0;
+
+    //! Returns a description of the declaration for an error, such as "global variable 'x'" (qore#9359)
+    DLLLOCAL virtual std::string getDesc() const = 0;
 };
 
 struct GVarSingleDecl : public GVarDecl {
@@ -986,7 +1006,24 @@ struct GVarSingleDecl : public GVarDecl {
         delete this;
     }
 
-    DLLLOCAL virtual AbstractQoreNode* makeVar() {
+    DLLLOCAL virtual std::string getDesc() const {
+        std::string rv = type == VT_THREAD_LOCAL ? "thread_local variable '" : "global variable '";
+        rv += name;
+        rv += "'";
+        return rv;
+    }
+
+    DLLLOCAL virtual AbstractQoreNode* makeVar(bool discard) {
+        if (discard) {
+            // the declaration is checked as when it is made, and a reference without a variable, which is never
+            // resolved, is returned
+            qore_root_ns_private::parseCheckDiscardedGlobalVarDef(loc, NamedScope((const char*)name),
+                typeInfo || parseTypeInfo, type, pub);
+            bool has_type = typeInfo || parseTypeInfo;
+            GlobalVarRefNode* gv = new GlobalVarRefNode(loc, takeName(), type, has_type, true);
+            delete this;
+            return gv;
+        }
         GlobalVarRefNode* gv = typeInfo
             ? new GlobalVarRefNode(loc, takeName(), typeInfo, type)
             : new GlobalVarRefNode(loc, takeName(), takeParseTypeInfo(), type);
@@ -1050,6 +1087,10 @@ struct GVarListDecl : public GVarDecl {
         return rv;
     }
 
+    DLLLOCAL virtual std::string getDesc() const {
+        return type == VT_THREAD_LOCAL ? "thread_local variables" : "global variables";
+    }
+
     DLLLOCAL virtual void add(qore_ns_private& ns) {
         QoreParseListNode::nvec_t& vl = l->getValues();
         for (unsigned i = 0; i < vl.size(); ++i) {
@@ -1075,7 +1116,7 @@ struct GVarListDecl : public GVarDecl {
         delete this;
     }
 
-    DLLLOCAL virtual AbstractQoreNode* makeVar() {
+    DLLLOCAL virtual AbstractQoreNode* makeVar(bool discard) {
         l->setVariableList();
         QoreParseListNode::nvec_t& vl = l->getValues();
         for (unsigned i = 0; i < vl.size(); ++i) {
@@ -1084,13 +1125,38 @@ struct GVarListDecl : public GVarDecl {
             VarRefNode* vrn = nullptr;
             if (t == NT_BAREWORD) {
                 BarewordNode* b = n.get<BarewordNode>();
-                GlobalVarRefNode* v = new GlobalVarRefNode(loc, b->takeString(), (const QoreTypeInfo*)nullptr, type);
+                // in a discarded statement, the declaration is checked as when it is made, and a reference without a
+                // variable, which is never resolved, is made
+                if (discard) {
+                    qore_root_ns_private::parseCheckDiscardedGlobalVarDef(loc, NamedScope((const char*)b->str),
+                        false, type, pub);
+                }
+                GlobalVarRefNode* v = discard
+                    ? new GlobalVarRefNode(loc, b->takeString(), type, false, true)
+                    : new GlobalVarRefNode(loc, b->takeString(), (const QoreTypeInfo*)nullptr, type);
                 b->deref();
                 n = vrn = v;
             } else if (t == NT_VARREF) {
                 vrn = n.get<VarRefNode>();
-                if (!vrn->explicitScope()) {
-                    vrn->makeGlobal(type);
+                if (vrn->explicitScope()) {
+                    // an element declared with a scope of its own, such as "thread_local x" in
+                    // "public our (thread_local x, y)", was checked when it was made; when the list is public, it is
+                    // made public, as below
+                    if (discard && pub && vrn->getType() == VT_THREAD_LOCAL) {
+                        qore_root_ns_private::parseCheckDiscardedPublicDecl(vrn->loc, NamedScope(vrn->getName()),
+                            VT_THREAD_LOCAL);
+                    }
+                } else {
+                    if (!discard) {
+                        vrn->makeGlobal(type);
+                    } else {
+                        // the type of a declaration is either unresolved (parse type information) or resolved;
+                        // getTypeInfo() may be called only when it is resolved
+                        VarRefDeclNode* vrdn = dynamic_cast<VarRefDeclNode*>(vrn);
+                        qore_root_ns_private::parseCheckDiscardedGlobalVarDef(vrn->loc,
+                            NamedScope(vrn->getName()), vrdn && (vrdn->getParseTypeInfo() || vrdn->getTypeInfo()),
+                            type, pub);
+                    }
                     vrn->setExplicitScope();
                     //printd(5, "GVarListDecl::makeVar() '%s' t: %d set global with explicit scope\n",
                     //  vrn ? vrn->getName() : "n/a", type);
@@ -1099,7 +1165,7 @@ struct GVarListDecl : public GVarDecl {
 
             // an element declared with another scope, such as "my a" in "public our (my a, b)", is still a local
             // variable reference here; it has already raised a parse error and must not be marked public
-            if (vrn && pub && (vrn->getType() == VT_GLOBAL || vrn->getType() == VT_THREAD_LOCAL)) {
+            if (!discard && vrn && pub && (vrn->getType() == VT_GLOBAL || vrn->getType() == VT_THREAD_LOCAL)) {
                 vrn->setPublic();
             }
         }
@@ -1262,11 +1328,19 @@ static inline MethodVariantBase* new_method_variant(const QoreProgramLocation* l
         if (const_method && !strcmp(name, "memberNotification")) {
             parseException(*loc, "CONST-METHOD-ERROR", "%s() methods cannot be declared const", name);
         }
-        if (mod & OFM_FINAL) {
-            parse_error(*loc, "%s() methods cannot be declared final; they are not inherited anyway", name);
+        // user-defined gates are inherited by subclasses, unless %broken-gate-inheritance is in effect (qore#9375)
+        bool broken_gate_inheritance = (bool)(parse_get_parse_options() & QoreParseOptions::BROKEN_GATE_INHERITANCE);
+        if ((mod & OFM_FINAL) && broken_gate_inheritance) {
+            parse_error(*loc, "%s() methods cannot be declared final while %%broken-gate-inheritance is in effect; "
+                "they are not inherited", name);
         }
         if (is_override) {
-            parse_error(*loc, "%s() methods cannot be declared @override; they are not inherited anyway", name);
+            if (broken_gate_inheritance) {
+                parse_error(*loc, "%s() methods cannot be declared @override while %%broken-gate-inheritance is in "
+                    "effect; they are not inherited", name);
+            } else {
+                parse_error(*loc, "%s() methods cannot be declared @override", name);
+            }
             is_override = false;
         }
     }
@@ -2646,6 +2720,204 @@ static FunctionCallNode* parse_keyword_paren_call(yyscan_t yyscanner, const YYLT
     return qore_make_function_call(kw.semantic_policy, loc, strdup(name), l);
 }
 
+//! Ends a disabled @debug/@assert statement, which was parsed like an enabled one (qore#9184)
+/** The statement is not part of the Program: no code is made from it and nothing in it is evaluated or resolved; the
+    empty statement returned keeps the statement boundaries of the enabled statement, as in
+    "if (c) @debug { ... } else ...".
+
+    The grammar checks the restrictions of the parse options on the constructs of the statement as in an enabled one
+    (parse_check_restriction()), so that the same source gives the same errors in both modes; the check also records
+    the functional domains of the constructs as used by the Program (for the domains of an AOT image), which in a
+    disabled statement over-approximates the domains of the code, as in debug mode, and can only make the loading of
+    an image stricter.  The syntax of the tokens of the statement (native_parse_info) is not passed on to the code
+    that contains it, as the statement is not code, so it does not keep a function that contains it from native
+    execution; a closure in the statement records its syntax in the Program when the closure is reduced, before the
+    statement is, as in debug mode, which the AOT check of the Program (qore_aot_check_parse_options()) reads, so
+    that check can only be stricter for it.
+*/
+static AbstractStatement* parse_discard_debug_statement(yyscan_t yyscanner, YYLTYPE& stmt, const YYLTYPE& first,
+        const YYLTYPE& last) {
+    // the statement is not code of the Program: the syntax of its tokens does not decide whether the code that
+    // contains it can be compiled to native code (as in the Program without the statement)
+    stmt.native_parse_info = {};
+    QoreParseState* state = yyget_extra(yyscanner);
+    // the scanner counted the token; a statement can be reduced only after its token was read
+    assert(state->debug_discard_depth > 0);
+    --state->debug_discard_depth;
+    // the extent of the enabled statement
+    StatementBlock* rv = new StatementBlock(first.first_line, last.last_line);
+    rv->setColumns(first.first_col, last.last_col);
+    return rv;
+}
+
+//! Returns true while a disabled @debug/@assert statement is parsed, which is discarded (qore#9184)
+static bool parse_discarding_debug(yyscan_t yyscanner) {
+    return yyget_extra(yyscanner)->debug_discard_depth > 0;
+}
+
+//! Marks the location of a rule that declares a variable of the given type as that of a local variable declaration
+/** A declaration without "my" is a local variable declaration only with %assume-local; otherwise it refers to a local
+    variable in scope or declares a global variable
+*/
+static void parse_mark_local_decl(YYLTYPE& loc, qore_var_t type) {
+    if (type == VT_LOCAL) {
+        loc.local_decl = true;
+    }
+}
+
+//! Rejects a local variable declaration in the expression of @debug(...) or @assert(...), in either mode (qore#9184)
+/** The variable would be in scope for the rest of the enclosing block only when the statement is enabled, while a
+    disabled statement is discarded, so the code after the statement would refer to another variable in each mode.
+    The check is made by the grammar, before the statement is made or discarded, so a source gives the same error in
+    both modes.
+
+    @param exp the location of the expression of the statement
+
+    @return true if the expression declares a local variable (a parse error has been raised)
+*/
+static bool parse_check_debug_local_decl(const YYLTYPE& exp) {
+    if (exp.local_decl) {
+        parse_error(*qore_program_private::get(*getProgram())->getLocation(exp.first_line, exp.last_line,
+            exp.first_col, exp.last_col), "local variables cannot be declared in the expression of @debug(...) or "
+            "@assert(...), since the statement is discarded when debugging is not enabled, and the variable would "
+            "be in scope after the statement only when debugging is enabled; declare the variable before the "
+            "statement or use a '@debug { ... }' block, which has a scope of its own");
+        return true;
+    }
+    return false;
+}
+
+//! Ends a @debug or @assert statement, enabled or disabled, that the parser reduced (qore#9359)
+static void parse_end_debug_statement(yyscan_t yyscanner) {
+    QoreParseState* state = yyget_extra(yyscanner);
+    // the scanner counted the token; a statement can be reduced only after its token was read
+    assert(state->debug_depth > 0);
+    --state->debug_depth;
+}
+
+//! Returns true while a @debug or @assert statement is parsed, enabled or disabled (qore#9359)
+static bool parse_in_debug_statement(yyscan_t yyscanner) {
+    return yyget_extra(yyscanner)->debug_depth > 0;
+}
+
+//! The reason for the error of a global variable declaration in a @debug or @assert statement (qore#9359)
+#define QORE_DEBUG_GLOBAL_DECL_REASON "since the statement is discarded when debugging is not enabled, and the " \
+    "variable would be declared, and could change what its name refers to in the code of the Program, only when " \
+    "debugging is enabled; declare the variable outside the statement"
+
+//! Rejects a global or thread_local variable declaration in a @debug or @assert statement, in either mode (qore#9359)
+/** A global variable is a variable of the Program wherever it is declared: it would be declared only when the
+    statement is enabled, while a disabled statement is discarded, so a name in the code of the Program (also before
+    the statement and outside its block, such as a constant or a function of the same name) could refer to something
+    else in each mode.  The check is made by the grammar when the declaration is reduced, so a source gives the same
+    error in both modes, also in a block and in a closure in the statement.  The declaration is never registered in
+    the statement, in either mode, and the location is marked, so that an enabled statement is not made.
+
+    @param yyscanner the scanner
+    @param loc the location of the declaration in the grammar
+    @param decl_loc the location of the declaration
+    @param desc the description of the declaration, such as "global variable 'x'"
+
+    @return true if the declaration is in a @debug or @assert statement (a parse error has been raised)
+*/
+static bool parse_check_debug_global_decl(yyscan_t yyscanner, YYLTYPE& loc, const QoreProgramLocation* decl_loc,
+        const char* desc) {
+    if (!parse_in_debug_statement(yyscanner)) {
+        return false;
+    }
+    parse_error(*decl_loc, "%s cannot be declared in a @debug or @assert statement, " QORE_DEBUG_GLOBAL_DECL_REASON,
+        desc);
+    loc.global_decl = true;
+    return true;
+}
+
+//! Marks the location of a rule that declares a variable with a type or as read-only (qore#9184, qore#9359)
+/** With %assume-local, the declaration is a local variable declaration.  Without it, a declaration with a type or
+    "const" and without "my" declares a global variable (an implicit global variable), unless an enclosing rule makes
+    it a local variable (a "my (...)" list, the parameters of a closure, the parameter of a catch block) or an element
+    of a global variable list ("our (...)", "thread_local (...)"), which clear it with parse_clear_implicit_globals();
+    in a @debug or @assert statement, it is recorded, and the statement rejects the declarations that are still
+    pending when it is reduced (parse_check_debug_implicit_globals()), in both modes
+
+    @param yyscanner the scanner
+    @param loc the location of the declaration in the grammar
+    @param type the type of the variable as returned by get_var_type()
+    @param decl_loc the location of the declaration
+    @param name the name of the variable
+    @param dollar true if the name is given with the '$' sign
+*/
+static void parse_mark_typed_decl(yyscan_t yyscanner, YYLTYPE& loc, qore_var_t type,
+        const QoreProgramLocation* decl_loc, const char* name, bool dollar) {
+    if (type == VT_LOCAL) {
+        loc.local_decl = true;
+        return;
+    }
+    if (!parse_in_debug_statement(yyscanner)) {
+        return;
+    }
+    QoreParseState* state = yyget_extra(yyscanner);
+    int i = static_cast<int>(state->debug_implicit_globals.size());
+    state->debug_implicit_globals.push_back({decl_loc, name, dollar, true});
+    loc.implicit_lo = i;
+    loc.implicit_hi = i + 1;
+}
+
+//! Marks the declarations with a type and without "my" of the symbol as not implicit global variables (qore#9359)
+/** Called by the rules that make the declarations of a symbol local variables (a "my (...)" list, the parameters of
+    a closure, the parameter of a catch block) or elements of a global variable list ("our (...)",
+    "thread_local (...)", which raises an error of its own in a statement)
+*/
+static void parse_clear_implicit_globals(yyscan_t yyscanner, const YYLTYPE& sym) {
+    if (sym.implicit_lo < 0) {
+        return;
+    }
+    QoreParseState* state = yyget_extra(yyscanner);
+    assert(sym.implicit_hi <= static_cast<int>(state->debug_implicit_globals.size()));
+    for (int i = sym.implicit_lo; i < sym.implicit_hi; ++i) {
+        state->debug_implicit_globals[i].pending = false;
+    }
+}
+
+//! Rejects the implicit global variable declarations of a @debug or @assert statement, in either mode (qore#9359)
+/** Raises an error at each declaration with a type and without "my" in the symbol that no enclosing rule has made a
+    local variable or an element of a global variable list; the error is the same in both modes, as the statement
+    is parsed with the same grammar in both
+
+    @param yyscanner the scanner
+    @param sym the location of the expression or the block of the statement
+
+    @return true if an error has been raised
+*/
+static bool parse_check_debug_implicit_globals(yyscan_t yyscanner, const YYLTYPE& sym) {
+    if (sym.implicit_lo < 0) {
+        return false;
+    }
+    QoreParseState* state = yyget_extra(yyscanner);
+    assert(sym.implicit_hi <= static_cast<int>(state->debug_implicit_globals.size()));
+    bool rv = false;
+    for (int i = sym.implicit_lo; i < sym.implicit_hi; ++i) {
+        QoreParseState::DebugImplicitGlobal& d = state->debug_implicit_globals[i];
+        if (!d.pending) {
+            continue;
+        }
+        // an enclosing statement does not report it again
+        d.pending = false;
+        parse_error(*d.loc, "variable '%s%s' is declared with a type and without 'my', which declares a global "
+            "variable without parse option 'assume-local', so it cannot be declared in a @debug or @assert "
+            "statement, " QORE_DEBUG_GLOBAL_DECL_REASON ", or with 'my' in a '@debug { ... }' block",
+            d.dollar ? "$" : "", d.name.c_str());
+        rv = true;
+    }
+    return rv;
+}
+
+//! Reports the invalid form "@debug(exp) { ... }" or "@assert(exp) { ... }" in either mode
+static void parse_invalid_debug_block(const YYLTYPE& loc) {
+    parse_error(*qore_program_private::get(*getProgram())->getLocation(loc.first_line, loc.last_line, loc.first_col,
+        loc.last_col), "invalid @debug/@assert syntax; use '@debug(exp);' or '@debug { ... }', not "
+        "'@debug(exp) { ... }'");
+}
+
 static QoreValue is_rewritable_op(QoreValue n) {
     qore_type_t nt = n.getType();
     if (nt == NT_OPERATOR) {
@@ -2818,7 +3090,10 @@ static AbstractQoreNode* processCall(int sline, int eline, int scol, int ecol, Q
                     $$ = r->makeNewCall(arg_value);
                     //printd(5, "makeNewCall(%p) returned %p (%s)\n", $3, $$, get_type_name($$));
                     if (!$$) {
-                        parseException(*loc, "INVALID-CODE-REFERENCE-CALL", "%s variable '%s' declared as a function reference call", r->getType() == VT_GLOBAL ? "global" : "local", r->getName());
+                        parseException(*loc, "INVALID-CODE-REFERENCE-CALL", "%s variable '%s' declared as a function reference call",
+                            vartype == VT_GLOBAL ? "global"
+                                : (vartype == VT_THREAD_LOCAL ? "thread_local" : "local"),
+                            r->getName());
                     } else {
                         args = nullptr;
                     }
@@ -3029,10 +3304,11 @@ DLLLOCAL void yyerror(YYLTYPE* loc, yyscan_t scanner, const char* str) {
 %token TOK_DO "do"
 %token TOK_TRY "try"
 %token TOK_THROW "throw"
-%token TOK_ASSERT "@assert"
+// true if the statement is enabled (PO_ENABLE_DEBUG when its token was read), false if it is parsed and discarded
+%token <b> TOK_ASSERT "@assert"
 %token TOK_DISCARD "@discard"
-%token TOK_DEBUG "@debug"
-%token TOK_DEBUG_BLOCK "@debug block"
+%token <b> TOK_DEBUG "@debug"
+%token <b> TOK_DEBUG_BLOCK "@debug block"
 %token TOK_CATCH "catch"
 %token TOK_WHERE "where"
 %token TOK_WHILE "while"
@@ -3318,6 +3594,18 @@ DLLLOCAL void yyerror(YYLTYPE* loc, yyscan_t scanner, const char* str) {
 %destructor { if ($$) $$->deref(); } callable_attr_values namespace_decl namespace_decls string QUOTED_WORD DATETIME BINARY IMPLICIT_ARG_REF DOT_KW_IDENTIFIER DOT_HARD_KEYWORD hashdecl_attrs list list_n call_args named_call_args named_arg_list
 %destructor { if ($$) $$->deref(nullptr); } immediate_typed_hash
 %destructor { QoreValue($$).discard(nullptr); } scalar exp exp_n exp_c myexp
+// the token of a statement that error recovery discards no longer starts a statement (qore#9359), and that of a
+// disabled statement no longer starts a statement to discard (qore#9184)
+%destructor {
+    QoreParseState* state = yyget_extra(yyscanner);
+    // every statement is counted (qore#9359)
+    assert(state->debug_depth > 0);
+    --state->debug_depth;
+    if (!$$) {
+        assert(state->debug_discard_depth > 0);
+        --state->debug_discard_depth;
+    }
+} TOK_ASSERT TOK_DEBUG TOK_DEBUG_BLOCK
 
 %code top {
 #if defined(__GNUC__)
@@ -3595,6 +3883,9 @@ gvardecl:
         delete $3;
     }
     | ppub TOK_OUR '(' list ')' {
+        // the elements are elements of the list, which raises an error of its own in a @debug or @assert
+        // statement, not implicit global variables (qore#9359)
+        parse_clear_implicit_globals(yyscanner, @4);
         fix_start_location($1, @$, @2);
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @5.last_line, $1 ? @1.first_col : @2.first_col, @5.last_col);
         $$ = new GVarListDecl(loc, $4, $1);
@@ -3644,6 +3935,9 @@ gvardecl:
         delete $3;
     }
     | ppub TOK_THREAD_LOCAL '(' list ')' {
+        // the elements are elements of the list, which raises an error of its own in a @debug or @assert
+        // statement, not implicit global variables (qore#9359)
+        parse_clear_implicit_globals(yyscanner, @4);
         fix_start_location($1, @$, @2);
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @5.last_line, $1 ? @1.first_col : @2.first_col, @5.last_col);
         $$ = new GVarListDecl(loc, $4, $1, VT_THREAD_LOCAL);
@@ -3952,18 +4246,96 @@ statement:
         $$ = new ExpressionStatement(loc, $3, true);
     }
     | TOK_ASSERT '(' exp ')' ';' {
-        // exp could be: single condition, or list (condition, msg, args...)
-        // AssertStatement handles both cases
-        $$ = AssertStatement::create(@3.semantic_policy, @1.first_line, @4.last_line, $3);
-        $$->setColumns(@1.first_col, @4.last_col);
+        parse_end_debug_statement(yyscanner);
+        // a global variable declaration in the statement has raised its error when it was reduced, and an implicit
+        // global variable declaration raises it here (qore#9359)
+        bool decl_error = parse_check_debug_local_decl(@3);
+        if (parse_check_debug_implicit_globals(yyscanner, @3) || @3.global_decl) {
+            decl_error = true;
+        }
+        if (!$1) {
+            QoreValue($3).discard(nullptr);
+            $$ = parse_discard_debug_statement(yyscanner, @$, @1, @4);
+        } else if (decl_error) {
+            // the statement is not made, as in release mode, so that its declarations do not raise other errors
+            QoreValue($3).discard(nullptr);
+            $$ = new StatementBlock(@1.first_line, @4.last_line);
+            $$->setColumns(@1.first_col, @4.last_col);
+        } else {
+            // exp could be: single condition, or list (condition, msg, args...)
+            // AssertStatement handles both cases
+            $$ = AssertStatement::create(@3.semantic_policy, @1.first_line, @4.last_line, $3);
+            $$->setColumns(@1.first_col, @4.last_col);
+        }
+    }
+    | TOK_ASSERT '(' exp ')' block {
+        parse_end_debug_statement(yyscanner);
+        parse_check_debug_local_decl(@3);
+        parse_check_debug_implicit_globals(yyscanner, @3);
+        parse_check_debug_implicit_globals(yyscanner, @5);
+        parse_invalid_debug_block(@5);
+        QoreValue($3).discard(nullptr);
+        delete $5;
+        if ($1) {
+            $$ = new StatementBlock(@1.first_line, @5.last_line);
+            $$->setColumns(@1.first_col, @5.last_col);
+        } else {
+            $$ = parse_discard_debug_statement(yyscanner, @$, @1, @5);
+        }
     }
     | TOK_DEBUG '(' exp ')' ';' {
-        $$ = new DebugStatement(@1.first_line, @4.last_line, $3);
-        $$->setColumns(@1.first_col, @4.last_col);
+        parse_end_debug_statement(yyscanner);
+        // a global variable declaration in the statement has raised its error when it was reduced, and an implicit
+        // global variable declaration raises it here (qore#9359)
+        bool decl_error = parse_check_debug_local_decl(@3);
+        if (parse_check_debug_implicit_globals(yyscanner, @3) || @3.global_decl) {
+            decl_error = true;
+        }
+        if (!$1) {
+            QoreValue($3).discard(nullptr);
+            $$ = parse_discard_debug_statement(yyscanner, @$, @1, @4);
+        } else if (decl_error) {
+            // the statement is not made, as in release mode, so that its declarations do not raise other errors
+            QoreValue($3).discard(nullptr);
+            $$ = new StatementBlock(@1.first_line, @4.last_line);
+            $$->setColumns(@1.first_col, @4.last_col);
+        } else {
+            $$ = new DebugStatement(@1.first_line, @4.last_line, $3);
+            $$->setColumns(@1.first_col, @4.last_col);
+        }
+    }
+    | TOK_DEBUG '(' exp ')' block {
+        parse_end_debug_statement(yyscanner);
+        parse_check_debug_local_decl(@3);
+        parse_check_debug_implicit_globals(yyscanner, @3);
+        parse_check_debug_implicit_globals(yyscanner, @5);
+        parse_invalid_debug_block(@5);
+        QoreValue($3).discard(nullptr);
+        delete $5;
+        if ($1) {
+            $$ = new StatementBlock(@1.first_line, @5.last_line);
+            $$->setColumns(@1.first_col, @5.last_col);
+        } else {
+            $$ = parse_discard_debug_statement(yyscanner, @$, @1, @5);
+        }
     }
     | TOK_DEBUG_BLOCK statement_or_block {
-        $$ = new DebugStatement(@1.first_line, @2.last_line, $2);
-        $$->setColumns(@1.first_col, @2.last_col);
+        parse_end_debug_statement(yyscanner);
+        // an implicit global variable declaration in the block raises its error here (qore#9359)
+        bool implicit_error = parse_check_debug_implicit_globals(yyscanner, @2);
+        if (!$1) {
+            delete $2;
+            $$ = parse_discard_debug_statement(yyscanner, @$, @1, @2);
+        } else if (@2.global_decl || implicit_error) {
+            // a global variable declaration in the block has raised its error when it was reduced; the statement is
+            // not made, as in release mode, so that its declarations do not raise other errors (qore#9359)
+            delete $2;
+            $$ = new StatementBlock(@1.first_line, @2.last_line);
+            $$->setColumns(@1.first_col, @2.last_col);
+        } else {
+            $$ = new DebugStatement(@1.first_line, @2.last_line, $2);
+            $$->setColumns(@1.first_col, @2.last_col);
+        }
     }
     | TOK_ON_EXIT statement_or_block {
         $$ = new OnBlockExitStatement(@1.first_line, @2.last_line, $2, OBE_Unconditional);
@@ -4219,6 +4591,8 @@ case_code:
 
 try_statement:
     TOK_TRY statement_or_block TOK_CATCH '(' myexp ')' statement_or_block {
+        // the parameter is a local variable of the catch block, not an implicit global variable (qore#9359)
+        parse_clear_implicit_globals(yyscanner, @5);
         char* param = 0;
         const QoreTypeInfo* typeInfo = nullptr;
         QoreParseTypeInfo* parseTypeInfo = nullptr;
@@ -5937,10 +6311,15 @@ exp_c:
             inc_argv_ref();
 
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @2.last_line, $1 ? @1.first_col : @2.first_col, @2.last_col);
-        if ($1)
+        if ($1) {
+            // a local variable declaration, or without %assume-local, an implicit global variable declaration
+            parse_mark_typed_decl(yyscanner, @$, get_var_type(), loc, $2, true);
             $$ = (new VarRefDeclNode(loc, $2, get_var_type(), ParserTypeStruct::getTypeInfo($1), ParserTypeStruct::getParseTypeInfo($1)));
-        else
+        } else {
             $$ = (new VarRefNode(loc, $2, get_var_type()));
+            // with %assume-local, a variable reference without a type declares a local variable when it is parsed
+            parse_mark_local_decl(@$, get_var_type());
+        }
 
         delete $1;
         if (parse_check_parse_option(PO_ALLOW_BARE_REFS))
@@ -5950,10 +6329,15 @@ exp_c:
     | qtypedef SCOPED_VREF {
         fix_start_location($1, @$, @2);
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation($1 ? @1.first_line : @2.first_line, @2.last_line, $1 ? @1.first_col : @2.first_col, @2.last_col);
-        if ($1)
+        if ($1) {
+            // a local variable declaration, or without %assume-local, an implicit global variable declaration
+            parse_mark_typed_decl(yyscanner, @$, get_var_type(), loc, $2, true);
             $$ = (new VarRefDeclNode(loc, $2, get_var_type(), ParserTypeStruct::getTypeInfo($1), ParserTypeStruct::getParseTypeInfo($1)));
-        else
+        } else {
             $$ = (new VarRefNode(loc, $2, get_var_type()));
+            // with %assume-local, a variable reference without a type declares a local variable when it is parsed
+            parse_mark_local_decl(@$, get_var_type());
+        }
 
         delete $1;
         if (parse_check_parse_option(PO_ALLOW_BARE_REFS))
@@ -5977,6 +6361,7 @@ exp_c:
         }
         v->setReadOnlyDecl();
         $$ = v;
+        parse_mark_typed_decl(yyscanner, @$, get_var_type(), loc, v->getName(), true);
         if (parse_check_parse_option(PO_ALLOW_BARE_REFS)) {
             parse_error(*loc, "reference to variable '$%s' with the '$' sign is not allowed when parse option "
                 "'allow-bare-refs' is set", $3);
@@ -5991,6 +6376,7 @@ exp_c:
             ParserTypeStruct::getParseTypeInfo($2));
         v->setReadOnlyDecl();
         $$ = v;
+        parse_mark_typed_decl(yyscanner, @$, get_var_type(), loc, v->getName(), false);
         delete $2;
         if (!parse_check_parse_option(PO_ALLOW_BARE_REFS)) {
             parse_error(*loc, "local variable '%s' declared without '$' prefix, but parse option 'allow-bare-refs' "
@@ -6008,6 +6394,7 @@ exp_c:
         VarRefDeclNode* v = new VarRefDeclNode(loc, $2, get_var_type(), autoTypeInfo);
         v->setReadOnlyDecl();
         $$ = v;
+        parse_mark_typed_decl(yyscanner, @$, get_var_type(), loc, v->getName(), false);
         if (!parse_check_parse_option(PO_ALLOW_BARE_REFS)) {
             parse_error(*loc, "local variable '%s' declared without '$' prefix, but parse option 'allow-bare-refs' "
                 "is not set", $2);
@@ -6016,6 +6403,7 @@ exp_c:
     }
     | uncqtypedef identifier {
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @2.last_line, @1.first_col, @2.last_col);
+        parse_mark_typed_decl(yyscanner, @$, get_var_type(), loc, $2, false);
         $$ = (new VarRefDeclNode(loc, $2, get_var_type(), ParserTypeStruct::getTypeInfo($1), ParserTypeStruct::getParseTypeInfo($1)));
         delete $1;
         if (!parse_check_parse_option(PO_ALLOW_BARE_REFS))
@@ -6026,6 +6414,7 @@ exp_c:
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line,
             @4.last_line, @1.first_col,
             @4.last_col);
+        parse_mark_typed_decl(yyscanner, @$, get_var_type(), loc, $2, false);
         QoreValue decl(new VarRefDeclNode(loc, $2, get_var_type(), ParserTypeStruct::getTypeInfo($1),
             ParserTypeStruct::getParseTypeInfo($1)));
         delete $1;
@@ -6040,6 +6429,7 @@ exp_c:
         VarRefDeclNode* v = new VarRefDeclNode(loc, $3, VT_LOCAL, ParserTypeStruct::getTypeInfo($2), ParserTypeStruct::getParseTypeInfo($2));
         v->setExplicitScope();
         $$ = (v);
+        @$.local_decl = true;
         delete $2;
         if (!parse_check_parse_option(PO_ALLOW_BARE_REFS))
             parse_error(*loc, "local variable '%s' declared without '$' prefix, but parse option 'allow-bare-refs' is not set", $3);
@@ -6053,6 +6443,7 @@ exp_c:
         VarRefNode* v = new VarRefNode(loc, $2, VT_LOCAL);
         v->setExplicitScope();
         $$ = (v);
+        @$.local_decl = true;
         if (!parse_check_parse_option(PO_ALLOW_BARE_REFS))
             parse_error(*loc, "local variable '%s' declared without '$' prefix, but parse option 'allow-bare-refs' is not set", $2);
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
@@ -6071,11 +6462,15 @@ exp_c:
         }
         v->setExplicitScope();
         $$ = (v);
+        @$.local_decl = true;
         if (parse_check_parse_option(PO_ALLOW_BARE_REFS))
             parse_error(*loc, "reference to variable '$%s' with the '$' sign is not allowed when parse option 'allow-bare-refs' is set", $3);
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
     }
     | TOK_MY '(' list ')' {
+        @$.local_decl = true;
+        // the elements are local variables, not implicit global variables (qore#9359)
+        parse_clear_implicit_globals(yyscanner, @3);
         $3->setVariableList();
         QoreParseListNode::nvec_t& vl = $3->getValues();
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @4.last_line, @1.first_col, @4.last_col);
@@ -6112,7 +6507,23 @@ exp_c:
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
     }
     | gvardecl {
-        $$ = ($1->makeVar());
+        // a global variable declaration declares no local variable, also with the forms of local declarations in its
+        // list ("our (int a, int b)")
+        @$.local_decl = false;
+        // in a @debug or @assert statement, a global variable declaration is an error in both modes, and it is never
+        // registered, as in a disabled statement, so that both modes report the same errors (qore#9359)
+        bool in_debug = parse_in_debug_statement(yyscanner);
+        assert(in_debug || !parse_discarding_debug(yyscanner));
+        std::string desc;
+        const QoreProgramLocation* decl_loc = $1->loc;
+        if (in_debug) {
+            desc = $1->getDesc();
+        }
+        // the declaration is checked against the parse options first, as in a disabled statement
+        $$ = ($1->makeVar(in_debug));
+        if (in_debug) {
+            parse_check_debug_global_decl(yyscanner, @$, decl_loc, desc.c_str());
+        }
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
     }
     | IDENTIFIER
@@ -6650,14 +7061,20 @@ exp_c:
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
     }
     | TOK_SUB '(' myexp ')' return_value block {
+        // the parameters are local variables of the closure, not implicit global variables (qore#9359)
+        parse_clear_implicit_globals(yyscanner, @3);
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @6.last_line, @1.first_col, @6.last_col);
         int ar = get_pop_argv_ref();
         $6->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
+        // a closure has a scope of its own
+        @$.local_decl = false;
         $$ = (new QoreClosureParseNode(loc, new UserClosureFunction($6, @3.first_line, @3.last_line, $3, $5, false, ar > 0 ? QCF_USES_EXTRA_ARGS : QCF_NO_FLAGS)));
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
     }
     | uncqtypedef TOK_SUB '(' myexp ')' block {
+        // the parameters are local variables of the closure, not implicit global variables (qore#9359)
+        parse_clear_implicit_globals(yyscanner, @4);
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @6.last_line, @1.first_col, @6.last_col);
         RetTypeInfo* rt = new RetTypeInfo(ParserTypeStruct::getParseTypeInfo($1), ParserTypeStruct::getTypeInfo($1));
         delete $1;
@@ -6665,10 +7082,14 @@ exp_c:
         int ar = get_pop_argv_ref();
         $6->native_parse_info = @$.native_parse_info;
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
+        // a closure has a scope of its own
+        @$.local_decl = false;
         $$ = (new QoreClosureParseNode(loc, new UserClosureFunction($6, @4.first_line, @4.last_line, $4, rt, false, ar > 0 ? QCF_USES_EXTRA_ARGS : QCF_NO_FLAGS)));
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
     }
     | method_modifiers TOK_SUB '(' myexp ')' return_value block {
+        // the parameters are local variables of the closure, not implicit global variables (qore#9359)
+        parse_clear_implicit_globals(yyscanner, @4);
         QoreStringNodeHolder dmsg($1.deprecation_message);
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @7.last_line, @1.first_col, @7.last_col);
         check_funcmod(loc, $1.mod);
@@ -6681,10 +7102,14 @@ exp_c:
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
         UserClosureFunction* ucf = new UserClosureFunction($7, @4.first_line, @4.last_line, $4, $6, ($1.mod & OFM_SYNCED) != 0, flags);
         set_deprecation_message(ucf->first(), dmsg);
+        // a closure has a scope of its own
+        @$.local_decl = false;
         $$ = (new QoreClosureParseNode(loc, ucf));
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
     }
     | method_modifiers uncqtypedef TOK_SUB '(' myexp ')' block {
+        // the parameters are local variables of the closure, not implicit global variables (qore#9359)
+        parse_clear_implicit_globals(yyscanner, @5);
         QoreStringNodeHolder dmsg($1.deprecation_message);
         const QoreProgramLocation* loc = qore_program_private::get(*getProgram())->getLocation(@1.first_line, @7.last_line, @1.first_col, @7.last_col);
         check_funcmod(loc, $1.mod);
@@ -6701,6 +7126,8 @@ exp_c:
         qore_program_private::get(*getProgram())->recordNativeParseInfo(@$.native_parse_info);
         UserClosureFunction* ucf = new UserClosureFunction($7, @5.first_line, @5.last_line, $5, rt, ($1.mod & OFM_SYNCED) != 0, flags);
         set_deprecation_message(ucf->first(), dmsg);
+        // a closure has a scope of its own
+        @$.local_decl = false;
         $$ = (new QoreClosureParseNode(loc, ucf));
         ParseNode::bindSemanticPolicy($$, @$.semantic_policy);
     }

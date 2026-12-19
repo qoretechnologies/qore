@@ -31,15 +31,31 @@
 // CID_MONGOCURSOR and QC_MONGOCURSOR are defined in QC_MongoCursor.cpp (generated from .qpp)
 
 QoreHashNode* QoreMongoCursor::next(ExceptionSink* xsink) {
+    // every call of the driver holds the client's lock, also against close() in another thread
+    // (qoretechnologies/qore#9298)
+    QoreMongoDriverCall driver_call(driverLock(), xsink);
+    if (!driver_call) {
+        return nullptr;
+    }
+#ifdef DEBUG
+    // the cursor's documents and errors are converted under the lock (see qore_mongo_dbg_cursor_conversions)
+    QoreMongoDbgCursorConversion dbg_cursor_conversion;
+#endif
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(mask.get());
     if (!cursor) {
+        xsink->raiseException("MONGODB-CURSOR-ERROR", "the cursor is closed");
         return nullptr;
     }
 
+    // the document is held by the driver's cursor, so it is converted under the lock: the conversion only creates
+    // values (and releases none but those that it created, on an error), so no Qore code runs (see
+    // QoreMongoClientLock; qoretechnologies/qore#9298)
     const bson_t* doc;
     if (!mongoc_cursor_next(cursor, &doc)) {
         bson_error_t error;
         if (mongoc_cursor_error(cursor, &error)) {
-            xsink->raiseException("MONGODB-CURSOR-ERROR", "cursor error: %s", error.message);
+            mask->raise(xsink, "MONGODB-CURSOR-ERROR", "cursor error", error);
         }
         return nullptr;
     }
@@ -48,6 +64,13 @@ QoreHashNode* QoreMongoCursor::next(ExceptionSink* xsink) {
 }
 
 bool QoreMongoCursor::more(ExceptionSink* xsink) const {
+    // every call of the driver holds the client's lock (qoretechnologies/qore#9298)
+    QoreMongoDriverCall driver_call(driverLock(), xsink);
+    if (!driver_call) {
+        return false;
+    }
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(mask.get());
     if (!cursor) {
         return false;
     }
@@ -56,11 +79,25 @@ bool QoreMongoCursor::more(ExceptionSink* xsink) const {
 }
 
 QoreListNode* QoreMongoCursor::toList(ExceptionSink* xsink) {
+    // every call of the driver holds the client's lock, also against close() in another thread
+    // (qoretechnologies/qore#9298)
+    QoreMongoDriverCall driver_call(driverLock(), xsink);
+    if (!driver_call) {
+        return nullptr;
+    }
+#ifdef DEBUG
+    // the cursor's documents and errors are converted under the lock (see qore_mongo_dbg_cursor_conversions)
+    QoreMongoDbgCursorConversion dbg_cursor_conversion;
+#endif
+    // the driver's log messages in the call are about this client (qoretechnologies/qore#8944)
+    QoreMongoLogScope log_scope(mask.get());
     if (!cursor) {
-        xsink->raiseException("MONGODB-CURSOR-ERROR", "cursor not initialized");
+        xsink->raiseException("MONGODB-CURSOR-ERROR", "the cursor is closed");
         return nullptr;
     }
 
+    // the documents are held by the driver's cursor, so they are converted under the lock, to new values only (see
+    // next())
     ReferenceHolder<QoreListNode> list(new QoreListNode(autoTypeInfo), xsink);
 
     const bson_t* doc;
@@ -74,7 +111,7 @@ QoreListNode* QoreMongoCursor::toList(ExceptionSink* xsink) {
 
     bson_error_t error;
     if (mongoc_cursor_error(cursor, &error)) {
-        xsink->raiseException("MONGODB-CURSOR-ERROR", "cursor error: %s", error.message);
+        mask->raise(xsink, "MONGODB-CURSOR-ERROR", "cursor error", error);
         return nullptr;
     }
 

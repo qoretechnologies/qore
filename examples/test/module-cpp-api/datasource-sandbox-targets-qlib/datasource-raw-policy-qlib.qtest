@@ -208,10 +208,12 @@ bool sub provider_ds(string dsn) {
         return p;
     }
 
-    #! a sandbox that allows every network and filesystem access, so that only the raw policy decides
+    #! a sandbox that allows every network (connections and binds: a bind policy that was not set counts as a network
+    #! restriction) and filesystem access, so that only the raw policy decides
     static SandboxManager open(*bool raw) {
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         sm.setFilesystemDefaultPolicy(True);
         if (exists raw) {
             sm.setRawDatasourcePolicy(raw);
@@ -367,15 +369,15 @@ bool sub provider_ds(string dsn) {
         assertEq(0, DbiTargetProbe::opens(), "the driver did not connect");
 
         # the host deserializes for sandboxed code with a capability: the datasource is the resolver's (the host's)
-        # choice, and the sandboxed code that gets it opens it under its denying sandbox
+        # choice, so the table object that the capability gives is the host's, not the sandboxed code's: the
+        # sandboxed code gets no datasource from it (qore#8977), as from any object that it was only lent
         code cap = SandboxManager::createSystemPolicyCall(auto sub (hash<SerializationInfo> d) {
             return Serializable::deserializeTrusted(d);
         });
-        assertEq(True, call(p, "cap_open", cap, data), "a resolved datasource");
+        assertEq("PERMISSION-DENIED", call(p, "cap_open", cap, data), "a resolved datasource");
         assertEq(1, calls, "the resolver was called");
-        assertEq(True, call(p, "cap_open", cap, pool_data), "a resolved pool");
+        assertEq("PERMISSION-DENIED", call(p, "cap_open", cap, pool_data), "a resolved pool");
         assertEq(2, calls, "the resolver was called");
-        assertTrue(DbiTargetProbe::opens() >= 3, "the driver connected");
 
         # trusted code with no sandbox: the resolver gives the datasource, which sandboxed code opens
         AbstractSqlUtilBase obj = Serializable::deserialize(data);
@@ -418,11 +420,11 @@ bool sub provider_ds(string dsn) {
         assertEq("DATASOURCE-ACCESS-DENIED", governedOpen(p, pool_cfg), "a pool");
         assertEq(0, DbiTargetProbe::opens(), "the driver did not connect");
 
-        # a host deserializer that creates the datasource while code that a denying sandbox governs deserializes
-        # creates it for that code (see "Host APIs that create datasources lazily" in
-        # design/sandbox-raw-datasource-policy.md): refused at open, which SqlUtil reports as a driver error when it
-        # reads the driver's real name
+        # the datasource of a host deserializer holds the host's credentials: code that a sandbox governs restores
+        # no data with it (qore#9385), before the deserializer creates a datasource for it
+        int deser_calls = 0;
         sqlutil_register_ds_deserializer(AbstractDatasource sub (string type, string config) {
+            ++deser_calls;
             return new Datasource(Config);
         });
         {
@@ -433,8 +435,8 @@ bool sub provider_ds(string dsn) {
             } catch (hash<ExceptionInfo> ex0) {
                 ex = ex0;
             }
-            assertEq("DATABASE-DRIVER-ERROR", ex.err, "a datasource of a host deserializer");
-            assertRegex("DATASOURCE-ACCESS-DENIED", ex.desc, "refused at open");
+            assertEq("PERMISSION-DENIED", ex.err, "a datasource of a host deserializer");
+            assertEq(0, deser_calls, "the host deserializer was not called");
             assertEq(0, DbiTargetProbe::opens(), "the driver did not connect");
         }
 

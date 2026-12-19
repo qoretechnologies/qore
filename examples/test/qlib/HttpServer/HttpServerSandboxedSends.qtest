@@ -152,6 +152,7 @@ class HttpServerSandboxedSendsTest inherits QUnit::Test {
         p.parse(TenantSource, "tenant");
         SandboxManager sm();
         sm.setNetworkDefaultPolicy(True);
+        sm.setNetworkBindDefaultPolicy(True);
         p.setSandboxManager(sm);
         return p;
     }

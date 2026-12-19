@@ -107,8 +107,9 @@ public class DataProviderPipelineFactory {
     #! Appends a data processor to the default pipeline
     /** @param processor the data processor to append
         @param custom_id optional custom element ID to use in pipeline metrics instead of the
-               auto-generated "queue_id:element_index" format; when set the element appears in
-               metrics under this ID (e.g. an FSM state key such as "processor1")
+               auto-generated "queue_id:element_index" format; when set to a non-empty string (any one,
+               including \c "0") the element appears in metrics under this ID (e.g. an FSM state key such as
+               "processor1")
         @param element_type element type for metrics; use "mapper" to exclude the element from
                metrics output (default: "processor")
 
@@ -122,8 +123,9 @@ public class DataProviderPipelineFactory {
     /** @param id the queue ID as returned from appendQueue()
         @param processor the data processor to append to the pipeline
         @param custom_id optional custom element ID to use in pipeline metrics instead of the
-               auto-generated "queue_id:element_index" format; when set the element appears in
-               metrics under this ID (e.g. an FSM state key such as "processor1")
+               auto-generated "queue_id:element_index" format; when set to a non-empty string (any one,
+               including \c "0") the element appears in metrics under this ID (e.g. an FSM state key such as
+               "processor1")
         @param element_type element type for metrics; use "mapper" to exclude the element from
                metrics output (default: "processor")
 

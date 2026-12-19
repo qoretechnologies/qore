@@ -122,8 +122,8 @@
  "private:hierarchy" "const" "our" "my" "thread_local" "reexport"] @keyword.modifier
 
 ["new" "cast" "background" "delete" "remove" "exists" "elements" "keys" "shift" "pop" "chomp" "trim" "push"
- "unshift" "splice" "extract" "map" "select" "foldl" "foldr" "find" "in" "where" "iterate" "instanceof" "not"
- "and" "or" "first" "any" "all" "count" "take" "drop" "takewhile" "takeuntil"] @keyword.operator
+ "unshift" "splice" "extract" "map" "select" "foldl" "foldr" "find" "in" "where" "iterate" "instanceof"
+ "first" "any" "all" "count" "take" "drop" "takewhile" "takeuntil"] @keyword.operator
 (find_modifier) @keyword.operator
 
 ["constructor" "destructor" "copy" "context" "summarize" "by" "sortBy" "sortDescendingBy" "@debug" "@assert"

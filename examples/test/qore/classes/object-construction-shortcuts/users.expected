@@ -163,9 +163,9 @@ E0::constructor() frames: get_thread_call_stack:builtin:users.q:56:main < E0::co
 A::constructor(1, "child") governed: False frames: get_thread_call_stack:builtin:users.q:28:main < A::constructor:user:child:1:other < make:user:<builtin>:-1:other < Program::callFunction:builtin:users.q:211:main
 child sandboxed: False: 1 "child"
 E0::constructor() frames: get_thread_call_stack:builtin:users.q:56:main < E0::constructor:user:child:2:main < make_e:user:<builtin>:-1:other < Program::callFunction:builtin:users.q:213:main
-A::constructor(0, "child") governed: True frames: get_thread_call_stack:builtin:users.q:28:main < A::constructor:user:child:1:other < make:user:<builtin>:-1:other < Program::callFunction:builtin:users.q:211:main
+A::constructor(0, "child") governed: True frames: get_thread_call_stack:builtin:<builtin>:-1:other < A::constructor:user:child:1:other < make:user:<builtin>:-1:other < Program::callFunction:builtin:<builtin>:-1:other
 child sandboxed: True: 0 "child"
-E0::constructor() frames: get_thread_call_stack:builtin:users.q:56:main < E0::constructor:user:child:2:main < make_e:user:<builtin>:-1:other < Program::callFunction:builtin:users.q:213:main
-A::constructor(1, "child") governed: True frames: get_thread_call_stack:builtin:users.q:28:main < A::constructor:user:child:1:other < make:user:<builtin>:-1:other < Program::callFunction:builtin:users.q:211:main
+E0::constructor() frames: get_thread_call_stack:builtin:<builtin>:-1:other < E0::constructor:user:<builtin>:-1:other < make_e:user:<builtin>:-1:other < Program::callFunction:builtin:<builtin>:-1:other
+A::constructor(1, "child") governed: True frames: get_thread_call_stack:builtin:<builtin>:-1:other < A::constructor:user:child:1:other < make:user:<builtin>:-1:other < Program::callFunction:builtin:<builtin>:-1:other
 child sandboxed: True: 1 "child"
-E0::constructor() frames: get_thread_call_stack:builtin:users.q:56:main < E0::constructor:user:child:2:main < make_e:user:<builtin>:-1:other < Program::callFunction:builtin:users.q:213:main
+E0::constructor() frames: get_thread_call_stack:builtin:<builtin>:-1:other < E0::constructor:user:<builtin>:-1:other < make_e:user:<builtin>:-1:other < Program::callFunction:builtin:<builtin>:-1:other

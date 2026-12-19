@@ -377,10 +377,21 @@ public:
         parse_context.lvids = 0;
     }
 
+    //! Returns the Program that compiled this statement block, if known (qore#9219)
+    DLLLOCAL QoreProgram* getCodeProgram() const {
+        return code_pgm;
+    }
+
+    //! Records the Program that compiled this statement block (qore#9219)
+    DLLLOCAL void setCodeProgram(QoreProgram* pgm) {
+        code_pgm = pgm;
+    }
+
 protected:
     statement_list_t statement_list;
     block_list_t on_block_exit_list;
     LVList* lvars = nullptr;
+    QoreProgram* code_pgm = nullptr;
     //! true once the block has been parse-initialized; the analysis of the code that calls the function, method or
     //! closure of the block reads it (issue #5940)
     bool parse_initialized = false;
@@ -751,13 +762,25 @@ private:
 class CatchExceptionHelper {
 private:
     QoreException* e;
+    //! the sink of the exception handled before, set again when the handler ends
+    ExceptionSink* sink;
 
 public:
-    DLLLOCAL CatchExceptionHelper(QoreException* n_e) : e(catch_swap_exception(n_e)) {
+    //! for a catch block: \a n_e is held by no sink
+    DLLLOCAL CatchExceptionHelper(QoreException* n_e) : e(catch_swap_exception(n_e)),
+            sink(catch_swap_exception_sink(nullptr)) {
+    }
+
+    //! for an on_error handler: \a n_e is the first exception of \a n_sink, whose chain is the rest of the sink, which
+    //! Qore::set_exception_chain() changes with it (qore#8755)
+    DLLLOCAL CatchExceptionHelper(QoreException* n_e, ExceptionSink* n_sink) : e(catch_swap_exception(n_e)),
+            sink(catch_swap_exception_sink(n_sink)) {
+        assert(n_sink);
     }
 
     DLLLOCAL ~CatchExceptionHelper() {
-        catch_swap_exception(e);
+        catch_swap_exception_sink(sink);
+        catch_restore_exception(e);
     }
 };
 

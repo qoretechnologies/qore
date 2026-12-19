@@ -3,7 +3,10 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # The record update and delete methods of AbstractDataProvider raise a sandbox or security policy denial with its own
-# code, and wrap any other error in UPDATE-RECORDS-ERROR or DELETE-RECORDS-ERROR as before (qore#8947).
+# code, and wrap any other error in UPDATE-RECORDS-ERROR or DELETE-RECORDS-ERROR as before (qore#8947), and
+# hash<DataProviderExpression> arguments dispatch directly to the *hash<DataProviderExpression> overloads of
+# updateRecords(), deleteRecords(), searchRecords(), searchRecordsBulk(), requestSearchRecords(), and
+# provider *Impl methods (qore#8993).
 
 %modern
 %enable-all-warnings
@@ -15,8 +18,33 @@
 
 %exec-class UpdateDeleteDenialErrorsTest
 
-#! a data provider whose update and delete operations raise the error that it is given
+#! Minimal record iterator for testing searchRecords / requestSearchRecords dispatch
+class EmptyTestRecordIterator inherits AbstractDataProviderRecordIterator {
+    private bool nextImpl() {
+        return False;
+    }
+
+    hash<auto> getValue() {
+        throw "ITERATOR-ERROR", "no records";
+    }
+
+    bool valid() {
+        return False;
+    }
+
+    *hash<string, AbstractDataField> getRecordType() {
+        return {
+            "id": new QoreDataField("id", "the ID", IntType),
+        };
+    }
+}
+
+#! a data provider whose update and delete operations raise the error that it is given and logs overload dispatch
 class ErrorDataProvider inherits AbstractDataProvider {
+    public {
+        list<string> dispatch_log = ();
+    }
+
     private {
         string err;
     }
@@ -32,6 +60,8 @@ class ErrorDataProvider inherits AbstractDataProvider {
     private hash<DataProviderInfo> getStaticInfoImpl() {
         return <DataProviderInfo>{
             "type": "ErrorDataProvider",
+            "supports_read": True,
+            "supports_request": True,
             "supports_update": True,
             "supports_delete": True,
             "supports_search_expressions": True,
@@ -43,6 +73,41 @@ class ErrorDataProvider inherits AbstractDataProvider {
         return {
             "id": new QoreDataField("id", "the ID", IntType),
         };
+    }
+
+    private *hash<DataProviderExpression> getSearchExpression(*hash<auto> where_cond, *hash<auto> search_options) {
+        push dispatch_log, "getSearchExpression";
+        return AbstractDataProvider::getSearchExpression(where_cond, search_options);
+    }
+
+    private *hash<DataProviderExpression> processSearchParameters(*hash<DataProviderExpression> where_cond,
+            *hash<auto> search_options) {
+        push dispatch_log, "processSearchParameters";
+        return AbstractDataProvider::processSearchParameters(where_cond, search_options);
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<auto> where_cond,
+            *hash<auto> search_options) {
+        push dispatch_log, "searchRecordsImpl:hash";
+        return new EmptyTestRecordIterator();
+    }
+
+    private AbstractDataProviderRecordIterator searchRecordsImpl(*hash<DataProviderExpression> where_cond,
+            *hash<auto> search_options) {
+        push dispatch_log, "searchRecordsImpl:expr";
+        return new EmptyTestRecordIterator();
+    }
+
+    private AbstractDataProviderRecordIterator requestSearchRecordsImpl(auto req, *hash<auto> where_cond,
+            *hash<auto> search_options) {
+        push dispatch_log, "requestSearchRecordsImpl:hash";
+        return new EmptyTestRecordIterator();
+    }
+
+    private AbstractDataProviderRecordIterator requestSearchRecordsImpl(auto req,
+            *hash<DataProviderExpression> where_cond, *hash<auto> search_options) {
+        push dispatch_log, "requestSearchRecordsImpl:expr";
+        return new EmptyTestRecordIterator();
     }
 
     private int updateRecordsImpl(hash<auto> set, *hash<auto> where_cond, *hash<auto> search_options) {
@@ -62,6 +127,7 @@ class UpdateDeleteDenialErrorsTest inherits QUnit::Test {
     constructor() : Test("UpdateDeleteDenialErrors", "1.0") {
         addTestCase("policy denials are raised with their own code", \denialTest());
         addTestCase("other errors are wrapped", \otherErrorTest());
+        addTestCase("searchRecords/searchRecordsBulk/requestSearchRecords expression dispatch", \searchDispatchTest());
         set_return_value(main());
     }
 
@@ -73,18 +139,53 @@ class UpdateDeleteDenialErrorsTest inherits QUnit::Test {
             "args": (<DataProviderFieldReference>{"field": "id"}, 1),
         };
         string desc = err + ": the operation was refused";
-        assertThrows(update_err, update_err == err ? "the operation was refused" : desc, \dp.updateRecords(),
-            ({"id": 2}, {"id": 1}));
-        assertThrows(update_err, update_err == err ? "the operation was refused" : desc, \dp.updateRecords(),
-            ({"id": 2}, exp));
-        assertThrows(update_err, update_err == err ? "the operation was refused" : desc, \dp.updateSingleRecord(),
-            ({"id": 2}, {"id": 1}));
-        assertThrows(update_err, update_err == err ? "the operation was refused" : desc, \dp.updateSingleRecord(),
-            ({"id": 2}, exp));
-        assertThrows(delete_err, delete_err == err ? "the operation was refused" : desc, \dp.deleteRecords(),
-            ({"id": 1},));
-        assertThrows(delete_err, delete_err == err ? "the operation was refused" : desc, \dp.deleteRecords(),
-            (exp,));
+        string expected_update_desc = update_err == err ? "the operation was refused" : desc;
+        string expected_delete_desc = delete_err == err ? "the operation was refused" : desc;
+
+        # *hash<auto> updateRecords overload goes through getSearchExpression()
+        dp.dispatch_log = ();
+        assertThrows(update_err, expected_update_desc, \dp.updateRecords(), ({"id": 2}, {"id": 1}));
+        assertEq(("getSearchExpression",), dp.dispatch_log);
+
+        # *hash<DataProviderExpression> updateRecords overload goes directly to processSearchParameters() (qore#8993)
+        dp.dispatch_log = ();
+        assertThrows(update_err, expected_update_desc, \dp.updateRecords(), ({"id": 2}, exp));
+        assertEq(("processSearchParameters",), dp.dispatch_log);
+
+        dp.dispatch_log = ();
+        assertThrows(update_err, expected_update_desc, sub () { dp.updateRecords({"id": 2}, exp); });
+        assertEq(("processSearchParameters",), dp.dispatch_log);
+
+        dp.dispatch_log = ();
+        assertThrows(update_err, expected_update_desc, \dp.updateRecords(), ({"id": 2}, "@id == 1"));
+        assertEq(("processSearchParameters",), dp.dispatch_log);
+
+        # updateSingleRecord overloads
+        dp.dispatch_log = ();
+        assertThrows(update_err, expected_update_desc, \dp.updateSingleRecord(), ({"id": 2}, {"id": 1}));
+        assertEq(("getSearchExpression",), dp.dispatch_log);
+
+        dp.dispatch_log = ();
+        assertThrows(update_err, expected_update_desc, \dp.updateSingleRecord(), ({"id": 2}, exp));
+        assertEq(("processSearchParameters",), dp.dispatch_log);
+
+        # *hash<auto> deleteRecords overload goes through getSearchExpression()
+        dp.dispatch_log = ();
+        assertThrows(delete_err, expected_delete_desc, \dp.deleteRecords(), ({"id": 1},));
+        assertEq(("getSearchExpression",), dp.dispatch_log);
+
+        # *hash<DataProviderExpression> deleteRecords overload goes directly to processSearchParameters() (qore#8993)
+        dp.dispatch_log = ();
+        assertThrows(delete_err, expected_delete_desc, \dp.deleteRecords(), (exp,));
+        assertEq(("processSearchParameters",), dp.dispatch_log);
+
+        dp.dispatch_log = ();
+        assertThrows(delete_err, expected_delete_desc, sub () { dp.deleteRecords(exp); });
+        assertEq(("processSearchParameters",), dp.dispatch_log);
+
+        dp.dispatch_log = ();
+        assertThrows(delete_err, expected_delete_desc, \dp.deleteRecords(), ("@id == 1",));
+        assertEq(("processSearchParameters",), dp.dispatch_log);
     }
 
     denialTest() {
@@ -99,5 +200,56 @@ class UpdateDeleteDenialErrorsTest inherits QUnit::Test {
         foreach string err in ("TABLE-ERROR", "ACCESS-DENIED-X", "SANDBOX-ERROR-X") {
             checkAll(err, "UPDATE-RECORDS-ERROR", "DELETE-RECORDS-ERROR");
         }
+    }
+
+    searchDispatchTest() {
+        ErrorDataProvider dp("TABLE-ERROR");
+        hash<DataProviderExpression> exp = <DataProviderExpression>{
+            "exp": "==",
+            "args": (<DataProviderFieldReference>{"field": "id"}, 1),
+        };
+        code sr_ref = \dp.searchRecords();
+        code srb_ref = \dp.searchRecordsBulk();
+        code rsr_ref = \dp.requestSearchRecords();
+
+        # searchRecords: plain hash -> getSearchExpression + searchRecordsImpl:expr (getSearchExpression returns DPE)
+        dp.dispatch_log = ();
+        dp.searchRecords({"id": 1});
+        assertEq(("getSearchExpression", "searchRecordsImpl:expr"), dp.dispatch_log);
+
+        # searchRecords: hash<DataProviderExpression> -> processSearchParameters + searchRecordsImpl:expr
+        dp.dispatch_log = ();
+        dp.searchRecords(exp);
+        assertEq(("processSearchParameters", "searchRecordsImpl:expr"), dp.dispatch_log);
+
+        dp.dispatch_log = ();
+        sr_ref(exp);
+        assertEq(("processSearchParameters", "searchRecordsImpl:expr"), dp.dispatch_log);
+
+        # searchRecordsBulk: plain hash vs hash<DataProviderExpression>
+        dp.dispatch_log = ();
+        dp.searchRecordsBulk(100, {"id": 1});
+        assertEq(("getSearchExpression", "searchRecordsImpl:expr"), dp.dispatch_log);
+
+        dp.dispatch_log = ();
+        dp.searchRecordsBulk(100, exp);
+        assertEq(("processSearchParameters", "searchRecordsImpl:expr"), dp.dispatch_log);
+
+        dp.dispatch_log = ();
+        srb_ref(100, exp);
+        assertEq(("processSearchParameters", "searchRecordsImpl:expr"), dp.dispatch_log);
+
+        # requestSearchRecords: plain hash vs hash<DataProviderExpression>
+        dp.dispatch_log = ();
+        dp.requestSearchRecords({"q": 1}, {"id": 1});
+        assertEq(("getSearchExpression", "requestSearchRecordsImpl:expr"), dp.dispatch_log);
+
+        dp.dispatch_log = ();
+        dp.requestSearchRecords({"q": 1}, exp);
+        assertEq(("processSearchParameters", "requestSearchRecordsImpl:expr"), dp.dispatch_log);
+
+        dp.dispatch_log = ();
+        rsr_ref({"q": 1}, exp);
+        assertEq(("processSearchParameters", "requestSearchRecordsImpl:expr"), dp.dispatch_log);
     }
 }

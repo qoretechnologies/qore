@@ -34,6 +34,7 @@
 
 #include <qore/QoreColumnarResult.h>
 
+#include <atomic>
 #include <map>
 
 // internal DBI definitions
@@ -215,6 +216,47 @@ private:
 */
 DLLLOCAL bool qore_ds_is_option_placeholder(const Datasource& ds, const char* name);
 
+//! true once a sandbox refused SQL text to the code that it governs (see QoreSandboxManager::setRawSqlPolicy());
+//! until then no caller is checked (qore#9135)
+DLLLOCAL extern std::atomic<bool> qore_raw_sql_denied;
+
+//! raises DB-SANDBOX-ERROR and returns -1 if the code that gives SQL text may not give it (qore#9135)
+/** The code may give it if the sandboxes that govern it allow it (qore_caller_program_allows_raw_sql()), or if the
+    code that called the builtin that gives the SQL text is the code of a library module (the library writes its SQL
+    itself or decides itself what SQL text it takes from its caller); fails closed
+*/
+DLLLOCAL int qore_check_caller_raw_sql_intern(ExceptionSink* xsink);
+
+//! the one check of SQL text given to a connection or a statement (qore#9135): free while no sandbox refuses it
+DLLLOCAL inline int qore_check_caller_raw_sql(ExceptionSink* xsink) {
+    return qore_raw_sql_denied.load(std::memory_order_acquire) ? qore_check_caller_raw_sql_intern(xsink) : 0;
+}
+
+//! returns true if the bytes are only an SQL name, with an optional schema (qore#9135)
+/** A name of at most 256 bytes of ASCII letters, digits, underscores and dollar signs that does not start with a
+    digit or a dollar sign, with an optional schema of the same form before one dot, as SqlUtil's
+    sqlutil_sql_name_is_structured() accepts it (ex: \c "t", \c "app.t_1"); quotes, spaces and any other byte are
+    refused
+*/
+DLLLOCAL bool qore_is_plain_sql_name(const char* p, size_t len);
+
+//! raises DB-SANDBOX-ERROR and returns -1 if the code that gives the names of a native bulk load may not give them
+//! (qore#9135)
+/** The driver writes the table and column names into the SQL of the bulk load as they are, so code that may not give
+    SQL text (see qore_check_caller_raw_sql_intern()) gives only names that qore_is_plain_sql_name() accepts; the
+    code of a library module gives any names.  A column that is not a string is refused too; fails closed
+*/
+DLLLOCAL int qore_check_caller_sql_names_intern(const QoreString* table, const QoreListNode* columns,
+        ExceptionSink* xsink);
+
+//! the check of the names of a native bulk load (qore#9135): free while no sandbox refuses SQL text
+DLLLOCAL inline int qore_check_caller_sql_names(const QoreString* table, const QoreListNode* columns,
+        ExceptionSink* xsink) {
+    return qore_raw_sql_denied.load(std::memory_order_acquire)
+        ? qore_check_caller_sql_names_intern(table, columns, xsink)
+        : 0;
+}
+
 struct qore_dbi_private {
     const char* name;
     int caps;
@@ -335,22 +377,46 @@ struct qore_dbi_private {
             return f.selectRow(ds, sql, *dargs, xsink);
         }
 
+        // the driver has no native selectRow(): its selectRows() runs the statement, and the result is checked as
+        // the drivers' native selectRow() methods check theirs; the result depends on the SQL and on the driver, so
+        // it is never asserted (qore#9146)
         ValueHolder res(f.selectRows(ds, sql, *dargs, xsink), xsink);
-        if (!res) {
+        if (*xsink || !res) {
             return nullptr;
         }
 
-        if (res->getType() != NT_HASH) {
-            assert(res->getType() == NT_LIST);
-            assert(res->getInternalNode()->reference_count() == 1);
-            QoreListNode* l = res->get<QoreListNode>();
-            assert(l->size() <= 1);
-            QoreValue n = l->shift();
-            assert(n.isNothing() || n.getType() == NT_HASH);
-            return n.get<QoreHashNode>();
+        qore_type_t t = res->getType();
+        // a hash is a single row
+        if (t == NT_HASH) {
+            return res.releaseAs<QoreHashNode>();
+        }
+        if (t != NT_LIST) {
+            xsink->raiseException("DBI-SELECT-ROW-ERROR", "the %s driver returned a value of type \"%s\" for the SQL "
+                "passed to selectRow(); expecting a list of rows", name, res->getFullTypeName());
+            return nullptr;
         }
 
-        return res.releaseAs<QoreHashNode>();
+        // the list is not changed: the driver can keep a reference to it
+        const QoreListNode* l = res->get<const QoreListNode>();
+        size_t size = l->size();
+        if (!size) {
+            return nullptr;
+        }
+        if (size > 1) {
+            xsink->raiseException("DBI-SELECT-ROW-ERROR", "SQL passed to selectRow() returned more than 1 row (%zu rows "
+                "in result set)", size);
+            return nullptr;
+        }
+        QoreValue row = l->retrieveEntry(0);
+        if (row.isNothing()) {
+            return nullptr;
+        }
+        if (row.getType() != NT_HASH) {
+            xsink->raiseException("DBI-SELECT-ROW-ERROR", "the %s driver returned a row of type \"%s\" for the SQL "
+                "passed to selectRow(); expecting a hash", name, row.getFullTypeName());
+            return nullptr;
+        }
+        return row.get<const QoreHashNode>()->hashRefSelf();
     }
 
     DLLLOCAL QoreValue execSQL(Datasource* ds, const QoreString* sql, const QoreListNode* args, ExceptionSink* xsink) const {

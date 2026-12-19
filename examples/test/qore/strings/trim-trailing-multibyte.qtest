@@ -299,6 +299,19 @@ class TrimTrailingMultibyteTest inherits QUnit::Test {
                 "SHIFT_JIS: trail byte 0x5c not trimmed as backslash");
         }
 
+        # Shift_JIS single byte 0x5c (< 0x80) decodes to U+00A5 (YEN SIGN), not ASCII backslash '\'
+        if (!encoding_cannot_decode("SHIFT_JIS", <615c>, "a\u00a5")) {
+            string sjis_yen = binary_to_string(<615c20>, "SHIFT_JIS");
+            assertEq(<615c>, rtrim(sjis_yen, "\\ ").toBinary(),
+                "SHIFT_JIS: 0x5c decodes to U+00A5 and must not be trimmed as ASCII backslash");
+            assertEq(<61>, rtrim(sjis_yen, "\u00a5 ").toBinary(),
+                "SHIFT_JIS: 0x5c trimmed when U+00A5 (YEN SIGN) is in chars");
+            string sjis_yen_ref = sjis_yen;
+            assertEq(<615c>, rtrim(\sjis_yen_ref, "\\ ").toBinary(),
+                "SHIFT_JIS: reference rtrim preserves 0x5c when trimming backslash");
+            assertEq(<615c>, sjis_yen_ref.toBinary());
+        }
+
         # Unassigned DBCS/Shift_JIS byte sequences: consistent between default and custom non-ASCII chars,
         # matching original trimTrailing() (unassigned stopping char throws; unassigned prefix before ASCII tail does not)
         if (!encoding_cannot_decode("GBK", <c8d5>, "日")

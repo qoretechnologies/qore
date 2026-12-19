@@ -33,7 +33,7 @@ public namespace SqlUtil {
 public class SqlUtilDbSpecificDataType inherits DataProvider::AbstractDataProviderType {
     private {
         #! the type name
-        string name;
+        string name = "";
 
         #! nullable flag
         bool nullable;

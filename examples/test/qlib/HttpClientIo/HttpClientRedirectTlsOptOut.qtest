@@ -1,0 +1,318 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with and without the verification of the server over HTTP/1.1, HTTP/2 and HTTP/3 of the connections to the targets of redirects
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+%requires ../../RedirectTlsServers.qm
+%exec-class HttpClientRedirectTlsOptOutTest
+
+#! The verification opt-out of a connection manager applies to the origin of a request, not to the target of a
+#! redirect to another origin (qore#9124)
+class HttpClientRedirectTlsOptOutTest inherits QUnit::Test {
+    public {
+        const Protocols = ("h1", "h2", "h3", "auto");
+        # the opt-outs of a manager
+        const OptOuts = (
+            {"accept_all_certs": True},
+            {"ssl_verify_mode": SSL_VERIFY_NONE},
+        );
+    }
+
+    private {
+        *RedirectTlsServers s;
+    }
+
+    constructor() : QUnit::Test("HttpClientRedirectTlsOptOut", "1.0") {
+        addTestCase("a redirect to another origin verifies its server", \crossOrigin());
+        addTestCase("the trust options verify the target of a redirect", \trusted());
+        addTestCase("a redirect to the same origin keeps the opt-out", \sameOrigin());
+        addTestCase("an unverified connection is not reused for a redirect", \reuse());
+        addTestCase("the poll operation and the response stream verify the target", \pollAndStream());
+        addTestCase("the target is verified in the tolerant process-wide mode", \tolerantMode());
+        addTestCase("the pin and the client certificate apply only to the origin of the request", \originBound());
+        addTestCase("a redirect chain verifies every other origin, and is back on A with A's settings", \chains());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!RedirectTlsServers::unavailable()) {
+            s = new RedirectTlsServers();
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkServers() {
+        if (*string why = RedirectTlsServers::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    private HttpClientConnectionManager newManager(hash<auto> opts) {
+        return new HttpClientConnectionManager(cast<hash<HttpClientConnectionManagerOptions>>(opts + {
+            "connect_timeout": 10000,
+            "max_request_retries": 0,
+        }));
+    }
+
+    #! Checks that a call fails in the TLS handshake with the server of origin B (the verification of its certificate)
+    #! and that nothing was sent to B
+    private refused(code call, string what) {
+        int b_requests = s.b_requests.getCount();
+        # the failure is checked outside the try block, whose regular expression could match its message
+        bool reached = False;
+        try {
+            call();
+            reached = True;
+        } catch (hash<ExceptionInfo> ex) {
+            string msg = sprintf("%s: %s: %s", what, ex.err, ex.desc);
+            assertRegex("certificate verify failed", ex.desc, msg);
+            assertNeq("HTTP-CLIENT-REDIRECT-ERROR", ex.err, msg);
+        }
+        assertFalse(reached, what + ": the unverified server of the redirect target was accepted");
+        assertEq(b_requests, s.b_requests.getCount(), what + ": nothing was sent to B");
+    }
+
+    crossOrigin() {
+        checkServers();
+        foreach hash<auto> opt_out in (OptOuts) {
+            foreach string proto in (Protocols) {
+                string what = sprintf("%y %s", opt_out, proto);
+                HttpClientConnectionManager mgr = newManager(opt_out + {"protocol": proto});
+                on_exit mgr.closeAll();
+                # premise: the opt-out applies to the origin of the request
+                assertEq("A-OK", mgr.request(s.a_url, "GET", "/same").body, what + ": the opt-out applies to A");
+                assertEq("B-OK", mgr.request(s.b_url, "GET", "/b").body, what + ": the opt-out applies to B");
+                assertTrue(mgr.hasTlsVerificationOptOut(), what);
+            }
+            foreach string proto in (Protocols) {
+                string what = sprintf("%y %s", opt_out, proto);
+                HttpClientConnectionManager mgr = newManager(opt_out + {"protocol": proto});
+                on_exit mgr.closeAll();
+                refused(sub () { mgr.request(s.a_url, "GET", "/x"); }, what);
+            }
+        }
+        # a mode without SSL_VERIFY_PEER but not SSL_VERIFY_NONE is taken as an opt-out (the target of a redirect to
+        # another origin is verified with SSL_VERIFY_PEER), although a connection verifies the server with any mode
+        # but SSL_VERIFY_NONE
+        foreach string proto in (Protocols) {
+            HttpClientConnectionManager mgr = newManager({"ssl_verify_mode": SSL_VERIFY_FAIL_IF_NO_PEER_CERT,
+                "protocol": proto});
+            on_exit mgr.closeAll();
+            assertTrue(mgr.hasTlsVerificationOptOut(), proto);
+            refused(sub () { mgr.request(s.a_url, "GET", "/x"); }, proto + ": SSL_VERIFY_FAIL_IF_NO_PEER_CERT");
+        }
+        # verification without an opt-out
+        HttpClientConnectionManager mgr = newManager({"ssl_verify_mode": SSL_VERIFY_PEER});
+        assertFalse(mgr.hasTlsVerificationOptOut());
+        mgr = newManager({});
+        assertFalse(mgr.hasTlsVerificationOptOut());
+    }
+
+    trusted() {
+        checkServers();
+        foreach string proto in (Protocols) {
+            # with the CA of B, the redirect target is verified and accepted, under the opt-out too (a pinned
+            # certificate is checked for every origin, so it cannot be given here: the servers have certificates of
+            # CAs of their own)
+            foreach hash<auto> trust in ({"ssl_ca_file": s.pki_b.ca_file}, {"ssl_trust_store": s.pki_b.trustStore()}) {
+                string what = sprintf("%y %s", trust.firstKey(), proto);
+                HttpClientConnectionManager mgr = newManager(trust + {"accept_all_certs": True, "protocol": proto});
+                on_exit mgr.closeAll();
+                hash<auto> resp = mgr.request(s.a_url, "GET", "/x");
+                assertEq("B-OK", resp.body, what);
+                assertEq(1, resp.redirects.size(), what);
+            }
+            # the CA of A does not verify B
+            {
+                HttpClientConnectionManager mgr = newManager({"accept_all_certs": True, "protocol": proto,
+                    "ssl_ca_file": s.pki_a.ca_file});
+                on_exit mgr.closeAll();
+                refused(sub () { mgr.request(s.a_url, "GET", "/x"); }, proto + ": the CA of A");
+            }
+        }
+    }
+
+    sameOrigin() {
+        checkServers();
+        foreach hash<auto> opt_out in (OptOuts) {
+            foreach string proto in (Protocols) {
+                string what = sprintf("%y %s", opt_out, proto);
+                HttpClientConnectionManager mgr = newManager(opt_out + {"protocol": proto});
+                on_exit mgr.closeAll();
+                hash<auto> resp = mgr.request(s.a_url, "GET", "/same");
+                assertEq("A-OK", resp.body, what);
+                assertEq(1, resp.redirects.size(), what + ": the redirect was followed");
+                assertEq("A-OK", mgr.requestAsync(s.a_url, "GET", "/same").get(60s).body, what + ": async");
+            }
+        }
+    }
+
+    reuse() {
+        checkServers();
+        foreach string proto in (Protocols) {
+            HttpClientConnectionManager mgr = newManager({"accept_all_certs": True, "protocol": proto});
+            on_exit mgr.closeAll();
+            # a direct request to B creates an unverified connection, which is pooled
+            assertEq("B-OK", mgr.request(s.b_url, "GET", "/b").body, proto + ": direct");
+            string b_key = HttpClientConnectionManager::getPoolKey(parse_url(s.b_url));
+            assertEq(1, mgr.getStats().per_host{b_key}.usable_connections, proto + ": the connection to B is pooled");
+            # the redirect to B does not reuse it
+            refused(sub () { mgr.request(s.a_url, "GET", "/x"); }, proto + ": the pooled connection to B");
+            refused(sub () { mgr.requestAsync(s.a_url, "GET", "/x").get(60s); }, proto + ": async: the pooled "
+                "connection to B");
+            # which is still pooled, so it was available to the redirect
+            assertEq(1, mgr.getStats().per_host{b_key}.usable_connections, proto + ": the connection to B is still "
+                "pooled");
+            assertEq(0, mgr.getStats().per_host{b_key + "|verified"}.usable_connections ?? 0,
+                proto + ": no verified connection to B was pooled");
+            # the opt-out still applies to a direct request to B, also on the connection pooled before
+            assertEq("B-OK", mgr.request(s.b_url, "GET", "/b").body, proto + ": direct after the redirect");
+        }
+        # a verified connection of a redirect target is not used by the requests that the opt-out applies to either,
+        # and the reverse: with the CA of B, the redirect is accepted, and a direct request to B still is
+        foreach string proto in (Protocols) {
+            HttpClientConnectionManager mgr = newManager({"accept_all_certs": True, "protocol": proto,
+                "ssl_ca_file": s.pki_b.ca_file});
+            on_exit mgr.closeAll();
+            assertEq("B-OK", mgr.request(s.b_url, "GET", "/b").body, proto + ": direct with the CA");
+            assertEq("B-OK", mgr.request(s.a_url, "GET", "/x").body, proto + ": redirect with the CA");
+            assertEq("B-OK", mgr.request(s.b_url, "GET", "/b").body, proto + ": direct again with the CA");
+        }
+    }
+
+    #! the target of a redirect to another origin is verified also when the process-wide mode does not verify servers:
+    #! the opt-out of the manager turns verification on for it
+    tolerantMode() {
+        checkServers();
+        TlsVerifyMode mode = get_global_tls_verify_mode();
+        on_exit set_global_tls_verify_mode(mode);
+        set_global_tls_verify_mode(TlsVerifyMode::Tolerant);
+        foreach string proto in (Protocols) {
+            # premise: a manager without a verification setting follows the process-wide mode, for every origin
+            {
+                HttpClientConnectionManager mgr = newManager({"protocol": proto});
+                on_exit mgr.closeAll();
+                assertEq("B-OK", mgr.request(s.a_url, "GET", "/x").body, proto + ": no verification setting");
+            }
+            foreach hash<auto> opt_out in (OptOuts) {
+                string what = sprintf("%y %s", opt_out, proto);
+                HttpClientConnectionManager mgr = newManager(opt_out + {"protocol": proto});
+                on_exit mgr.closeAll();
+                refused(sub () { mgr.request(s.a_url, "GET", "/x"); }, what);
+                refused(sub () { mgr.requestAsync(s.a_url, "GET", "/x").get(60s); }, what + ": async");
+            }
+        }
+    }
+
+    #! the pinned certificate and the client certificate of the manager apply only to the origin of the request: the
+    #! target of a redirect to another origin is verified with the trust options of the manager, without the pin, and
+    #! no client certificate is presented to it (qore#9124)
+    originBound() {
+        checkServers();
+        SSLCertificate client_cert(s.pki_a.other_cert);
+        SSLPrivateKey client_pk(s.pki_a.other_key);
+        foreach string proto in (Protocols) {
+            # the pin of A: B is verified with the CA of B, not with the pin
+            {
+                HttpClientConnectionManager mgr = newManager({"protocol": proto,
+                    "ssl_pinned_cert": s.pki_a.localhost_cert, "ssl_ca_file": s.pki_b.ca_file});
+                on_exit mgr.closeAll();
+                assertTrue(mgr.hasOriginBoundTlsOptions(), proto);
+                assertFalse(mgr.hasTlsVerificationOptOut(), proto);
+                assertEq("A-OK", mgr.request(s.a_url, "GET", "/same").body, proto + ": the pin applies to A");
+                hash<auto> resp = mgr.request(s.a_url, "GET", "/x");
+                assertEq("B-OK", resp.body, proto + ": the pin of A is not applied to B");
+                assertEq("B-OK", mgr.requestAsync(s.a_url, "GET", "/x").get(60s).body, proto + ": async");
+            }
+            # the pin of A without the CA of B: B cannot be verified, and nothing is sent to it
+            {
+                HttpClientConnectionManager mgr = newManager({"protocol": proto,
+                    "ssl_pinned_cert": s.pki_a.localhost_cert});
+                on_exit mgr.closeAll();
+                refused(sub () { mgr.request(s.a_url, "GET", "/x"); }, proto + ": the pin of A without trust");
+                refused(sub () { mgr.requestAsync(s.a_url, "GET", "/x").get(60s); },
+                    proto + ": async: the pin of A without trust");
+            }
+            # the client certificate is presented to the origin of the request only
+            {
+                HttpClientConnectionManager mgr = newManager({"protocol": proto, "accept_all_certs": True,
+                    "ssl_ca_file": s.pki_b.ca_file, "client_cert": client_cert, "client_pk": client_pk});
+                on_exit mgr.closeAll();
+                # premise: B sees the client certificate of a request to B
+                assertEq("B-CERT", mgr.request(s.b_cert_url, "GET", "/cert").body, proto + ": direct");
+                assertEq("B-NO-CERT", mgr.request(s.a_url, "GET", "/cert").body, proto + ": redirect");
+                assertEq("B-NO-CERT", mgr.requestAsync(s.a_url, "GET", "/cert").get(60s).body,
+                    proto + ": async redirect");
+            }
+        }
+    }
+
+    #! A -> B -> A: B is verified, and the request back on A has the opt-out of A; A -> B -> C: B and C are verified
+    chains() {
+        checkServers();
+        foreach hash<auto> opt_out in (OptOuts) {
+            foreach string proto in (Protocols) {
+                string what = sprintf("%y %s", opt_out, proto);
+                {
+                    HttpClientConnectionManager mgr = newManager(opt_out + {"protocol": proto});
+                    on_exit mgr.closeAll();
+                    int a_final = s.a_final_requests.getCount();
+                    refused(sub () { mgr.request(s.a_url, "GET", "/aba"); }, what + ": A -> B -> A without B's CA");
+                    assertEq(a_final, s.a_final_requests.getCount(), what + ": A -> B -> A: A was not reached again");
+                }
+                {
+                    HttpClientConnectionManager mgr = newManager(opt_out + {"protocol": proto,
+                        "ssl_ca_file": s.pki_b.ca_file});
+                    on_exit mgr.closeAll();
+                    # B is verified with its CA, and A, whose CA is not trusted, is reached again with its opt-out
+                    hash<auto> resp = mgr.request(s.a_url, "GET", "/aba");
+                    assertEq("A-OK", resp.body, what + ": A -> B -> A");
+                    assertEq(2, resp.redirects.size(), what + ": A -> B -> A");
+                    # C is not verified with the CA of B
+                    int c_requests = s.c_requests.getCount();
+                    bool reached = False;
+                    try {
+                        mgr.request(s.a_url, "GET", "/abc");
+                        reached = True;
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertRegex("certificate verify failed", ex.desc, what + ": A -> B -> C without C's CA");
+                    }
+                    assertFalse(reached, what + ": A -> B -> C: the unverified server C was accepted");
+                    assertEq(c_requests, s.c_requests.getCount(), what + ": nothing was sent to C");
+                }
+                HttpClientConnectionManager mgr = newManager(opt_out + {"protocol": proto,
+                    "ssl_ca_file": s.bc_ca_file});
+                on_exit mgr.closeAll();
+                hash<auto> resp = mgr.request(s.a_url, "GET", "/abc");
+                assertEq("C-OK", resp.body, what + ": A -> B -> C with the CAs of B and C");
+                assertEq(2, resp.redirects.size(), what + ": A -> B -> C");
+            }
+        }
+    }
+
+    pollAndStream() {
+        checkServers();
+        foreach string proto in (Protocols) {
+            HttpClientConnectionManager mgr = newManager({"accept_all_certs": True, "protocol": proto});
+            on_exit mgr.closeAll();
+            refused(sub () { mgr.requestAsync(s.a_url, "GET", "/x").get(60s); }, proto + ": requestAsync()");
+            refused(sub () {
+                HttpClientResponseStream rs = mgr.openStream(s.a_url + "/x");
+                rs.read(30s);
+            }, proto + ": openStream()");
+            # with the CA of B: accepted
+            HttpClientConnectionManager trusted = newManager({"accept_all_certs": True, "protocol": proto,
+                "ssl_ca_file": s.pki_b.ca_file});
+            on_exit trusted.closeAll();
+            assertEq("B-OK", trusted.requestAsync(s.a_url, "GET", "/x").get(60s).body, proto + ": requestAsync()");
+            HttpClientResponseStream rs = trusted.openStream(s.a_url + "/x");
+            assertEq(binary("B-OK"), rs.read(30s), proto + ": openStream()");
+        }
+    }
+}

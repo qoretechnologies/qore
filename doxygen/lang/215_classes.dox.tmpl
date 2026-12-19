@@ -387,7 +387,7 @@ softstring MyNamespace::MyClass::myMethod(softint i) {
     A bare name in a method then refers to the first of: a local variable of the method (or of a closure in it), a
     member, constant, static variable or method of the class, a top-level local variable of the program (which has
     global scope, see @ref threading_and_variables), and a global variable, constant or function.
-    Class members, class constants, and static class variables can only be declared in an in-line class definition (the first example above). If a class has a public member declaration (a <tt>public</tt> block, even an empty one or one that declares only constants or static class variables), or inherits a class with one, then only those members declared as public can be accessed from outside the class, and from within the class only members explicitly declared can be accessed as well (unless the class also defines a memberGate() method). In this way typographical errors in member names can be caught (at parse time if types are declared).\n\n
+    Class members, class constants, and static class variables can only be declared in an in-line class definition (the first example above). If a class has a public member declaration (a <tt>public</tt> block, even an empty one or one that declares only constants or static class variables), or inherits a class with one, then only those members declared as public can be accessed from outside the class, and from within the class only members explicitly declared can be accessed as well (unless the class also defines or @ref gate_inheritance "inherits" a memberGate() method). In this way typographical errors in member names can be caught (at parse time if types are declared).\n\n
     In a class hierarchy, base class constructor methods can be explicitly specified using a special syntax unique to subclass constructor methods. Please see @ref inheritance for more information.\n\n
     It's possible to write purely object-oriented scripts/programs in %Qore by defining an application class and using the \c "-x" or \c "--exec-class" command-line arguments to tell %Qore to instantiate the class instead of doing normal top-level execution (in fact, the \c "--exec-class" argument disallows the use of top-level statements entirely). For more information, please see @ref command_line_processing and @ref parse_directives.
 
@@ -684,9 +684,9 @@ create_object("J4");   # ABSTRACT-CLASS-ERROR
     |<tt>constructor(</tt><em>[params...]</em><tt>) {}</tt>|Called when objects are created when instantiated by a variable declaration with a class type and constructor arguments or explicitly with the new operator. User code may not explicitly call \c constructor() methods directly, nor make a call reference to one: a call by name, also of a constructor that only a parent class declares, raises an \c ILLEGAL-EXPLICIT-METHOD-CALL exception at run time, and a call reference by name an \c ILLEGAL-CALL-REFERENCE exception. In a class tree, \c constructor() methods are called for base classes first in left-to-right, depth-first declaration order.\n\n\c constructor() methods may be @ref overloaded_methods "overloaded" and also private constructors may be defined.  Constructors declared <tt><b>private</b></tt> can only be called from within the class hierarchy, and those declared <tt><b>private:internal</b></tt> can only be called within the class itself.
     |<tt>copy() {}</tt>|When a user explicitly calls a copy method, %Qore will generate a new object with references to the same members as the source object. Then, if there are any base classes, base class \c copy() methods are called in the same order as the \c constructor() methods. If a \c copy() method is defined, it will be run in the new object with a reference to the old object passed as the first argument. Any other arguments passed to the \c copy() method are ignored.\n\n\c copy() methods cannot be @ref overloaded_methods "overloaded" and cannot be private.
     |<tt>destructor() {}</tt>|Called when objects are implicitly collected (see @ref garbage_collection) or are explicitly deleted. User code may not explicitly call \c destructor() methods, nor make a call reference to one: a call by name, also of a destructor that only a parent class declares, raises an \c ILLEGAL-EXPLICIT-METHOD-CALL exception at run time, and a call reference by name an \c ILLEGAL-CALL-REFERENCE exception. In a class tree, \c destructor() methods are called for base classes in the opposite order in which the constructors are called. Once the object's \c destructor() (and any base-class destructors) have returned, the object's members are released synchronously on the same thread (the thread that dropped the last strong reference, collected a cycle, or executed @ref delete "delete"). A member object whose last strong reference was that member is then destroyed, so its \c destructor() runs after the enclosing object's \c destructor() has completed; exceptions are a member already deleted or reassigned during the enclosing \c destructor() (destroyed before the enclosing \c destructor() returns), a member that is also referenced elsewhere (only released, not destroyed, at that point), and objects that hold each other as members in a collected cycle (one object's destructor necessarily runs before the other's). For destructors that run on a cancelled or interrupted thread, see @ref cancel_destructors "Destructors on a Cancelled Thread".\n\n\c destructor() methods cannot be @ref overloaded_methods "overloaded" and cannot be private.
-    |@ref auto_type "auto" <tt>@ref memberGate_methods "memberGate"(</tt>@ref string_type "string" <em>member_param_name</em><tt>) {}</tt>|If this method is implemented in the class, it is called when read access is attempted to private member or members that do not exist in the current object; the return value of this method is returned as the value of the member.\n\n\c memberGate() methods cannot be @ref overloaded_methods "overloaded". User-defined gates are not inherited; builtin gates are inherited by subclasses.
-    |@ref auto_type "auto" <tt>@ref methodGate_methods "methodGate"(</tt>@ref string_type "string" <em>method_param_name</em><tt>, ...) {}</tt>|If this method is implemented in the class, it is called when methods are called on the object that do not exist in the current object and the return value of this method is returned as the value of the method call.\n\n\c methodGate() methods cannot be @ref overloaded_methods "overloaded" and are not inherited by subclasses.
-    |<tt>@ref memberNotification_methods "memberNotification"(</tt>@ref string_type "string" <em>member_param_name</em><tt>) {}</tt>|If this method is implemented in the class, it is called when an object member is updated outside the class with the member name as the argument. Note that this method is called after the member has been updated and without locking; the call is not atomic respective to other threads that also may update the same member simultaneously.\n\n\c memberNotification() methods cannot be @ref overloaded_methods "overloaded" and are not inherited by subclasses.
+    |@ref auto_type "auto" <tt>@ref memberGate_methods "memberGate"(</tt>@ref string_type "string" <em>member_param_name</em><tt>) {}</tt>|If this method is implemented in the class, it is called when read access is attempted to private member or members that do not exist in the current object; the return value of this method is returned as the value of the member.\n\n\c memberGate() methods cannot be @ref overloaded_methods "overloaded"; they are @ref gate_inheritance "inherited by subclasses".
+    |@ref auto_type "auto" <tt>@ref methodGate_methods "methodGate"(</tt>@ref string_type "string" <em>method_param_name</em><tt>, ...) {}</tt>|If this method is implemented in the class, it is called when methods are called on the object that do not exist in the current object and the return value of this method is returned as the value of the method call.\n\n\c methodGate() methods cannot be @ref overloaded_methods "overloaded"; they are @ref gate_inheritance "inherited by subclasses".
+    |<tt>@ref memberNotification_methods "memberNotification"(</tt>@ref string_type "string" <em>member_param_name</em><tt>) {}</tt>|If this method is implemented in the class, it is called when an object member is updated outside the class with the member name as the argument. Note that this method is called after the member has been updated and without locking; the call is not atomic respective to other threads that also may update the same member simultaneously.\n\n\c memberNotification() methods cannot be @ref overloaded_methods "overloaded"; they are @ref gate_inheritance "inherited by subclasses".
 
     @anchor constructor_argument_cleanup
     @par Exceptions While Releasing Constructor Arguments
@@ -704,9 +704,12 @@ create_object("J4");   # ABSTRACT-CLASS-ERROR
 	- constructor(): declare the class @ref final_classes "final" instead
 	- destructor(): declare the class @ref final_classes "final" instead
 	- copy(): declare the class @ref final_classes "final" instead
-	- @ref memberGate_methods "memberGate()": user-defined gates are not inherited and may not be declared <b><tt>final</tt></b>
-	- @ref memberNotification_methods "memberNotification()": these methods are not inherited so they may not be declared <b><tt>final</tt></b>
-	- methodGate(): these methods are not inherited so they may not be declared <b><tt>final</tt></b>
+
+	@ref memberGate_methods "memberGate()", @ref methodGate_methods "methodGate()" and
+	@ref memberNotification_methods "memberNotification()" can be declared <b><tt>final</tt></b>: a subclass that
+	inherits a <b><tt>final</tt></b> gate cannot declare a gate of the same kind (see @ref gate_inheritance), except
+	with @ref broken-gate-inheritance "%broken-gate-inheritance", with which they cannot be declared
+	<b><tt>final</tt></b>, as they are not inherited then.
 
     A <b><tt>final</tt></b> method holds for the whole class hierarchy: a call of the method's name on an object of
     any subclass with arguments that the <b><tt>final</tt></b> variant accepts selects that variant.  Overload
@@ -891,7 +894,7 @@ D::p = new Program(PO_NEW_STYLE);
     @section class_members Class Members
 
     @subsection public_members Public Member Declarations
-    If a class has a public member declaration (a <tt>public</tt> block, even an empty one or one that declares only constants or static class variables), or inherits a class with one, then only those members declared as public can be accessed from outside the class, and from within the class only members explicitly declared can be accessed as well (unless the class also defines a @ref memberGate_methods "memberGate() method"). In this way typographical errors in member names can be caught (at parse time if types are declared).
+    If a class has a public member declaration (a <tt>public</tt> block, even an empty one or one that declares only constants or static class variables), or inherits a class with one, then only those members declared as public can be accessed from outside the class, and from within the class only members explicitly declared can be accessed as well (unless the class also defines or @ref gate_inheritance "inherits" a @ref memberGate_methods "memberGate() method"). In this way typographical errors in member names can be caught (at parse time if types are declared).
 
     @subsection member_method_names Members With the Name of a Method
     Since %Qore 3.0, accessing a member that is not declared and that has the name of a method of the class (a method
@@ -1009,9 +1012,9 @@ while (i.next) {}  # parse exception: the call is i.next()
     If the class implements a \c memberGate() method, then whenever a non-existent member of the class is accessed (read), this method will be called with the name of the member as the sole argument, so that the class can create the member (or react in some other way) on demand. This method is also called when methods of the same class try to access (read) non-existent members (except with
     the old-style <tt>$.</tt> syntax), but is not called from within the \c memberGate() method itself.
 
-    @note User-defined \c memberGate() methods must be explicitly implemented in each class. Since %Qore 3.0,
-    builtin member gates are inherited, including by Qore subclasses, unless the subclass defines its own gate.
-    Inherited builtin gates also handle reads of undeclared members through \c self inside the subclass.
+    @note Since %Qore 3.0, \c memberGate() methods are inherited by subclasses (see @ref gate_inheritance), also
+    by Qore subclasses of builtin classes, unless the subclass defines its own gate.  Inherited gates also handle
+    reads of undeclared members through \c self inside the subclass.
 
     @subsection member_write_gate Builtin External Member Writes
     A builtin class can register a C++ callback with QoreClass::setMemberWriteGate() to store undeclared members
@@ -1031,7 +1034,7 @@ while (i.next) {}  # parse exception: the call is i.next()
     To monitor writes to the object, the class can implement a \c memberNotification() method, which is called whenever an object member is modified from outside class member code. In this case, the \c memberNotification() method is called with the name of the member that was updated so that an object can automatically react to changes to its members (writes to members) from outside the class. This method is not called when members are updated from within class member code.
     An exception raised by \c memberNotification() is raised by the assignment after the new value has been stored.
 
-    @note \c memberNotification() methods are not inherited; they must be explicitly implemented in each class
+    @note Since %Qore 3.0, \c memberNotification() methods are inherited by subclasses (see @ref gate_inheritance)
 
     @subsection member_initialization Member Initialization
     Members that have intialization expressions in the class definition are initialized before the constructor is executed (but after any base class constructors have run).  An exception raised in a member initialization expression will cause the constructor to fail and for the object to be deleted immediately.
@@ -1051,6 +1054,22 @@ while (i.next) {}  # parse exception: the call is i.next()
     <tt>class B inherits A { public { $.a = $.a + 1; } }</tt>), and the value that it replaces is released (an object
     that nothing else references is destroyed).  A declaration without an initialization expression leaves the value
     as it is.
+
+    A member initialization expression is the code of the class that declares the member, as its methods are: it
+    runs in that class's @ref Qore::Program "Program" whoever creates the object (the code of another
+    @ref Qore::Program "Program", a subclass declared there, or a deserialization that runs a
+    @ref transient "transient" member's initializer), with the restrictions that a call of the class's code
+    would have (for a module's class, those of a sandboxed caller, and the @ref sandboxing "functional domains" that
+    the module declares for its own code).  It therefore sees the state of that @ref Qore::Program "Program", not
+    that of the creating code's: its thread-local data (@ref Qore::get_thread_data() "get_thread_data()"), its
+    options and the functions that tell the running Program; and the initializers of a class of a host Program that
+    a child Program imports run with the host's options, as the class's constructors and methods do (since %Qore
+    3.0; %Qore 2 ran them as the code of the Program that created the object).  The default value of a member that
+    the @ref reflectionintro "reflection" API evaluates (<tt>AbstractMember::getDefaultValue()</tt>) runs in the same
+    way, as do the initializers of a <tt><b>hashdecl</b></tt> (see @ref hashdecl_initializer_program).  The
+    initializer of a static class variable that its first read runs (one that could not run when the class was
+    committed) runs in the class's Program with the options of its declaration, as when the class is committed,
+    whatever code reads the variable first.
 
     @note The automatic <tt>argv</tt> local variable is instantiated as usual in all class methods where there are more arguments than variables declared in the method declaration.\n\n
 
@@ -1097,7 +1116,46 @@ lock();
     @par methodGate() methods
     If the class implements a \c methodGate() method, then whenever a non-existent method of the class is called, the methodGate() method will be called with the name of the member as the first argument (prepended to the other arguments to the non-existant method), so that the class simulate or redirect the method call.  This method is also called when methods of the same class try to call non-existent methods, but is not called from within the \c methodGate() method itself.
 
-    @note \c methodGate() methods are not inherited; they must be explicitly implemented in each class
+    @note Since %Qore 3.0, \c methodGate() methods are inherited by subclasses (see @ref gate_inheritance)
+
+    @subsection gate_inheritance Inheritance of Gate Methods
+    Since %Qore 3.0, a subclass inherits the @ref memberGate_methods "memberGate()",
+    @ref methodGate_methods "methodGate()" and @ref memberNotification_methods "memberNotification()" methods of its
+    parent classes, at parse time (a read of an undeclared member with a literal name, also through \c self, and a
+    call of a method that the class does not have are accepted, as in the class that declares the gate) and at run
+    time:
+    - a class that declares a gate of its own uses it; otherwise it uses the gate of the first parent class in
+      declaration order that declares or inherits one, as the class finds any other method of the name
+    - a <b><tt>private</tt></b> gate is inherited; a <b><tt>private:internal</tt></b> gate is used by its own class
+      only: its subclasses use the gate that they would inherit without it, from the parent classes of its class; a
+      class inherited with <b><tt>private:internal</tt></b> gives its gates to the class that inherits it, not to the
+      subclasses of that class
+    - a subclass that inherits a <b><tt>final</tt></b> gate cannot declare a gate of the same kind
+    - a class declared while @ref broken-gate-inheritance "%broken-gate-inheritance" is in effect inherits no
+      user-defined gate, as before %Qore 3.0 (the builtin gates of builtin classes are inherited also then); the option
+      is recorded on the class when it is declared, so the class keeps it in every @ref Qore::Program "Program" that
+      uses, subclasses or imports it, and a subclass declared without the option inherits the gates that the class
+      has for its subclasses, which are those of its own parent classes if it declares none
+
+    @par Example:
+    @code{.py}
+class Container {
+    public {
+        int size = 0;
+    }
+
+    auto memberGate(string k) {
+        return "value of " + k;
+    }
+}
+
+class Records inherits Container {
+}
+
+Records r();
+# "value of name": the memberGate() of Container is called
+auto v = r.name;
+    @endcode
 
     @section inheritance Class Inheritance
 
@@ -1152,7 +1210,12 @@ class XmlRpcClient inherits Qore::HTTPClient {
 
     Because base class constructors are executed before subclass constructors, the only local variables in the constructor that can be referenced are those declared in the subclass constructor declaration (if any). What this means is that if you declare local variables in the expressions giving base class arguments, these local variables are not accessible from the constructor body.
 
-    @note Base classes that give explicit arguments to their base class constructors can be overridden by subclasses by simply listing the base class in the base class constructor list and providing new arguments.
+    @anchor base_class_constructor_args
+    The arguments passed to a base class constructor are resolved in the class that supplies them.
+    For example, a subclass of \c A and \c B can call a <tt>private:hierarchy</tt> method of \c B in the
+    arguments it passes to \c A, just as it can in its constructor body.
+
+    @note Base classes that give explicit arguments to their base class constructors can be overridden by subclasses by listing the base class in the subclass's base class constructor list and providing new arguments (including an empty argument list \c Base()).  A base class is constructed once, when the depth-first, left-to-right constructor order first reaches it, with the most-derived argument list recorded by then; any argument list given later (including by a later branch of a diamond, even if it is the only explicit list) is ignored without evaluating its arguments.  Listing the same base class more than once in a single constructor's base-class argument list, or passing non-empty arguments to a base class that has no constructor, is a parse error.
 
     @anchor multiple_inheritance_resolution
     @subsection multiple_inheritance_order Method Resolution Order with Multiple Inheritance

@@ -226,12 +226,14 @@ class ControlledPollOp inherits AbstractPollOperation<auto> {
                 }
                 break;
             }
+%ifdef QoreDebug
             case "stale-init-copy-self-deleted": {
                 # Build a fresh Program whose class static variable defers initialization to first runtime access
                 # (qore#7880), store a live reference to self in StaleTargetHolder BEFORE delete op, then after delete
                 # delegate to a static helper (no 'self' capture in background closures) so thread bg1 runs the
-                # initializer (hitting self OBJECT-ALREADY-DELETED and caching a copy in QoreVarInfo::init_failure via
-                # QoreExceptionBase copy ctor), while this callback worker waits on init_gate and receives
+                # initializer (hitting self OBJECT-ALREADY-DELETED and caching a full copy in
+                # QoreVarInfo::init_failure via QoreException's copy ctor), while this callback worker waits on
+                # init_gate (synchronized deterministically via qore_static_var_init_hook phase 2) and receives
                 # new QoreException(*init_failure). That stored copy must NOT preserve deleted_obj (only
                 # QoreException::rethrow() preserves it), so workerLoop() must report it.
                 Program p = ControlledPollOp::buildStaleInitProgram(self);
@@ -240,21 +242,23 @@ class ControlledPollOp inherits AbstractPollOperation<auto> {
                 ControlledPollOp::triggerStaleInitCopy(p, c);
                 break;
             }
+%endif
             case "none":
             default:
                 break;
         }
     }
 
+%ifdef QoreDebug
     private static Program buildStaleInitProgram(object target) {
         Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
         p.parse("
             class StaleTargetHolder {
                 public {
                     static *object target;
+                    static *code wait_phase2;
                     static int calls = 0;
                     static Counter init_entered(1);
-                    static Counter init_release(1);
                 }
             }
             class StaleStaticInitOad {
@@ -267,12 +271,15 @@ class ControlledPollOp inherits AbstractPollOperation<auto> {
                         throw \"AOT-PENDING-CLASS\", \"defer to runtime\";
                     }
                     StaleTargetHolder::init_entered.dec();
-                    StaleTargetHolder::init_release.waitForZero(60s);
+                    if (!StaleTargetHolder::wait_phase2()) {
+                        throw \"STALE-INIT-WAIT-ABORTED\", \"static var init phase 2 wait did not complete\";
+                    }
                     return StaleTargetHolder::target.getState();
                 }
             }
-            nothing sub setTarget(object o) {
+            nothing sub setTarget(object o, code wait_fn) {
                 StaleTargetHolder::target = o;
+                StaleTargetHolder::wait_phase2 = wait_fn;
             }
             string sub readStaleVal() {
                 return StaleStaticInitOad::val;
@@ -283,22 +290,22 @@ class ControlledPollOp inherits AbstractPollOperation<auto> {
             nothing sub waitEntered() {
                 StaleTargetHolder::init_entered.waitForZero(60s);
             }
-            nothing sub releaseInit() {
-                if (StaleTargetHolder::init_release.getCount() > 0) {
-                    StaleTargetHolder::init_release.dec();
-                }
-            }
         ", "stale-static-init-oad");
         p.run();
-        p.callFunction("setTarget", target);
+        p.callFunction("setTarget", target, bool sub () {
+            return dbg_static_var_init_wait_phase2(HangGuard);
+        });
         return p;
     }
 
     private static triggerStaleInitCopy(Program p, CallbackCoord c) {
-        int worker_tid = gettid();
+        dbg_static_var_init_arm_wait(p, "StaleStaticInitOad", "val");
         Counter bg1_done(1);
-        Counter rel_cancel(1);
-        Counter rel_done(1);
+        on_exit {
+            dbg_static_var_init_disarm_wait();
+            bg1_done.waitForZero(HangGuard);
+            c.stale_init_calls = p.callFunction("getCalls");
+        }
         background sub () {
             on_exit bg1_done.dec();
             try {
@@ -308,38 +315,12 @@ class ControlledPollOp inherits AbstractPollOperation<auto> {
             }
         }();
         p.callFunction("waitEntered");
-        # Release bg1 only after this worker thread has entered readStaleVal() (and settled into init_gate.enter()),
-        # avoiding dangling AsyncIoController timers and valgrind timing races
-        background sub () {
-            on_exit rel_done.dec();
-            bool seen = False;
-            for (int i = 0; i < 4000; ++i) {
-                *list<hash<CallStackInfo>> st = get_all_thread_call_stacks(){worker_tid};
-                foreach hash<CallStackInfo> fr in (st) {
-                    if (fr.function == "readStaleVal") {
-                        seen = True;
-                        break;
-                    }
-                }
-                if (seen || rel_cancel.waitForZero(5ms) == 0) {
-                    break;
-                }
-            }
-            if (seen) {
-                rel_cancel.waitForZero(100ms);
-            }
-            p.callFunction("releaseInit");
-        }();
-        on_exit {
-            rel_cancel.dec();
-            p.callFunction("releaseInit");
-            rel_done.waitForZero(HangGuard);
-            bg1_done.waitForZero(HangGuard);
-            c.stale_init_calls = p.callFunction("getCalls");
-        }
-        # Wait on init_gate -> receives QoreVarInfo's cached copy of init_failure uncaught
+        # Wait on init_gate -> QoreVarInfo::evalInit() captures runs_seen, fails init_gate.tryEnter(), and fires
+        # phase 2 of qore_static_var_init_hook, waking bg1 deterministically; bg1 then fails with
+        # OBJECT-ALREADY-DELETED and this worker receives QoreVarInfo's cached copy of init_failure uncaught
         p.callFunction("readStaleVal");
     }
+%endif
 
     nothing onComplete(hash<SocketPollResultInfo> result) {
         CallbackCoord c = coord;
@@ -1433,8 +1414,9 @@ class AsyncIoDeletedPollOpCallbackTest inherits QUnit::Test {
             assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
         }
 
+%ifdef QoreDebug
         # 8. Stored non-rethrow copy (QoreClass cached static-init failure copy) must NOT preserve deleted_obj
-        #    (fails first on base dw-r8 where QoreExceptionBase copy ctor copies deleted_obj; kills mutant R2)
+        #    (fails first on base dw-r8 where QoreExceptionBase copy ctor copies deleted_obj; kills mutant R2/M3)
         {
             string owner = makeOwner("stale-init-copy");
             CallbackCoord coord();
@@ -1467,6 +1449,7 @@ class AsyncIoDeletedPollOpCallbackTest inherits QUnit::Test {
                     "got: %y", errs));
             assertRegex("OBJECT-ALREADY-DELETED", errs[0]);
         }
+%endif
     }
 
 %ifdef QoreDebug

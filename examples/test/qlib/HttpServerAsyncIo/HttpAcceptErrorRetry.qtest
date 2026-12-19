@@ -12,6 +12,7 @@
 %requires HttpServerUtil
 %requires HttpServerAsyncIo
 %requires HttpServer
+%requires ../../TestConnectionCount.qm
 
 %exec-class HttpAcceptErrorRetryTest
 
@@ -136,6 +137,9 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
         #! when set, a submission fails
         bool fail_submit = False;
 
+        #! the number of submissions that failed (see fail_submit)
+        Counter failed_submits();
+
         #! the listener information that each accepted connection is handed off with
         Queue handoffs();
 
@@ -143,6 +147,8 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
         bool real_complete = False;
         #! the controller wrapper that records and can hold the timers of the accept operations
         TimerGateController gate;
+        #! the hash of each listener that was removed, as it is removed
+        Queue removed();
     }
 
     constructor(TimerGateController ctrl, *LoggerInterface logger, hash<auto> opts)
@@ -188,6 +194,31 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
         return connections.size();
     }
 
+    #! the number of connections whose Socket is the exact same object (===) as any in \a targets (qore#9166)
+    #! works even after the socket is closed so closed-but-retained entries are never missed
+    int getConnectionCountOfSockets(list<Socket> targets) {
+        AutoReadLock al(m);
+        return TestConnectionCount::countSocketObjects(connections, targets);
+    }
+
+    #! closes \a target while keeping its entry in \c connections under \c m (so the background I/O thread cannot remove
+    #! it between close() and count), checks countSocketObjects(), removes the entry, and checks again (negative control)
+    hash<auto> checkClosedRetainedVsRemovedForTest(Socket target) {
+        AutoWriteLock al(m);
+        target.close();
+        bool is_open = target.isOpen();
+        int while_retained = TestConnectionCount::countSocketObjects(connections, (target,));
+        foreach string k in (TestConnectionCount::matchingSocketKeys(connections, (target,))) {
+            remove connections{k};
+        }
+        int after_remove = TestConnectionCount::countSocketObjects(connections, (target,));
+        return {
+            "is_open": is_open,
+            "while_retained": while_retained,
+            "after_remove": after_remove,
+        };
+    }
+
     #! the number of accept operations that are counted for a listener
     int getAcceptCount(string owner) {
         AutoReadLock al(m);
@@ -204,6 +235,13 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
     bool isStoppedAccepting(string owner) {
         AutoReadLock al(m);
         return stopped_accepting{owner} ?? False;
+    }
+
+    #! records the removal of a listener: a stop that the controller decides on its own tells the listener, whose
+    #! server then stops and removes it in a thread of its own (qore#8666), which clears the listener's stop
+    private removeListenerIntern(string listener_hash, *Socket listener) {
+        HttpAsyncSocketIoController::removeListenerIntern(listener_hash, listener);
+        removed.push(listener_hash);
     }
 
     #! the submission of the controller itself, which this class replaces by a record
@@ -227,6 +265,7 @@ class RecordingAcceptController inherits HttpAsyncSocketIoController {
             *union<SSLCertificate, string, binary> cert, *union<SSLPrivateKey, string, binary> key,
             string http_version, string owner, int registration = 0) {
         if (fail_submit) {
+            failed_submits.inc();
             throw "SUBMIT-FAILED", "the submission fails";
         }
         submitted.push({
@@ -359,6 +398,8 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         addTestCase("a connection whose listener was removed after the match is refused when it is published",
             \matchedThenRemovedTest());
         addTestCase("a result that names no registration still matches a present listener", \legacyPresentTest());
+        addTestCase("peer-filtered count ignores foreign connections and detects missing own ones",
+            \foreignConnectionIgnoredTest());
         addTestCase("a repeated stop cancels an accept timer that was armed after the first stop",
             \repeatedStopTest());
         addTestCase("the destructor of a stopped controller cancels an accept timer that was armed after the stop",
@@ -405,11 +446,11 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         RecordingAcceptController ctrl = srv.getRecorder();
         # a first listener, which is not the one under test: HttpServer::stopListener() cannot stop the listener with
         # ID 0 by name (qore#8055), and the last listener of a server cannot be stopped
-        srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0});
+        srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
         while (ctrl.submitted.size()) {
             ctrl.submitted.get();
         }
-        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0});
+        hash<auto> li = srv.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0});
         # the operations that were submitted when the listener was added
         hash<auto> args = ctrl.submitted.get(HangGuard);
         while (ctrl.submitted.size()) {
@@ -676,15 +717,19 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
     }
 
     #! returns a connected socket pair on the loopback interface: the accepted socket and its client
+    private hash<auto> socketPair(Socket l) {
+        Socket client();
+        client.connect("127.0.0.1:" + l.getSocketInfo(False).port, HangGuard);
+        Socket server = TestConnectionCount::acceptMatching(l, client, HangGuard);
+        return {"server": server, "client": client};
+    }
+
     private hash<auto> socketPair() {
         Socket l();
         l.bind("127.0.0.1:0");
         l.listen();
         on_exit l.close();
-        Socket client();
-        client.connect("127.0.0.1:" + l.getSocketInfo().port);
-        Socket server = l.accept(HangGuard);
-        return {"server": server, "client": client};
+        return socketPair(l);
     }
 
     private checkDebug() {
@@ -843,8 +888,8 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair.server)}, old.listener,
             old.target, old.ssl, old.cert, old.key, old.http_version, old.owner, old.registration);
         assertFalse(pair.server.isOpen(), "the connection is closed");
-        assertEq(0, ctrl.getConnectionCount(), "it is not published under a registration that is no longer the "
-            "listener's");
+        assertEq(0, ctrl.getConnectionCountOfSockets((pair.server,)),
+            "it is not published under a registration that is no longer the listener's");
         ctrl.removeListener(old.listener);
     }
 
@@ -868,8 +913,8 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
                 old.target, old.ssl, old.cert, old.key, old.http_version, old.owner,
                 reg ? old.registration : 0);
             assertFalse(pair.server.isOpen(), sprintf("the connection is closed (registration %d)", reg));
-            assertEq(0, ctrl.getConnectionCount(), sprintf("no connection entry after the removal of the listener "
-                "(registration %d)", reg));
+            assertEq(0, ctrl.getConnectionCountOfSockets((pair.server,)),
+                sprintf("no connection entry after the removal of the listener (registration %d)", reg));
         }
     }
 
@@ -897,7 +942,8 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair.server)}, old.listener,
             old.target, old.ssl, old.cert, old.key, old.http_version, old.owner, old.registration);
         assertFalse(pair.server.isOpen(), "the connection is closed");
-        assertEq(0, ctrl.getConnectionCount(), "it is not published after the removal of its listener");
+        assertEq(0, ctrl.getConnectionCountOfSockets((pair.server,)),
+            "it is not published after the removal of its listener");
     }
 
     legacyPresentTest() {
@@ -914,7 +960,58 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         on_exit pair.client.close();
         ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(pair.server)}, old.listener,
             old.target, old.ssl, old.cert, old.key, old.http_version, old.owner, 0);
-        assertEq(1, ctrl.getConnectionCount(), "published for the registration that is present");
+        assertEq(1, ctrl.getConnectionCountOfSockets((pair.server,)), "published for the registration that is present");
+    }
+
+    foreignConnectionIgnoredTest() {
+        RecordingAcceptServer srv(<HttpServerOptionInfo>{});
+        on_exit srv.stop();
+        hash<auto> s = start(srv);
+        RecordingAcceptController ctrl = s.ctrl;
+        hash<auto> old = s.args;
+        ctrl.real_complete = True;
+        on_exit ctrl.real_complete = False;
+
+        # Share a single listener across all three pairs and verify each accepted peer matches its client
+        Socket shared_listener();
+        shared_listener.bind("127.0.0.1:0");
+        shared_listener.listen();
+        on_exit shared_listener.close();
+
+        hash<auto> foreign = socketPair(shared_listener);
+        hash<auto> own = socketPair(shared_listener);
+        hash<auto> missing = socketPair(shared_listener);
+        on_exit {
+            foreach hash<auto> p in ((foreign, own, missing)) {
+                try { p.client.close(); } catch () {}
+                try { p.server.close(); } catch () {}
+            }
+        }
+
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(foreign.server)}, old.listener,
+            old.target, old.ssl, old.cert, old.key, old.http_version, old.owner, 0);
+        assertEq(1, ctrl.getConnectionCountOfSockets((foreign.server,)),
+            "premise: foreign connection is published in the controller");
+        assertEq(0, ctrl.getConnectionCountOfSockets((own.server,)), "foreign connection is not counted as own");
+
+        ctrl.handleAcceptResult(<SocketPollResultInfo>{"spop": new FakeAcceptOp(own.server)}, old.listener,
+            old.target, old.ssl, old.cert, old.key, old.http_version, old.owner, 0);
+        assertEq(1, ctrl.getConnectionCountOfSockets((foreign.server,)),
+            "premise: foreign connection stays published");
+        assertEq(1, ctrl.getConnectionCountOfSockets((own.server,)), "only the own connection is counted");
+        assertEq(1, ctrl.getConnectionCountOfSockets((own.server, missing.server)),
+            "a missing own connection is not masked by a foreign connection");
+
+        # Negative control: a closed socket that remains retained in connections is still detected (checked under m
+        # so the background I/O thread cannot race to remove the entry between close() and countSocketObjects())
+        hash<auto> neg = ctrl.checkClosedRetainedVsRemovedForTest(own.server);
+        assertFalse(neg.is_open, "premise: own.server is closed");
+        assertEq(1, neg.while_retained,
+            "closed-but-retained socket entry is still detected by object identity");
+        assertEq(0, neg.after_remove,
+            "removed socket entry returns 0");
+        assertEq(1, ctrl.getConnectionCountOfSockets((foreign.server,)),
+            "premise: removing own socket leaves foreign socket intact");
     }
 
     repeatedStopTest() {
@@ -977,7 +1074,13 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         # the submission fails and so does the logging of the failure: the result is still handled to its end, and
         # the failure stops the listener's accepts, which ends its series of errors (qore#8699)
         feedError(ctrl, s.args);
-        assertTrue(ctrl.isStoppedAccepting(s.args.owner), "the listener's accepts were stopped");
+        # the stop tells the listener, whose server then removes it in a thread of its own (qore#8666), which clears
+        # the record of the stop: the listener's accepts were stopped once it is removed, and the failed submission
+        # is not tried again
+        assertEq(s.args.owner, ctrl.removed.get(HangGuard), "the listener's accepts were stopped, and its server "
+            "removed it");
+        assertEq(0, ctrl.getRegistration(s.args.owner), "the listener is no longer registered");
+        assertEq(1, ctrl.failed_submits.getCount(), "the failed submission is not tried again");
         assertEq(0, ctrl.getBackoffErrors(s.args.owner), "the stop ended the series of errors");
     }
 
@@ -992,7 +1095,13 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
 
         ctrl.fail_submit = True;
         feedError(ctrl, s.args);
-        assertTrue(ctrl.isStoppedAccepting(s.args.owner), "the listener's accepts were stopped");
+        # the stop tells the listener, whose server then removes it in a thread of its own (qore#8666), which clears
+        # the record of the stop: the listener's accepts were stopped once it is removed, and the failed submission
+        # is not tried again
+        assertEq(s.args.owner, ctrl.removed.get(HangGuard), "the listener's accepts were stopped, and its server "
+            "removed it");
+        assertEq(0, ctrl.getRegistration(s.args.owner), "the listener is no longer registered");
+        assertEq(1, ctrl.failed_submits.getCount(), "the failed submission is not tried again");
         assertEq(1, logger.matched.size(), "the failure is logged once");
         assertEq(sprintf("FAILED to submit accept op for owner=%s: SUBMIT-FAILED: the submission fails: the listener "
             "accepts no new connections", s.args.owner), logger.matched.get(), "the stop is logged with the error");
@@ -1016,7 +1125,13 @@ class HttpAcceptErrorRetryTest inherits QUnit::Test {
         assertEq(sprintf("FAILED to submit accept op for owner=%s: SUBMIT-FAILED: the submission fails: the listener "
             "accepts no new connections", s.args.owner), logger.matched.get(HangGuard),
             "the timer's failure stops the listener's accepts");
-        assertTrue(ctrl.isStoppedAccepting(s.args.owner), "the listener's accepts were stopped");
+        # the stop tells the listener, whose server then removes it in a thread of its own (qore#8666), which clears
+        # the record of the stop: the listener's accepts were stopped once it is removed, and the failed submission
+        # is not tried again
+        assertEq(s.args.owner, ctrl.removed.get(HangGuard), "the listener's accepts were stopped, and its server "
+            "removed it");
+        assertEq(0, ctrl.getRegistration(s.args.owner), "the listener is no longer registered");
+        assertEq(1, ctrl.failed_submits.getCount(), "the failed submission is not tried again");
         assertEq(0, ctrl.getTimerCount(s.args.owner), "no timer is left");
     }
 

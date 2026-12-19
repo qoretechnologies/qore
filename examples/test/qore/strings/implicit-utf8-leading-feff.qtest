@@ -1,0 +1,133 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# Implicit conversion to UTF-8 (concatenation, a hash key, sprintf() and regular expressions) keeps a leading U+FEFF
+# character of a string in an explicit byte order encoding, as convert_encoding() does; %Qore 2 removed it.  Only the
+# byte order mark of text in a generic Unicode encoding ("UTF-16", "UTF-32") is removed, as it marks the byte order
+# and is not a character (qore#9024)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ImplicitUtf8LeadingFeffTest
+
+#! a string, how it was made, and the UTF-8 bytes that each implicit conversion of it must give
+hashdecl FeffCase {
+    #! what the string is
+    string label;
+    #! the string
+    string str;
+    #! the UTF-8 bytes of the string, with any leading U+FEFF character
+    binary utf8;
+}
+
+class ImplicitUtf8LeadingFeffTest inherits QUnit::Test {
+    public {
+        #! U+FEFF in UTF-8
+        const Feff = <efbbbf>;
+    }
+
+    constructor() : QUnit::Test("ImplicitUtf8LeadingFeffTest", "1.0", \ARGV) {
+        addTestCase("explicit byte order strings keep a leading U+FEFF in implicit conversions to UTF-8",
+            \explicitByteOrderTest());
+        addTestCase("U+FEFF converted to UTF-16BE is kept in implicit conversions to UTF-8", \convertedFeffTest());
+        addTestCase("generic UTF-16/UTF-32 strings lose their byte order mark", \genericBomTest());
+        set_return_value(main());
+    }
+
+    explicitByteOrderTest() {
+        # strings made from bytes without removing a byte order mark (<binary>::toString() does not remove it)
+        list<hash<FeffCase>> cases = (
+            <FeffCase>{
+                "label": "UTF-16LE",
+                "str": <fffe41004200>.toString("UTF-16LE"),
+                "utf8": Feff + <4142>,
+            },
+            <FeffCase>{
+                "label": "UTF-16BE",
+                "str": <feff00410042>.toString("UTF-16BE"),
+                "utf8": Feff + <4142>,
+            },
+            <FeffCase>{
+                "label": "UTF-32LE",
+                "str": <fffe00004100000042000000>.toString("UTF-32LE"),
+                "utf8": Feff + <4142>,
+            },
+            <FeffCase>{
+                "label": "UTF-32BE",
+                "str": <0000feff0000004100000042>.toString("UTF-32BE"),
+                "utf8": Feff + <4142>,
+            },
+        );
+        map checkConversions($1), cases;
+    }
+
+    convertedFeffTest() {
+        # U+FEFF followed by "q" in UTF-8, as a character: binary_to_string() keeps the bytes
+        string u = binary_to_string(<efbbbf71>, "UTF-8");
+        assertEq(<efbbbf71>, binary(u), "binary_to_string() keeps U+FEFF in UTF-8");
+        string s = convert_encoding(u, "UTF-16BE");
+        assertEq("UTF-16BE", s.encoding());
+        assertEq(<feff0071>, binary(s), "convert_encoding() keeps U+FEFF in UTF-16BE");
+        checkConversions(<FeffCase>{
+            "label": "U+FEFF q converted to UTF-16BE",
+            "str": s,
+            "utf8": <efbbbf71>,
+        });
+    }
+
+    genericBomTest() {
+        list<hash<auto>> cases = (
+            {"label": "UTF-16 with a little-endian BOM", "str": <fffe41004200>.toString("UTF-16")},
+            {"label": "UTF-16 with a big-endian BOM", "str": <feff00410042>.toString("UTF-16")},
+            {"label": "UTF-32 with a little-endian BOM", "str": <fffe00004100000042000000>.toString("UTF-32")},
+            {"label": "UTF-32 with a big-endian BOM", "str": <0000feff0000004100000042>.toString("UTF-32")},
+        );
+        foreach hash<auto> c in (cases) {
+            checkConversions(<FeffCase>{
+                "label": c.label,
+                "str": c.str,
+                "utf8": <4142>,
+            });
+        }
+    }
+
+    #! checks every implicit conversion to UTF-8 of the string, and the explicit one
+    private checkConversions(hash<FeffCase> c) {
+        string s = c.str;
+        string lbl = c.label;
+
+        assertEq(c.utf8, binary(convert_encoding(s, "UTF-8")), lbl + ": convert_encoding()");
+
+        # concatenation with a UTF-8 left operand
+        string cat = "" + s;
+        assertEq("UTF-8", cat.encoding(), lbl + ": + gives UTF-8");
+        assertEq(c.utf8, binary(cat), lbl + ": \"\" + s");
+
+        # assignment concatenation with a UTF-8 left operand
+        string acc = "";
+        acc += s;
+        assertEq("UTF-8", acc.encoding(), lbl + ": += gives UTF-8");
+        assertEq(c.utf8, binary(acc), lbl + ": += s");
+
+        # a hash key is UTF-8
+        string key = {s: 1}.firstKey();
+        assertEq(c.utf8, binary(convert_encoding(key, "UTF-8")), lbl + ": hash key");
+
+        # sprintf() gives a UTF-8 string
+        string fmt = sprintf("%s", s);
+        assertEq(c.utf8, binary(convert_encoding(fmt, "UTF-8")), lbl + ": sprintf()");
+
+        # regular expressions match the UTF-8 text; the substrings that they extract are in the encoding of the
+        # subject
+        *list<*string> m = (s =~ x/^(.)/);
+        bool feff = c.utf8.substr(0, 3) == Feff;
+        assertEq(c.utf8.substr(0, feff ? 3 : 1), binary(convert_encoding(m[0], "UTF-8")),
+            lbl + ": regex extracts the first character");
+        assertEq(!feff && c.utf8.substr(0, 1) == <41>, s =~ /^A/, lbl + ": regex match at the start");
+    }
+}

@@ -144,6 +144,31 @@ hashdecl HttpClientRequestSettlement {
     *hash<ExceptionInfo> error;
 }
 
+#! Holds the settlement of the Future of an HttpClientRequestPollOperation until the method that made it passes it on
+/** The operation's lock is held whenever it is set or taken.  A method that settles the Future reads it through a
+    local reference, so that a settlement already made (and the Promise in it) is passed on also when another thread
+    deletes the operation while the method holds the lock (qore#9101)
+
+    @note this covers a delete after the settlement was made; a delete before it frees the Promise, which rejects the
+    Future with \c PROMISE-ERROR, and the method that holds the lock raises \c OBJECT-ALREADY-DELETED at its next use
+    of a member of the operation
+*/
+class HttpClientRequestSettlementHolder {
+    private {
+        *hash<HttpClientRequestSettlement> settlement;
+    }
+
+    #! Keeps the settlement made with the operation's lock held
+    set(hash<HttpClientRequestSettlement> s) {
+        settlement = s;
+    }
+
+    #! Returns the settlement, if any, and clears it
+    *hash<HttpClientRequestSettlement> take() {
+        return remove settlement;
+    }
+}
+
 #! A non-blocking HTTP request with an @ref HttpClientConnectionManager that follows redirects
 /** Supports HTTP/1.1, HTTP/2, and HTTP/3 as negotiated by the connection manager.  No blocking I/O is performed on
     the calling thread: connection readiness is waited for with the connection manager's event notifiers, and the
@@ -223,8 +248,8 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         bool auth_retry = False;
         #! True once a proxy authentication challenge for a CONNECT request was answered
         bool proxy_connect_answered = False;
-        #! the transport error of the last connection attempt that was retried, which a timeout of the connection then
-        #! reports (qore#6849)
+        #! the error of the last attempt that was retried or resent, with the errors of the attempts before it in its
+        #! \c last_attempt_error keys, which the error that ends the request reports (qore#6849, qore#9114)
         *hash<auto> retried_error;
         #! The deadline for the response, if any, as a wall-clock date: only for subclasses that set it (deprecated)
         /** The operation keeps its deadline on the monotonic clock (@ref deadline_us), so that a change of the system
@@ -277,7 +302,9 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         #! True once @ref promise was resolved or rejected
         bool promise_done = False;
         #! The settlement of @ref promise that the method that made it passes on once it released the lock
-        *hash<HttpClientRequestSettlement> settlement;
+        /** A method that settles the Future reads it through a local reference (\c s_pin), like the lock
+        */
+        HttpClientRequestSettlementHolder settlement();
 
         #! Serializes the caller, async I/O controller workers, and cancellation
         /** A method that the async I/O controller calls, or that settles the Future, locks it through a local
@@ -316,7 +343,7 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         }
         check_http_request_headers(headers, True, body, self.opts.body_streaming);
         if (!mgr.getAllowGetBody()) {
-            check_http_request_body(method, headers, body, self.opts.body_streaming);
+            check_http_request_body(method, body, self.opts.body_streaming);
         }
         # the URL is parsed before it is checked, so that the error for a URL that the parser refuses is the parser's,
         # which gives no form of the URL (qore#8959)
@@ -454,6 +481,9 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         @throw HTTPCLIENT-TIMEOUT the response was not received in time; a timeout while connecting after a retried
         connection attempt gives the error of that attempt (\c last_attempt_error in its argument, with the origin as
         \c url)
+        @note any other error that ends a request that was sent again gives the error of the attempt that was sent
+        again: its description ends with <tt>"; the attempt before failed with <err>: <desc>"</tt>, and its argument
+        has \c last_attempt_error (qore#9114)
         @throw HTTPCLIENT-CONNECT-ERROR the connection could not be established
         @throw SOCKET-SSL-ERROR certificate verification failed; certificate refusals are not retried
         @throw NETWORK-ACCESS-DENIED the @ref sandboxing "sandbox" denies a connection; denials are not retried
@@ -474,9 +504,10 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
         *hash<HttpClientRequestSettlement> s;
         on_exit HttpClientRequestPollOperation::settle(s);
         Mutex m_pin = m;
+        HttpClientRequestSettlementHolder s_pin = settlement;
         m_pin.lock();
         on_exit m_pin.unlock();
-        on_exit s = remove settlement;
+        on_exit s = s_pin.take();
         while (True) {
             try {
                 return continuePollIntern();
@@ -490,13 +521,20 @@ public class HttpClientRequestPollOperation inherits Qore::AbstractPollOperation
                 }
                 if (stream && !done && rf
                         && mgr.resendRequest(rf.getOrigin(), rf.getMethod(), stream, ex, \resend)) {
+                    # the error of every earlier attempt is kept, so that the request names the first cause
+                    # (qore#9114); resendRequest() forgets it, as for a new request
+                    *hash<auto> before = retried_error;
                     cancelStream();
                     resendRequest();
-                    # a request resent for a connection error gives it if its next connection times out
-                    if (HttpClientConnectionManager::isConnectionErrorStatic(ex.err)) {
-                        retried_error = ex;
-                    }
+                    # a request that was sent again names the error of the attempt that it was sent again for in a
+                    # later error, also a timeout of its next connection
+                    retried_error = before ? HttpClientRequestPollOperation::withRetriedError(ex, before) : ex;
                     continue;
+                }
+                # an attempt that failed after a resent one names the error that the request was sent again for
+                # (qore#9114)
+                if (retried_error) {
+                    ex = HttpClientRequestPollOperation::withRetriedError(ex, retried_error);
                 }
                 cancelStream();
                 state = ST_ABORTED;
@@ -553,9 +591,10 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         *hash<HttpClientRequestSettlement> s;
         on_exit HttpClientRequestPollOperation::settle(s);
         Mutex m_pin = m;
+        HttpClientRequestSettlementHolder s_pin = settlement;
         m_pin.lock();
         on_exit m_pin.unlock();
-        on_exit s = remove settlement;
+        on_exit s = s_pin.take();
         if (done || state == ST_ABORTED) {
             return False;
         }
@@ -584,9 +623,10 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         *hash<HttpClientRequestSettlement> s;
         on_exit HttpClientRequestPollOperation::settle(s);
         Mutex m_pin = m;
+        HttpClientRequestSettlementHolder s_pin = settlement;
         m_pin.lock();
         on_exit m_pin.unlock();
-        on_exit s = remove settlement;
+        on_exit s = s_pin.take();
         if (done) {
             return;
         }
@@ -707,7 +747,11 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                     checkDeadline();
                     self_signaled = False;
                     string origin = rf.getOrigin();
-                    *EventNotifier notifier = HttpClientIoSocketAccess::acquireConnectionAsync(mgr, origin, \tracked);
+                    # the server of a target of another origin is verified whatever the opt-out of the manager
+                    # (qore#9124)
+                    bool verify_tls = mgr.verifiesRedirectTarget(rf);
+                    *EventNotifier notifier = HttpClientIoSocketAccess::acquireConnectionAsync(mgr, origin, \tracked,
+                        verify_tls);
                     if (!notifier && tracked && HttpClientRequestPollOperation::failed(tracked)
                         && !mgr.isUnresolvedRaceLeg(tracked)) {
                         # the connection closed synchronously; the next step counts the failure
@@ -727,7 +771,7 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                     try {
                         # the operation's deadline bounds the acquisition too (#6429); checkDeadline() above raised
                         # the timeout if it has passed
-                        stream = mgr.acquireStream(origin, NOTHING, getDeadlineWaitMs());
+                        stream = mgr.acquireRedirectStream(rf, getDeadlineWaitMs());
                         # the stream's wait for its connection ends at the operation's deadline as well
                         stream.setRequestDeadline(getDeadlineUs());
                         # the cookie jar supplies the cookies for each target
@@ -736,8 +780,26 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
                             auth, \auth_state, !opts.keep_stream), opts.body_streaming, rf.getBody(), io_notifier);
                     } catch (hash<ExceptionInfo> ex) {
                         if (ex.err == "HTTPCLIENT-NOT-READY") {
-                            # the connection reported itself ready and refused the request; retry the acquisition
-                            remove stream;
+                            # the connection reported itself ready and refused the request, which was not sent; retry
+                            # the acquisition
+                            *HttpClientStreamHandle refused = remove stream;
+                            # a connection that ended (it is draining after a GOAWAY, or closed) refused it: the
+                            # connection manager decides whether the request is sent again, as for the other requests
+                            # that were not sent, which bounds these attempts (qore#9143); before, they were not
+                            # counted at all
+                            if (refused && ex.arg.connection_ended) {
+                                hash<ExceptionInfo> unsent = <ExceptionInfo>{
+                                    "err": ex.arg.err ?? ex.err,
+                                    "desc": ex.arg.desc ?? ex.desc,
+                                    "arg": {"request_sent": False},
+                                };
+                                if (!mgr.resendRequest(origin, rf.getMethod(), refused, unsent, \resend)) {
+                                    throw unsent.err, unsent.desc, unsent.arg;
+                                }
+                                # the connection had connected: its end is not a failed connection attempt, which
+                                # the next step would count
+                                remove tracked;
+                            }
                             conn_notifier = new EventNotifier();
                             conn_notifier.notify();
                             self_signaled = True;
@@ -938,6 +1000,10 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
     #! Makes the output available
     /** Called with the operation's lock held; the Future of an operation started with @ref startAsync() is resolved
         with the output once the lock is released (see @ref settle())
+
+        @note only valid in a call from @ref continuePoll(), @ref cancel() or @ref onComplete(), which pass the
+        settlement made here on to the Future once they released the lock: called from another method, the Future is
+        not settled until one of them runs
     */
     private complete(auto output) {
         endStream();
@@ -946,24 +1012,28 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
         state = ST_COMPLETE;
         if (promise && !promise_done) {
             promise_done = True;
-            settlement = <HttpClientRequestSettlement>{
+            settlement.set(<HttpClientRequestSettlement>{
                 "promise": promise,
                 "output": output,
-            };
+            });
         }
     }
 
     #! Rejects the Future of an operation started with @ref startAsync()
     /** Called with the operation's lock held; the Future is rejected once the lock is released (see @ref settle())
+
+        @note only valid in a call from @ref continuePoll(), @ref cancel() or @ref onComplete(), which pass the
+        settlement made here on to the Future once they released the lock: called from another method, the Future is
+        not settled until one of them runs
     */
     private rejectIntern(hash<ExceptionInfo> ex) {
         endStream();
         if (promise && !promise_done) {
             promise_done = True;
-            settlement = <HttpClientRequestSettlement>{
+            settlement.set(<HttpClientRequestSettlement>{
                 "promise": promise,
                 "error": ex,
-            };
+            });
         }
     }
 
@@ -1035,17 +1105,11 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             string desc = sprintf("timed out waiting for the %s from %s", state == ST_CONNECTING
                 ? "connection" : "response",
                 opts.connect_only ? rf.getOrigin() : http_client_diagnostic_target(rf.getRequestUrl()));
-            # a connection that was not established after a retried attempt gives the error of that attempt
+            # a connection that was not established after a retried attempt gives the errors of the attempts before
+            # it: continuePoll(), which runs this check, adds them once to the error that ends the request, which keeps
+            # the origin as url (qore#6849, qore#9114)
             if (state == ST_CONNECTING && retried_error) {
-                throw "HTTPCLIENT-TIMEOUT", sprintf("%s; the attempt before failed with %s: %s", desc,
-                    retried_error.err ?? "UNKNOWN", retried_error.desc ?? "unknown"), {
-                    "url": rf.getOrigin(),
-                    "last_attempt_error": {
-                        "err": retried_error.err,
-                        "desc": retried_error.desc,
-                        "arg": retried_error.arg,
-                    },
-                };
+                throw "HTTPCLIENT-TIMEOUT", desc, {"url": rf.getOrigin()};
             }
             throw "HTTPCLIENT-TIMEOUT", desc;
         }
@@ -1105,11 +1169,33 @@ hash<HttpClientResponseInfo> resp = f.get(30s);
             return;
         }
         if (++failures <= (opts.max_connect_retries ?? mgr.getMaxRequestRetries())) {
-            retried_error = err;
+            # the error of every earlier attempt is kept, so that the request names the first cause (qore#9114)
+            retried_error = retried_error
+                ? HttpClientRequestPollOperation::withRetriedError(<ExceptionInfo>{
+                    "err": err.err ?? "UNKNOWN",
+                    "desc": err.desc ?? "unknown",
+                    "arg": err.arg,
+                }, retried_error)
+                : err;
             return;
         }
         throw "HTTPCLIENT-CONNECT-ERROR", sprintf("connection closed: %s: %s", err.err ?? "UNKNOWN",
             err.desc ?? "unknown"), err;
+    }
+
+    #! Returns the error of the last attempt with the error of the attempt that was resent before it
+    /** The error of the attempt that was resent is the cause that the request was sent again for: see
+        HttpClientConnectionManager::withRetriedError() (qore#9114)
+
+        @param ex the error of the last attempt
+        @param retried_error the error of the attempt that was resent
+    */
+    private static hash<ExceptionInfo> withRetriedError(hash<ExceptionInfo> ex, hash<auto> retried_error) {
+        return HttpClientConnectionManager::withRetriedError(ex, <ExceptionInfo>{
+            "err": retried_error.err ?? "UNKNOWN",
+            "desc": retried_error.desc ?? "unknown",
+            "arg": retried_error.arg,
+        });
     }
 
     #! Returns @ref True if a pending connection failed

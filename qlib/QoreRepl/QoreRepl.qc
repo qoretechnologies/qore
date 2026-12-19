@@ -24,8 +24,8 @@
 
 public namespace QoreRepl {
 
-#! QoreRepl module version
-public const Version = "1.3";
+#! QoreRepl module version; the same as the version of the module
+public const Version = "1.5";
 
 #! REPL result indicating the command requests exit
 public const ReplExit = {"exit": True};
@@ -66,13 +66,18 @@ public class QoreRepl {
         #! Continuation prompt for multi-line input
         const ContinuationPrompt = "    > ";
 
-        #! Version string
-        const Version = "1.0";
+        #! The module's version; the same as @ref QoreRepl::Version
+        const Version = ::QoreRepl::Version;
+    }
+
+    private:internal {
+        #! The Program instance for evaluation; only this class sets it (from the \c program and
+        #! \c program_factory options, or a Program that it creates), so that a subclass cannot give the REPL a
+        #! Program that its creator did not
+        Program pgm;
     }
 
     private {
-        #! The Program instance for evaluation
-        Program pgm;
 
         #! Accumulated input for multi-line statements
         string pending_input = "";
@@ -97,6 +102,10 @@ public class QoreRepl {
 
         #! Default history file name
         const HistoryFile = ".qore-repl-history";
+
+        #! The parse options that the REPL gives a Program that it creates: each input is parsed as a new commit, and
+        #! an expression that cannot be evaluated as a function's return value is parsed as a statement
+        const ReplProgramParseOptions = PO_ALLOW_REPARSE | PO_ALLOW_STATEMENT_NO_EFFECT;
 
         #! Maximum history length
         const MaxHistoryLen = 500;
@@ -165,33 +174,127 @@ public class QoreRepl {
         );
     }
 
+    #! Returns a new Program for the REPL to own, with the parse options of the \c parse_options option
+    private:internal Program newOwnProgram() {
+        # Default parse options for REPL:
+        # - PO_NEW_STYLE for modern Qore syntax
+        # - PO_ALLOW_REPARSE to enable multiple parse/commit cycles
+        # - PO_ALLOW_STATEMENT_NO_EFFECT to allow expression evaluation (e.g., "1 + 1")
+        int parse_opts = (opts.parse_options ?? PO_NEW_STYLE) | ReplProgramParseOptions;
+        # Create as independent Program (True = no parent) to avoid inheriting restrictions
+        return new Program(parse_opts, True);
+    }
+
+    #! Returns the Program that replaces the REPL's Program at @c /reset
+    /** A Program that the REPL created is replaced by a new one with its full parse options and its sandbox manager
+        (the same manager, which code can give it with getProgram()).  A Program given with
+        the \c program option is replaced by the one that the \c program_factory option returns: the REPL cannot
+        make it, as it cannot see all that governs the given Program's code (the sandbox of the code that created it,
+        which a Program that sandboxed code creates keeps without a manager of its own, or its locked options).
+
+        @throw REPL-ERROR the REPL was given a Program without the \c program_factory option; the factory did not
+        return a new Program with @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE"
+    */
+    private:internal Program newProgramForReset() {
+        if (!opts.program) {
+            Program new_pgm(pgm.getFullParseOptions(), True);
+            *SandboxManager sm = pgm.getSandboxManager();
+            if (sm) {
+                new_pgm.setSandboxManager(sm);
+            }
+            return new_pgm;
+        }
+        if (!opts.program_factory) {
+            throw "REPL-ERROR", "/reset cannot replace a Program given with the 'program' option without the "
+                "'program_factory' option, which creates its replacement";
+        }
+        auto rv = opts.program_factory();
+        if (!(rv instanceof Program)) {
+            throw "REPL-ERROR", sprintf("the 'program_factory' option returned %y; expecting a Program",
+                rv.fullType());
+        }
+        Program new_pgm = rv;
+        if (new_pgm == pgm) {
+            throw "REPL-ERROR", "the 'program_factory' option returned the REPL's current Program; expecting a new "
+                "Program";
+        }
+        checkGivenProgram(new_pgm, "the Program that the 'program_factory' option returned");
+        return new_pgm;
+    }
+
+    #! Checks a Program that the REPL is given: it must have @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE"
+    private:internal static checkGivenProgram(Program p, string what) {
+        # the REPL parses each input as a new commit in the Program, whose run must execute only the new input
+        if (!(p.getParseOptions() & PO_ALLOW_REPARSE)) {
+            throw "REPL-ERROR", sprintf("%s needs the parse option PO_ALLOW_REPARSE for the REPL; create it with it",
+                what);
+        }
+    }
+
     #! Creates a new REPL instance
     /** @param options Optional configuration:
-        - \c program: Use an existing Program instead of creating a new one
-        - \c parse_options: Parse options for the new Program (default: PO_NEW_STYLE)
+        - \c capture_output: Deliver standard output and error as \c output events to session listeners.
+          Requires a Program created by this session. Disabled by default. Before the first listener is
+          added, the queue buffers up to 256 writes. Further writes raise PROGRAM-OUTPUT-ERROR until there
+          is room. Once started, the delivery thread drains the queue until close(), discarding events
+          processed while no listener is registered. Closing the session discards pending events.
+        - \c program: Use an existing Program instead of creating a new one; it must have the parse option
+          @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE" (each input is parsed as a new commit, and a run executes
+          only the statements of the new input); without
+          @ref Qore::PO_ALLOW_STATEMENT_NO_EFFECT "PO_ALLOW_STATEMENT_NO_EFFECT", an input that is a statement
+          without an effect, which the REPL cannot evaluate as an expression, is a parse error; @c /reset replaces
+          it only with a Program that the \c program_factory option returns
+        - \c program_factory: with \c program, a closure or call reference without arguments that returns the new
+          Program that replaces the REPL's Program at @c /reset; without it, @c /reset raises \c REPL-ERROR for a
+          given Program.  The REPL cannot copy all that governs the given Program's code (a Program that sandboxed
+          code creates keeps the sandbox of that code without a manager of its own, see
+          @ref Qore::Program::getSandboxManager() "Program::getSandboxManager()"; its options can be locked with
+          @ref Qore::Program::lockOptions() "Program::lockOptions()"), so the code that creates the given Program
+          creates its replacement too, with the same parse options, sandbox and locks: a closure runs in the
+          Program and so under the sandbox of the code that created it.  The new Program must be another Program
+          with @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE"; otherwise @c /reset raises \c REPL-ERROR and the
+          REPL keeps its Program
+        - \c parse_options: Parse options for the new Program (default: PO_NEW_STYLE); @c /reset replaces the
+          Program that the REPL creates with a new one with its full parse options and its sandbox manager
+          (@ref Qore::Program::setSandboxManager() "Program::setSandboxManager()" through getProgram()), but not with
+          its other settings, such as locked options (@ref Qore::Program::lockOptions() "Program::lockOptions()") or
+          its temporary directory (@ref Qore::Program::setTempDir() "Program::setTempDir()"): a REPL whose Program
+          needs them is given its Program with the \c program and \c program_factory options
         - \c thread_notifications: the level of thread notices (see @ref qorerepl_thread_events): \c "all",
           \c "summary" (the default), \c "failures" or \c "off"
 
-        @throw REPL-ERROR the \c thread_notifications option is not a valid level
+        @throw REPL-ERROR the \c thread_notifications option is not a valid level; the Program given with the
+        \c program option does not have @ref Qore::PO_ALLOW_REPARSE "PO_ALLOW_REPARSE"; the \c program_factory
+        option is given without \c program, or is not a closure or call reference
 
         @note When creating a new Program, PO_ALLOW_REPARSE is enabled to allow multiple
         parse/commit cycles required for REPL functionality. The Program is created as
         independent (no parent) to avoid inheriting restrictive parse options.
+
+        @par Restrictions:
+        @ref Qore::PO_NO_EMBEDDED_LOGIC: the REPL parses and runs code in its Program, which can be one that the
+        caller gives
     */
-    constructor(*hash<auto> options) {
+    constructor(*hash<auto> options) [dom=EMBEDDED_LOGIC] {
         opts = options ?? {};
         if (opts.program) {
+            if (opts.capture_output) {
+                throw "REPL-ERROR", "output capture requires a session-owned Program";
+            }
+            checkGivenProgram(opts.program, "the Program given with the 'program' option");
+            if (exists opts.program_factory && !opts.program_factory.callp()) {
+                throw "REPL-ERROR", sprintf("the 'program_factory' option has type %y; expecting a closure or call "
+                    "reference that returns a Program", opts.program_factory.fullType());
+            }
             pgm = opts.program;
         } else {
-            # Default parse options for REPL:
-            # - PO_NEW_STYLE for modern Qore syntax
-            # - PO_ALLOW_REPARSE to enable multiple parse/commit cycles
-            # - PO_ALLOW_STATEMENT_NO_EFFECT to allow expression evaluation (e.g., "1 + 1")
-            int parse_opts = (opts.parse_options ?? PO_NEW_STYLE) | PO_ALLOW_REPARSE | PO_ALLOW_STATEMENT_NO_EFFECT;
-            # Create as independent Program (True = no parent) to avoid inheriting restrictions
-            pgm = new Program(parse_opts, True);
+            if (exists opts.program_factory) {
+                throw "REPL-ERROR", "the 'program_factory' option creates the replacement of a Program given with "
+                    "the 'program' option, which is missing";
+            }
+            pgm = newOwnProgram();
         }
-        dispatcher = new ReplEventDispatcher(pgm);
+        dispatcher = new ReplEventDispatcher(pgm, opts.capture_output ?? False);
         if (exists opts.thread_notifications) {
             setThreadNoticeLevel(opts.thread_notifications);
         }
@@ -245,10 +348,10 @@ repl.addEventListener(sub (hash<ReplEvent> ev) { notices.push(ev); });
         - only background threads started in the session's Program are reported: the threads of the embedding
           application, such as a worker that calls @ref QoreRepl::QoreRepl::eval() "eval()" or a thread that reads
           captured output, are not
-        - the session runs a thread that delivers the events while it has listeners; it is stopped before the
+        - the session runs a thread while it has listeners or is draining captured output. It stops before the
           process waits for its threads to end, so a session kept until then does not keep the process from ending
           (unless the module was loaded by code that a sandbox governs, which cannot register the exit hook that
-          stops it: remove the listeners or call @ref QoreRepl::QoreRepl::close() "close()" then)
+          stops it: call @ref QoreRepl::QoreRepl::close() "close()" then)
         - a listener that refers to this object keeps it alive until the listener is removed or the session is
           closed with @ref QoreRepl::QoreRepl::close() "close()"
     */
@@ -267,8 +370,8 @@ repl.addEventListener(sub (hash<ReplEvent> ev) { notices.push(ev); });
     }
 
     #! Removes a listener added with @ref QoreRepl::QoreRepl::addEventListener() "addEventListener()"
-    /** When the last listener is removed, the thread that delivers the events ends (this method waits for it,
-        unless it is called by a listener).
+    /** With output capture enabled the thread keeps draining output until close(). Otherwise the last removal
+        stops the thread and waits for it unless called by a listener.
 
         @return @ref True if the listener was removed, @ref False if there is no such listener
     */
@@ -1085,16 +1188,23 @@ if (!exists result) {
                 return ReplExit;
 
             case "/version":
-                return {"value": sprintf("QoreRepl %s (Qore %s)", QoreRepl::Version, Qore::VersionString)};
+                return {"value": sprintf("QoreRepl %s (Qore %s)", ::QoreRepl::Version, Qore::VersionString)};
 
-            case "/reset":
-                # Create a new Program with the same options
-                int parse_opts = (opts.parse_options ?? PO_NEW_STYLE) | PO_ALLOW_REPARSE | PO_ALLOW_STATEMENT_NO_EFFECT;
-                pgm = new Program(parse_opts, True);
+            case "/reset": {
+                # the REPL keeps its Program if the new one cannot be made; the error is the command's result, also
+                # an exception of the program_factory option
+                Program new_pgm;
+                try {
+                    new_pgm = newProgramForReset();
+                } catch (hash<ExceptionInfo> ex) {
+                    return {"error": ex};
+                }
+                pgm = new_pgm;
                 dispatcher.setProgram(pgm);
                 eval_counter = 0;
                 reset();
                 return {"value": "Program state reset"};
+            }
 
             case "/clear":
                 reset();

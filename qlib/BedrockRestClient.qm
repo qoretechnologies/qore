@@ -26,10 +26,10 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.8
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
-%requires(reexport) AwsRestClient >= 1.4
+%requires(reexport) AwsRestClient >= 1.5
 %requires AwsEventStream >= 1.1
 %requires QoreLlmTypes
 %requires QoreRagTypes
@@ -42,7 +42,7 @@
 %requires json
 
 module BedrockRestClient {
-    version = "1.2";
+    version = "1.3.1";
     desc = "REST client and LLM provider for AWS Bedrock — speaks the unified "
         "Converse API across Anthropic, Llama, Mistral, "
         "Cohere, AI21, Titan, and DeepSeek-on-Bedrock model families";
@@ -98,7 +98,7 @@ module BedrockRestClient {
     request includes the message of the error response, such as the reason that the model rejected it.
 
     Bedrock connections belong to the AWS Bedrock app of the BedrockDataProvider module; their runtime endpoint is
-    derived from the configured AWS region, and the connection ping verifies the credentials by listing the
+    that of the configured AWS region unless the connection's URL names a host of its own (a gateway), and the connection ping verifies the credentials by listing the
     foundation models, without inference.
 
     SigV4 signing, region detection, and the standard AWS credential
@@ -157,9 +157,12 @@ hash<ChatResponse> r = p.chat((
     own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
     \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
     of a connection; a client or connection that does not set verification itself follows the process-wide TLS
-    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections have
-    no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
-    and \c SSL_CERT_DIR environment variables.
+    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections take
+    the trust options too (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store; a CA file that is not a PEM
+    certificate or holds a private key is refused when the connection is created, see
+    @ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); without them, they verify their
+    server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment
+    variables.
 
     @ref BedrockRestClient::BedrockLlmProvider "BedrockLlmProvider" gives its client the TLS options of
     @ref QoreLlmUtils::LlmBackendConfig::tls_options "LlmBackendConfig::tls_options", which include client
@@ -172,15 +175,33 @@ hash<ChatResponse> r = p.chat((
     (\c bedrock-runtime.\{region\}), which is then accepted if and only if its certificate is the pinned one (see
     @ref restclient_service_tls).  The control-plane endpoint (\c bedrock.\{region\}), which the connection ping and
     the control-plane actions of the %BedrockDataProvider module use, is another server: the pin is not applied to it,
-    nor is an opt-out given with the pin, which relies on it (see
+    nor is a verification opt-out, which applies only to the runtime's origin (see
     @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"); it is always verified, with the trust
     options of the client, whatever the process-wide TLS verification mode (see
     @ref BedrockRestClient::BedrockRestConnection::getControlPlaneOptions() "getControlPlaneOptions()").  The same
-    holds for a runtime client whose shared connection manager pins the certificate: in the %BedrockDataProvider
-    module, its control-plane requests use a copy of that manager without the pin, which keeps its other settings and
-    its trust options (or else takes those of the client).
+    holds for a runtime client whose shared connection manager pins the certificate or does not verify its server: in
+    the %BedrockDataProvider module, its control-plane requests use a copy of that manager without the pin and
+    without the opt-out, which keeps its other settings and its trust options (or else takes those of the client).
 
     @section bedrockrestclientrelnotes Release Notes
+
+    @subsection bedrockrestclient_v1_3 BedrockRestClient v1.3
+    - tool-result messages marked with @ref QoreLlmUtils::ContentPart::cache_control "ContentPart::cache_control"
+      emit a Converse \c cachePoint after the turn's \c toolResult blocks (deduplicated to at most one \c cachePoint
+      per merged tool-result group, keeping the widest TTL), and tool messages carrying text in \c content_parts send
+      that text (falling back to \c content); unlike Anthropic, where \c cache_control stays on the marked
+      \c tool_result block, Bedrock Converse requires all \c toolResult blocks to lead the user turn so a mark on an
+      earlier tool result moves to after the last \c toolResult of the turn
+      (<a href="https://github.com/qoretechnologies/qore/issues/9324">issue 9324</a>)
+    - a connection uses the host that its URL names (a gateway or a local server); the runtime endpoint of
+      \c aws_region is used for a placeholder URL only (no host, \c "x" or the Bedrock endpoint of any region), and an
+      \c aws_region that is not the name of an AWS region raises \c CONNECTION-OPTION-ERROR; a URL of the runtime
+      endpoint of a region with no \c aws_region selects that region, and is not moved to the default one
+      (<a href="https://github.com/qoretechnologies/qore/issues/9236">issue 9236</a>)
+    - the control-plane URL is derived from the runtime endpoint of an AWS region only; the URL of a gateway is used
+      as it is, and no other host is derived from it (@ref BedrockRestClient::BedrockRestConnection::getControlPlaneUrl()
+      "getControlPlaneUrl()"); the region of the LLM provider, the embedder and the data provider is checked as the
+      connection's is
 
     @subsection bedrockrestclient_v1_2 BedrockRestClient v1.2
     - a structured-output schema (an OpenAI \c response_format json_schema,
@@ -216,7 +237,7 @@ public namespace BedrockRestClient {
 #! The model id prefixes of the models that get native structured output (Converse \c outputConfig.textFormat)
 /** A model id matches when it starts with one of these prefixes, also after a cross-region or global inference
     profile prefix (any \c "<region group>.", such as \c "eu.", \c "us.", \c "apac." or \c "global."), and at the
-    end of an inference profile ARN; see
+    end of a foundation model or inference profile ARN; see
     @ref BedrockRestClient::BedrockLlmProvider::supportsNativeStructuredOutput() "BedrockLlmProvider::supportsNativeStructuredOutput()"
 */
 public const NativeStructuredOutputModelPrefixes = ("anthropic.claude-",);
@@ -525,7 +546,7 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
             "desc": "A connection to [AWS Bedrock](https://aws.amazon.com/bedrock/) "
                 "for chat, embeddings, and model-management actions through "
                 "SigV4-signed REST calls.\n\n"
-                "The runtime endpoint is derived from `aws_region`. Authentication "
+                "The runtime endpoint is that of `aws_region` unless the URL names a host. Authentication "
                 "uses explicit access keys when supplied, otherwise the standard "
                 "AWS environment, ECS task-role, or IMDSv2 credential chain. An "
                 "optional role ARN applies STS AssumeRole after resolving the base "
@@ -604,17 +625,22 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
     #! Creates a Bedrock connection
     /** @param name connection name
         @param description connection description
-        @param url ignored; the endpoint is derived from <tt>options.aws_region</tt>
+        @param url the URL of the endpoint, as given (a gateway, a local server); the runtime endpoint of
+        <tt>options.aws_region</tt> is used in place of a placeholder: the URL of the Bedrock endpoint of any region (a
+        platform gives the class's default URL) or the host \c "x"
         @param attributes connection attributes
         @param options connection options
 
-        @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+        @throw CONNECTION-OPTION-ERROR missing or invalid connection option, or an \c aws_region that is not the name of
+        an AWS region
+        @throw CONNECTION-URL-ERROR the URL cannot be parsed
     */
     constructor(string name, string description, string url = DefaultUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
             : AwsRestClient::AwsRestConnection(name, description,
-                BedrockRestConnection::getRuntimeUrl(options.aws_region), attributes,
-                options) {
+                BedrockRestConnection::getEndpointUrl(name, url,
+                    BedrockRestConnection::getRegionOptions(url, options).aws_region), attributes,
+                BedrockRestConnection::getRegionOptions(url, options)) {
     }
 
     #! Creates a Bedrock connection from a saved configuration
@@ -672,24 +698,33 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
         @return a persistent <tt>bedrock</tt> connection URL
     */
     static string getRuntimeUrl(*string region) {
+        AwsRestClient::AwsRestClientBase::checkRegionName(region);
         return sprintf("bedrock://" + BedrockRuntimeHostPattern,
             region.val() ? region : DefaultRegion);
     }
 
     #! Returns the control-plane URL corresponding to a runtime client URL
     /** @param runtime_url Bedrock runtime endpoint URL
-        @return the matching Bedrock control-plane URL
+        @return the matching Bedrock control-plane URL for the runtime endpoint of an AWS region, and \a runtime_url
+        itself for any other URL (a gateway, which serves both)
     */
     static string getControlPlaneUrl(string runtime_url) {
-        return regex_subst(runtime_url, "bedrock-runtime\\.", "bedrock.");
+        # only the host of a Bedrock runtime endpoint of an AWS region has a control-plane endpoint: the URL of a
+        # gateway or any other host is used as it is, and never gives another host
+        *list<*string> m = (runtime_url =~ x/^([a-z][a-z0-9+.\-]*:\/\/)bedrock-runtime\.([a-z0-9\-]+)(\.amazonaws\.com)(?=[:\/?#]|\z)(.*)\z/is);
+        if (m && AwsRestClient::AwsRestClientBase::isRegionName(m[1].lwr())) {
+            return m[0] + "bedrock." + m[1] + m[2] + m[3];
+        }
+        return runtime_url;
     }
 
     #! Returns the options of a client of the control-plane endpoint from the options of a runtime client
     /** The control-plane endpoint is another server than the runtime endpoint: the certificate pinned with
-        \c ssl_pinned_cert, which is that of the runtime server, is not given to it, nor are the opt-outs given with
-        the pin, which rely on it; its TLS options are those of
+        \c ssl_pinned_cert, which is that of the runtime server, is not given to it, nor is a verification opt-out,
+        which applies only to the runtime's origin (qore#9124); its TLS options are those of
         @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()", with which the control-plane server
-        of a pinned runtime client is always verified, and its other options are those of the runtime client
+        of a runtime client with a pin or an opt-out is always verified, and its other options are those of the
+        runtime client
 
         @param opts the options of the runtime client (ex: the options of a connection)
         @param runtime_url the URL of the runtime endpoint
@@ -704,11 +739,68 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
             + RestClient::rest_tls_options_for_url(opts, runtime_url, control_url) + {"url": control_url};
     }
 
+    #! Returns the URL that the connection uses: its own, or the runtime endpoint of the region for a placeholder
+    /** The URL of a connection that names a host (a gateway, a local server) is used as it is.  The region selects the
+        endpoint only when the URL is a placeholder of a platform: no host, the host \c "x", or the host of the Bedrock
+        runtime endpoint of any region (a platform gives the class's default URL, which is that of \c us-east-1, also
+        to a connection of another region, and keeps it when the region changes)
+
+        @throw CONNECTION-URL-ERROR the URL cannot be parsed
+        @throw CONNECTION-OPTION-ERROR the region is not the name of an AWS region
+    */
+    private static string getEndpointUrl(string name, *string url, *string region) {
+        return BedrockRestConnection::getConfig({"name": name, "url": url, "opts": {"aws_region": region}}).url;
+    }
+
+    #! Returns the region of a valid Bedrock runtime endpoint URL of an AWS region (the standard port, https or bedrock)
+    /** @return the region, or @ref nothing for any other URL (a gateway, a placeholder, one that cannot be parsed) */
+    private:internal static *string getUrlRegion(*string url) {
+        if (!url.val()) {
+            return;
+        }
+        *hash<auto> uh;
+        try {
+            uh = parse_url(url);
+        } catch (hash<ExceptionInfo> ex) {
+            # endpointConfig() raises the error, without the URL
+        }
+        # the host of a URL is not case sensitive: the region is that of the host in lower case
+        *list<*string> m = uh.host.val() ? (uh.host.lwr() =~ x/^bedrock-runtime\.([a-z0-9-]+)\.amazonaws\.com$/) : NOTHING;
+        if (m[0].val() && (!exists uh.port || uh.port == 443)
+            && (!uh.protocol.val() || uh.protocol == "bedrock" || uh.protocol == "https")
+            && AwsRestClient::AwsRestClientBase::isRegionName(m[0])) {
+            return m[0];
+        }
+    }
+
+    #! Returns the options with the region of the URL when they have none
+    /** A URL of the runtime endpoint of a region without an \c aws_region selects that region: the connection must not
+        send the requests, signed for another region, to the region that the owner named in the URL, nor move its
+        URL to the default region
+
+        @return \a options, with the \c aws_region of the URL if \a options has none and the URL is that of the
+        runtime endpoint of a region
+    */
+    private static hash<auto> getRegionOptions(*string url, hash<auto> options) {
+        if (!options.aws_region.val()) {
+            if (*string region = BedrockRestConnection::getUrlRegion(url)) {
+                return options + {"aws_region": region};
+            }
+        }
+        return options;
+    }
+
     #! Normalizes a saved connection configuration
     private static hash<auto> getConfig(hash<auto> config) {
-        hash<auto> opts = config.opts ?? {};
-        return config + {
-            "url": BedrockRestConnection::getRuntimeUrl(opts.aws_region),
+        hash<auto> opts = BedrockRestConnection::getRegionOptions(config.url, config.opts ?? {});
+        string endpoint = BedrockRestConnection::getRuntimeUrl(opts.aws_region);
+        # the endpoint of another region is the stored default or an earlier selection: the region decides
+        list<string> alternates;
+        *string url = config.url;
+        if (BedrockRestConnection::getUrlRegion(url)) {
+            alternates += url;
+        }
+        return RestConnection::endpointConfig(config, endpoint, alternates) + {
             "opts": opts,
         };
     }
@@ -754,7 +846,8 @@ public class BedrockRestConnection inherits AwsRestClient::AwsRestConnection {
     setUpdateOptionsCode(*code update_options) {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         if (update_options) {
-            string runtime_url = BedrockRestConnection::getRuntimeUrl(opts.aws_region);
+            # a URL that names a host of its own is kept; the endpoint of the region replaces a placeholder
+            string runtime_url = BedrockRestConnection::getEndpointUrl(name, url, opts.aws_region);
             if (url != runtime_url) {
                 doUpdateOptions(self, {"url": runtime_url});
             }
@@ -860,7 +953,7 @@ class BedrockAsyncStreamObserver inherits DataProvider::Observer {
       that @ref supportsNativeStructuredOutput(): its id starts with one of
       @ref BedrockRestClient::NativeStructuredOutputModelPrefixes "NativeStructuredOutputModelPrefixes" (the Claude
       models, \c "anthropic.claude-"), also after any cross-region or global inference profile prefix (\c "eu.",
-      \c "us.", \c "apac.", \c "global.", ...) and at the end of an inference profile ARN; and only for a schema
+      \c "us.", \c "apac.", \c "global.", ...) and at the end of a foundation model or inference profile ARN; and only for a schema
       that Bedrock takes as it is: one that
       @ref AnthropicRestClient::AnthropicLlmProvider::structuredOutputSchema() "AnthropicLlmProvider::structuredOutputSchema()"
       leaves unchanged, without \c minLength, \c maxLength or an external \c $ref, and with at most 12 optional
@@ -1476,6 +1569,16 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         }
     }
 
+    #! Returns the lower-case model or inference profile ID used for capability checks
+    /** @since BedrockRestClient 1.3.1 */
+    static string capabilityModelId(string model_id) {
+        string id = model_id.lwr();
+        if (id =~ /^arn:aws[a-z-]*:bedrock:[^:]+:[0-9]*:(foundation-model|inference-profile)\/[^\/]+$/) {
+            return id.substr(id.rfind("/") + 1);
+        }
+        return id;
+    }
+
     #! Returns the configured (or default) Bedrock model ID
     #! True for the Claude models that reject a temperature
     /** Evidence, measured on Bedrock on 2026-10-13: Claude Opus 4.7, Opus 4.8, Opus 5, Opus 5.5, Sonnet 5, Sonnet 5.5
@@ -1483,10 +1586,10 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         model"), while Claude Opus 4.6 and Sonnet 4.6 accept it; Claude Fable and Mythos models do not accept sampling
         parameters either (https://platform.claude.com/docs/en/about-claude/models/migration-guide).
 
-        @param model_id the model ID or inference profile ID
+        @param model_id the model ID, inference profile ID or corresponding Bedrock ARN
     */
     static bool rejectsTemperature(string model_id) {
-        string id = model_id.lwr();
+        string id = capabilityModelId(model_id);
         return id =~ /^([a-z-]+\.)?anthropic\.claude-(opus-4-[78]|(opus|sonnet|haiku)-5|fable|mythos)([-.]|$)/;
     }
 
@@ -1505,24 +1608,24 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
           {"type": "between_tools"} instead of {"type": "disabled"}") and accepts \c "between_tools"
 
         The other Claude models follow https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting:
-        Claude Fable 5 and 5.1, Claude Mythos 5 and 5.1 and Claude Mythos Preview cannot turn thinking off, and Claude
+        Claude Fable and Mythos (5, 5.1 and 5.2) and Claude Mythos Preview cannot turn thinking off, and Claude
         Sonnet 5, Claude Haiku 5.5 and the Claude 4.5 and later models accept \c "disabled".  Earlier Claude models
         and the other model families have not been verified: DeepSeek-R1 always reasons and has no reasoning
         control, and Amazon Nova 2 does not reason unless \c reasoningConfig enables it.
 
-        @param model_id the model ID or inference profile ID
+        @param model_id the model ID, inference profile ID or corresponding Bedrock ARN
 
         @return the \c additionalModelRequestFields, or @ref nothing for models whose thinking controls have not
         been verified
     */
     static *hash<auto> getClaudeReasoningOffFields(string model_id) {
-        string id = model_id.lwr();
+        string id = capabilityModelId(model_id);
         if (id !~ /^([a-z-]+\.)?anthropic\.claude-/) {
             return NOTHING;
         }
         id = regex_subst(id, "^([a-z-]+\\.)?anthropic\\.", "");
         id = regex_subst(id, "-v[0-9]+(:[0-9]+)?$", "");
-        if (id =~ /^claude-((fable|mythos)-5(-1)?|mythos-preview|opus-5-5)(-[0-9]{8})?$/) {
+        if (id =~ /^claude-((fable|mythos)-5(-[12])?|mythos-preview|opus-5-5)(-[0-9]{8})?$/) {
             return {"thinking": {"type": "adaptive"}, "output_config": {"effort": "low"}};
         }
         if (id =~ /^claude-sonnet-5-5(-[0-9]{8})?$/) {
@@ -1545,7 +1648,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         with \c eu.anthropic.claude-opus-5-5; \c minimal and \c none are refused with "unknown variant"): \c none is
         reasoning turned off (@ref getClaudeReasoningOffFields()), and \c minimal is \c low, the least it takes.
 
-        @param model_id the model ID or inference profile ID
+        @param model_id the model ID, inference profile ID or corresponding Bedrock ARN
         @param effort the reasoning effort
 
         @return the \c additionalModelRequestFields, or @ref nothing for a model that does not take adaptive thinking
@@ -1553,7 +1656,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
         @since BedrockRestClient 1.2
     */
     static *hash<auto> getClaudeReasoningEffortFields(string model_id, string effort) {
-        string id = model_id.lwr();
+        string id = capabilityModelId(model_id);
         if (id !~ /^([a-z-]+\.)?anthropic\.claude-/) {
             return NOTHING;
         }
@@ -1591,6 +1694,7 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
 
         foreach hash<QoreLlmUtils::ChatMessage> msg in (messages) {
             if (msg.role == "system") {
+                int sys_parts_start = system_blocks.size();
                 if (msg.content_parts) {
                     foreach hash<QoreLlmUtils::ContentPart> part in (msg.content_parts) {
                         if (part.type == "text" && part.text.val()) {
@@ -1598,7 +1702,8 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                             addCachePoint(\system_blocks, part.cache_control);
                         }
                     }
-                } else if (msg.content.val()) {
+                }
+                if (system_blocks.size() == sys_parts_start && msg.content.val()) {
                     push system_blocks, {"text": msg.content};
                 }
                 continue;
@@ -1619,12 +1724,14 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
                     "toolResult": {
                         "toolUseId": msg.tool_call_id
                             ?? msg.name ?? "tool_result",
-                        "content": ({"text": msg.content ?? ""},),
+                        "content": ({"text": toolMessageContent(msg)},),
                     },
                 };
+                list<hash<auto>> tool_blocks = (result,);
+                addCachePoint(\tool_blocks, toolMessageCacheControl(msg));
                 # Converse requires the results of all the tool calls of an assistant turn in the one user message
                 # that follows it (HTTP 400 otherwise), so consecutive tool results share a user message, in order
-                appendConverseMessage(\wire_messages, "user", (result,));
+                appendConverseMessage(\wire_messages, "user", tool_blocks);
                 continue;
             }
 
@@ -1895,12 +2002,10 @@ public class BedrockLlmProvider inherits QoreLlmUtils::AbstractLlmProvider {
     #! Returns True if a model gets Bedrock's native structured output
     /** The model id starts with one of @ref BedrockRestClient::NativeStructuredOutputModelPrefixes
         "NativeStructuredOutputModelPrefixes", as it is or after a cross-region or global inference profile prefix:
-        a leading region group of lowercase letters and a dot (\c "eu.", \c "us.", \c "apac.", \c "global.", or any
-        other), so that new region groups and new Claude models need no change; the profile id at the end of an
-        inference profile ARN (\c "arn:aws:bedrock:<region>:<account>:inference-profile/<profile id>") is matched the
-        same way.
+        a region group of letters and hyphens followed by a dot (such as \c "us-gov." or \c "global.").
+        Matching ignores case and uses the model or profile ID from a Bedrock foundation model or inference profile ARN.
 
-        @param model_id the Bedrock model id, inference profile id or inference profile ARN
+        @param model_id the model ID, inference profile ID or corresponding Bedrock ARN
 
         @par Example
         @code{.py}
@@ -1908,13 +2013,8 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
         @endcode
     */
     static bool supportsNativeStructuredOutput(string model_id) {
-        # an inference profile ARN ends with the profile id
-        int slash = model_id.rfind("/");
-        if (slash >= 0) {
-            model_id = model_id.substr(slash + 1);
-        }
-        # a cross-region or global inference profile id: <region group>.<model id>
-        *string unprefixed = (model_id =~ x/^[a-z]+\.(.+)$/)[0];
+        model_id = capabilityModelId(model_id);
+        *string unprefixed = (model_id =~ x/^[a-z-]+\.(.+)$/)[0];
         foreach string prefix in (NativeStructuredOutputModelPrefixes) {
             if (model_id.equalPartial(prefix) || (unprefixed && unprefixed.equalPartial(prefix))) {
                 return True;
@@ -2094,13 +2194,78 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
             last_content += content_blocks;
         }
         if (role == "user") {
-            # the tool results first, then the other blocks, each in their order
-            list<hash<auto>> results = select last_content, exists $1.toolResult;
+            # Converse requires all toolResult blocks first in a user turn, so any cachePoint attached to a toolResult
+            # moves to after the last toolResult of the turn (unlike Anthropic, where cache_control stays on the
+            # marked tool_result block).  Emit at most one cachePoint for the merged tool-result group, keeping the
+            # widest TTL (1h > 5m > default).
+            list<hash<auto>> results = ();
+            *hash<auto> merged_tool_cp;
+            list<hash<auto>> other = ();
+            bool in_tool_group = False;
+            foreach hash<auto> blk in (last_content) {
+                if (exists blk.toolResult) {
+                    push results, blk;
+                    in_tool_group = True;
+                } else if (in_tool_group && exists blk.cachePoint) {
+                    merged_tool_cp = pickWiderCachePoint(merged_tool_cp, blk);
+                } else {
+                    push other, blk;
+                    in_tool_group = False;
+                }
+            }
             if (results) {
-                last_content = results + select last_content, !exists $1.toolResult;
+                last_content = results + (merged_tool_cp ? (merged_tool_cp,) : ()) + other;
             }
         }
         wire_messages[last].content = last_content;
+    }
+
+    #! Returns the cachePoint block with the wider TTL (1h > 5m > default)
+    private:internal static hash<auto> pickWiderCachePoint(*hash<auto> current, hash<auto> candidate) {
+        if (!current) {
+            return candidate;
+        }
+        int cur_rank = cachePointTtlRank(current.cachePoint.ttl);
+        int cand_rank = cachePointTtlRank(candidate.cachePoint.ttl);
+        return cand_rank > cur_rank ? candidate : current;
+    }
+
+    private:internal static int cachePointTtlRank(*string ttl) {
+        if (ttl == "1h") {
+            return 2;
+        }
+        if (ttl == "5m") {
+            return 1;
+        }
+        return 0;
+    }
+
+    private:internal static string toolMessageContent(hash<QoreLlmUtils::ChatMessage> msg) {
+        if (msg.content_parts) {
+            list<string> texts = ();
+            foreach hash<QoreLlmUtils::ContentPart> part in (msg.content_parts) {
+                if (part.type == "text" && part.text.val()) {
+                    push texts, part.text;
+                }
+            }
+            if (texts) {
+                return texts.join("\n");
+            }
+        }
+        return msg.content ?? "";
+    }
+
+    private:internal static *hash<auto> toolMessageCacheControl(hash<QoreLlmUtils::ChatMessage> msg) {
+        if (msg.content_parts) {
+            *hash<auto> cc;
+            foreach hash<QoreLlmUtils::ContentPart> part in (msg.content_parts) {
+                if (part.cache_control.typeCode() == NT_HASH) {
+                    cc = part.cache_control;
+                }
+            }
+            return cc;
+        }
+        return NOTHING;
     }
 
     #! Adds a cache point after the last block when the block it follows is marked for the prompt cache
@@ -2181,6 +2346,11 @@ bool native = BedrockLlmProvider::supportsNativeStructuredOutput("eu.anthropic.c
                 "BedrockLlmProvider requires an AWS region — set "
                 "provider_options.aws_region, supply a region-qualified url, "
                 "or set AWS_REGION / AWS_DEFAULT_REGION in the environment";
+        }
+        # the region builds the host that the signed requests go to
+        if (!AwsRestClient::AwsRestClientBase::isRegionName(region)) {
+            throw "LLM-CONFIG-ERROR", "the AWS region of BedrockLlmProvider is not the name of an AWS region "
+                "(ex: \"us-east-1\")";
         }
         return region;
     }
@@ -2281,17 +2451,19 @@ public class BedrockLlmProviderFactory inherits QoreLlmUtils::AbstractLlmProvide
           5.1, Claude Mythos 5.1, Claude Mythos 5, and Claude Fable 5 only support adaptive thinking"; Claude Mythos
           Preview, Claude Opus 5.5 and Claude Sonnet 5.5 cannot turn thinking off either (see
           https://platform.claude.com/docs/en/build-with-claude/thinking-troubleshooting)
+        - https://platform.claude.com/docs/en/build-with-claude/thinking ("Configuring thinking"):
+          Claude Fable 5.2 and Claude Mythos 5.2 support only adaptive thinking
         - Amazon Nova 2 turns reasoning off with \c reasoningConfig \c {"type": "disabled"}, its default
           (https://docs.aws.amazon.com/nova/latest/nova2-userguide/extended-thinking.html), and Claude Opus 5 and
           Claude Sonnet 5 accept \c thinking \c {"type": "disabled"}
 
-        Claude Opus 5.5, Claude Sonnet 5.5, Claude Fable 5.1 and Claude Mythos 5.1 reject a forced tool choice
+        Claude Opus 5.5, Claude Sonnet 5.5, and Claude Fable and Mythos (5.1 and 5.2) reject a forced tool choice
         (@ref QoreLlmUtils::LlmProviderInfo::rejects_forced_tool_choice "LlmProviderInfo::rejects_forced_tool_choice"):
-        https://platform.claude.com/docs/en/build-with-claude/thinking: they "reject forced tool use on every request
-        with a 400 error"; measured on Bedrock on 2026-10-13, Claude Opus 5.5 and Claude Sonnet 5.5 answer a forced
+        https://platform.claude.com/docs/en/agents-and-tools/tool-use/define-tools ("Forcing tool use").
+        As measured on Bedrock on 2026-10-13, Claude Opus 5.5 and Claude Sonnet 5.5 answer a forced
         tool choice with HTTP 400 ("tool_choice: type "tool" and "any" are not supported for this model").
 
-        @param model the model ID or inference profile ID that calls are made with
+        @param model the model ID, inference profile ID or corresponding Bedrock ARN
 
         @note A reasoning token budget of zero or
         @ref QoreLlmUtils::LlmRequestOptions::disable_reasoning "disable_reasoning" turns thinking off on the Claude
@@ -2303,12 +2475,12 @@ public class BedrockLlmProviderFactory inherits QoreLlmUtils::AbstractLlmProvide
     */
     hash<QoreLlmUtils::LlmProviderInfo> getModelInfo(string model) {
         hash<QoreLlmUtils::LlmProviderInfo> info = getInfo();
-        string id = model.lwr();
+        string id = BedrockLlmProvider::capabilityModelId(model);
         info.reasoning_always_on = id =~ /^([a-z-]+\.)?deepseek\.r1-v1:0$/
             || id =~ /^([a-z-]+\.)?openai\.gpt-oss-(20b|120b)-1:0$/
-            || id =~ /^([a-z-]+\.)?anthropic\.claude-((fable|mythos)-5(-1)?|mythos-preview|opus-5-5|sonnet-5-5)(-[0-9]{8})?(-v[0-9]+(:[0-9]+)?)?$/;
+            || id =~ /^([a-z-]+\.)?anthropic\.claude-((fable|mythos)-5(-[12])?|mythos-preview|opus-5-5|sonnet-5-5)(-[0-9]{8})?(-v[0-9]+(:[0-9]+)?)?$/;
         info.rejects_forced_tool_choice
-            = id =~ /^([a-z-]+\.)?anthropic\.claude-(opus-5-5|sonnet-5-5|fable-5-1|mythos-5-1)(-[0-9]{8})?(-v[0-9]+(:[0-9]+)?)?$/;
+            = id =~ /^([a-z-]+\.)?anthropic\.claude-(opus-5-5|sonnet-5-5|(fable|mythos)-5-[12])(-[0-9]{8})?(-v[0-9]+(:[0-9]+)?)?$/;
         return info;
     }
 }
@@ -2419,6 +2591,11 @@ public class BedrockEmbedder inherits QoreRagUtils::AbstractEmbedder {
                     throw "EMBEDDER-CONFIG-ERROR",
                         "BedrockEmbedder requires an AWS region — set "
                         "options.aws_region or AWS_REGION in the environment";
+                }
+                # the region builds the host that the signed requests go to
+                if (!AwsRestClient::AwsRestClientBase::isRegionName(region)) {
+                    throw "EMBEDDER-CONFIG-ERROR", "the AWS region of BedrockEmbedder is not the name of an AWS "
+                        "region (ex: \"us-east-1\")";
                 }
                 hash<auto!> opts;
                 opts.url = config.url

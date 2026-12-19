@@ -120,7 +120,9 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
             },
             # the derived client masks as this provider's client does, from before it sends a request (qore#8810)
             "url_path_mask_source": rest,
-        }, rest.getConnectionManager());
+        # the TLS options of this provider's client for its own origin: its trust and the pin of the shared
+        # connection manager, which checks the connections (qore#9124)
+        } + rest.getTlsOptionsForUrl(rest.getUrl()), rest.getConnectionManager());
     }
 
     #! Returns the reference data types supported by this provider
@@ -152,7 +154,8 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceOrganizations: error: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceOrganizations: error: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -277,7 +280,9 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
         int retries = 0;
         while (True) {
             try {
-                debug("LinkedIn DMA %s %y", method, full_path);
+                if (isDebugEnabled()) {
+                    debug("LinkedIn DMA %s %y", method, http_mask_url(full_path));
+                }
                 return rest.restDoRequest(method, full_path, body, rest.getApiHeaders(full_path));
             } catch (hash<ExceptionInfo> ex) {
                 if (retry(ex, \retries)) {
@@ -337,7 +342,7 @@ public class LinkedInOrganizationsDataProviderBase inherits DataProvider::Abstra
                 LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
                 return False;
             }
-            warn("Technical error making REST call: %s: %s; retrying", ex.err, ex.desc);
+            warn("Technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
             return True;
         }
         if (ex.err != "REST-RESPONSE-ERROR") {

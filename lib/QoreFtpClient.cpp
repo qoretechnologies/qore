@@ -105,7 +105,20 @@ static void qore_ftp_raise_poll_result_exception(const QoreHashNode* ex, Excepti
         arg.refSelf());
 }
 
-static int qore_ftp_check_controller_result(const QoreHashNode* result, const char* what, ExceptionSink* xsink) {
+static void qore_ftp_record_timeout_warning(QoreSocketObject* sock, const char* timeout_op, int64 start_us) {
+    if (!sock || !timeout_op || start_us <= 0) {
+        return;
+    }
+    my_socket_priv* priv = my_socket_priv::getPriv(*sock);
+    AutoLocker al(priv->m);
+    if (priv->socket) {
+        int64 dt = q_get_monotonic_us() - start_us;
+        qore_socket_private::get(*priv->socket)->recordOperationWarning(timeout_op, dt > 0 ? dt : 0);
+    }
+}
+
+static int qore_ftp_check_controller_result(const QoreHashNode* result, const char* what, ExceptionSink* xsink,
+        QoreSocketObject* timeout_sock = nullptr, const char* timeout_op = nullptr, int64 start_us = 0) {
     if (!result) {
         xsink->raiseException("FTP-ASYNC-IO-ERROR", "%s did not receive an async I/O result", what);
         return -1;
@@ -113,7 +126,11 @@ static int qore_ftp_check_controller_result(const QoreHashNode* result, const ch
 
     QoreValue ex = result->getKeyValue("ex");
     if (ex.getType() == NT_HASH) {
-        qore_ftp_raise_poll_result_exception(ex.get<const QoreHashNode>(), xsink);
+        const QoreHashNode* exh = ex.get<const QoreHashNode>();
+        if (timeout_sock && timeout_op && QoreStringDataHelper(exh->getKeyValue("err")) == "SOCKET-TIMEOUT") {
+            qore_ftp_record_timeout_warning(timeout_sock, timeout_op, start_us);
+        }
+        qore_ftp_raise_poll_result_exception(exh, xsink);
         return -1;
     }
 
@@ -129,7 +146,8 @@ static int qore_ftp_check_controller_result(const QoreHashNode* result, const ch
     return 0;
 }
 
-static int qore_ftp_wait_controller_queue(QoreObject* queue_obj, const char* what, ExceptionSink* xsink) {
+static int qore_ftp_wait_controller_queue(QoreObject* queue_obj, const char* what, ExceptionSink* xsink,
+        QoreSocketObject* timeout_sock = nullptr, const char* timeout_op = nullptr, int64 submit_start_us = 0) {
     const char* label = what ? what : "async I/O completion";
     SocketSyncPoll::assertNotOnIoThread("FtpClient", label, xsink);
     if (*xsink) {
@@ -151,12 +169,14 @@ static int qore_ftp_wait_controller_queue(QoreObject* queue_obj, const char* wha
         return -1;
     }
 
+    int64 start_us = submit_start_us > 0 ? submit_start_us : ((timeout_sock && timeout_op) ? q_get_monotonic_us() : 0);
     bool timed_out = false;
     ValueHolder result(queue->shift(xsink, 0, &timed_out), xsink);
     if (*xsink) {
         return -1;
     }
     if (timed_out) {
+        qore_ftp_record_timeout_warning(timeout_sock, timeout_op, start_us);
         xsink->raiseException("SOCKET-TIMEOUT", "%s timed out waiting for async I/O completion", label);
         return -1;
     }
@@ -165,7 +185,8 @@ static int qore_ftp_wait_controller_queue(QoreObject* queue_obj, const char* wha
             label, result->getFullTypeName());
         return -1;
     }
-    return qore_ftp_check_controller_result(result->get<const QoreHashNode>(), label, xsink);
+    return qore_ftp_check_controller_result(result->get<const QoreHashNode>(), label, xsink,
+        timeout_sock, timeout_op, start_us);
 }
 
 //! An output stream written by the async I/O thread that relays the data to the thread waiting for the transfer
@@ -259,7 +280,8 @@ private:
     received; see FtpRelayOutputStream
 */
 static int qore_ftp_wait_controller_queue_relay(QoreObject* queue_obj, OutputStream* target, const char* what,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink, QoreSocketObject* timeout_sock = nullptr, const char* timeout_op = nullptr,
+        int64 submit_start_us = 0) {
     const char* label = what ? what : "async I/O completion";
     SocketSyncPoll::assertNotOnIoThread("FtpClient", label, xsink);
     if (*xsink) {
@@ -269,6 +291,7 @@ static int qore_ftp_wait_controller_queue_relay(QoreObject* queue_obj, OutputStr
     if (*xsink) {
         return -1;
     }
+    int64 start_us = submit_start_us > 0 ? submit_start_us : ((timeout_sock && timeout_op) ? q_get_monotonic_us() : 0);
     // the completion result, once received
     ReferenceHolder<QoreHashNode> result(xsink);
     while (true) {
@@ -282,6 +305,7 @@ static int qore_ftp_wait_controller_queue_relay(QoreObject* queue_obj, OutputStr
             return -1;
         }
         if (timed_out) {
+            qore_ftp_record_timeout_warning(timeout_sock, timeout_op, start_us);
             xsink->raiseException("SOCKET-TIMEOUT", "%s timed out waiting for async I/O completion", label);
             return -1;
         }
@@ -308,7 +332,7 @@ static int qore_ftp_wait_controller_queue_relay(QoreObject* queue_obj, OutputStr
         }
         result = v.releaseAs<QoreHashNode>();
         // a transfer that failed is not waited for further
-        if (qore_ftp_check_controller_result(*result, label, xsink)) {
+        if (qore_ftp_check_controller_result(*result, label, xsink, timeout_sock, timeout_op, start_us)) {
             return -1;
         }
     }
@@ -589,6 +613,9 @@ private:
 struct qore_ftp_private {
     mutable QoreThreadLock m;
     QoreSocket control, data;
+    // A stream callback can read these strings while its caller holds m. Writers take m first,
+    // then url_lock. Readers copying a single field take only url_lock. Never call out under it.
+    mutable QoreThreadLock url_lock;
     char* host = nullptr,
         *user = nullptr,
         *pass = nullptr,
@@ -627,6 +654,50 @@ struct qore_ftp_private {
     FtpControlPollOperationPriv* ctrl_op = nullptr;
     std::string async_owner;  //!< per-instance owner for async controller cache
 
+    //! Accumulated transfer stats folded from completed data sockets and disconnected async control sockets
+    std::atomic<int64> acc_bytes_sent{0};
+    std::atomic<int64> acc_bytes_recv{0};
+    std::atomic<int64> acc_us_sent{0};
+    std::atomic<int64> acc_us_recv{0};
+
+    DLLLOCAL void foldSocketStats(QoreSocketObject* sock) {
+        if (!sock) {
+            return;
+        }
+        my_socket_priv* sp = my_socket_priv::getPriv(*sock);
+        if (!sp || !sp->socket) {
+            return;
+        }
+        int64 bs = 0, br = 0, us = 0, ur = 0;
+        qore_socket_private::get(*sp->socket)->takeTransferStats(bs, br, us, ur);
+        if (bs) {
+            acc_bytes_sent.fetch_add(bs, std::memory_order_relaxed);
+        }
+        if (br) {
+            acc_bytes_recv.fetch_add(br, std::memory_order_relaxed);
+        }
+        if (us) {
+            acc_us_sent.fetch_add(us, std::memory_order_relaxed);
+        }
+        if (ur) {
+            acc_us_recv.fetch_add(ur, std::memory_order_relaxed);
+        }
+    }
+
+    struct FtpDataStatsGuard {
+        qore_ftp_private* priv;
+        FtpDataPollOperationPriv* op;
+        int64 start_us;
+        DLLLOCAL FtpDataStatsGuard(qore_ftp_private* p, FtpDataPollOperationPriv* o)
+                : priv(p), op(o), start_us(q_get_monotonic_us()) {
+        }
+        DLLLOCAL ~FtpDataStatsGuard() {
+            if (priv && op) {
+                priv->foldSocketStats(op->getDataSocket());
+            }
+        }
+    };
+
     DLLLOCAL qore_ftp_private(const QoreString* url, ExceptionSink* xsink) {
         char buf[32];
         snprintf(buf, sizeof(buf), "ftp-%p", (void*)this);
@@ -644,18 +715,7 @@ struct qore_ftp_private {
 
     DLLLOCAL ~qore_ftp_private() {
         assert(!ctrl_op_obj);
-        if (host) {
-            free(host);
-        }
-        if (user) {
-            free(user);
-        }
-        if (pass) {
-            free(pass);
-        }
-        if (url_path) {
-            free(url_path);
-        }
+        freeUrlFields();
         ExceptionSink xsink;
         clearStoredEventQueue(&xsink);
         clearStoredDataEventQueue(&xsink);
@@ -768,6 +828,7 @@ struct qore_ftp_private {
             if (cleanup_xsink) {
                 cleanup_xsink.clear();
             }
+            foldSocketStats(getAsyncControlSocketUnlocked());
             ctrl_op = nullptr;
             ctrl_op_obj->deref(&cleanup_xsink);
             if (cleanup_xsink) {
@@ -803,7 +864,14 @@ struct qore_ftp_private {
         return family;
     }
 
-    // private unlocked
+    // Called only at destruction or immediately before replacing all four fields.
+    DLLLOCAL void freeUrlFields() {
+        free(user);
+        free(pass);
+        free(host);
+        free(url_path);
+    }
+
     DLLLOCAL void setURLIntern(const QoreString* url_arg, ExceptionSink* xsink) {
         // a URL in an encoding whose delimiters are other bytes (EBCDIC, UTF-16) is parsed as text in UTF-8, as its
         // bytes would be read as a host name holding the user information, which the errors of the connection give;
@@ -860,13 +928,19 @@ struct qore_ftp_private {
             }
         }
 
-        // set username
-        user = url.take_username();
-        // set password
-        pass = url.take_password();
-        // set host
+        std::string username, password;
+        if (q_decode_url_userinfo(url.getUserName(), url_str->getEncoding(), username, false, "FTP-URL-ERROR", xsink)
+                || q_decode_url_userinfo(url.getPassword(), url_str->getEncoding(), password, true, "FTP-URL-ERROR",
+                    xsink)) {
+            return;
+        }
+
+        // A rejected URL must leave the previous settings intact.
+        AutoLocker fields(url_lock);
+        freeUrlFields();
+        user = url.getUserName() ? strdup(username.c_str()) : nullptr;
+        pass = url.getPassword() ? strdup(password.c_str()) : nullptr;
         host = url.take_host();
-        // set URL path
         url_path = url.take_path();
         // set port
         port = url.getPort() ? url.getPort() : DEFAULT_FTP_CONTROL_PORT;
@@ -1093,9 +1167,12 @@ struct qore_ftp_private {
         // Set self on the connect op so it can create poll info
         connect_op->setSelf(ctrl_op_obj);
 
+        int64 start_us = q_get_monotonic_us();
         ReferenceHolder<QoreHashNode> result(
             ctrl_op->execOnController(xsink, async_owner.c_str(), timeout_ms, true), xsink);
-        if (*xsink || qore_ftp_check_controller_result(*result, "FTP login", xsink)) {
+        const char* login_op = ctrl_op->isConnecting() ? "connect" : "recv";
+        if (*xsink || qore_ftp_check_controller_result(*result, "FTP login", xsink,
+                ctrl_op->getControlSocket(), login_op, start_us)) {
             cleanupAsync(xsink);
             return -1;
         }
@@ -1129,9 +1206,11 @@ struct qore_ftp_private {
             return nullptr;
         }
 
+        int64 start_us = q_get_monotonic_us();
         ReferenceHolder<QoreHashNode> result(
             ctrl_op->execOnController(xsink, async_owner.c_str(), timeout_ms, true), xsink);
-        if (*xsink || qore_ftp_check_controller_result(*result, "FTP command", xsink)) {
+        if (*xsink || qore_ftp_check_controller_result(*result, "FTP command", xsink,
+                ctrl_op->getControlSocket(), "recv", start_us)) {
             return nullptr;
         }
 
@@ -1159,9 +1238,11 @@ struct qore_ftp_private {
         if (*xsink) {
             return nullptr;
         }
+        int64 start_us = q_get_monotonic_us();
         ReferenceHolder<QoreHashNode> result(
             ctrl_op->execOnController(xsink, async_owner.c_str(), timeout_ms, true), xsink);
-        if (*xsink || qore_ftp_check_controller_result(*result, "FTP response receive", xsink)) {
+        if (*xsink || qore_ftp_check_controller_result(*result, "FTP response receive", xsink,
+                ctrl_op->getControlSocket(), "recv", start_us)) {
             return nullptr;
         }
         code = ctrl_op->getLastResponseCode();
@@ -1565,6 +1646,7 @@ struct qore_ftp_private {
         }
         data_op_obj->setPrivate(CID_FTPDATAPOLLOPERATION, data_op);
         ReferenceHolder<QoreObject> data_op_holder(data_op_obj, xsink);
+        FtpDataStatsGuard data_stats_guard(this, data_op);
 
         // Submit data transfer to controller and block
         ReferenceHolder<QoreObject> data_queue(
@@ -1579,9 +1661,12 @@ struct qore_ftp_private {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
             return -1;
         }
+        const char* port_op = recv_mode ? "recv" : "send";
         if (relay
-            ? qore_ftp_wait_controller_queue_relay(*data_queue, relay_target, "FTP PORT data transfer", xsink)
-            : qore_ftp_wait_controller_queue(*data_queue, "FTP PORT data transfer", xsink)) {
+            ? qore_ftp_wait_controller_queue_relay(*data_queue, relay_target, "FTP PORT data transfer", xsink,
+                data_op->getDataSocket(), port_op, data_stats_guard.start_us)
+            : qore_ftp_wait_controller_queue(*data_queue, "FTP PORT data transfer", xsink,
+                data_op->getDataSocket(), port_op, data_stats_guard.start_us)) {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
             // the reply to the transfer command is still pending, so the control connection cannot be used
             // further; the next operation makes a new connection
@@ -1649,6 +1734,7 @@ struct qore_ftp_private {
             return nullptr;
         }
         ReferenceHolder<QoreObject> data_op_holder(data_op_obj, xsink);
+        FtpDataStatsGuard data_stats_guard(this, data_op);
         ReferenceHolder<QoreObject> data_queue_holder(data_queue_obj, xsink);
 
         // 4. RETR command on control channel
@@ -1663,7 +1749,8 @@ struct qore_ftp_private {
         }
 
         // 5. Wait for data transfer to complete
-        if (qore_ftp_wait_controller_queue(*data_queue_holder, "FTP data transfer", xsink)) {
+        if (qore_ftp_wait_controller_queue(*data_queue_holder, "FTP data transfer", xsink,
+                data_op->getDataSocket(), "recv", data_stats_guard.start_us)) {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
             // the reply to the transfer command is still pending, so the control connection cannot be used
             // further; the next operation makes a new connection
@@ -1805,6 +1892,7 @@ struct qore_ftp_private {
             return -1;
         }
         ReferenceHolder<QoreObject> data_op_holder(data_op_obj, xsink);
+        FtpDataStatsGuard data_stats_guard(this, data_op);
         ReferenceHolder<QoreObject> data_queue_holder(data_queue_obj, xsink);
         if (relay && relay->setQueue(data_queue_obj, xsink)) {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
@@ -1824,8 +1912,10 @@ struct qore_ftp_private {
 
         // 5. Wait for data transfer to complete
         if (relay
-            ? qore_ftp_wait_controller_queue_relay(*data_queue_holder, relay_target, "FTP data transfer", xsink)
-            : qore_ftp_wait_controller_queue(*data_queue_holder, "FTP data transfer", xsink)) {
+            ? qore_ftp_wait_controller_queue_relay(*data_queue_holder, relay_target, "FTP data transfer", xsink,
+                data_op->getDataSocket(), "recv", data_stats_guard.start_us)
+            : qore_ftp_wait_controller_queue(*data_queue_holder, "FTP data transfer", xsink,
+                data_op->getDataSocket(), "recv", data_stats_guard.start_us)) {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
             // the reply to the transfer command is still pending, so the control connection cannot be used
             // further; the next operation makes a new connection
@@ -1889,6 +1979,7 @@ struct qore_ftp_private {
             return -1;
         }
         ReferenceHolder<QoreObject> data_op_holder(data_op_obj, xsink);
+        FtpDataStatsGuard data_stats_guard(this, data_op);
         ReferenceHolder<QoreObject> data_queue_holder(data_queue_obj, xsink);
 
         // 5. STOR command
@@ -1903,7 +1994,8 @@ struct qore_ftp_private {
         }
 
         // 6. Wait for data transfer
-        if (qore_ftp_wait_controller_queue(*data_queue_holder, "FTP data transfer", xsink)) {
+        if (qore_ftp_wait_controller_queue(*data_queue_holder, "FTP data transfer", xsink,
+                data_op->getDataSocket(), "send", data_stats_guard.start_us)) {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
             // the reply to the transfer command is still pending, so the control connection cannot be used
             // further; the next operation makes a new connection
@@ -1973,6 +2065,7 @@ struct qore_ftp_private {
             return -1;
         }
         ReferenceHolder<QoreObject> data_op_holder(data_op_obj, xsink);
+        FtpDataStatsGuard data_stats_guard(this, data_op);
         ReferenceHolder<QoreObject> data_queue_holder(data_queue_obj, xsink);
 
         // 4. STOR command
@@ -1987,7 +2080,8 @@ struct qore_ftp_private {
         }
 
         // 5. Wait for data transfer
-        if (qore_ftp_wait_controller_queue(*data_queue_holder, "FTP data transfer", xsink)) {
+        if (qore_ftp_wait_controller_queue(*data_queue_holder, "FTP data transfer", xsink,
+                data_op->getDataSocket(), "send", data_stats_guard.start_us)) {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
             // the reply to the transfer command is still pending, so the control connection cannot be used
             // further; the next operation makes a new connection
@@ -2057,6 +2151,7 @@ struct qore_ftp_private {
             return nullptr;
         }
         ReferenceHolder<QoreObject> data_op_holder(data_op_obj, xsink);
+        FtpDataStatsGuard data_stats_guard(this, data_op);
         ReferenceHolder<QoreObject> data_queue_holder(data_queue_obj, xsink);
 
         // 4. Send the listing command
@@ -2079,7 +2174,8 @@ struct qore_ftp_private {
         }
 
         // 5. Wait for data transfer
-        if (qore_ftp_wait_controller_queue(*data_queue_holder, "FTP data transfer", xsink)) {
+        if (qore_ftp_wait_controller_queue(*data_queue_holder, "FTP data transfer", xsink,
+                data_op->getDataSocket(), "recv", data_stats_guard.start_us)) {
             qore_ftp_cancel_and_close_controller_socket(data_op->getDataSocket());
             // the reply to the transfer command is still pending, so the control connection cannot be used
             // further; the next operation makes a new connection
@@ -2178,11 +2274,39 @@ struct qore_ftp_private {
         AutoLocker al(m);
         QoreHashNode* h = new QoreHashNode(autoTypeInfo);
         qore_socket_private::getUsageInfo(control, *h, data);
+        int64 bs = h->getKeyValue("bytes_sent").getAsBigInt() + acc_bytes_sent.load(std::memory_order_relaxed);
+        int64 br = h->getKeyValue("bytes_recv").getAsBigInt() + acc_bytes_recv.load(std::memory_order_relaxed);
+        int64 us = h->getKeyValue("us_sent").getAsBigInt() + acc_us_sent.load(std::memory_order_relaxed);
+        int64 ur = h->getKeyValue("us_recv").getAsBigInt() + acc_us_recv.load(std::memory_order_relaxed);
+        if (QoreSocketObject* async_ctrl = getAsyncControlSocketUnlocked()) {
+            my_socket_priv* sp = my_socket_priv::getPriv(*async_ctrl);
+            if (sp && sp->socket) {
+                int64 cbs = 0, cbr = 0, cus = 0, cur = 0;
+                qore_socket_private::get(*sp->socket)->readTransferStats(cbs, cbr, cus, cur);
+                bs += cbs;
+                br += cbr;
+                us += cus;
+                ur += cur;
+            }
+        }
+        h->setKeyValue("bytes_sent", bs, nullptr);
+        h->setKeyValue("bytes_recv", br, nullptr);
+        h->setKeyValue("us_sent", us, nullptr);
+        h->setKeyValue("us_recv", ur, nullptr);
         return h;
     }
 
     DLLLOCAL void clearStats() {
         AutoLocker al(m);
+        control.clearStats();
+        data.clearStats();
+        acc_bytes_sent.store(0, std::memory_order_relaxed);
+        acc_bytes_recv.store(0, std::memory_order_relaxed);
+        acc_us_sent.store(0, std::memory_order_relaxed);
+        acc_us_recv.store(0, std::memory_order_relaxed);
+        if (QoreSocketObject* async_ctrl = getAsyncControlSocketUnlocked()) {
+            async_ctrl->clearStats();
+        }
     }
 
     DLLLOCAL static qore_ftp_private* get(QoreFtpClient& ftp) {
@@ -2194,8 +2318,29 @@ struct qore_ftp_private {
     }
 };
 
-const char* QoreFtpClientClass::getUrlPath() const {
-    return qore_ftp_private::get(*this)->url_path;
+// Copy under the setter's lock so a concurrent replacement cannot free the source during the copy.
+QoreStringNode* QoreFtpClientClass::copyUrlPath() const {
+    auto* p = qore_ftp_private::get(*this);
+    AutoLocker al(p->url_lock);
+    return p->url_path ? new QoreStringNode(p->url_path) : nullptr;
+}
+
+QoreStringNode* QoreFtpClientClass::copyUserName() const {
+    auto* p = qore_ftp_private::get(*this);
+    AutoLocker al(p->url_lock);
+    return p->user ? new QoreStringNode(p->user) : nullptr;
+}
+
+QoreStringNode* QoreFtpClientClass::copyPassword() const {
+    auto* p = qore_ftp_private::get(*this);
+    AutoLocker al(p->url_lock);
+    return p->pass ? new QoreStringNode(p->pass) : nullptr;
+}
+
+QoreStringNode* QoreFtpClientClass::copyHostName() const {
+    auto* p = qore_ftp_private::get(*this);
+    AutoLocker al(p->url_lock);
+    return p->host ? new QoreStringNode(p->host) : nullptr;
 }
 
 QoreFtpClient::QoreFtpClient(const QoreString* url, ExceptionSink* xsink) : priv(new qore_ftp_private(url, xsink)) {
@@ -2779,21 +2924,24 @@ QoreStringNode* QoreFtpClient::getURL() const {
         url->concat('s');
     url->concat("://");
     if (priv->user) {
-        url->concat(priv->user);
-        if (priv->pass)
-            url->sprintf(":%s", priv->pass);
+        q_concat_url_userinfo(*url, priv->user, false);
+        if (priv->pass) {
+            url->concat(':');
+            q_concat_url_userinfo(*url, priv->pass, true);
+        }
         url->concat('@');
     }
     if (priv->host) {
-        // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645)
-        bool brackets = qore_url_host_needs_brackets(priv->host, strlen(priv->host));
-        if (brackets) {
-            url->concat('[');
-        }
-        url->concat(priv->host);
-        if (brackets) {
-            url->concat(']');
-        }
+        // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645), with its zone after the
+        // RFC 6874 delimiter "%25", as the URL parser reads it, also for an IPv6 host in brackets, such as a
+        // "socket=" host in brackets (qore#8789); the URL parser and FtpClient::setHostName() refuse an IPv6 address
+        // with a zone that no URL can carry, but other hosts are written as given and not all of them are read back
+        // from the URL (ex: the path of a "socket=" host or a host with a port); a host set with the C++ API
+        // (setHostName()) is not checked, and the writer gives a URL that the parser refuses for an IPv6 address with
+        // such a zone
+        std::string host;
+        q_url_append_host_value(host, priv->host, strlen(priv->host));
+        url->concat(host.c_str(), host.size());
     }
     if (priv->port)
         url->sprintf(":%d", priv->port);
@@ -2806,6 +2954,7 @@ void QoreFtpClient::setPort(int p) {
 
 void QoreFtpClient::setUserName(const char* u) {
     AutoLocker al(priv->m);
+    AutoLocker fields(priv->url_lock);
     if (priv->user)
         free(priv->user);
     priv->user = u ? strdup(u) : 0;
@@ -2813,6 +2962,7 @@ void QoreFtpClient::setUserName(const char* u) {
 
 void QoreFtpClient::setPassword(const char* p) {
     AutoLocker al(priv->m);
+    AutoLocker fields(priv->url_lock);
     if (priv->pass)
         free(priv->pass);
     priv->pass = p ? strdup(p) : 0;
@@ -2820,6 +2970,7 @@ void QoreFtpClient::setPassword(const char* p) {
 
 void QoreFtpClient::setHostName(const char* h) {
     AutoLocker al(priv->m);
+    AutoLocker fields(priv->url_lock);
     if (priv->host)
         free(priv->host);
     priv->host = h ? strdup(h) : 0;

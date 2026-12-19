@@ -172,10 +172,78 @@ static void check_unicode_past_end() {
     }
 }
 
+// A negative character offset clamps to the first character, which an empty string lacks (#8917).
+static void check_utf8_offsets() {
+    auto check = [](const QoreString& str, qore_offset_t off, unsigned expected) {
+        ++checks;
+        unsigned cp = str.getUnicodePointFromUTF8(off);
+        if (cp != expected) {
+            fail("%s getUnicodePointFromUTF8(%lld): %lld expected %s", str.getEncoding()->getCode(),
+                off, cp, std::to_string(expected).c_str());
+        }
+    };
+
+    // The single-byte fallbacks clear the error flag even if the caller set it before the call.
+    for (const QoreEncoding* enc : {QCS_ISO_8859_1, QCS_USASCII}) {
+        QoreString str("ab\0cd", 5, enc);
+        check(str, 1, 'b');
+        check(str, -1, 'b');
+        check(str, 3, 0);
+
+        const char* name = enc->getCode();
+        // the public API sets the flag of a single-byte encoding
+        const char text[] = "abc";
+        bool invalid = true;
+        ++checks;
+        size_t n = enc->getLength(text, text + 3, invalid);
+        if (invalid || n != 3) {
+            fail("%s getLength(): %lld, invalid %lld, expected 3 and false%s", name, n, invalid, "");
+        }
+        invalid = true;
+        ++checks;
+        n = enc->getByteLen(text, text + 3, 2, invalid);
+        if (invalid || n != 2) {
+            fail("%s getByteLen(): %lld, invalid %lld, expected 2 and false%s", name, n, invalid, "");
+        }
+        invalid = true;
+        ++checks;
+        n = enc->getCharPos(text, text + 3, invalid);
+        if (invalid || n != 3) {
+            fail("%s getCharPos(): %lld, invalid %lld, expected 3 and false%s", name, n, invalid, "");
+        }
+    }
+
+    QoreString mixed("a\xc2\xa2\0\xe2\x82\xac\xf0\x9f\x98\x80", 11, QCS_UTF8);
+    check(mixed, 0, 'a');
+    check(mixed, 1, 0xa2);
+    check(mixed, 2, 0);
+    check(mixed, 3, 0x20ac);
+    check(mixed, 4, 0x1f600);
+    check(mixed, 5, 0);
+    check(mixed, 12, 0);
+    check(mixed, -1, 0x1f600);
+    check(mixed, -6, 'a');
+
+    // Invalid bytes before, at or after the requested character also take precedence over past-end.
+    QoreString broken("a\xc2\xa2\xe2\x82", 5, QCS_UTF8);
+    for (int off : {-1, 0, 1, 2, 3, 6}) {
+        check(broken, off, static_cast<unsigned>(-1));
+    }
+
+    QoreString str("abcd", 4, QCS_UTF8);
+    check(str, -5, 'a');
+    // Keep known bytes after the terminator so decoding four bytes at offset zero fails deterministically.
+    str.terminate(0);
+    for (int off : {-2, -1, 0, 1}) {
+        check(str, off, 0);
+    }
+}
+
 int main() {
     qore_init(QL_MIT);
     check_concat();
     check_unicode_past_end();
+    check_utf8_offsets();
     qore_cleanup();
     printf("PASS: %d character offset checks\n", checks);
     return 0;

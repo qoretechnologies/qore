@@ -169,9 +169,12 @@ printf("%y\n", result.extracted_data[0].data);
     own options (\c ssl_verify_cert @ref False "False", \c accept_all_certs @ref True "True" or \c ssl_verify_mode
     \c SSL_VERIFY_NONE) turns verification off, as does \c ssl_verify_cert set to @ref False "False" in the options
     of a connection; a client or connection that does not set verification itself follows the process-wide TLS
-    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections have
-    no trust options: they verify their server with the system's CA certificates, which honor the \c SSL_CERT_FILE
-    and \c SSL_CERT_DIR environment variables.
+    verification mode (see set_global_tls_verify_mode()), which verifies the server by default.  The connections take
+    the trust options too (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store; a CA file that is not a PEM
+    certificate or holds a private key is refused when the connection is created, see
+    @ref RestClient::ServiceTlsConnectionOptions "ServiceTlsConnectionOptions"); without them, they verify their
+    server with the system's CA certificates, which honor the \c SSL_CERT_FILE and \c SSL_CERT_DIR environment
+    variables.
 
     @section UnstructuredRestClientRelnotes Release Notes
 
@@ -556,7 +559,9 @@ printf("%y\n", result.extracted_data[0].data);
         string url = getTransformUrl();
         UnstructuredRestClientIo client = url == getUrl()
             ? self
-            : cast<UnstructuredRestClientIo>(copyWithUrl(url));
+            # the Transform API can be another origin, whose server is verified without the TLS opt-out, pin and client
+            # certificate of this client (qore#9124)
+            : cast<UnstructuredRestClientIo>(copyForOtherOrigin(url));
         return client.extractIntern(prepared, max_wait, poll_interval);
     }
 
@@ -1552,7 +1557,7 @@ public class UnstructuredRestConnection inherits RestClient::RestConnection {
         foreach hash<auto> entry in (candidates) {
             try {
                 UnstructuredRestConnection::pingApi(
-                    cast<UnstructuredRestClientIo>(client.copyWithUrl(entry.candidate_url)));
+                    cast<UnstructuredRestClientIo>(client.copyForOtherOrigin(entry.candidate_url)));
             } catch (hash<ExceptionInfo> ex) {
                 # an unreachable or broken deployment must not stop the remaining ones being tried
                 rejected += sprintf("%s (%s)", UnstructuredRestClient::get_diagnostic_url(entry.candidate_url), ex.err);
@@ -1612,6 +1617,11 @@ public namespace QoreRagUtils {
     - \c options.unstructured_options (optional) — passthrough hash of
       Unstructured-specific fields (<tt>strategy</tt>, <tt>languages</tt>, <tt>coordinates</tt>,
       <tt>chunking_strategy</tt>, etc.) sent on every request
+    - \c options.restclient_options (optional) — options for the REST client, of which only its TLS client
+      options are used (see @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions"): the CA certificates
+      (\c ssl_ca_file, \c ssl_ca_path, \c ssl_trust_store), the pinned certificate (\c ssl_pinned_cert), the
+      client certificate and key, and an explicit verification opt-out; the server's TLS certificate and host name
+      are verified unless they opt out
 
     @par Element-tree flattening
 
@@ -1743,6 +1753,9 @@ public class UnstructuredChunker inherits AbstractChunker {
             "url": config.options.url ?? DefaultUrl,
             "apikey": config.options.api_key,
         };
+        # the TLS client options of options.restclient_options; the server's TLS certificate and host name are
+        # verified unless they opt out (qore#9124)
+        opts += HttpClientIo::http_client_tls_client_options(config.options.restclient_options);
         rest_client = new UnstructuredRestClient::UnstructuredRestClientIo(opts);
     }
 }

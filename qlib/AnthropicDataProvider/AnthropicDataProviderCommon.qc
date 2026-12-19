@@ -274,7 +274,7 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "getReferenceModels: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::ERROR, "getReferenceModels: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -305,7 +305,7 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "getReferenceSkills: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::ERROR, "getReferenceSkills: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -324,7 +324,7 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "getReferenceFiles: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::ERROR, "getReferenceFiles: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -334,7 +334,9 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
         int retries = 0;
         while (True) {
             try {
-                debug("REST %y %y body: %y", method, path, body);
+                if (isDebugEnabled()) {
+                    debug("REST %y %y body: %s", method, http_mask_url(path), http_get_value_summary(body));
+                }
                 switch (method.upr()) {
                     case "GET":
                         return rest.restGet(path, hdr);
@@ -371,7 +373,7 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
                 LoggerWrapper::error(sprintf("Maximum retries exceeded (%d)", retries));
                 return False;
             }
-            warn("Technical error making REST call: %s: %s; retrying", ex.err, ex.desc);
+            warn("Technical error making REST call: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
             return True;
         }
         # retry on rate limit (429)
@@ -398,6 +400,8 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
         @param skill_name the directory name used for the uploaded SKILL.md file
 
         @return a hash with the response body
+
+        @throw PART-ERROR the skill name contains a NUL, CR or LF character
     */
     private hash<auto> doMultipartSkillUpload(string method, string path, string skill_md,
             string display_title, string skill_name) {
@@ -407,27 +411,26 @@ public class AnthropicDataProviderCommon inherits DataProvider::AbstractDataProv
         on_error {
             *hash<ExceptionInfo> mex = rest ? rest.maskDiagnosticException($1) : NOTHING;
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        string mpboundary = MultiPartMessage::getBoundary();
-        # build multipart body with SKILL.md as files[]
-        binary msg = binary();
-        # display_title form field
-        msg += binary(sprintf("--%s\r\nContent-Disposition: form-data; name=\"display_title\"\r\n\r\n%s\r\n",
-            mpboundary, display_title));
+        # the part headers are written by the Mime module, which refuses a filename with a NUL, CR or LF character
+        # (PART-ERROR) and escapes it, so a skill name cannot add a part header or a parameter (qore#9094)
         # SKILL.md file — filename must include skill name as directory prefix
-        msg += binary(sprintf("--%s\r\nContent-Disposition: form-data; name=\"files[]\"; "
-            "filename=\"%s/SKILL.md\"\r\nContent-Type: text/markdown\r\n\r\n",
-            mpboundary, skill_name));
-        msg += binary(skill_md);
-        msg += binary("\r\n");
-        msg += binary(sprintf("--%s--\r\n", mpboundary));
+        string filename = skill_name + "/SKILL.md";
+        Mime::MultiPartFormDataMessage mpmsg();
+        # display_title form field
+        mpmsg.addPart(display_title, "display_title");
+        mpmsg.addPart(skill_md, "files[]", filename, "text/markdown");
+        hash<MessageInfo> mh = mpmsg.getMsgAndHeaders();
+        binary msg = mh.body;
 
         # build headers
         hash<auto> hdr = map {$1.key.lwr(): $1.value}, rest.getDefaultHeaders().pairIterator();
         hdr += SkillsBetaHeader;
-        hdr."content-type" = sprintf("%s; boundary=\"%s\"", MimeTypeMultipartFormData, mpboundary);
+        hdr."content-type" = mh.hdr."Content-Type";
 
         # build full path with API version prefix (e.g. /v1/skills)
         *string base = rest.getConnectionPath();

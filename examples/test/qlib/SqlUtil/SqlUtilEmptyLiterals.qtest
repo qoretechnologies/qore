@@ -1,0 +1,138 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%requires OracleSqlUtilBase
+%requires MysqlSqlUtil
+
+%try-module oracle
+%define NO_ORACLE_MODULE
+%endtry
+
+%exec-class SqlUtilEmptyLiteralsTest
+
+#! a datasource that is never connected: the tables parse SQL text only
+class EmptyLiteralsDatasource inherits Qore::SQL::AbstractDatasource {
+    *string getPassword() {}
+    *string getOSEncoding() {}
+    *string getDBName() { return "db"; }
+    auto selectRows(string sql, ...) {}
+    bool inTransaction() { return False; }
+    auto getClientVersion() {}
+    auto exec(string sql, ...) {}
+    *int getPort() {}
+    auto execRaw(string sql) {}
+    auto getServerVersion() {}
+    *string getHostName() {}
+    string getDriverName() { return ""; }
+    auto select(string sql, ...) {
+        # the system views that OracleTable looks for: none
+        if (sql =~ /from all_objects/) {
+            return {"object_name": ()};
+        }
+    }
+    auto selectTyped(string sql, ...) {}
+    *string getDBEncoding() {}
+    auto vselect(string sql, *softlist<auto> vargs) {}
+    auto vselectTyped(string sql, *softlist<auto> vargs) {}
+    string getConfigString() { return ""; }
+    auto vselectRows(string sql, *softlist<auto> vargs) {}
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) {}
+    nothing beginTransaction() {}
+    nothing rollback() {}
+    auto selectRow(string sql, ...) {}
+    auto selectRowsTyped(string sql, ...) {}
+    hash<auto> getConfigHash() { throw "NOT-IMPLEMENTED"; }
+    nothing commit() {}
+    auto vselectRow(string sql, *softlist<auto> vargs) {}
+    auto vexec(string sql, *softlist<auto> vargs) {}
+    *string getUserName() { return "usr"; }
+    AbstractSQLStatement getSQLStatement() { throw "NOT-IMPLEMENTED"; }
+}
+
+#! gives the partition bound value parser of PgsqlTable
+class PgsqlBoundTable inherits PgsqlSqlUtilBase::PgsqlTable {
+    constructor() : PgsqlTable(new EmptyLiteralsDatasource(), "t") {
+    }
+
+    *auto parseBound(string sql) {
+        return parsePgPartitionBoundValue(sql, NOTHING);
+    }
+}
+
+#! gives the partition bound value parser of OracleTable
+class OracleBoundTable inherits OracleSqlUtilBase::OracleTable {
+    constructor() : OracleTable(new EmptyLiteralsDatasource(), "t") {
+    }
+
+    *auto parseBound(string sql) {
+        return parseOraclePartitionBoundValue(sql, NOTHING);
+    }
+}
+
+#! gives the partition bound value parser of MysqlTable
+class MysqlBoundTable inherits MysqlSqlUtil::MysqlTable {
+    constructor() : MysqlTable(new EmptyLiteralsDatasource(), "t") {
+    }
+
+    *auto parseBound(string sql) {
+        return parseMysqlPartitionBoundValue(sql, NOTHING);
+    }
+}
+
+#! An empty string literal in SQL is the empty string (qore#8957)
+/** the SqlUtil modules take the content of a literal with a regular expression extraction, which returned
+    @ref nothing for an empty capture before qore#8957
+*/
+class SqlUtilEmptyLiteralsTest inherits QUnit::Test {
+    constructor() : Test("SqlUtilEmptyLiteralsTest", "1.0", \ARGV) {
+        addTestCase("an empty string literal is an empty PostgreSQL partition bound value",
+            \pgsqlEmptyBound());
+        addTestCase("an empty string literal is an empty Oracle partition bound value", \oracleEmptyBound());
+        addTestCase("an empty string literal is an empty MySQL partition bound value", \mysqlEmptyBound());
+        addTestCase("an empty PostgreSQL escape string default is the empty string constant that the server returns",
+            \pgsqlEmptyDefault());
+        set_return_value(main());
+    }
+
+    pgsqlEmptyBound() {
+        PgsqlBoundTable t();
+        assertEq("", t.parseBound("''"));
+        # a non-empty literal and a doubled quote, unchanged
+        assertEq("a'b", t.parseBound("'a''b'"));
+        # not a literal
+        assertEq(12, t.parseBound("12"));
+    }
+
+    oracleEmptyBound() {
+%ifdef NO_ORACLE_MODULE
+        testSkip("the oracle module is not available");
+%endif
+        OracleBoundTable t();
+        assertEq("", t.parseBound("''"));
+        assertEq("a'b", t.parseBound("'a''b'"));
+        assertEq(NOTHING, t.parseBound("MAXVALUE"));
+    }
+
+    mysqlEmptyBound() {
+        MysqlBoundTable t();
+        assertEq("", t.parseBound("''"));
+        assertEq("ab", t.parseBound("'ab'"));
+        assertEq(NOTHING, t.parseBound("MAXVALUE"));
+    }
+
+    pgsqlEmptyDefault() {
+        # the declared escape string E'' is the constant '' that the server returns
+        assertTrue(PgsqlColumn::equalDefaultValue("''::text", "E''"));
+        assertTrue(PgsqlColumn::equalDefaultValue("'a'::text", "E'a'"));
+        # a different constant
+        assertFalse(PgsqlColumn::equalDefaultValue("'a'::text", "E''"));
+    }
+}

@@ -294,19 +294,16 @@ function(QORE_GET_BINARY_MODULE_PATH _out_var)
     set(${_out_var} "${_qore_bm_path}" PARENT_SCOPE)
 endfunction()
 
-#! Returns the LD_LIBRARY_PATH that AOT module compilation runs qcc with
-# The module build directory comes first (for the module's own binary modules), then the directory of the Qore
-# library the module is built against, then the library path of the configuring environment.  Putting the Qore library
-# before the configure-time environment keeps qcc on that library even when the environment points at another Qore
-# build tree; qcc would otherwise compile modules for that tree's library, and the Qore library the modules are built
-# for would refuse them.  Qore's own build defines no QORE_LIBRARY.
+#! Returns the LD_LIBRARY_PATH for AOT compilation and metadata extraction
+# Search the module build directory and the selected Qore library. Do not append the configuring shell's
+# LD_LIBRARY_PATH: a reconfigure during install with a different environment changes the generated commands
+# and CMake removes their outputs before installation (qore#9116).
 function(QORE_GET_AOT_LIBRARY_PATH _out_var)
     set(_qore_aot_library_path "${CMAKE_BINARY_DIR}")
     if (DEFINED QORE_LIBRARY AND IS_ABSOLUTE "${QORE_LIBRARY}")
         get_filename_component(_qore_aot_library_dir "${QORE_LIBRARY}" DIRECTORY)
         string(APPEND _qore_aot_library_path ":${_qore_aot_library_dir}")
     endif()
-    string(APPEND _qore_aot_library_path ":$ENV{LD_LIBRARY_PATH}")
     set(${_out_var} "${_qore_aot_library_path}" PARENT_SCOPE)
 endfunction()
 
@@ -2382,6 +2379,8 @@ endfunction()
 
 # Configure external-module documentation with the installed language index and
 # only existing image directories. Keep TAGFILES supplied by the module intact.
+# For a module-local template, use qore_configure_module_doxygen(docs/Doxyfile.in Doxyfile)
+# instead of configure_file(... @ONLY) to get the version-dependent Graphviz settings.
 function(QORE_CONFIGURE_MODULE_DOXYGEN _template _output)
     # SDK assets are installed beside the template, independently of the
     # consuming module's CMAKE_INSTALL_PREFIX (and with arbitrary datadirs).
@@ -2427,7 +2426,17 @@ function(QORE_CONFIGURE_MODULE_DOXYGEN _template _output)
         endif()
     endif()
     _qore_doxygen_dot_batch(QORE_DOXYGEN_DOT_BATCH)
+    # Resolve relative output paths as configure_file does, also for the file operations below.
+    get_filename_component(_output "${_output}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
     configure_file("${_template}" "${_output}" @ONLY)
+    # External templates can predate @QORE_DOXYGEN_DOT_BATCH@ (#9034). Check the configured file so
+    # both the SDK placeholder and an explicit module setting take precedence over the default.
+    if(NOT "${QORE_DOXYGEN_DOT_BATCH}" STREQUAL "")
+        file(STRINGS "${_output}" _dot_batch REGEX "^[ \t]*DOT_BATCH_SIZE[ \t]*=" LIMIT_COUNT 1)
+        if(NOT _dot_batch)
+            file(APPEND "${_output}" "\n${QORE_DOXYGEN_DOT_BATCH}\n")
+        endif()
+    endif()
     foreach(_image IN LISTS QORE_DOXYGEN_IMAGES)
         file(APPEND "${_output}" "\nHTML_EXTRA_FILES += \"${_image}\"\n")
     endforeach()
@@ -2531,8 +2540,10 @@ MACRO (QORE_BINARY_MODULE_INTERN2 _module_name _version _install_suffix _mod_suf
     # namespace whatever -fvisibility is, and a call of one from the module is otherwise bound at run time to the
     # first definition in the global scope, where the libraries that qore depends on come before the module: libLLVM,
     # built without exceptions, has instances of std::regex whose errors call abort(), so an invalid regular
-    # expression in a JSON schema ended the process.  Linux only, as for libqore: on Mach-O, a module's references to
-    # its own symbols are bound when it is linked; see design/libqore-symbol-binding.md
+    # expression in a JSON schema ended the process.  Linux only: on macOS dyld coalesces exported weak definitions
+    # across images, but libc++ hides most functions of its templates and the libLLVM checked (MacPorts LLVM 22)
+    # exports no std::regex symbols.  -DQORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS=0 links the modules without the option;
+    # a module built with older macros keeps its exposure until it is rebuilt; see design/libqore-symbol-binding.md
     if (NOT DEFINED QORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS)
         if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
                 OR CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
@@ -3210,12 +3221,14 @@ FUNCTION (_qore_qmod_source_check_target)
             COMMAND ${CMAKE_COMMAND} -DQCC=${_qcc} -DLIST=${_list} -DENV_FILE=${_env_file} -P ${_script})
     endforeach()
     # the target runs in every build, and touches a stamp after the script, from which run_tests.sh tells whether the
-    # build has a change of the script (qore#7902)
+    # build has a change of the script (qore#7902); keep ${_ran} out of BYPRODUCTS so Ninja implementations with
+    # per-edge restat (such as Alpine's samurai) do not treat touching ${_ran} as updating ${_stamps} and rebuild
+    # every qmod on an unchanged build (qore#9394)
     set(_ran ${CMAKE_BINARY_DIR}/CMakeFiles/qore-qmod-source-check.stamp)
     add_custom_target(qore-qmod-source-check
         ${_check_commands}
         COMMAND ${CMAKE_COMMAND} -E touch ${_ran}
-        BYPRODUCTS ${_stamps} ${_ran}
+        BYPRODUCTS ${_stamps}
         COMMENT "Checking the sources of the AOT modules"
         VERBATIM
     )
@@ -3444,7 +3457,9 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
     list(REMOVE_DUPLICATES _qmod_compile_env_names)
     # the module's dependencies are what its current depfile names, not every
     # file it ever depended on (see _QORE_DEPFILE_FRESH_READ_COMMAND())
-    _QORE_DEPFILE_FRESH_READ_COMMAND(_qmod_depfile_fresh_read_command ${_name}-qmod)
+    _QORE_DEPFILE_FRESH_READ_COMMAND(_qmod_depfile_fresh_read_command ${_name}-qmod-main)
+    # the variants' compiles belong to the target of the variants (see QORE_QMOD_ADD_MODULE_DEPENDENCY())
+    _QORE_DEPFILE_FRESH_READ_COMMAND(_qmod_variant_depfile_fresh_read_command ${_name}-qmod-variants)
 
     # A module with %try-module directives is compiled without the modules that are not available then, which the
     # module loader refuses once one of them is (AOT-MODULE-STALE): the .qmod depends on a stamp that is rewritten
@@ -3476,25 +3491,20 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
         endif()
     endforeach()
     if (_qmod_optional_stamp)
-        # an output that is never made, so that the check runs in every build
-        set(_qmod_optional_check ${_qmod_out}.optional.check)
-        set_source_files_properties(${_qmod_optional_check} PROPERTIES SYMBOLIC TRUE)
-        add_custom_command(
-            OUTPUT ${_qmod_optional_check}
-            COMMAND ${CMAKE_COMMAND} -E echo_append ""
-            VERBATIM
-        )
         # the script runs in every build and rewrites the stamp only when its content changes, so that the qmod is not
-        # compiled again for nothing; it keeps the generation of the candidate list in <stamp>.list (qore#8161); the
-        # command touches the .optional.ran stamp after it, from which run_tests.sh tells whether the build has a
-        # change of the script (qore#7902)
-        add_custom_command(
-            OUTPUT ${_qmod_optional_stamp}
+        # compiled again for nothing; it keeps the generation of the candidate list in <stamp>.list (qore#8161) and
+        # the target touches the .optional.ran stamp after it, from which run_tests.sh tells whether the build has a
+        # change of the script (qore#7902).  Both <stamp>.list (which is rewritten whenever <qmod>.d.optional appears
+        # or changes without changing <stamp>) and .optional.ran are kept out of BYPRODUCTS for per-edge restat
+        # compatibility with samurai (qore#9394).  Using a single custom target with BYPRODUCTS (instead of a SYMBOLIC
+        # helper command without restat) also ensures restat pruning propagates cleanly through <name>-qmod-main to
+        # <name>-qmod-variants.
+        add_custom_target(${_name}-qmod-optional-check
             COMMAND ${CMAKE_COMMAND} -DCANDIDATES=${_qmod_dep}.optional -DSTAMP=${_qmod_optional_stamp}
                 -P ${QORE_CMAKE_DIR}/QoreOptionalModuleStamp.cmake
             COMMAND ${CMAKE_COMMAND} -E touch ${_qmod_out}.optional.ran
-            BYPRODUCTS ${_qmod_out}.optional.ran ${_qmod_optional_stamp}.list
-            DEPENDS ${_qmod_optional_check} ${QORE_CMAKE_DIR}/QoreOptionalModuleStamp.cmake
+            DEPENDS ${_qmod_compile_depends}
+            BYPRODUCTS ${_qmod_optional_stamp}
             VERBATIM
         )
     endif()
@@ -3755,42 +3765,6 @@ MACRO (QORE_USER_MODULE_AOT_RULES _name _is_dir _source_root)
         set(_qmod_source_link_dep ${_qmod_source_link})
     endif()
 
-    add_custom_target(${_name}-qmod ALL DEPENDS
-        ${_qmod_out}
-        ${_qmod_source_link_dep}
-        ${_qmod_resource_copies})
-    # every target that builds a file that the qmod install component installs is registered in
-    # QORE_QMOD_INSTALL_COMPONENT_TARGETS, on which a target that builds the component depends (qore-qlib-aot, qore#8499)
-    set_property(GLOBAL APPEND PROPERTY QORE_QMOD_INSTALL_COMPONENT_TARGETS ${_name}-qmod)
-    # Collect qmod targets so a post-build "ensure symlinks" step can run after
-    # all of them and self-heal any source qmod symlink the format-change cleanup
-    # removed but a partial/up-to-date build did not recreate.
-    if (QORE_AOT_LINK_SOURCE_MODULES)
-        set_property(GLOBAL APPEND PROPERTY QORE_SOURCE_QMOD_LINK_TARGETS ${_name}-qmod)
-    endif()
-    # Ensure qcc executable + libqore.so are built before this qmod
-    # rule runs — target-level deps, not mtime deps, so a newer qcc
-    # binary doesn't force a qmod rebuild on its own.
-    if (TARGET qcc)
-        add_dependencies(${_name}-qmod qcc)
-    endif()
-    if (TARGET qcc-format-version)
-        add_dependencies(${_name}-qmod qcc-format-version)
-    endif()
-    if (TARGET qcc-format-source-qmod-clean)
-        add_dependencies(${_name}-qmod qcc-format-source-qmod-clean)
-    endif()
-    if (_qmod_cache_launcher AND TARGET qore-qmod-cache-context)
-        add_dependencies(${_name}-qmod qore-qmod-cache-context)
-    endif()
-    if (DEFINED QORE_AOT_BINARY_MODULE_TARGETS)
-        foreach(_qore_aot_binary_module ${QORE_AOT_BINARY_MODULE_TARGETS})
-            if (TARGET ${_qore_aot_binary_module})
-                add_dependencies(${_name}-qmod ${_qore_aot_binary_module})
-            endif()
-        endforeach()
-    endif()
-
     # Install qmods into an arch-specific module directory.  Split-dir module
     # qmods keep their resources beside the qmod so get_script_dir() resolves
     # the same way it does in the build tree.
@@ -3957,6 +3931,7 @@ endif()"
                 # after the module's .qmod, which stages the files that the module needs beside it
                 add_custom_command(
                     OUTPUT ${_qmod_variant_out}
+                    ${_qmod_variant_depfile_fresh_read_command}
                     COMMAND ${CMAKE_COMMAND} -E make_directory ${_qmod_out_dir}
                     COMMAND ${CMAKE_COMMAND} -E env ${_qmod_compile_env}
                         ${_qore_qcc_command} ${_qmod_opt_flags} -m ${_source_root} ${_qmod_variant_flags}
@@ -3989,13 +3964,109 @@ endif()"
                         "${_qmod_variant_file}" "${QORE_QMOD_INSTALL_COMPONENT}")
                 endif()
             endforeach()
+            # the variants have a target of their own, which the module's target (below) depends on
             add_custom_target(${_name}-qmod-variants ALL DEPENDS ${_qmod_variant_outs})
-            add_dependencies(${_name}-qmod-variants ${_name}-qmod)
             # the variants are installed with the module's .qmod (above)
             set_property(GLOBAL APPEND PROPERTY QORE_QMOD_INSTALL_COMPONENT_TARGETS ${_name}-qmod-variants)
         endif()
     endif()
+
+    # <name>-qmod-main builds the module alone (its .qmod, the link in the source qlib and its resources), and
+    # <name>-qmod builds the module and its optional-module variants: they are compiled from the module's sources, so
+    # a module rebuilt without them would leave variants compiled from its old sources (qore#9306).  The modules that
+    # require this module order their own .qmod on <name>-qmod-main only, so that it does not wait for the variants
+    # of the modules that it requires; their variants order on <name>-qmod (QORE_QMOD_ADD_MODULE_DEPENDENCY).
+    add_custom_target(${_name}-qmod-main ALL DEPENDS
+        ${_qmod_out}
+        ${_qmod_source_link_dep}
+        ${_qmod_resource_copies})
+    add_custom_target(${_name}-qmod ALL)
+    add_dependencies(${_name}-qmod ${_name}-qmod-main)
+    # every target that builds a file that the qmod install component installs is registered in
+    # QORE_QMOD_INSTALL_COMPONENT_TARGETS, on which a target that builds the component depends (qore-qlib-aot, qore#8499)
+    set_property(GLOBAL APPEND PROPERTY QORE_QMOD_INSTALL_COMPONENT_TARGETS ${_name}-qmod-main ${_name}-qmod)
+    # Collect qmod targets so a post-build "ensure symlinks" step can run after
+    # all of them and self-heal any source qmod symlink the format-change cleanup
+    # removed but a partial/up-to-date build did not recreate.
+    if (QORE_AOT_LINK_SOURCE_MODULES)
+        set_property(GLOBAL APPEND PROPERTY QORE_SOURCE_QMOD_LINK_TARGETS ${_name}-qmod)
+    endif()
+    # Ensure qcc executable + libqore.so are built before this qmod
+    # rule runs — target-level deps, not mtime deps, so a newer qcc
+    # binary doesn't force a qmod rebuild on its own.
+    if (TARGET qcc)
+        add_dependencies(${_name}-qmod-main qcc)
+    endif()
+    if (TARGET qcc-format-version)
+        add_dependencies(${_name}-qmod-main qcc-format-version)
+    endif()
+    if (TARGET ${_name}-qmod-optional-check)
+        add_dependencies(${_name}-qmod-main ${_name}-qmod-optional-check)
+    endif()
+    if (TARGET qcc-format-source-qmod-clean)
+        add_dependencies(${_name}-qmod-main qcc-format-source-qmod-clean)
+        if (TARGET ${_name}-qmod-optional-check)
+            add_dependencies(${_name}-qmod-optional-check qcc-format-source-qmod-clean)
+        endif()
+    endif()
+    if (_qmod_cache_launcher AND TARGET qore-qmod-cache-context)
+        add_dependencies(${_name}-qmod-main qore-qmod-cache-context)
+    endif()
+    if (DEFINED QORE_AOT_BINARY_MODULE_TARGETS)
+        foreach(_qore_aot_binary_module ${QORE_AOT_BINARY_MODULE_TARGETS})
+            if (TARGET ${_qore_aot_binary_module})
+                add_dependencies(${_name}-qmod-main ${_qore_aot_binary_module})
+                if (TARGET ${_name}-qmod-optional-check)
+                    add_dependencies(${_name}-qmod-optional-check ${_qore_aot_binary_module})
+                endif()
+            endif()
+        endforeach()
+    endif()
+
+    if (TARGET ${_name}-qmod-variants)
+        add_dependencies(${_name}-qmod-variants ${_name}-qmod-main)
+        add_dependencies(${_name}-qmod ${_name}-qmod-variants)
+    endif()
 ENDMACRO (QORE_USER_MODULE_AOT_RULES)
+
+# Orders the AOT targets of the user module _mod after those of a module _dep that it requires (both made by
+# QORE_USER_MODULE_AOT_RULES()): the compile of _mod's .qmod (<_mod>-qmod-main) waits for _dep's .qmod only
+# (<_dep>-qmod-main), not for _dep's optional-module variants, so that it starts as soon as _dep's .qmod is built;
+# _mod's variants (<_mod>-qmod-variants), which load the variants of the modules that they require, and <_mod>-qmod
+# wait for everything that <_dep>-qmod builds, the variants of _dep and of the modules that _dep requires included
+# (qore#9306, qore#9005).
+# Sets _out to the target that compiles the module's own .qmod: <mod>-qmod-main where the module has one (the
+# modules of QORE_USER_MODULE_AOT_RULES()), otherwise <mod>-qmod (a module whose -qmod target an embedder or a test
+# declares itself), or to an empty string when the module has neither
+function(_QORE_QMOD_MAIN_TARGET _out _mod)
+    if (TARGET ${_mod}-qmod-main)
+        set(${_out} ${_mod}-qmod-main PARENT_SCOPE)
+    elseif (TARGET ${_mod}-qmod)
+        set(${_out} ${_mod}-qmod PARENT_SCOPE)
+    else()
+        set(${_out} "" PARENT_SCOPE)
+    endif()
+endfunction()
+
+function(QORE_QMOD_ADD_MODULE_DEPENDENCY _mod _dep)
+    if (NOT TARGET ${_mod}-qmod OR NOT TARGET ${_dep}-qmod)
+        return()
+    endif()
+    # the module's own compile waits only for the dependency's own module; either can be a -qmod target that has
+    # no -qmod-main of its own
+    _QORE_QMOD_MAIN_TARGET(_mod_main ${_mod})
+    _QORE_QMOD_MAIN_TARGET(_dep_main ${_dep})
+    if (NOT "${_mod_main}" STREQUAL "${_mod}-qmod" OR NOT "${_dep_main}" STREQUAL "${_dep}-qmod")
+        add_dependencies(${_mod_main} ${_dep_main})
+    endif()
+    if (TARGET ${_mod}-qmod-optional-check AND _dep_main)
+        add_dependencies(${_mod}-qmod-optional-check ${_dep_main})
+    endif()
+    add_dependencies(${_mod}-qmod ${_dep}-qmod)
+    if (TARGET ${_mod}-qmod-variants)
+        add_dependencies(${_mod}-qmod-variants ${_dep}-qmod)
+    endif()
+endfunction()
 
 # Install qore native/user module (.qm file) into the proper location.
 #
@@ -4253,12 +4324,15 @@ FUNCTION (QORE_FINALIZE_CATALOG_INSTALL)
         endforeach()
         file(WRITE "${_qore_catalog_new_manifest}" "${_qore_catalog_manifest_body}")
 
-        # DESTDIR and relative-root handling as elsewhere in this file
+        # DESTDIR and relative-root handling as elsewhere in this file; the manifest is listed in install_manifest.txt
+        # without DESTDIR, as file(INSTALL) lists what it installs (qore#9464)
         if (IS_ABSOLUTE "${_qore_catalog_root}")
             set(_qore_catalog_root_expr "\$ENV{DESTDIR}${_qore_catalog_root}")
+            set(_qore_catalog_listed_root "${_qore_catalog_root}")
         else()
             set(_qore_catalog_root_expr
                 "\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${_qore_catalog_root}")
+            set(_qore_catalog_listed_root "\${CMAKE_INSTALL_PREFIX}/${_qore_catalog_root}")
         endif()
 
         # The obsolete flat layout can only exist below a Qore-managed catalog
@@ -4289,6 +4363,8 @@ FUNCTION (QORE_FINALIZE_CATALOG_INSTALL)
 set(QORE_CATALOG_ROOT \"${_qore_catalog_root_expr}\")
 set(QORE_CATALOG_MANIFEST
     \"\${QORE_CATALOG_ROOT}/.qore-catalog-manifests/${_qore_catalog_project_key}.manifest\")
+set(QORE_CATALOG_MANIFEST_LISTED
+    \"${_qore_catalog_listed_root}/.qore-catalog-manifests/${_qore_catalog_project_key}.manifest\")
 set(QORE_CATALOG_NEW_MANIFEST \"${_qore_catalog_new_manifest}\")
 set(QORE_CATALOG_OWNERS \"${_qore_catalog_owners}\")
 set(QORE_CATALOG_SWEEP_FLAT ${_qore_catalog_sweep_flat})
@@ -4687,6 +4763,20 @@ function(QORE_FINALIZE_USER_MODULE_DEPENDENCIES)
             add_dependencies(docs-${_mod}-final ${_doc_dependencies})
             add_dependencies(docs docs-${_mod}-final)
         endif()
+        # Ensure every optional probe waits for all in-tree binary module targets, including any added after
+        # qore_user_module() was called (qore#9394).
+        if (TARGET ${_mod}-qmod-optional-check AND DEFINED QORE_AOT_BINARY_MODULE_TARGETS)
+            _QORE_QMOD_MAIN_TARGET(_mod_main ${_mod})
+            foreach(_qore_aot_binary_module ${QORE_AOT_BINARY_MODULE_TARGETS})
+                if (TARGET ${_qore_aot_binary_module})
+                    add_dependencies(${_mod}-qmod-optional-check ${_qore_aot_binary_module})
+                    if (_mod_main)
+                        add_dependencies(${_mod_main} ${_qore_aot_binary_module})
+                    endif()
+                endif()
+            endforeach()
+            unset(_mod_main)
+        endif()
         # Build-order dependencies are derived solely from the module's own
         # %requires directives -- the single source of truth.  A module's AOT
         # compile loads exactly what it %requires (directly or transitively), so
@@ -4720,13 +4810,16 @@ function(QORE_FINALIZE_USER_MODULE_DEPENDENCIES)
                     # them apart.
                     get_target_property(_dep_src_dir ${_dep_name} SOURCE_DIR)
                     if (NOT _dep_src_dir MATCHES "/_deps/")
-                        add_dependencies(${_mod}-qmod ${_dep_name})
+                        _QORE_QMOD_MAIN_TARGET(_mod_main ${_mod})
+                        add_dependencies(${_mod_main} ${_dep_name})
+                        if (TARGET ${_mod}-qmod-optional-check)
+                            add_dependencies(${_mod}-qmod-optional-check ${_dep_name})
+                        endif()
+                        unset(_mod_main)
                     endif()
                     unset(_dep_src_dir)
                 endif()
-                if (TARGET ${_dep_name}-qmod)
-                    add_dependencies(${_mod}-qmod ${_dep_name}-qmod)
-                endif()
+                QORE_QMOD_ADD_MODULE_DEPENDENCY(${_mod} ${_dep_name})
             endif()
         endforeach()
     endforeach()
@@ -4976,19 +5069,19 @@ MACRO (QORE_EXTERNAL_USER_MODULE _module_file _mod_deps)
         foreach(_dep ${_mod_deps})
             get_filename_component(_dep_name ${_dep} NAME_WE)
             if (TARGET ${_dep_name})
-                add_dependencies(${f}-qmod ${_dep_name})
+                _QORE_QMOD_MAIN_TARGET(_mod_main ${f})
+                add_dependencies(${_mod_main} ${_dep_name})
+                unset(_mod_main)
             endif()
-            if (TARGET ${_dep_name}-qmod)
-                add_dependencies(${f}-qmod ${_dep_name}-qmod)
-            endif()
+            QORE_QMOD_ADD_MODULE_DEPENDENCY(${f} ${_dep_name})
         endforeach()
         get_property(_qore_external_user_modules GLOBAL PROPERTY QORE_EXTERNAL_USER_MODULE_TARGETS)
         foreach(_existing_mod ${_qore_external_user_modules})
             get_property(_existing_deps GLOBAL PROPERTY QORE_EXTERNAL_USER_MODULE_DEPS_${_existing_mod})
             foreach(_dep ${_existing_deps})
                 get_filename_component(_dep_name ${_dep} NAME_WE)
-                if ("${_dep_name}" STREQUAL "${f}" AND TARGET ${_existing_mod}-qmod)
-                    add_dependencies(${_existing_mod}-qmod ${f}-qmod)
+                if ("${_dep_name}" STREQUAL "${f}")
+                    QORE_QMOD_ADD_MODULE_DEPENDENCY(${_existing_mod} ${f})
                 endif()
             endforeach()
         endforeach()

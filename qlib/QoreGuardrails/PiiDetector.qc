@@ -45,6 +45,10 @@ public namespace QoreGuardrails {
     - \b redact: replace PII with placeholder text and pass
     - \b warn: report violations but pass
 
+    Each value found is reported by a violation whose \c detail names its type (\c "email detected", for example)
+    and whose \c metadata has it as \c pii_type; a violation never holds the value itself, with any action, so that
+    the violations can be logged or stored without the personal data that the rule found.
+
     @par Example: Detect and redact PII in text
     @code{.py}
 PiiDetector pii("critical", {"action": "redact"});
@@ -150,14 +154,20 @@ public class PiiDetector inherits AbstractGuardrailRule {
     /** @param severity violation severity level
         @param params optional parameters:
             - \c action (string): "block", "redact", or "warn" (default "block")
-            - \c types (list<string>): PII types to detect (default all built-in types)
+            - \c types (list<string>): PII types to detect (default all built-in types); each is a built-in type or
+              the name of a custom pattern; the custom patterns are always enabled
             - \c custom_patterns (list<hash>): custom patterns, each with:
               - \c name (string): unique PII type name
               - \c pattern (string): regex pattern
               - \c validator (code): optional \c code<bool(string)> post-match validator
+
+        @throw GUARDRAIL-CONFIG-ERROR an unknown parameter, action or PII type, or a custom pattern without a name or a
+        pattern, with an unknown key, a validator that cannot be called or a regular expression that does not compile
     */
     constructor(string severity = GS_CRITICAL, *hash<auto> params)
             : AbstractGuardrailRule(severity) {
+        # an unknown parameter or value is an error, as it would leave the rule checking less than configured
+        checkParams(params, getConfigSchema());
         action = params.action ?? ACTION_BLOCK;
         if (action != ACTION_BLOCK && action != ACTION_REDACT && action != ACTION_WARN) {
             throw "GUARDRAIL-CONFIG-ERROR",
@@ -177,16 +187,43 @@ public class PiiDetector inherits AbstractGuardrailRule {
 
         # Register custom patterns and add them to enabled_types
         custom_patterns = params.custom_patterns ?? ();
+        hash<string, bool> custom_types;
         foreach hash<auto> cp in (custom_patterns) {
-            enabled_types{cp.name} = True;
+            # a custom pattern that the rule cannot use would otherwise fail at every evaluation, and an unknown
+            # key (ex: a misspelled validator) would be ignored
+            foreach string key in (keys cp) {
+                if (!inlist(key, ("name", "pattern", "validator"))) {
+                    throw "GUARDRAIL-CONFIG-ERROR", sprintf("pii rule: a custom pattern has unknown key %y; expected: "
+                        "name, pattern, validator", key);
+                }
+            }
+            if (cp.name.typeCode() != NT_STRING || !cp.name.val()) {
+                throw "GUARDRAIL-CONFIG-ERROR", sprintf("pii rule: a custom pattern needs a name; got: %y", cp);
+            }
+            if (!exists cp.pattern) {
+                throw "GUARDRAIL-CONFIG-ERROR", sprintf("pii rule: custom pattern %y has no pattern", cp.name);
+            }
+            if (exists cp.validator && !cp.validator.callp()) {
+                throw "GUARDRAIL-CONFIG-ERROR", sprintf("pii rule: the validator of custom pattern %y is not a call "
+                    "reference or closure: %y", cp.name, cp.validator);
+            }
+            # the rule matches the pattern in a group of its own
+            checkPatterns("custom_patterns", (cp.pattern,), "(", ")");
+            custom_types{cp.name} = True;
         }
 
         if (params.types) {
-            enabled_types = {};
+            # a type name that is not known would disable the detection that it was meant to enable
             foreach string t in (params.types) {
-                enabled_types{t} = True;
+                if (!enabled_types{t} && !custom_types{t}) {
+                    throw "GUARDRAIL-CONFIG-ERROR", sprintf("pii rule: unknown PII type %y in parameter \"types\"; "
+                        "expected one of: %s, or the name of a custom pattern", t, (keys enabled_types).join(", "));
+                }
             }
+            enabled_types = map {$1: True}, params.types;
         }
+        # the custom patterns are always enabled, also when "types" narrows the built-in types
+        enabled_types += custom_types;
     }
 
     string getRuleName() {
@@ -328,6 +365,75 @@ public class PiiDetector inherits AbstractGuardrailRule {
 
     hash<GuardrailResult> evaluate(string text, *hash<auto> ctx) {
         int start_us = clock_get_monotonic_us();
+        list<hash<auto>> findings = findPii(text);
+
+        if (!findings) {
+            hash<GuardrailResult> result = makePassResult();
+            result.duration_ms = getElapsedMs(start_us);
+            return result;
+        }
+
+        # Build violations: they name the type of each value found, never the value, so that what the rule redacts
+        # does not come back in the violations, nor in the logs or records that keep them
+        list<hash<GuardrailViolation>> violations = ();
+        foreach hash<auto> finding in (findings) {
+            push violations, <GuardrailViolation>{
+                "rule": getRuleName(),
+                "severity": severity,
+                "detail": sprintf("%s detected", finding.pii_type),
+                "metadata": {"pii_type": finding.pii_type},
+            };
+        }
+
+        # Redact if requested
+        *string modified;
+        if (action == ACTION_REDACT) {
+            modified = redactFindings(text, findings);
+        }
+
+        bool passed = (action == ACTION_WARN || action == ACTION_REDACT);
+
+        return <GuardrailResult>{
+            "passed": passed,
+            "violations": violations,
+            "modified_text": modified,
+            "rules_evaluated": 1,
+            "duration_ms": getElapsedMs(start_us),
+        };
+    }
+
+    #! Returns True if the rule redacts the PII that it finds (the \c "redact" action)
+    /** @since QoreGuardrails 1.0.0
+    */
+    bool redacts() {
+        return action == ACTION_REDACT;
+    }
+
+    #! Replaces the PII in the given text with the placeholders of its types, as this rule redacts it
+    /** @param text the text to redact
+        @param source the text that the rule checks (or would have checked) in a chain; every PII value found in it
+        is replaced in \c text wherever it is quoted literally, also where this rule would not detect it in
+        \c text by itself (a phone number quoted without the white space before it, for example)
+
+        @return the text with every PII value that this rule detects in it, or finds in \c source, replaced with
+        the placeholder of its type (\c "[EMAIL_REDACTED]" for example); the text unchanged when it holds none, or
+        when the rule does not redact (its action is \c "block" or \c "warn")
+
+        @since QoreGuardrails 1.0.0
+    */
+    string redactText(string text, *string source) {
+        if (action != ACTION_REDACT) {
+            return text;
+        }
+        list<hash<auto>> findings = findPii(text);
+        if (source.val()) {
+            findings += findPii(source);
+        }
+        return findings ? redactFindings(text, findings) : text;
+    }
+
+    #! Returns the PII values found in the text, each with its type
+    private list<hash<auto>> findPii(string text) {
         list<hash<auto>> findings = ();
 
         if (enabled_types{PII_EMAIL}) {
@@ -382,44 +488,69 @@ public class PiiDetector inherits AbstractGuardrailRule {
             }
         }
 
-        if (!findings) {
-            hash<GuardrailResult> result = makePassResult();
-            result.duration_ms = getElapsedMs(start_us);
-            return result;
-        }
+        return findings;
+    }
 
-        # Build violations
-        list<hash<GuardrailViolation>> violations = ();
+    #! Replaces each value found with the placeholder of its type
+    /** Every occurrence of each value in the text is a span; spans that overlap are merged and replaced as one,
+        from the end of the text to its start, so that no part of a value that overlaps another (a phone number in a
+        card number, for example) is left in the text.  A merged span takes the placeholder of the type of its
+        longest value; of values as long, of the one that starts first, and of values as long that start together,
+        of the one found first (the built-in types in the order of the \c PII_* constants, then the custom
+        patterns in their order).  Values found in another text (the \c source of @ref redactText()) are replaced
+        where they occur in this one in the same way.
+    */
+    private string redactFindings(string text, list<hash<auto>> findings) {
+        # the spans of the values in the text: start, end (exclusive), the length of the value and its type
+        list<hash<auto>> spans = ();
         foreach hash<auto> finding in (findings) {
-            push violations, <GuardrailViolation>{
-                "rule": getRuleName(),
-                "severity": severity,
-                "detail": sprintf("%s detected: %s", finding.pii_type, finding.matched),
-                "metadata": {"pii_type": finding.pii_type},
-            };
-        }
-
-        # Redact if requested
-        *string modified;
-        if (action == ACTION_REDACT) {
-            string redacted = text;
-            foreach hash<auto> finding in (findings) {
-                string placeholder = sprintf("[%s_REDACTED]", finding.pii_type.upr());
-                redacted = regex_subst(redacted, regex_escape(finding.matched),
-                    placeholder, RE_Global);
+            string value = finding.matched;
+            int len = value.length();
+            if (!len) {
+                continue;
             }
-            modified = redacted;
+            int pos = 0;
+            while ((pos = index(text, value, pos)) >= 0) {
+                push spans, {"start": pos, "end": pos + len, "len": len, "type": finding.pii_type,
+                    "seq": spans.size()};
+                ++pos;
+            }
         }
-
-        bool passed = (action == ACTION_WARN || action == ACTION_REDACT);
-
-        return <GuardrailResult>{
-            "passed": passed,
-            "violations": violations,
-            "modified_text": modified,
-            "rules_evaluated": 1,
-            "duration_ms": getElapsedMs(start_us),
-        };
+        if (!spans) {
+            return text;
+        }
+        # in the order of the text; of spans that start together, the longest first, then in the order found
+        spans = sort(spans, int sub (hash<auto> l, hash<auto> r) {
+            if (l.start != r.start) {
+                return l.start < r.start ? -1 : 1;
+            }
+            if (l.len != r.len) {
+                return l.len > r.len ? -1 : 1;
+            }
+            return l.seq <=> r.seq;
+        });
+        list<hash<auto>> merged = ();
+        foreach hash<auto> span in (spans) {
+            if (merged && span.start < merged.last().end) {
+                hash<auto> m = merged.last();
+                if (span.end > m.end) {
+                    m.end = span.end;
+                }
+                # the longest value names the span; of values as long, the one that starts first
+                if (span.len > m.len) {
+                    m.len = span.len;
+                    m.type = span.type;
+                }
+                merged[merged.size() - 1] = m;
+            } else {
+                push merged, span;
+            }
+        }
+        for (int i = merged.size() - 1; i >= 0; --i) {
+            hash<auto> m = merged[i];
+            text = text.substr(0, m.start) + sprintf("[%s_REDACTED]", m.type.upr()) + text.substr(m.end);
+        }
+        return text;
     }
 
     #! Detects all matches of a pattern in text
@@ -430,6 +561,12 @@ public class PiiDetector inherits AbstractGuardrailRule {
             *list<string> match = regex_extract(remaining, "(" + pattern + ")");
             if (!match) {
                 break;
+            }
+            # a pattern that can match the empty string (ex: "z*") matches it here and finds nothing; the search
+            # goes on after the next character, as staying at the same position would match it again forever
+            if (match[0] == "") {
+                remaining = remaining.substr(1);
+                continue;
             }
             push findings, {
                 "pii_type": pii_type,
@@ -503,11 +640,6 @@ public class PiiDetector inherits AbstractGuardrailRule {
             remainder = (remainder * 10 + (ord(num_str[i]) - ord("0"))) % 97;
         }
         return remainder == 1;
-    }
-
-    #! Escapes special regex characters in a string for literal matching
-    private string regex_escape(string s) {
-        return regex_subst(s, "([\\\\\\[\\](){}.*+?^$|])", "\\\\$1", RE_Global);
     }
 }
 

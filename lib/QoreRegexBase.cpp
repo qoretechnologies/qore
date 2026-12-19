@@ -33,35 +33,10 @@
 #include <qore/Qore.h>
 #include "qore/intern/QoreRegexBase.h"
 #include "qore/intern/IconvHelper.h"
+#include "qore/intern/QoreValgrind.h"
 
 #include <cstdlib>
 #include <cstring>
-
-#ifdef HAVE_VALGRIND_VALGRIND_H
-#include <valgrind/valgrind.h>
-#endif
-
-namespace {
-//! Returns true when the current process is running under any Valgrind tool (qore#8475)
-bool qore_running_under_valgrind() {
-#ifdef HAVE_VALGRIND_VALGRIND_H
-    if (RUNNING_ON_VALGRIND) {
-        return true;
-    }
-#endif
-#ifdef __linux__
-    // Compiled into every Linux build (consulted after RUNNING_ON_VALGRIND, and provides automatic
-    // detection on Linux builds without <valgrind/valgrind.h>): Valgrind's launcher prepends
-    // vgpreload_core-<arch>-linux.so to LD_PRELOAD (macOS Valgrind uses DYLD_INSERT_LIBRARIES).
-    QoreEnvironmentValue preload_holder("LD_PRELOAD");
-    const char* preload = preload_holder.c_str();
-    if (preload && std::strstr(preload, "vgpreload_core-")) {
-        return true;
-    }
-#endif
-    return false;
-}
-}
 
 // read once, at the first call; set QORE_PCRE2_NO_JIT before starting Qore, including embedded runtimes
 bool qore_pcre2_jit_enabled() {
@@ -162,7 +137,9 @@ pcre2_match_context* qore_pcre2_thread_match_context() {
 
 void QoreRegexBase::jitCompile() {
     assert(p);
-    if (!qore_pcre2_jit_enabled()) {
+    // PCRE2 JIT can retry after (*SKIP) even with PCRE2_ANCHORED, e.g. a(*SKIP)(*FAIL)| on "ab".
+    // Use the interpreter for explicitly anchored patterns so every attempt respects the start offset (#9259).
+    if ((options & PCRE2_ANCHORED) || !qore_pcre2_jit_enabled()) {
         return;
     }
     // ignore errors; PCRE2 uses the interpreter when no JIT code is attached
@@ -341,17 +318,6 @@ int qore_pcre2_match(const pcre2_code* code, PCRE2_SPTR8 subject, PCRE2_SIZE len
         rc = qore_pcre2_interpreter_match(code, subject, length, startoffset, options, md, mc, scan);
     }
     return rc;
-}
-
-void qore_pcre2_raise_invalid_subject(int rc, pcre2_match_data* md, const char* op, ExceptionSink* xsink) {
-    assert(qore_pcre2_invalid_utf_error(rc));
-    PCRE2_UCHAR buffer[qore_pcre2_errorbuf_size];
-    const char* msg = pcre2_get_error_message(rc, buffer, sizeof(buffer)) < 0
-        ? "unknown error"
-        : reinterpret_cast<const char*>(buffer);
-    // for a UTF error, the start character is the offset of the invalid byte sequence
-    xsink->raiseException("INVALID-ENCODING", "%s: the subject string is not valid UTF-8: invalid byte sequence at "
-        "byte offset %zu (PCRE2 error %d: %s)", op, static_cast<size_t>(pcre2_get_startchar(md)), rc, msg);
 }
 
 int qore_pcre2_check_match_error(int rc, ExceptionSink* xsink, const char* subject, size_t len) {

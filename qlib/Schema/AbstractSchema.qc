@@ -114,6 +114,8 @@ public namespace Schema {
             @param opts options for @ref SqlUtil::Database::constructor()
         */
         constructor(Qore::SQL::AbstractDatasource ds, *string dts, *string its, *hash opts) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             init(ds, <SchemaOptionInfo>{
                 "data_ts": dts,
                 "index_ts": its,
@@ -126,6 +128,8 @@ public namespace Schema {
             @param opts options for @ref SqlUtil::Database::constructor()
         */
         constructor(Qore::SQL::AbstractDatasource ds, *hash<SchemaOptionInfo> opts) {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
             init(ds, opts);
         }
 
@@ -133,6 +137,8 @@ public namespace Schema {
         /** @since Schema 1.1
         */
         private constructor() {
+            # a subclass that sandboxed code declares runs SQL of its own as the library's (qore#9135)
+            SqlUtil::sqlutil_check_sql_object_class(self);
         }
 
         #! returns the name of the schema
@@ -145,8 +151,26 @@ public namespace Schema {
             return getVersionImpl();
         }
 
+        private:internal {
+            # the ID of the Program whose code created the object, which getDatasource() needs (qore#8977)
+            transient *int ds_owner = SandboxManager::getCallerProgramId();
+        }
+
         #! returns the datasource used for the schema
+        /** @throw PERMISSION-DENIED the calling code is restricted, restricted from external information, a tenant or
+            governed by a sandbox of tenant isolation (see @ref sqlutil_sandbox_connection_host_secrets), did not create
+            this object or its datasource and is not library code: the connection is not given to code that was only
+            lent the object (see
+            @ref SqlUtil::AbstractSqlUtilBase::getDatasource() "AbstractSqlUtilBase::getDatasource()")
+        */
         Qore::SQL::AbstractDatasource getDatasource() {
+            # the check is in this method itself, as it reads the frame of the method that calls it (qore#8977)
+            *int owner = SqlUtil::sqlutil_connection_owner(ds_owner, ds);
+            SandboxManager::checkSecretAccess(owner, "datasource");
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE)) {
+                SqlUtil::sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
+                    SandboxManager::getCallerProgramId());
+            }
             return ds;
         }
 
@@ -196,7 +220,8 @@ public namespace Schema {
             @param force align even when the stored version matches
             @param verbose the verbosity level; a negative level silences all output of the alignment, also the
             messages of \a do_msgs
-            @param do_msgs whether to print progress messages
+            @param do_msgs whether to print progress messages; without them, the default verbosity level (0) prints
+            nothing
 
             @return the number of changes made to the schema
 
@@ -210,6 +235,10 @@ public namespace Schema {
             however
         */
         int align(bool force = False, int verbose = 0, bool do_msgs = True) {
+            # the SQL source of the schema of code whose sandbox refuses SQL text (qore#9135)
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                checkCallerSqlText(SandboxManager::getImmediateCaller());
+            }
             SchemaCallbackHelper sch = alignIntern(force, verbose, do_msgs);
             return sch.change_count + (foldl $1 + $2, sch.data_change_map.iterator());
         }
@@ -223,7 +252,8 @@ public namespace Schema {
             @param force align even when the stored version matches
             @param verbose the verbosity level; a negative level silences all output of the alignment, also the
             messages of \a do_msgs
-            @param do_msgs whether to print progress messages
+            @param do_msgs whether to print progress messages; without them, the default verbosity level (0) prints
+            nothing
 
             @return the SchemaCallbackHelper with information on the changes made
 
@@ -233,6 +263,10 @@ public namespace Schema {
             however
         */
         hash<SchemaAlignmentInfo> alignWithInfo(bool force = False, int verbose = 0, bool do_msgs = True) {
+            # the SQL source of the schema of code whose sandbox refuses SQL text (qore#9135)
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                checkCallerSqlText(SandboxManager::getImmediateCaller());
+            }
             return alignIntern(force, verbose, do_msgs).getInfo();
         }
 
@@ -240,7 +274,8 @@ public namespace Schema {
         /** @param force align even when the stored version matches
             @param verbose logging verbosity; a negative level silences all output of the alignment, also the messages
             of \a do_msgs
-            @param do_msgs whether to print progress messages
+            @param do_msgs whether to print progress messages; without them, the default verbosity level (0) prints
+            nothing
             @return the alignment result before the caller commits or rolls back
             @throw SCHEMA-TRANSACTION-ERROR if a DataSchema contains a migration
                 action that manages its own transactions
@@ -263,7 +298,36 @@ public namespace Schema {
         */
         hash<SchemaAlignmentInfo> alignWithInfoInTransaction(bool force = False,
                 int verbose = 0, bool do_msgs = True) {
+            # the SQL source of the schema of code whose sandbox refuses SQL text (qore#9135)
+            if (!SandboxManager::isCallerRawSqlAllowed()) {
+                checkCallerSqlText(SandboxManager::getImmediateCaller());
+            }
             return alignIntern(force, verbose, do_msgs, False).getInfo();
+        }
+
+        #! Refuses the SQL source of the schema to code whose sandbox refuses SQL text (qore#9135)
+        /** Called by the public alignment methods with their immediate caller, which they read themselves: the source
+            of database objects (views, functions, procedures, packages, types, materialized views, triggers and check
+            constraints) is SQL text of the code that gives the schema, which the alignment runs as it is; the code of a
+            library module that aligns a schema decides itself.  A @ref Schema::DataSchema "DataSchema" is checked as
+            a schema at the untrusted access level (see @ref schema_upgrade_access), as its tables with
+            \c auto_triggers get triggers that the library writes
+
+            @throw DB-SANDBOX-ERROR the schema gives SQL source and the calling code's sandbox refuses SQL text
+        */
+        final private:internal checkCallerSqlText(*hash<ImmediateCallerInfo> caller) {
+            *string what = (self instanceof DataSchema)
+                ? getDataSchemaSqlTextImpl()
+                : SqlUtil::sqlutil_description_sql_text(schema, True);
+            if (what) {
+                SqlUtil::sqlutil_check_caller_sql_text(SandboxManager::getCallerProgramId(), ds, caller, what);
+            }
+        }
+
+        #! Returns the SQL source of a DataSchema, if any; see checkCallerSqlText()
+        private *string getDataSchemaSqlTextImpl() {
+            # only a DataSchema, which implements it
+            return "a schema";
         }
 
         #! executes a schema alignment action on the database with the current schema template
@@ -277,19 +341,24 @@ public namespace Schema {
             @note if other database objects not belonging to the schema already exist in the given database, they are
             not touched unless explicitly dropped by upgrade or downgrade code in the schema class; note that any
             undefined attributes of tables defined in the schema (columns, indexes, constraints, etc) will be dropped,
-            however
+            however, except in a table that the schema shares with other schemas (see getSharedTablesImpl()), which is
+            created when it does not exist and never aligned when it exists
         */
         private SchemaCallbackHelper alignIntern(bool force = False, int verbose = 0, bool do_msgs = True,
                 bool manage_transaction = True) {
             bool old_silent = silent;
             on_exit silent = old_silent;
-            silent = verbose < 0;
+            silent = isSilent(verbose, do_msgs);
 
-            SchemaCallbackHelper sch(self, verbose);
+            SchemaCallbackHelper sch(self, silent ? -1 : verbose);
 
             pure_callback_opts = sch.getCallbacks();
             info_callback = pure_callback_opts.info_callback;
             callback_opts = all_options + pure_callback_opts;
+
+            # the tables that the schema shares with other schemas and that exist in the database are checked before
+            # anything else reads them, and are left out of the alignment (qore#9426)
+            hash<string, AbstractTable> shared_tables = checkSharedTables();
 
             bool first_time_install = checkFirstTimeInstall();
 
@@ -327,10 +396,14 @@ public namespace Schema {
 
             Tables table_cache();
 
+            # the schema without the existing shared tables, as it is now: the migrations that ran before the
+            # alignment (pre_align) can have changed its description
+            hash<auto> align_schema = getAlignSchema(shared_tables);
+
 %ifndef QoreDebug
-            db.getAlignSql(schema, callback_opts + ("force": True), table_cache);
+            db.getAlignSql(align_schema, callback_opts + ("force": True), table_cache);
 %else
-            list<string> al = db.getAlignSql(schema, callback_opts + ("force": True), table_cache);
+            list<string> al = db.getAlignSql(align_schema, callback_opts + ("force": True), table_cache);
 
             if (al.size() != sch.sql_cache.size()) {
                 if (verbose >= 0) {
@@ -362,6 +435,11 @@ public namespace Schema {
                 throw "GET-ALIGN-SCHEMA-DEBUG-ERROR", "unexpected result";
             }
 %endif
+
+            # the reference data of a shared table is applied to the table in the database (qore#9426)
+            foreach hash<auto> i in (shared_tables.pairIterator()) {
+                table_cache.add(i.key, i.value);
+            }
 
             if (do_msgs) {
                 if (sch.dot_count) {
@@ -433,7 +511,113 @@ public namespace Schema {
                 }
             }
 
+            finishAlignment(verbose);
             return sch;
+        }
+
+        #! Finalizes bookkeeping after migrations and reference data have succeeded
+        private finishAlignment(int verbose) {
+        }
+
+        #! Returns the objects owned by this schema for drop
+        /** Pass the result to SqlUtil::AbstractDatabase::getDropSchemaSql() to preview a drop or check
+            for objects remaining after a drop. The definition covers DDL only. For example, a DataSchema
+            removes its version row separately and keeps the generated version table for other owners.
+
+            @return the schema definition used for drop operations
+            @since Schema 1.11.0
+        */
+        hash getDropDefinition() {
+            return schema;
+        }
+
+        #! Removes bookkeeping kept outside the dropped objects
+        private finishDrop() {
+        }
+
+        #! Returns True if a table represents an installed schema
+        private bool hasInstalledTable(string table_name) {
+            return exists db.getTable(table_name);
+        }
+
+        #! Checks the tables that the schema shares with other schemas and that exist in the database (qore#9426)
+        /** A table that the schema shares with other schemas (see getSharedTablesImpl()) is created when it does not
+            exist in the database, and is never aligned when it exists, as the alignment would drop the columns,
+            indexes and constraints that the schema does not define, which the other schemas need; an existing shared
+            table is checked with checkSharedTableImpl() instead, before the alignment runs any SQL.
+
+            @return the shared tables that exist in the database, keyed by name, which getAlignSchema() leaves out of
+            the alignment
+
+            @since Schema 1.13.0
+        */
+        private hash<string, AbstractTable> checkSharedTables() {
+            hash<string, AbstractTable> shared_tables = {};
+            foreach string name in (keys getSharedTablesImpl()) {
+                if (!schema.tables{name}) {
+                    continue;
+                }
+                *AbstractTable t = db.getTable(name);
+                if (!t) {
+                    continue;
+                }
+                checkSharedTableImpl(name, t);
+                shared_tables{name} = t;
+            }
+            return shared_tables;
+        }
+
+        #! Returns the schema description to align, without the given shared tables (qore#9426)
+        /** Called right before the alignment, after the migrations that run before it, which can change the schema's
+            description
+
+            @param shared_tables the shared tables that exist in the database (see checkSharedTables())
+
+            @return the schema description to pass to the alignment
+
+            @since Schema 1.13.0
+        */
+        private hash<auto> getAlignSchema(hash<string, AbstractTable> shared_tables) {
+            hash<auto> align_schema = schema;
+            foreach string name in (keys shared_tables) {
+                remove align_schema.tables{name};
+            }
+            return align_schema;
+        }
+
+        #! Returns the tables of the schema that it shares with other schemas, if any (qore#9426)
+        /** An alignment creates a shared table that does not exist in the database, and never aligns one that exists:
+            it checks it with checkSharedTableImpl() instead (see checkSharedTables()).  The default returns
+            @ref nothing: every table belongs to the schema alone.
+
+            @return a hash of the names of the shared tables, or @ref nothing if the schema shares no table
+
+            @since Schema 1.13.0
+        */
+        private *hash<string, bool> getSharedTablesImpl() {
+        }
+
+        #! Checks that a table that the schema shares with other schemas and that exists in the database can be used
+        /** An alignment does not align a shared table that exists in the database (see getSharedTablesImpl()): it
+            calls this method for it before it runs any SQL, also before it reads the schema's version, so that a table
+            that the schema cannot use is refused before the database is changed.  The reference data of the schema
+            for the table is applied to the table as it is in the database.  An exception that it raises refuses the
+            alignment.  The default does nothing.
+
+            @param name the name of the shared table
+            @param t the table in the database
+
+            @since Schema 1.13.0
+        */
+        private checkSharedTableImpl(string name, AbstractTable t) {
+        }
+
+        #! Returns True if an alignment or a drop prints nothing (qore#9428)
+        /** A negative verbosity level silences all output; without progress messages (\a do_msgs
+            @ref False "False"), the default level (0) prints nothing either, and a higher level prints its output
+        */
+        private static bool isSilent(int verbose, bool do_msgs) {
+            return verbose < 0 || (!do_msgs && verbose == 0);
         }
 
         #! executes a schema drop operation in the database
@@ -441,9 +625,25 @@ public namespace Schema {
             transaction of its own, and a partitioned table one partition per transaction, so that a schema with
             partitioned tables stays within the database's lock limits.  A failure leaves the objects dropped before it
             dropped.
+
+            @param force drop the schema also when it appears to be empty, and ignore the errors of its statements: a
+            statement that fails is logged and counted, and the drop goes on
+            @param verbose the verbosity level; a negative level silences all output of the drop, also the messages of
+            \a do_msgs
+            @param do_msgs whether to print progress messages; without them, the default verbosity level (0) prints
+            nothing
+
+            @note with \a do_msgs @ref False "False" at the default verbosity level (0), a forced drop does not print
+            the errors of the statements that failed, nor their count, and the method returns no result: a caller that
+            needs to know whether a forced drop dropped every object checks the database afterwards, or calls it with
+            a verbosity level of 1 or more
         */
         drop(bool force = False, int verbose = 0, bool do_msgs = True) {
-            SchemaCallbackHelper sch(self, verbose);
+            bool old_silent = silent;
+            on_exit silent = old_silent;
+            silent = isSilent(verbose, do_msgs);
+
+            SchemaCallbackHelper sch(self, silent ? -1 : verbose);
 
             callback_opts = sch.getDropCallbacks(force);
 
@@ -477,9 +677,9 @@ public namespace Schema {
             }
 
 %ifndef QoreDebug
-            db.getDropSchemaSql(schema, callback_opts);
+            db.getDropSchemaSql(getDropDefinition(), callback_opts);
 %else
-            list<auto> al = db.getDropSchemaSql(schema, callback_opts);
+            list<auto> al = db.getDropSchemaSql(getDropDefinition(), callback_opts);
 
             if (al.size() != sch.sql_cache.size()) {
                 schema_terminal_printf("ERROR: callback had %d lines, getDropSchemaSql() had %d lines\n",
@@ -496,6 +696,9 @@ public namespace Schema {
             }
 %endif
 
+            if (!sch.error_count) {
+                finishDrop();
+            }
             if (do_msgs) {
                 if (sch.dot_count)
                     logProgress("\n");
@@ -836,7 +1039,7 @@ public namespace Schema {
             }
             if (schema.tables) {
                 foreach string name in (keys schema.tables) {
-                    if (db.getTable(name)) {
+                    if (hasInstalledTable(name)) {
                         return True;
                     }
                 }

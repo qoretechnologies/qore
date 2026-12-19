@@ -40,6 +40,7 @@
 #include "qore/intern/qore_number_private.h"
 #include "qore/intern/qore_string_private.h"
 #include "qore/intern/QoreFormatBounds.h"
+#include "qore/intern/QoreHttpFieldName.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/QoreObjectIntern.h"
 #include "qore/intern/QoreClassIntern.h"
@@ -357,6 +358,11 @@ const qore_option_s qore_option_list_l[] = {
      QO_OPTION,
      true
    },
+   { QORE_OPT_UNCONTROLLED_API_RESTRICTION_CLASSES,
+     "HAVE_UNCONTROLLED_API_RESTRICTION_CLASSES",
+     QO_OPTION,
+     true
+   },
    { QORE_OPT_SHA,
      "HAVE_SHA",
      QO_ALGORITHM,
@@ -544,6 +550,18 @@ const qore_option_s qore_option_list_l[] = {
      QO_FUNCTION,
      true
    },
+   // TLS certificate pinning is always available since Qore 3.0 (qore#8723)
+   { QORE_OPT_SSL_PINNED_CERT,
+     "HAVE_SSL_PINNED_CERT",
+     QO_OPTION,
+     true
+   },
+   // Per-allocation transaction IDs on DatasourcePool, Datasource, and AbstractDatasource (qore#9337)
+   { QORE_OPT_DATASOURCE_TRANSACTION_ID,
+     "HAVE_DATASOURCE_TRANSACTION_ID",
+     QO_OPTION,
+     true
+   },
 };
 
 const qore_option_s* qore_option_list = qore_option_list_l;
@@ -606,6 +624,14 @@ static int get_number(char** param) {
 #define P_INCLUDE_PLUS      2
 #define P_SPACE_FILL        4
 #define P_ZERO_FILL         8
+
+// A module can change the decimal point to a comma with setlocale() (issue 1556).
+// Preserve the precision, exponent and padding of an explicit printf conversion.
+static void q_normalize_decimal_point(QoreString& str, size_t offset) {
+    if (char* p = const_cast<char*>(strchr(str.c_str() + offset, ','))) {
+        *p = '.';
+    }
+}
 
 // writes a NaN for a floating-point conversion of the printf functions as glibc writes it: the sign of a negative NaN,
 // else '+' or ' ' by the flags; "nan" or "NAN" by the conversion; padded with spaces to the width (a '0' flag does not
@@ -1111,9 +1137,7 @@ static int process_opt(QoreString *cstr, char* param, QoreValue qv, int type, bo
                     process_opt_format_error(str, param, xsink);
                     return static_cast<int>(param - str);
                 }
-                // issue 1556: external modules that call setlocale() can change
-                // the decimal point character used here from '.' to ','
-                q_fix_decimal(&tbuf, offset);
+                q_normalize_decimal_point(tbuf, offset);
                 //printd(5, "fmt: '%s' val: %f tbuf: '%s'\n", fmt, val, tbuf.c_str());
             }
             if (type && (width != -1)) {
@@ -1872,6 +1896,10 @@ static QoreValue do_method_intern(QoreObject* self, const QoreMethod* meth, Clas
 }
 
 QoreValue get_call_reference_intern(QoreObject* self, const QoreStringNode* identifier, ExceptionSink* xsink) {
+    // the value of an enum member cannot hold a call reference, which could be called later (qore#9207)
+    if (qore_enum_member_eval_refuses_user_code(xsink, "getting a call reference by name")) {
+        return QoreValue();
+    }
     // the identifier is resolved as a C string, which would be cut at a NUL character and name another function or
     // method
     if (q_check_no_nul(identifier->c_str(), identifier->size(), "identifier", "identifiers", "CALL-REFERENCE-ERROR",
@@ -2216,7 +2244,11 @@ void print_node(FILE* fp, const QoreValue qv, ExceptionSink* xsink) {
     // the text is written up to its first NUL character, as fputs(3) wrote it before; write errors are ignored as
     // they were then
     const char* buf = str->c_str();
-    qore_stdio_write(fp, buf, strlen(buf), xsink, "print");
+    size_t len = strlen(buf);
+    if ((fp == stdout || fp == stderr) && qore_program_output(fp == stdout ? 1 : 2, buf, len, xsink)) {
+        return;
+    }
+    qore_stdio_write(fp, buf, len, xsink, "print");
 }
 
 void qore_setup_argv(int pos, int argc, char* argv[]) {
@@ -2890,20 +2922,6 @@ static bool q_http_text_clean(const char* str, size_t len, const QoreEncoding* e
     return true;
 }
 
-// true for a character of an HTTP token (RFC 9110 section 5.6.2), which a field name is
-static bool q_http_tchar(char ch) {
-    unsigned char c = static_cast<unsigned char>(ch);
-    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
-        || (c && strchr("!#$%&'*+-.^_`|~", c));
-}
-
-// returns the offset of the first byte of a field name that is not a character of an HTTP token, or its length if it
-// is a token
-static size_t q_http_token_end(const char* name, size_t len) {
-    assert(name || !len);
-    return std::find_if_not(name, name + len, q_http_tchar) - name;
-}
-
 // makes the label of a header field value for an error: the field is named only if its name is an ASCII HTTP token
 // (or a pseudo-header field name: ":" and a token), as a name that is not one can carry a value or a secret (a field
 // given as "name: value"), or a NEL or bytes that are not valid text; then only its length and the offset of its
@@ -2954,42 +2972,12 @@ static int q_check_http_utf8(const char* str, size_t len, const char* what, cons
 
 int q_check_http_field_name(const char* name, size_t name_len, bool pseudo_ok, const char* err,
         ExceptionSink* xsink) {
-    assert(name || !name_len);
     assert(err);
     assert(xsink);
-    if (name_len && name[0] == ':') {
-        // the pseudo-header fields of an HTTP/2 or HTTP/3 request (RFC 9113 section 8.3.1, RFC 9114 section 4.3.1,
-        // RFC 8441 section 4); a response or push promise is given no pseudo-header field, which the session makes
-        static constexpr const char* request_pseudo[] = {":authority", ":method", ":path", ":protocol", ":scheme"};
-        if (pseudo_ok) {
-            for (const char* pseudo : request_pseudo) {
-                if (strlen(pseudo) == name_len && !memcmp(pseudo, name, name_len)) {
-                    return 0;
-                }
-            }
-        }
-        // no character of the name is given, as a value or a secret can be in it (a field given as "name: value")
-        xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name (%zu bytes) is a "
-            "pseudo-header field that cannot be given here; %s", name_len, pseudo_ok
-                ? "only :authority, :method, :path, :protocol and :scheme can be given for a request"
-                : "no pseudo-header field can be given for a response or push promise"));
-        return -1;
-    }
-    // a name is an ASCII HTTP token (RFC 9110 section 5.6.2): one with a separator, white space, ':' or a control
-    // character could end the field and start another one, or be read as another field by a server that trims or
-    // maps characters (ex: "Host " as Host), and one with a character that is not ASCII is not allowed over HTTP/2
-    // and HTTP/3 (RFC 9113 section 8.2.1, RFC 9114 section 4.2) and could be folded to another field by a peer (ex:
-    // "ho\u017ft" to "HOST"); over HTTP/1.1 too, where servers refuse it (Qore's HttpServer answers 400)
-    // an empty name has no byte that is not allowed, so no offset is given
-    if (!name_len) {
-        xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name is empty (0 bytes); "
-            "a name is an HTTP token"));
-        return -1;
-    }
-    size_t end = q_http_token_end(name, name_len);
-    if (end != name_len) {
-        xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name is not an HTTP "
-            "token (%zu bytes, first byte that is not allowed at offset %zu)", name_len, end));
+    // the text is made only for a name that is refused, so a valid name costs no allocation
+    std::string desc;
+    if (q_http_field_name_desc(name, name_len, pseudo_ok, desc)) {
+        xsink->raiseExceptionArg(err, EINVAL, new QoreStringNode(desc));
         return -1;
     }
     return 0;
@@ -3013,7 +3001,8 @@ int q_check_http_field(const char* name, size_t name_len, const char* value, siz
     return q_check_http_utf8(value, value_len, what.c_str(), "HTTP header values", err, true, xsink);
 }
 
-int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink) {
+int q_check_http_header_values(const QoreHashNode* headers, const char* err, ExceptionSink* xsink,
+        q_http_name_rule_e name_rule) {
     if (!headers) {
         return 0;
     }
@@ -3085,6 +3074,28 @@ int q_check_http_header_values(const QoreHashNode* headers, const char* err, Exc
         } else if (check(hi.getKey(), v)) {
             return -1;
         }
+        // a name that is not a token is checked in the same pass, after its values, so that the error of a header is
+        // that of its value as with the text rule
+        if (name_rule == QHNR_TOKEN && key[0] == ':') {
+            // QHNR_TOKEN is the rule of the HTTP/1.1 writers of Socket, which write every field as given: a
+            // pseudo-header field exists only in HTTP/2 and HTTP/3 (RFC 9113 section 8.3, RFC 9114 section 4.3); no
+            // character of the name is given
+            xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name (%zu bytes) is a "
+                "pseudo-header field, which an HTTP/1.1 message cannot have", key_len));
+            return -1;
+        }
+        if (name_rule == QHNR_TOKEN_NO_PSEUDO && key[0] == ':') {
+            // QHNR_TOKEN_NO_PSEUDO is the rule of HTTPClient, which sets every pseudo-header field of a request
+            // itself, on every protocol, so that a header hash cannot change the method, target, authority, scheme
+            // or extended CONNECT protocol of a request (qore#9195); no character of the name is given, as for any
+            // other name that is refused
+            xsink->raiseExceptionArg(err, EINVAL, new QoreStringNodeMaker("an HTTP header field name (%zu bytes) "
+                "starts with \":\" (a pseudo-header field), which the client sets itself from the request", key_len));
+            return -1;
+        }
+        if (name_rule != QHNR_TEXT && q_check_http_field_name(key, key_len, false, err, xsink)) {
+            return -1;
+        }
     }
     return 0;
 }
@@ -3122,7 +3133,9 @@ static bool q_http_field_name_folds_to(const char* name, size_t name_len, const 
             return false;
         }
         bool alnum = (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z');
-        if (alnum ? (qore_tolower(c) != f) : (f != '-')) {
+        // lowered as ASCII: the C library's tolower() depends on the locale of the process (LC_CTYPE), in which 'I'
+        // can lower to another byte (ex: tr_TR.ISO-8859-9), so that a field would not be found
+        if (alnum ? (qore_ascii_tolower(c) != f) : (f != '-')) {
             return false;
         }
     }
@@ -3206,8 +3219,9 @@ int q_check_http_trailers(const QoreHashNode* trailers, const char* err, Excepti
 // a method with a space or another character that is not in a token would be read as more than one field of the
 // request line, so that a lenient proxy could take a URL in it as the target (qore#9089)
 static int q_check_http_method_bytes(const char* str, size_t len, const char* err, ExceptionSink* xsink) {
+    // the token characters of the token table (q_http_token_end()), as for field names
     const char* end = str + len;
-    const char* p = std::find_if_not(str, end, q_http_tchar);
+    const char* p = str + q_http_token_end(str, len);
     if (len && p == end) {
         return 0;
     }
@@ -3273,7 +3287,7 @@ int q_check_http_request_line_parts(const char* method, size_t method_len, const
 
 int q_check_http_request(const QoreString* method, const QoreString* path, const QoreHashNode* headers,
         const char* method_err, const char* path_err, const char* header_err, ExceptionSink* xsink,
-        bool path_sent_as_is) {
+        bool path_sent_as_is, q_http_name_rule_e name_rule) {
     // the method and request target are written to the request line or HTTP/2 and HTTP/3 pseudo-headers as C strings,
     // which would be cut at a NUL character, and a CR or LF would end the request line and start a header or another
     // request
@@ -3294,7 +3308,7 @@ int q_check_http_request(const QoreString* method, const QoreString* path, const
     if (path && path_sent_as_is && q_check_http_target_bytes(path->c_str(), path->size(), path_err, xsink)) {
         return -1;
     }
-    return q_check_http_header_values(headers, header_err, xsink);
+    return q_check_http_header_values(headers, header_err, xsink, name_rule);
 }
 
 int q_check_host_service(const QoreString* host, const QoreString* service, const char* err,
@@ -3398,6 +3412,76 @@ int q_check_http_string(const QoreString& str, const char* what, const char* wha
         return 0;
     }
     return q_raise_bad_char(p, len, i, what, what_plural, "a NEL character", "NEL characters", err, secret, xsink);
+}
+
+//! Percent-decodes the user name or the password of a URL (RFC 3986 section 3.2.1; qore#9200)
+/** User information without a '%' character is kept as it is, byte for byte, as before.  Otherwise it is decoded
+    as decode_url() decodes it: the text is converted from the encoding of the URL to UTF-8, then each '%' with
+    two hexadecimal digits gives the byte that they give ("%25" gives '%'), and a '%' without two hexadecimal
+    digits after it is kept; the result must be valid UTF-8.  The
+    credentials go into HTTP authorization headers or FTP login commands.  A line break, NUL or NEL character
+    in them, as given or decoded, could add lines or cut the credentials (qore#9093).  No
+    error gives the text of the credentials: the user name is treated as secret as the password is.
+
+    @param str the user name or the password as given in the URL, if any
+    @param enc the encoding of the text of the URL
+    @param out the decoded value
+    @param is_password true for the password, false for the user name
+    @param err the protocol-specific URL exception name
+    @param xsink for exceptions
+
+    @return 0 for OK, -1 if an exception was raised
+*/
+int q_decode_url_userinfo(const QoreString* str, const QoreEncoding* enc, std::string& out,
+        bool is_password, const char* err, ExceptionSink* xsink) {
+    out.clear();
+    if (!str || str->empty()) {
+        return 0;
+    }
+    const char* what = is_password ? "URL password" : "URL user name";
+    const char* whats = is_password ? "URL passwords" : "URL user names";
+    if (!memchr(str->c_str(), '%', str->size())) {
+        if (q_check_http_string(*str, what, whats, err, true, xsink)) {
+            return -1;
+        }
+        out.assign(str->c_str(), str->size());
+        return 0;
+    }
+    QoreString decoded(QCS_UTF8);
+    {
+        // the decoder's message is not given: it can say where an invalid byte is in the credentials
+        ExceptionSink decode_sink;
+        // the text is taken in the encoding of the URL (QoreURL gives its parts in the default encoding), and
+        // converted to UTF-8 before it is decoded
+        QoreString src(str->c_str(), str->size(), enc);
+        if (decoded.concatDecodeUrl(src, &decode_sink)) {
+            decode_sink.clear();
+            xsink->raiseException(err, "invalid %s: percent-decoding it does not give "
+                "valid UTF-8 text (RFC 3986 section 3.2.1)", what);
+            return -1;
+        }
+    }
+    if (q_check_http_string(decoded, what, whats, err, true, xsink)) {
+        return -1;
+    }
+    out.assign(decoded.c_str(), decoded.size());
+    return 0;
+}
+
+//! Appends a user name or a password to a URL, percent-encoding the characters that would end it or be decoded
+/** The user information of a URL is percent-decoded when it is set (see q_decode_url_userinfo()), so it is encoded when
+    a URL is made from it, which then gives the same credentials (qore#9200)
+*/
+void q_concat_url_userinfo(QoreString& url, const std::string& str, bool is_password) {
+    for (unsigned char c : str) {
+        // characters that are not ASCII are kept: a URL in another encoding than UTF-8 can give them
+        if (c == '%' || c == '@' || c == '/' || c == '?' || c == '#' || c == '[' || c == ']' || c == '\\'
+                || c <= ' ' || c == 0x7f || (!is_password && c == ':')) {
+            url.sprintf("%%%02X", (unsigned)c);
+        } else {
+            url.concat((char)c);
+        }
+    }
 }
 
 int q_check_line_text(const char* str, size_t len, const char* what, const char* what_plural, const char* err,
@@ -6251,10 +6335,8 @@ QoreStringNode* q_read_string(ExceptionSink* xsink, int64 size, const QoreEncodi
 
 template <typename T>
 T* q_fix_decimal_tmpl(T* str, size_t offset) {
-    char* p = const_cast<char*>(strchr(str->c_str() + offset, ','));
-    if (p)
-        *p = '.';
-    // concatentate ".0" to floating-point strings without a decimal point or an exponent
+    q_normalize_decimal_point(*str, offset);
+    // concatenate ".0" to floating-point strings without a decimal point or an exponent
     if (!strchrs(str->c_str() + offset, ".e")) {
         str->concat(".0");
     }
@@ -6944,6 +7026,16 @@ void qore_dbg_fail_closure_creation(int64 n) {
 
 bool qore_dbg_closure_creation_fails() {
     return qore_dbg_closure_creation_fail_countdown && !--qore_dbg_closure_creation_fail_countdown;
+}
+
+static thread_local int64 qore_dbg_rt_helper_creation_fail_countdown = 0;
+
+void qore_dbg_fail_rt_helper_creation(int64 n) {
+    qore_dbg_rt_helper_creation_fail_countdown = n > 0 ? n : 0;
+}
+
+bool qore_dbg_rt_helper_creation_fails() {
+    return qore_dbg_rt_helper_creation_fail_countdown && !--qore_dbg_rt_helper_creation_fail_countdown;
 }
 #endif
 

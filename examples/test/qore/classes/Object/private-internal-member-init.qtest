@@ -1,0 +1,403 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+
+%exec-class PrivateInternalMemberInitTest
+
+class Holder {
+    private:internal {
+        string k;
+    }
+
+    constructor(string k) {
+        self.k = k;
+    }
+
+    string get() {
+        return k;
+    }
+}
+
+class Base {
+    private:internal {
+        string key = "the-key";
+        Holder h(key);
+        string tkey = "transient-key";
+        transient Holder th(tkey);
+    }
+
+    private {
+        Holder priv_h(key);
+        string from_internal_method = makeSecret();
+    }
+
+    public {
+        Holder pub_h(key);
+        int x = 1;
+    }
+
+    constructor() {
+    }
+
+    private:internal string makeSecret() {
+        return "secret:" + key;
+    }
+
+    string getKey() {
+        return h.get();
+    }
+
+    string getTransientKey() {
+        return th.get();
+    }
+
+    string getPrivKey() {
+        return priv_h.get();
+    }
+
+    string getPubKey() {
+        return pub_h.get();
+    }
+
+    string getFromInternalMethod() {
+        return from_internal_method;
+    }
+}
+
+class Sub inherits Base {
+    private {
+        int y = 2;
+    }
+
+    constructor() : Base() {
+    }
+}
+
+class SubNoCtor inherits Base {
+    private {
+        int z = 3;
+    }
+}
+
+# 3-level hierarchy where every level declares its own private:internal `key` and `h(key)`
+class GrandBase {
+    private:internal {
+        string key = "grand";
+        Holder h(key);
+    }
+
+    constructor() {
+    }
+
+    string getGrandKey() {
+        return h.get();
+    }
+}
+
+class MidBase inherits GrandBase {
+    private:internal {
+        string key = "mid";
+        Holder h(key);
+    }
+
+    constructor() : GrandBase() {
+    }
+
+    string getMidKey() {
+        return h.get();
+    }
+}
+
+class LeafSub inherits MidBase {
+    private:internal {
+        string key = "leaf";
+        Holder h(key);
+    }
+
+    constructor() : MidBase() {
+    }
+
+    string getLeafKey() {
+        return h.get();
+    }
+}
+
+# Negative control: subclass initializer dynamically reading "key" must NOT see Base's private:internal `key`
+class SubDynamicRead inherits Base {
+    private:internal {
+        auto seen_dynamic = self{dynKey()};
+    }
+
+    constructor() : Base() {
+    }
+
+    private:internal static string dynKey() {
+        return "key";
+    }
+
+    auto getSeenDynamic() {
+        return seen_dynamic;
+    }
+}
+
+# Reverse direction (Blocker 3): base-class initializer dynamically reading a subclass's private member must raise
+# PRIVATE-MEMBER (matching constructor body), not return NOTHING.
+class BaseDynReadSub {
+    public {
+        auto dp = self{dynName()};
+    }
+
+    constructor() {
+    }
+
+    private:internal static string dynName() {
+        return "sp";
+    }
+}
+
+class SubWithPriv inherits BaseDynReadSub {
+    private {
+        string sp = "sub-priv";
+    }
+
+    constructor() : BaseDynReadSub() {
+    }
+}
+
+class SubWithInternal inherits BaseDynReadSub {
+    private:internal {
+        string sp = "sub-internal";
+    }
+
+    constructor() : BaseDynReadSub() {
+    }
+}
+
+# Private inheritance chain (PrivLeaf inherits PrivMid inherits private PrivGrand).
+class PrivGrand {
+    private:internal {
+        string secret = "priv-grand-secret";
+    }
+
+    public {
+        string from_secret = secret;
+    }
+
+    constructor() {
+    }
+}
+
+class PrivMid inherits private PrivGrand {
+    constructor() : PrivGrand() {
+    }
+
+    string getFromSecret() {
+        return from_secret;
+    }
+}
+
+class PrivLeaf inherits PrivMid {
+    constructor() : PrivMid() {
+    }
+}
+
+# Silent wrong-value case (without fix, int k2 = k + 1 evaluates to 1 in Sub instead of 11) + inherited constants.
+class SilentBase {
+    private:internal {
+        int k = 10;
+        int k2 = k + 1;
+    }
+
+    public {
+        int c1 = 100;
+        string c2 = "const-val";
+    }
+
+    constructor() {
+    }
+
+    int getK2() {
+        return k2;
+    }
+}
+
+class SilentSub inherits SilentBase {
+    constructor() : SilentBase() {
+    }
+}
+
+class PrivateInternalMemberInitTest inherits QUnit::Test {
+    constructor() : QUnit::Test("PrivateInternalMemberInit", "1.0", \ARGV) {
+        addTestCase("repro: private:internal initializer reading sibling private:internal member in subclass",
+            \reproTest());
+        addTestCase("constructor-less subclass", \constructorlessSubclassTest());
+        addTestCase("public/private member initializers reading base private:internal member and method",
+            \publicPrivateInitReadingInternalTest());
+        addTestCase("transient private:internal member initializer and copy()", \transientAndCopyTest());
+        addTestCase("3-level inheritance chain with shadowed private:internal member names", \threeLevelChainTest());
+        addTestCase("private inheritance chain (PrivLeaf -> PrivMid -> private PrivGrand)", \privateInheritanceTest());
+        addTestCase("silent wrong-value arithmetic and inherited constant members", \silentValueAndConstantsTest());
+        addTestCase("subclass in another Program", \crossProgramSubclassTest());
+        addTestCase("negative: subclass initializer cannot see base private:internal members or methods",
+            \negativeIsolationTest());
+        addTestCase("negative: base initializer dynamically reading subclass private/internal member",
+            \baseReadingSubclassPrivateTest());
+        set_return_value(main());
+    }
+
+    reproTest() {
+        Base b();
+        assertEq("the-key", b.getKey(), "direct Base construction");
+
+        Sub s();
+        assertEq("the-key", s.getKey(), "Sub construction sees Base private:internal key");
+    }
+
+    constructorlessSubclassTest() {
+        SubNoCtor s();
+        assertEq("the-key", s.getKey(), "constructor-less SubNoCtor sees Base private:internal key");
+    }
+
+    publicPrivateInitReadingInternalTest() {
+        Sub s();
+        assertEq("the-key", s.getPrivKey(), "Base private member initializer sees Base private:internal key");
+        assertEq("the-key", s.getPubKey(), "Base public member initializer sees Base private:internal key");
+        assertEq("secret:the-key", s.getFromInternalMethod(),
+            "Base private member initializer can call Base private:internal method");
+    }
+
+    transientAndCopyTest() {
+        Sub s();
+        assertEq("transient-key", s.getTransientKey(), "transient private:internal member initializer works in Sub");
+
+        Sub s2 = s.copy();
+        assertEq("the-key", s2.getKey(), "copy() preserves private:internal member value");
+        assertEq("transient-key", s2.getTransientKey(), "copy() preserves transient private:internal member value");
+    }
+
+    threeLevelChainTest() {
+        GrandBase g();
+        assertEq("grand", g.getGrandKey(), "GrandBase direct");
+
+        MidBase m();
+        assertEq("grand", m.getGrandKey(), "MidBase inherits GrandBase");
+        assertEq("mid", m.getMidKey(), "MidBase own private:internal");
+
+        LeafSub l();
+        assertEq("grand", l.getGrandKey(), "LeafSub inherits GrandBase without shadowing");
+        assertEq("mid", l.getMidKey(), "LeafSub inherits MidBase without shadowing");
+        assertEq("leaf", l.getLeafKey(), "LeafSub own private:internal without shadowing");
+    }
+
+    privateInheritanceTest() {
+        PrivMid m();
+        assertEq("priv-grand-secret", m.getFromSecret(), "PrivMid sees PrivGrand private:internal via decl_cls");
+        PrivLeaf l();
+        assertEq("priv-grand-secret", l.getFromSecret(), "PrivLeaf sees PrivGrand private:internal via decl_cls");
+    }
+
+    silentValueAndConstantsTest() {
+        SilentBase b();
+        assertEq(11, b.getK2(), "SilentBase k2 == 11");
+        assertEq(100, b.c1, "SilentBase constant int");
+        assertEq("const-val", b.c2, "SilentBase constant string");
+
+        SilentSub s();
+        assertEq(11, s.getK2(), "SilentSub k2 == 11 (not silently 1)");
+        assertEq(100, s.c1, "SilentSub inherited constant int");
+        assertEq("const-val", s.c2, "SilentSub inherited constant string");
+    }
+
+    crossProgramSubclassTest() {
+        Program p(PO_MODERN);
+        p.importClass("Base");
+        p.importClass("MidBase");
+        p.parse("
+            class CrossSub inherits Base {
+                private { int y = 42; }
+                constructor() : Base() {}
+            }
+            class CrossLeaf inherits MidBase {
+                private:internal {
+                    string key = \"cross-leaf\";
+                    string seen = key;
+                }
+                constructor() : MidBase() {}
+                string getCrossLeafKey() { return seen; }
+            }
+            hash<auto> sub run() {
+                CrossSub s();
+                CrossLeaf l();
+                return {
+                    \"sub_key\": s.getKey(),
+                    \"sub_pub_key\": s.getPubKey(),
+                    \"sub_method\": s.getFromInternalMethod(),
+                    \"leaf_grand\": l.getGrandKey(),
+                    \"leaf_mid\": l.getMidKey(),
+                    \"leaf_own\": l.getCrossLeafKey(),
+                };
+            }
+        ", "cross-program-sub");
+        hash<auto> r = p.callFunction("run");
+        assertEq("the-key", r.sub_key, "cross-Program Sub sees Base private:internal key");
+        assertEq("the-key", r.sub_pub_key, "cross-Program Sub sees Base public init reading private:internal");
+        assertEq("secret:the-key", r.sub_method, "cross-Program Sub calls Base private:internal method in init");
+        assertEq("grand", r.leaf_grand, "cross-Program 3-level GrandBase");
+        assertEq("mid", r.leaf_mid, "cross-Program 3-level MidBase");
+        assertEq("cross-leaf", r.leaf_own, "cross-Program 3-level own private:internal");
+    }
+
+    negativeIsolationTest() {
+        # Dynamic read of "key" in SubDynamicRead's initializer must NOT see Base's private:internal `key`
+        assertThrows("INVALID-MEMBER", sub () {
+            SubDynamicRead sd();
+        });
+
+        # Static/lexical reference to Base's private:internal member in subclass initializer must fail to parse
+        Program p1(PO_MODERN);
+        p1.importClass("Base");
+        assertThrows("PARSE-EXCEPTION", sub () {
+            p1.parse("
+                class BadSub1 inherits Base {
+                    private:internal { string leaked = key; }
+                    constructor() : Base() {}
+                }
+            ", "bad-sub-member");
+        });
+
+        # Calling Base's private:internal method from subclass initializer must fail to parse
+        Program p2(PO_MODERN);
+        p2.importClass("Base");
+        assertThrows("PARSE-EXCEPTION", sub () {
+            p2.parse("
+                class BadSub2 inherits Base {
+                    private:internal { string leaked = makeSecret(); }
+                    constructor() : Base() {}
+                }
+            ", "bad-sub-method");
+        });
+    }
+
+    baseReadingSubclassPrivateTest() {
+        # Base initializer dynamically reading a subclass's private member must raise PRIVATE-MEMBER
+        bool threw_priv = False;
+        try {
+            SubWithPriv s();
+        } catch (hash<ExceptionInfo> ex) {
+            threw_priv = True;
+            assertEq("PRIVATE-MEMBER", ex.err,
+                "base initializer reading subclass private member raises PRIVATE-MEMBER");
+        }
+        assertTrue(threw_priv, "SubWithPriv threw on base dynamic read of subclass private member");
+
+        # Base initializer dynamically reading a subclass's private:internal member must not see the subclass value
+        # (private:internal members live in the subclass's isolated map, so dynamic lookup in Base returns NOTHING)
+        SubWithInternal si();
+        assertNothing(si.dp, "base initializer dynamically reading subclass private:internal member returns NOTHING");
+    }
+}

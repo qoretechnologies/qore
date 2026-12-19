@@ -1,0 +1,218 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  constant-lookup-index.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The lookup of a constant by name in the constants of a namespace or a class: a list with many constants (the
+    builtin namespaces have hundreds) finds a constant by name as a list with few constants does, keeps the
+    declaration order, and refuses a constant declared twice at every size of the list.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class ConstantLookupIndexTest
+
+class ConstantLookupIndexTest inherits QUnit::Test {
+    # the sizes around the size from which a list has a name index (16)
+    const Sizes = (1, 2, 15, 16, 17, 40, 300);
+
+    constructor() : QUnit::Test("ConstantLookupIndexTest", "1.0") {
+        addTestCase("namespace constants", \namespaceTest());
+        addTestCase("class constants", \classTest());
+        addTestCase("duplicate constants", \duplicateTest());
+        addTestCase("builtin constants", \builtinTest());
+        addTestCase("child Program", \childProgramTest());
+        addTestCase("rollback of a failed parse", \rollbackTest());
+        addTestCase("rollback in a builtin namespace", \builtinRollbackTest());
+        set_return_value(main());
+    }
+
+    # the names are neither sorted nor in the order of a hash
+    private list<string> namesOf(int n, string prefix = "K") {
+        list<string> l;
+        for (int i = 0; i < n; ++i) {
+            l += sprintf("%s%d", prefix, (i * 7919) % 100003);
+        }
+        return l;
+    }
+
+    private string declarations(list<string> names, string prefix = "") {
+        string src;
+        foreach string name in (names) {
+            src += sprintf("%sconst %s = %d;\n", prefix, name, $# + 1);
+        }
+        return src;
+    }
+
+    private Program parseProgram(string src) {
+        Program p(PO_NEW_STYLE);
+        p.parse(src, "constants");
+        return p;
+    }
+
+    namespaceTest() {
+        foreach int size in (Sizes) {
+            list<string> names = namesOf(size);
+            # a function that returns the constants by name, so that every name is looked up at parse time
+            string src = "namespace Big {\n" + declarations(names) + "}\n"
+                + "hash<auto> sub all() { return {" + (foldl $1 + ", " + $2,
+                    (map sprintf("\"%s\": Big::%s", $1, $1), names)) + "}; }\n";
+            Program p = parseProgram(src);
+            hash<auto> h = p.callFunction("all");
+            assertEq(names, keys h, sprintf("%d constants: the names", size));
+            foreach string name in (names) {
+                assertEq($# + 1, h{name}, sprintf("%d constants: %s", size, name));
+            }
+
+            Namespace n = Namespace::forName(p, "Big");
+            assertEq(names, (map $1.getName(), n.getConstants()), sprintf("%d constants: declaration order", size));
+            foreach string name in (names) {
+                assertEq(name, n.getConstant(name).getName(), sprintf("%d constants: reflection of %s", size, name));
+            }
+            assertThrows("UNKNOWN-CONSTANT", \n.getConstant(), "NoSuchConstant");
+            assertThrows("UNKNOWN-CONSTANT", \n.getConstant(), names[0] + "x");
+            assertThrows("UNKNOWN-CONSTANT", \n.getConstant(), substr(names.last(), 0, -1));
+        }
+    }
+
+    classTest() {
+        foreach int size in (Sizes) {
+            list<string> names = namesOf(size, "C");
+            string src = "class Big {\npublic {\n" + declarations(names) + "}\n}\n"
+                + "hash<auto> sub all() { return {" + (foldl $1 + ", " + $2,
+                    (map sprintf("\"%s\": Big::%s", $1, $1), names)) + "}; }\n";
+            Program p = parseProgram(src);
+            hash<auto> h = p.callFunction("all");
+            assertEq(names, keys h, sprintf("%d class constants: the names", size));
+            foreach string name in (names) {
+                assertEq($# + 1, h{name}, sprintf("%d class constants: %s", size, name));
+            }
+            Class cls = Class::forName(p, "Big");
+            assertEq(names, (map $1.getName(), cls.getConstants()),
+                sprintf("%d class constants: declaration order", size));
+            foreach string name in (names) {
+                assertEq(name, cls.getConstant(name).getName(), sprintf("%d class constants: %s", size, name));
+            }
+            assertThrows("UNKNOWN-CONSTANT", \cls.getConstant(), "NoSuchConstant");
+        }
+    }
+
+    duplicateTest() {
+        foreach int size in (Sizes) {
+            list<string> names = namesOf(size);
+            # a constant that is declared again after the others, whatever its position in the list
+            foreach int pos in (0, size / 2, size - 1) {
+                string src = "namespace Dup {\n" + declarations(names) + sprintf("const %s = 0;\n}\n", names[pos]);
+                Program p(PO_NEW_STYLE);
+                try {
+                    p.parse(src, "dup");
+                    assertTrue(False, sprintf("%d constants, %d: duplicate accepted", size, pos));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("PARSE-EXCEPTION", ex.err, sprintf("%d constants, %d: exception", size, pos));
+                    assertRegex("has already been defined", ex.desc, sprintf("%d constants, %d: text", size, pos));
+                }
+            }
+            # a new name is accepted at the same size
+            Program p = parseProgram("namespace Dup {\n" + declarations(names) + "const Other = 0;\n}\n");
+            assertEq(size + 1, Namespace::forName(p, "Dup").getConstants().size());
+        }
+    }
+
+    builtinTest() {
+        # a builtin namespace with many constants: every constant is found by its own name, once
+        Namespace qn = Namespace::forName("Qore");
+        list<Constant> l = qn.getConstants();
+        assertGt(16, l.size(), "the Qore namespace has many constants");
+        hash<string, bool> seen;
+        foreach Constant c in (l) {
+            string name = c.getName();
+            assertFalse(seen.hasKey(name), "unique " + name);
+            seen{name} = True;
+            assertEq(name, qn.getConstant(name).getName(), "found " + name);
+        }
+        assertEq(l.size(), seen.size());
+        assertEq(M_PI, Qore::M_PI);
+        assertEq(M_PI, qn.getConstant("M_PI").getValue());
+    }
+
+    childProgramTest() {
+        # the constants are copied to a child Program in order, and found there
+        list<string> names = namesOf(40);
+        Program p = parseProgram("public namespace Big {\n" + declarations(names, "public ") + "}\n"
+            + "Program sub child() { Program c(PO_NEW_STYLE); c.parse(\"int sub get() { return Big::"
+            + names[17] + " + Big::" + names[39] + "; }\", \"child\"); return c; }\n");
+        Program c = p.callFunction("child");
+        assertEq(18 + 40, c.callFunction("get"));
+        assertEq(names, (map $1.getName(), Namespace::forName(c, "Big").getConstants()));
+    }
+
+    rollbackTest() {
+        # the constants that a failed parse added are removed again; the same declarations are then parsed again
+        # (PO_ALLOW_REPARSE allows it after a failure) and are found and ordered as if they had never been parsed
+        foreach int size in (Sizes) {
+            list<string> names = namesOf(size);
+            string src = "namespace Big {\n" + declarations(names) + "}\n";
+            Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+            try {
+                p.parse(src + "int sub bad() { return no_such_variable; }", "failed");
+                assertTrue(False, sprintf("%d constants: the parse did not fail", size));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PARSE-EXCEPTION", ex.err, sprintf("%d constants: the failure", size));
+            }
+            p.parse(src, "again");
+            Namespace n = Namespace::forName(p, "Big");
+            assertEq(names, (map $1.getName(), n.getConstants()), sprintf("%d constants: after the second parse", size));
+            foreach string name in (names) {
+                assertEq($# + 1, n.getConstant(name).getValue(), sprintf("%d constants: %s", size, name));
+            }
+        }
+    }
+
+    builtinRollbackTest() {
+        # constants added to the Qore namespace (hundreds of constants, so a list with an index) by a failed parse are
+        # removed again, the last one of the list included; a constant with another name then takes the place of the
+        # last one, and the removed names are not found
+        foreach list<string> added in (("ZZ1",), ("ZZ1", "ZZ2"), ("ZZ1", "ZZ2", "ZZ3")) {
+            string src = "namespace Qore {\n" + declarations(added) + "}\n";
+            Program p(PO_NEW_STYLE | PO_ALLOW_REPARSE);
+            try {
+                p.parse(src + "int sub bad() { return no_such_variable; }", "failed");
+                assertTrue(False, "the parse did not fail");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("PARSE-EXCEPTION", ex.err);
+            }
+            p.parse("namespace Qore { const ZZOther = 100; }\nint sub get() { return Qore::ZZOther + M_PI.toInt(); }",
+                "other");
+            assertEq(103, p.callFunction("get"), sprintf("%d added", added.size()));
+            Namespace n = Namespace::forName(p, "Qore");
+            foreach string name in (added) {
+                assertThrows("UNKNOWN-CONSTANT", \n.getConstant(), name);
+            }
+            assertEq(100, n.getConstant("ZZOther").getValue());
+            assertEq(1, (select n.getConstants(), $1.getName() =~ /^ZZ/).size());
+            assertEq("M_PI", n.getConstant("M_PI").getName());
+        }
+    }
+}

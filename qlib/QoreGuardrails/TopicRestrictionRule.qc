@@ -51,6 +51,8 @@ public class TopicRestrictionRule inherits AbstractGuardrailRule {
     */
     constructor(string severity = GS_HIGH, *hash<auto> params,
             *hash<auto> llm_config) : AbstractGuardrailRule(severity) {
+        # an unknown parameter or value is an error, as it would leave the rule checking less than configured
+        checkParams(params, getConfigSchema());
         if (!params.allowed_topics) {
             throw "GUARDRAIL-CONFIG-ERROR",
                 "TopicRestrictionRule requires 'allowed_topics' parameter";

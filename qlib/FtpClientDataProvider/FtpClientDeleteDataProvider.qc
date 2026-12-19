@@ -73,13 +73,35 @@ public class FtpClientDeleteDataProvider inherits AbstractDataProvider {
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         string path = FtpClientDataProvider::getPath(ftp, req.path);
-        hash<FtpResponseInfo> mh = ftp.sendControlMessage(command: "SIZE", argument: path);
-        if (mh."code" == 550) {
+        # use FtpClient::size() so TYPE I (binary mode) is set before SIZE (RFC 3659 section 4; issue #9356)
+        bool is_550 = False;
+        try {
+            ftp.size(path);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "FTP-SIZE-ERROR" && ftp.isConnected()) {
+                string prefix = sprintf("cannot get the size of '%s': ", path);
+                *string reply = ex.desc.startsWith(prefix) ? ex.desc.substr(prefix.size()) : NOTHING;
+                *list<*string> rm = exists reply
+                    ? (reply =~ x/^(\d{3})(?:[-\s]+(.*))?$/s)
+                    : (ex.desc =~ x/^cannot get the size of '.*?': (\d{3})(?:[-\s]+(.*))?$/s);
+                if (rm && rm[0] == "550") {
+                    is_550 = True;
+                } else {
+                    rethrow;
+                }
+            } else {
+                rethrow;
+            }
+        }
+        if (is_550) {
             on_error rethrow "DELETE-ERROR", sprintf("%y: cannot delete path: %s", path, $1.desc);
             try {
                 ftp.cwd(path: path);
             } catch (hash<ExceptionInfo> ex) {
                 ftp.del(remote_path: path);
+                return {
+                    "path": path,
+                };
             }
             # check if it's a directory
             ftp.rmdir(remote_path: path);

@@ -178,6 +178,7 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
         addTestCase("setup code that gives options that give more freedom is refused", \setupFreedomTest());
         addTestCase("the configuration of the sandbox includes the isolation domain and time zone limits",
             \snapshotFieldsTest());
+        addTestCase("templates are not compiled for code restricted from embedded logic", \embeddedLogicTest());
         set_return_value(main());
     }
 
@@ -325,6 +326,64 @@ class StaticTemplateManagerSandboxTest inherits QUnit::Test {
         sm.requestInterrupt();
         sm.clearInterrupt();
         assertEq("SNAP-7857", stm.render("a.html", {}).body);
+    }
+
+    #! a template is code: code restricted with PO_NO_EMBEDDED_LOGIC cannot have one compiled, neither a new one nor
+    #! a file template whose file changed, in a manager that unrestricted code holds and gives it (qore#9125)
+    embeddedLogicTest() {
+        string path = tmp.path + DirSep + "embedded-logic.qhtml";
+        Program tenant(PO_NEW_STYLE | PO_NO_EMBEDDED_LOGIC);
+        tenant.parse("string sub render(TemplateFileManager tfm, string tname, string path, date mtime) {
+    return tfm.render(tname, path, mtime, {}).body;
+}
+string sub add(StaticTemplateManager stm) {
+    stm.add(\"x.html\", \"<p>{{ 1 + 1 }}</p>\");
+    return stm.render(\"x.html\", {}).body;
+}
+string sub render_static(StaticTemplateManager stm) {
+    return stm.render(\"y.html\", {}).body;
+}
+string sub render_file(FileTemplate ft, date mtime) {
+    return ft.render(mtime, {}).body;
+}", "tenant");
+
+        # a template that the tenant adds is refused
+        StaticTemplateManager stm();
+        assertThrows("INVALID-FUNCTION-ACCESS", "EMBEDDED_LOGIC", \tenant.callFunction(), ("add", stm));
+        assertFalse(stm.hasTemplate("x.html"));
+        # a template that unrestricted code compiled runs for the tenant, also a restricted one
+        stm.add("y.html", "<p>{{ 2 + 2 }}</p>");
+        assertEq("<p>4</p>", tenant.callFunction("render_static", stm));
+        StaticTemplateManager sstm(NOTHING, getSandbox());
+        sstm.add("y.html", "<p>{{ 3 + 3 }}</p>");
+        assertEq("<p>6</p>", tenant.callFunction("render_static", sstm));
+
+        TemplateFileManager tfm();
+        date mtime = now_us();
+        writeFile(path, "<p>FIRST-9125</p>");
+        # a template file that the tenant renders first is refused
+        assertThrows("INVALID-FUNCTION-ACCESS", "EMBEDDED_LOGIC", \tenant.callFunction(),
+            ("render", tfm, "first.qhtml", path, mtime));
+        # one that unrestricted code compiled runs for the tenant
+        assertEq("<p>FIRST-9125</p>", tfm.render("embedded-logic.qhtml", path, mtime, {}).body);
+        assertEq("<p>FIRST-9125</p>", tenant.callFunction("render", tfm, "embedded-logic.qhtml", path, mtime));
+        # it is not compiled again for the tenant when its file changes
+        writeFile(path, "<p>SECOND-9125</p>");
+        mtime += 1D;
+        assertThrows("INVALID-FUNCTION-ACCESS", "EMBEDDED_LOGIC", \tenant.callFunction(),
+            ("render", tfm, "embedded-logic.qhtml", path, mtime));
+        # unrestricted code compiles it
+        assertEq("<p>SECOND-9125</p>", tfm.render("embedded-logic.qhtml", path, mtime, {}).body);
+
+        # a file template that unrestricted code created is not compiled for the first time for the tenant either
+        FileTemplate ft(path);
+        assertThrows("INVALID-FUNCTION-ACCESS", "EMBEDDED_LOGIC", \tenant.callFunction(), ("render_file", ft, mtime));
+        assertEq("<p>SECOND-9125</p>", ft.render(mtime, {}).body);
+        assertEq("<p>SECOND-9125</p>", tenant.callFunction("render_file", ft, mtime));
+        # a restricted file template that unrestricted code compiled runs for the tenant
+        FileTemplate sft(path, StaticTextTemplateBase::DefaultProgramOptions, NOTHING, NOTHING, getSandbox());
+        assertEq("<p>SECOND-9125</p>", sft.render(mtime, {}).body);
+        assertEq("<p>SECOND-9125</p>", tenant.callFunction("render_file", sft, mtime));
     }
 
     recompileRestrictionsTest() {

@@ -42,6 +42,8 @@ module GraphQLClient {
 
     @section graphqlclientintro GraphQLClient Introduction
 
+    <img src="graphql-logo.svg" width="96" alt="GraphQL logo"/>
+
     The %GraphQLClient module provides a transport-agnostic GraphQL protocol layer that can be
     mixed in to REST client classes to add GraphQL query and mutation support.
 

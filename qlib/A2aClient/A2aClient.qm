@@ -27,17 +27,17 @@
 %requires json
 %requires Mime
 %requires Util
-%requires Logger
+%requires Logger >= 1.3
 %requires DataProvider
 %requires ServerSentEventClient
 %requires HttpClientIo
 %requires HttpClientStreamingIo
-%requires(reexport) ConnectionProvider >= 1.4
+%requires(reexport) ConnectionProvider >= 3.2
 
 %modern
 
 module A2aClient {
-    version = "1.0";
+    version = "1.1";
     desc = "A2aClient module for connecting to A2A agents";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -131,6 +131,11 @@ module A2aClient {
     @endcode
 
     @section A2aClient_relnotes A2aClient Release Notes
+
+    @subsection A2aClient_1_1 A2aClient v1.1
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection A2aClient_1_0 A2aClient v1.0
     - initial release

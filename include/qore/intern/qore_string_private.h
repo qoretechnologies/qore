@@ -367,6 +367,251 @@ public:
         return 0;
     }
 
+    //! Safe unsigned magnitude of a negative qore_offset_t (avoids signed overflow on INT64_MIN) (qore#8918)
+    DLLLOCAL static inline size_t negOffsetMagnitude(qore_offset_t neg) {
+        assert(neg < 0);
+        return static_cast<size_t>(-(neg + 1)) + 1;
+    }
+
+    //! Walks backward up to \a max_chars UTF-8 characters from byte offset \a end_byte, stopping at \a min_byte.
+    /** Validates every UTF-8 sequence in the walked suffix [result, end_byte). Sets \a out_chars to the number of
+        characters walked (<= \a max_chars) and \a invalid to true on malformed UTF-8. If \a out_chars < \a max_chars
+        and \a invalid is false, the walk reached \a min_byte (result == \a min_byte). (qore#8918)
+        Callers that would otherwise validate the prefix can supply span_validated to opt into an earlier
+        fallback. A true result guarantees full validation of [min_byte, end_byte). A false result makes
+        no guarantee beyond the walked suffix.
+    */
+    DLLLOCAL size_t getUtf8ByteOffsetFromEnd(const char* b, size_t end_byte, size_t min_byte, size_t max_chars,
+            size_t& out_chars, bool& invalid, bool* span_validated = nullptr) const {
+        if (span_validated) {
+            *span_validated = false;
+        }
+        assert(getEncoding() == QCS_UTF8);
+        assert(min_byte <= end_byte && end_byte <= len);
+        invalid = false;
+        size_t span = end_byte - min_byte;
+        if (!max_chars || !span) {
+            out_chars = 0;
+            return end_byte;
+        }
+        // Every UTF-8 character is >= 1 byte, so max_chars >= span always reaches min_byte;
+        // delegate to word-wise QCS_UTF8->getLength() to validate and count in one fast pass (qore#8918)
+        if (max_chars >= span) {
+            QORE_DBG_STRING_SCAN(span);
+            size_t clen = QCS_UTF8->getLength(b + min_byte, b + end_byte, invalid);
+            if (span_validated) {
+                *span_validated = !invalid;
+            }
+            out_chars = invalid ? 0 : clen;
+            return invalid ? 0 : min_byte;
+        }
+        const char* min_ptr = b + min_byte;
+        const char* p = b + end_byte;
+        size_t chars = 0;
+        size_t mb_chars = 0;
+        while (p > min_ptr && chars < max_chars) {
+            unsigned char c = static_cast<unsigned char>(p[-1]);
+            if (c < 0x80) {
+                // Word-wise SWAR backward scan over contiguous ASCII runs (qore#8918)
+                size_t avail = static_cast<size_t>(p - min_ptr);
+                size_t need = max_chars - chars;
+                size_t step_limit = avail < need ? avail : need;
+                while (step_limit >= 32) {
+                    uint64_t w0, w1, w2, w3;
+                    memcpy(&w0, p - 8, 8);
+                    memcpy(&w1, p - 16, 8);
+                    memcpy(&w2, p - 24, 8);
+                    memcpy(&w3, p - 32, 8);
+                    if ((w0 | w1 | w2 | w3) & 0x8080808080808080ULL) {
+                        break;
+                    }
+                    p -= 32;
+                    chars += 32;
+                    step_limit -= 32;
+                }
+                while (step_limit >= 8) {
+                    uint64_t w;
+                    memcpy(&w, p - 8, 8);
+                    if (w & 0x8080808080808080ULL) {
+                        break;
+                    }
+                    p -= 8;
+                    chars += 8;
+                    step_limit -= 8;
+                }
+                if (p == min_ptr || chars == max_chars) {
+                    break;
+                }
+                if (static_cast<unsigned char>(p[-1]) < 0x80) {
+                    --p;
+                    ++chars;
+                    continue;
+                }
+            }
+            const char* q = p;
+            size_t cont = 0;
+            while (q > min_ptr && cont < 3 && (static_cast<unsigned char>(q[-1]) & 0xC0) == 0x80) {
+                --q;
+                ++cont;
+            }
+            if (q == min_ptr) {
+                QORE_DBG_STRING_SCAN(end_byte - static_cast<size_t>(p - b));
+                invalid = true;
+                out_chars = 0;
+                return 0;
+            }
+            const char* char_start = q - 1;
+            long bl = q_utf8_char_len(char_start, static_cast<size_t>(p - char_start));
+            if (bl <= 0 || char_start + bl != p) {
+                QORE_DBG_STRING_SCAN(end_byte - static_cast<size_t>(p - b));
+                invalid = true;
+                out_chars = 0;
+                return 0;
+            }
+            p = char_start;
+            ++chars;
+            ++mb_chars;
+            // Adaptive forward fallback for deep dense/mixed multibyte spans: once we have seen enough
+            // multibyte characters and a large character count remains, delegate validation+counting of
+            // [min_ptr, p) to SIMD-accelerated QCS_UTF8->getLength(), then step back word-wise over the
+            // already-validated bytes if needed (qore#8918).
+            // Only callers reusing the full validation can amortize the extra positioning pass on short
+            // strings. Count multibyte characters so mostly ASCII tails keep the word-wise scan.
+            if (span_validated
+                    ? mb_chars == 16 && max_chars - chars >= 16 && static_cast<size_t>(p - min_ptr) >= 32
+                    : mb_chars == 64 && max_chars - chars >= 256 && static_cast<size_t>(p - min_ptr) >= 512) {
+#ifdef DEBUG
+                const char* p_before = p;
+                const size_t suffix_bytes = end_byte - static_cast<size_t>(p_before - b);
+                const size_t getlen_bytes = static_cast<size_t>(p_before - min_ptr);
+#endif
+                size_t need = max_chars - chars;
+                size_t prefix_chars = QCS_UTF8->getLength(min_ptr, p, invalid);
+                if (invalid) {
+                    // Charge completed suffix + supplied getLength range once (matching getLengthFrom convention)
+                    QORE_DBG_STRING_SCAN(suffix_bytes + getlen_bytes);
+                    out_chars = 0;
+                    return 0;
+                }
+                if (span_validated) {
+                    *span_validated = true;
+                }
+                if (prefix_chars <= need) {
+                    QORE_DBG_STRING_SCAN(suffix_bytes + getlen_bytes);
+                    out_chars = chars + prefix_chars;
+                    return min_byte;
+                }
+                // [min_ptr, p) is validated UTF-8 and contains more than `need` characters.
+                // Step from whichever end is closer (forward `skip = prefix_chars - need` from
+                // min_ptr, or backward `need` from p), using 8-byte SWAR lead-byte counting.
+                size_t skip = prefix_chars - need;
+#ifdef DEBUG
+                size_t step_bytes = 0;
+#endif
+                if (skip <= need) {
+                    const char* q = min_ptr;
+                    while (skip > 8 && static_cast<size_t>(p - q) >= 8) {
+                        uint64_t w;
+                        memcpy(&w, q, 8);
+                        uint64_t cont_mask = w & (~(w << 1)) & 0x8080808080808080ULL;
+                        size_t non_cont = 8 - static_cast<size_t>(__builtin_popcountll(cont_mask));
+                        q += 8;
+                        skip -= non_cont;
+                    }
+                    while (q < p && (static_cast<unsigned char>(*q) & 0xC0) == 0x80) {
+                        ++q;
+                    }
+                    while (skip) {
+                        unsigned char lead = static_cast<unsigned char>(*q);
+                        q += (lead < 0x80) ? 1 : (lead < 0xE0) ? 2 : (lead < 0xF0) ? 3 : 4;
+                        --skip;
+                    }
+                    p = q;
+#ifdef DEBUG
+                    step_bytes = static_cast<size_t>(p - min_ptr);
+#endif
+                } else {
+                    while (need > 8 && static_cast<size_t>(p - min_ptr) >= 8) {
+                        uint64_t w;
+                        memcpy(&w, p - 8, 8);
+                        uint64_t cont_mask = w & (~(w << 1)) & 0x8080808080808080ULL;
+                        size_t non_cont = 8 - static_cast<size_t>(__builtin_popcountll(cont_mask));
+                        p -= 8;
+                        need -= non_cont;
+                    }
+                    while (need) {
+                        --p;
+                        if ((static_cast<unsigned char>(*p) & 0xC0) != 0x80) {
+                            --need;
+                        }
+                    }
+#ifdef DEBUG
+                    step_bytes = static_cast<size_t>(p_before - p);
+#endif
+                }
+                size_t result = static_cast<size_t>(p - b);
+                QORE_DBG_STRING_SCAN(suffix_bytes + getlen_bytes + step_bytes);
+                out_chars = max_chars;
+                return result;
+            }
+        }
+        size_t result = static_cast<size_t>(p - b);
+        QORE_DBG_STRING_SCAN(end_byte - result);
+        out_chars = chars;
+        return result;
+    }
+
+    //! Validates UTF-8 bytes in [start, end), raising INVALID-ENCODING on malformed UTF-8 (qore#8918)
+    DLLLOCAL int validateUtf8Range(const char* b, size_t start, size_t end, ExceptionSink* xsink) const {
+        assert(getEncoding() == QCS_UTF8);
+        assert(start <= end && end <= len);
+        if (start >= end) {
+            return 0;
+        }
+        size_t prefix = getAsciiPrefix(b, end);
+        if (prefix >= end) {
+            return 0;
+        }
+        size_t scan_start = start > prefix ? start : prefix;
+        bool invalid = false;
+        QORE_DBG_STRING_SCAN(end - scan_start);
+        QCS_UTF8->getLength(b + scan_start, b + end, invalid);
+        if (invalid) {
+            if (xsink) {
+                raiseInvalidEncoding(xsink);
+            }
+            return -1;
+        }
+        return 0;
+    }
+
+    //! Validates and counts UTF-8 characters in [0, end_byte), raising INVALID-ENCODING on malformed UTF-8 (qore#8918)
+    DLLLOCAL size_t countUtf8Prefix(const char* b, size_t end_byte, ExceptionSink* xsink) const {
+        assert(getEncoding() == QCS_UTF8);
+        assert(end_byte <= len);
+        if (!end_byte) {
+            return 0;
+        }
+        size_t prefix = getAsciiPrefix(b, end_byte);
+        if (prefix >= end_byte) {
+            return end_byte;
+        }
+        bool invalid = false;
+        QORE_DBG_STRING_SCAN(end_byte - prefix);
+        size_t rc = QCS_UTF8->getLength(b + prefix, b + end_byte, invalid);
+        if (invalid) {
+            if (xsink) {
+                raiseInvalidEncoding(xsink);
+            }
+            return 0;
+        }
+        return prefix + rc;
+    }
+
+    //! Resolves UTF-8 (offset, length) to (byte_offset, byte_len) using backward scans for negative arguments (qore#8918)
+    DLLLOCAL int resolveUtf8SubstrRange(const char* b, qore_offset_t offset, qore_offset_t length,
+            size_t& byte_offset, size_t& byte_len, ExceptionSink* xsink) const;
+
     //! Returns the number of characters from byte offset \a start to the end of the string
     /** As getEncoding()->getLength(b + start, b + len, invalid); \a start must be the offset of a character
 
@@ -569,8 +814,74 @@ public:
     // Returns 0 on success, -1 if offset is out of range (and no substring
     // should be produced). For multi-byte encodings, xsink may be set on an
     // invalid encoding error; the caller must check.
-    DLLLOCAL int compute_substr_range(qore_offset_t offset, size_t& byte_offset, size_t& byte_len,
-            ExceptionSink* xsink) const;
+    // The 1-argument form is always inlined: its only caller, QoreStringNode::substr(qore_offset_t), is a hot path,
+    // and the compiler's own inlining decision for it depends on the size of the caller (qore#8762).
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE int compute_substr_range(qore_offset_t offset, size_t& byte_offset,
+            size_t& byte_len, ExceptionSink* xsink) const {
+        const char* b = effective_buf();
+        if (!getEncoding()->isMultiByte()) {
+            size_t n_offset = (offset < 0) ? ((size_t)std::max<qore_offset_t>((qore_offset_t)len + offset, 0))
+                                           : (size_t)offset;
+            if (n_offset >= len) {
+                return -1;
+            }
+            byte_offset = n_offset;
+            byte_len = len - n_offset;
+            return 0;
+        }
+        // multibyte: resolve offset via character count
+        if (offset < 0) {
+            if (getEncoding() == QCS_UTF8) {
+                if (getAsciiPrefix(b, 0) == len) {
+                    qore_offset_t resolved = static_cast<qore_offset_t>(len) + offset;
+                    if (resolved < 0 || static_cast<size_t>(resolved) >= len) {
+                        return -1;
+                    }
+                    byte_offset = static_cast<size_t>(resolved);
+                    byte_len = len - byte_offset;
+                    return 0;
+                }
+                size_t back = negOffsetMagnitude(offset);
+                size_t walked = 0;
+                bool invalid = false;
+                bool span_validated;
+                size_t start = getUtf8ByteOffsetFromEnd(b, len, 0, back, walked, invalid, &span_validated);
+                if (invalid) {
+                    if (xsink) {
+                        raiseInvalidEncoding(xsink);
+                    }
+                    return -1;
+                }
+                if (walked < back || start >= len) {
+                    return -1;
+                }
+                if (!span_validated && validateUtf8Range(b, 0, start, xsink)) {
+                    return -1;
+                }
+                byte_offset = start;
+                byte_len = len - start;
+                return 0;
+            }
+            int clength = getLengthFrom(b, 0, xsink);
+            if (xsink && *xsink) {
+                return -1;
+            }
+            offset = clength + offset;
+            if ((offset < 0) || (offset >= clength)) {
+                return -1;
+            }
+        }
+        size_t start = getByteLenFrom(b, 0, offset, xsink);
+        if (xsink && *xsink) {
+            return -1;
+        }
+        if (start >= len) {
+            return -1;
+        }
+        byte_offset = start;
+        byte_len = len - start;
+        return 0;
+    }
     DLLLOCAL int compute_substr_range(qore_offset_t offset, qore_offset_t length, size_t& byte_offset,
             size_t& byte_len, ExceptionSink* xsink) const;
 
@@ -1006,6 +1317,22 @@ public:
         return ep->isGenericUnicode() && ep->startsWithBom(effective_buf(), len);
     }
 
+    //! returns true if the text is converted to the given encoding, false if the string is in it already
+    /** The one rule of QoreString::needsEncodingConversion(), QoreString::convertEncoding(),
+        QoreStringNode::convertEncoding() and the conversions with an encoding of the value helpers, string() and
+        convert_encoding(): a string in another encoding is converted, and a string in a generic Unicode encoding (ex:
+        \c "UTF-16") that starts with a byte order mark is converted to its own encoding too, which resolves the mark
+        (qore#8709, qore#8722)
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE bool needsEncodingConversion(const QoreEncoding* qe) const {
+        // the stored encoding is compared first; a string without one is in US-ASCII (see getEncoding())
+        if (encoding != qe) {
+            return encoding || qe != QCS_USASCII;
+        }
+        const qore_encoding_private* ep = qore_encoding_private::get(*qe);
+        return ep->isGenericUnicode() && ep->startsWithBom(effective_buf(), len);
+    }
+
     //! returns the effective encoding of the string's bytes: swapped_enc (UTF-16LE / UTF-32LE) when the string is in
     //! a generic Unicode encoding and starts with its swapped BOM; otherwise getEncoding()
     DLLLOCAL const QoreEncoding* getEffectiveEncoding() const {
@@ -1017,12 +1344,8 @@ public:
     }
 
     //! returns the encoding for a slice [byte_offset, byte_offset + byte_len) of this string
-    /** For a generic Unicode encoding (\c "UTF-16", \c "UTF-32"):
-        - if the string starts with a swapped (little-endian) BOM and the non-empty slice does not preserve it at byte
-          0, returns \c swapped_enc so little-endian bytes are never left BOM-less under a generic encoding;
-        - otherwise, if the non-empty slice starts after byte 0 (\a byte_offset > 0) and its leading bytes match a BOM
-          (\c U+FEFF or \c U+FFFE), returns \c getFragmentEncoding() so that character is not mistaken for a BOM;
-          ordinary slices keep the generic encoding tag.
+    /** The rule of every part of a string, qore_encoding_private::getPartEncoding() (qore#9024, qore#8762); a string
+        in UTF-8 returns at once, as this is on the path of every substr() and split() of a string
     */
     DLLLOCAL const QoreEncoding* getSliceEncoding(size_t byte_offset, size_t byte_len) const {
         const QoreEncoding* enc = getEncoding();
@@ -1030,8 +1353,23 @@ public:
             return enc;
         }
         const char* buf = effective_buf();
-        return qore_encoding_private::get(*enc)->getPartEncoding(enc, buf, len,
-            buf + byte_offset, byte_len, byte_offset == 0);
+        return qore_encoding_private::get(*enc)->getPartEncoding(enc, buf, len, buf + byte_offset, byte_len,
+            !byte_offset);
+    }
+
+    //! sets the encoding of \a part, characters taken out of this string (by the remove and delete operators), by the
+    //! rule of every part of a string (qore#8762, qore#9024)
+    /** The characters must be written in getEffectiveEncoding() (the byte order of the string), and this string must
+        not have changed since they were taken out of it
+
+        @param part the characters taken
+        @param at_start true if the first character taken is the first character of this string (with its byte order
+        mark, if any)
+    */
+    DLLLOCAL void setTakenPartEncoding(qore_string_private& part, bool at_start) const {
+        const QoreEncoding* enc = getEncoding();
+        part.encoding = qore_encoding_private::get(*enc)->getPartEncoding(enc, effective_buf(), len,
+            part.effective_buf(), part.len, at_start);
     }
 
     //! slow path for resolveGenericAfterMutation() on non-UTF-8 strings
@@ -1234,27 +1572,37 @@ public:
         }
 
         // do multibyte index() in a single prefix walk: keep char_pos at byte_pos so only [byte_pos, match_byte)
-        // is scanned when converting the match back to a character index (qore#8830)
+        // is scanned when converting the match back to a character index (qore#8830, qore#8918)
         const bool is_utf8 = (getEncoding() == QCS_UTF8);
-        size_t char_pos;
+        size_t char_pos = 0;
         size_t byte_pos;
+        bool deferred_utf8_prefix = false;
         if (pos < 0) {
-            size_t clen;
-            if (getCharLength(clen, xsink)) {
-                return -1;
-            }
-            pos += clen;
-            if (pos <= 0) {
-                char_pos = 0;
-                byte_pos = 0;
-            } else {
-                char_pos = static_cast<size_t>(pos);
-                if (is_utf8 && clen == len) {
-                    return index_simple(b, len, needle->c_str(), needle->size(), pos, 1);
-                }
-                byte_pos = getByteLenFrom(b, 0, char_pos, xsink);
-                if (*xsink) {
+            if (is_utf8) {
+                size_t back = negOffsetMagnitude(pos);
+                size_t walked = 0;
+                bool invalid = false;
+                byte_pos = getUtf8ByteOffsetFromEnd(b, len, 0, back, walked, invalid);
+                if (invalid) {
+                    raiseInvalidEncoding(xsink);
                     return -1;
+                }
+                deferred_utf8_prefix = (byte_pos > 0);
+            } else {
+                size_t clen;
+                if (getCharLength(clen, xsink)) {
+                    return -1;
+                }
+                pos += clen;
+                if (pos <= 0) {
+                    char_pos = 0;
+                    byte_pos = 0;
+                } else {
+                    char_pos = static_cast<size_t>(pos);
+                    byte_pos = getByteLenFrom(b, 0, char_pos, xsink);
+                    if (*xsink) {
+                        return -1;
+                    }
                 }
             }
         } else if (pos == 0) {
@@ -1274,7 +1622,16 @@ public:
         qore_offset_t ind = index_simple(b + byte_pos, len - byte_pos, needle->c_str(), needle->size(), 0,
             getCharAlignment(), byte_pos);
         if (ind == -1) {
+            if (deferred_utf8_prefix) {
+                validateUtf8Range(b, 0, byte_pos, xsink);
+            }
             return -1;
+        }
+        if (deferred_utf8_prefix) {
+            char_pos = countUtf8Prefix(b, byte_pos, xsink);
+            if (*xsink) {
+                return -1;
+            }
         }
         if (ind == 0) {
             return static_cast<qore_offset_t>(char_pos);
@@ -1374,6 +1731,29 @@ public:
         const char* b = effective_buf();
         // get positive character offset if negative
         if (pos < 0) {
+            if (getEncoding() == QCS_UTF8) {
+                if (getAsciiPrefix(b, 0) == len) {
+                    pos = static_cast<qore_offset_t>(len - start) + pos;
+                    return 0;
+                }
+                size_t back = negOffsetMagnitude(pos);
+                size_t walked = 0;
+                bool invalid = false;
+                size_t byte_pos = getUtf8ByteOffsetFromEnd(b, len, start, back, walked, invalid);
+                if (invalid) {
+                    raiseInvalidEncoding(xsink);
+                    return -1;
+                }
+                if (walked < back) {
+                    pos = -1;
+                    return 0;
+                }
+                if (validateUtf8Range(b, start, byte_pos, xsink)) {
+                    return -1;
+                }
+                pos = static_cast<qore_offset_t>(byte_pos - start);
+                return 0;
+            }
             // get the length of the string in characters
             size_t clen = getLengthFrom(b, start, xsink);
             if (*xsink)
@@ -1603,7 +1983,10 @@ public:
     }
 
     DLLLOCAL int concat(const qore_string_private& str, qore_offset_t pos, ExceptionSink* xsink) {
-        assert(str.getEncoding() == getEffectiveEncoding());
+        // the text is in the effective encoding; a converted text whose first character looks like a byte order mark
+        // is tagged with the explicit big-endian form of a generic Unicode encoding (qore#8722)
+        assert(str.getEncoding() == getEffectiveEncoding() || str.getEncoding()
+            == qore_encoding_private::get(*getEffectiveEncoding())->getFragmentEncoding(getEffectiveEncoding()));
 
         if (isStateful()) {
             return concatStateful(str, pos, nullptr, xsink);
@@ -1653,7 +2036,10 @@ public:
     }
 
     DLLLOCAL int concat(const qore_string_private& str, qore_offset_t pos, qore_offset_t plen, ExceptionSink* xsink) {
-        assert(str.getEncoding() == getEffectiveEncoding());
+        // the text is in the effective encoding; a converted text whose first character looks like a byte order mark
+        // is tagged with the explicit big-endian form of a generic Unicode encoding (qore#8722)
+        assert(str.getEncoding() == getEffectiveEncoding() || str.getEncoding()
+            == qore_encoding_private::get(*getEffectiveEncoding())->getFragmentEncoding(getEffectiveEncoding()));
         assert(plen);
 
         if (isStateful()) {
@@ -1973,6 +2359,28 @@ public:
         targ.resolveGenericAfterMutation(eff_enc, false);
     }
 
+    //! writes the characters of the text reversed to \a targ and returns the encoding of the result (qore#8762)
+    /** The reversed text starts with the last character of the text, so it is a part of the text that does not
+        start at its start, in the encoding that qore_encoding_private::getPartEncoding() gives it (for text in a
+        generic Unicode encoding such as \c "UTF-16": \c "UTF-16LE" after a little-endian byte order mark,
+        \c "UTF-16BE" if it starts with U+FEFF or U+FFFE, the generic encoding otherwise).  A byte order mark at the
+        start of such text is a character of the text, as for length(), so it ends the result (qore#9024).
+
+        @param targ an empty string in the encoding of this string; the caller sets its encoding to the encoding
+        returned
+    */
+    DLLLOCAL const QoreEncoding* concat_reverse_part(qore_string_private& targ) const {
+        const QoreEncoding* enc = getEncoding();
+        if (!qore_encoding_private::get(*enc)->isGenericUnicode()) [[likely]] {
+            concat_reverse(targ);
+            return enc;
+        }
+        return concat_reverse_generic_part(targ);
+    }
+
+    //! concat_reverse_part() for text in a generic Unicode encoding (qore#8762)
+    DLLLOCAL const QoreEncoding* concat_reverse_generic_part(qore_string_private& targ) const;
+
     DLLLOCAL int concatUnicode(unsigned code, ExceptionSink *xsink) {
         assert(xsink);
         if (getEncoding() == QCS_UTF8) {
@@ -1982,10 +2390,17 @@ public:
 
         QoreString tmp(QCS_UTF8);
         tmp.concatUTF8FromUnicode(code);
-        TempString ns(tmp.convertEncoding(getEffectiveEncoding(), xsink));
+        const QoreEncoding* eff_enc = getEffectiveEncoding();
+        // only a character appended to an empty string starts it
+        const bool was_empty = !len;
+        TempString ns(tmp.convertEncoding(eff_enc, xsink));
         if (*xsink)
             return -1;
         concat_intern(ns->c_str(), ns->size());
+        // a U+FEFF or U+FFFE that starts a generic Unicode string is a character, not a byte order mark (qore#8722)
+        if (was_empty) {
+            resolveGenericAfterMutation(eff_enc);
+        }
         return 0;
     }
 
@@ -2243,7 +2658,8 @@ DLLLOCAL void qore_http_field_value_check(QoreStringNode* str);
 //! Returns true if an HTTP request target (a path with an optional query) is text that the HTTP server accepts
 /** A target with a raw byte above 0x7f or a raw NUL is not accepted (the normal path decides, in the encoding of the
     socket); otherwise the path and the query are decoded with the decoder of decode_url(), as \c HttpServer decodes
-    them, and each must decode to valid UTF-8; the decoded path must not have a NUL character (qore#6554).  No exception is left in an
+    them, and each must decode to valid UTF-8; the decoded path must not have a NUL character (qore#6554).  A target with
+    a \c "#" is not accepted: a request target has no fragment (qore#9161).  No exception is left in an
     exception sink; O(n), with no allocation for a target without \c "%" and bytes above 0x7f.
 */
 DLLLOCAL bool qore_http_target_text_valid(const char* p, size_t len);

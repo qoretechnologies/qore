@@ -3,6 +3,8 @@
 # Copyright 2026 Qore Technologies, s.r.o. MIT License
 
 %modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires FsUtil
 %requires HttpServer

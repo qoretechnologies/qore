@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof before handling HTTP client connections
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -37,6 +38,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 
@@ -106,7 +108,7 @@ class SocketTransferEncodingFramingTest inherits QUnit::Test {
                 hash<auto> client = startClient("POST /body HTTP/1.1\r\nHost: localhost\r\n" + field + "\r\n" + Body
                     + NextRequest);
                 on_exit client.done.dec();
-                Socket conn = client.server.accept(5s);
+                Socket conn = TestConnectionCount::acceptOwn(client.server, 5s);
                 on_exit conn.close();
                 hash<auto> hdr = readHeader(conn, reader);
                 assertEq("chunked", hdr.headers."transfer-encoding", label);
@@ -121,7 +123,7 @@ class SocketTransferEncodingFramingTest inherits QUnit::Test {
             hash<auto> client = startClient("POST /body HTTP/1.0\r\nHost: localhost\r\nConnection: keep-alive\r\n"
                 "Transfer-Encoding: chunked\r\n\r\n" + Body);
             on_exit client.done.dec();
-            Socket conn = client.server.accept(5s);
+            Socket conn = TestConnectionCount::acceptOwn(client.server, 5s);
             on_exit conn.close();
             hash<auto> info;
             if (reader == Reader::Header) {
@@ -142,7 +144,7 @@ class SocketTransferEncodingFramingTest inherits QUnit::Test {
                 hash<auto> client = startClient("POST /body HTTP/1.1\r\nHost: localhost\r\n" + i.key + "\r\n"
                     + Body + NextRequest);
                 on_exit client.done.dec();
-                Socket conn = client.server.accept(5s);
+                Socket conn = TestConnectionCount::acceptOwn(client.server, 5s);
                 on_exit conn.close();
                 assertThrows(i.value, \readHeader(), (conn, reader), label);
             }
@@ -156,7 +158,7 @@ class SocketTransferEncodingFramingTest inherits QUnit::Test {
                 string label = sprintf("%s: %y", reader, i.key);
                 hash<auto> client = startClient(sprintf("GET /host HTTP/1.1\r\nHost: %s\r\n\r\n", i.key));
                 on_exit client.done.dec();
-                Socket conn = client.server.accept(5s);
+                Socket conn = TestConnectionCount::acceptOwn(client.server, 5s);
                 on_exit conn.close();
                 if (i.value) {
                     assertThrows("SOCKET-HTTP-ERROR", "Host", \readHeader(), (conn, reader), label);
@@ -177,7 +179,7 @@ class SocketTransferEncodingFramingTest inherits QUnit::Test {
                 string label = sprintf("%s: %y", reader, field);
                 hash<auto> client = startClient("HTTP/1.1 200 OK\r\n" + field + "\r\n" + Body);
                 on_exit client.done.dec();
-                Socket conn = client.server.accept(5s);
+                Socket conn = TestConnectionCount::acceptOwn(client.server, 5s);
                 on_exit conn.close();
                 hash<auto> hdr = readHeader(conn, reader);
                 assertEq("chunked", hdr.headers."transfer-encoding", label);
@@ -199,7 +201,7 @@ class SocketTransferEncodingFramingTest inherits QUnit::Test {
                 string label = sprintf("%s: %y", reader, i.key);
                 hash<auto> client = startClient("HTTP/1.1 200 OK\r\n" + i.key + "\r\n" + Body);
                 on_exit client.done.dec();
-                Socket conn = client.server.accept(5s);
+                Socket conn = TestConnectionCount::acceptOwn(client.server, 5s);
                 on_exit conn.close();
                 hash<auto> hdr = readHeader(conn, reader);
                 assertEq(200, hdr.status_code, label);
@@ -215,7 +217,7 @@ class SocketTransferEncodingFramingTest inherits QUnit::Test {
                 string label = sprintf("%s: %y", status, field);
                 hash<auto> client = startClient("HTTP/1.1 " + status + "\r\n" + field + "\r\n");
                 on_exit client.done.dec();
-                Socket conn = client.server.accept(5s);
+                Socket conn = TestConnectionCount::acceptOwn(client.server, 5s);
                 on_exit conn.close();
                 hash<auto> hdr = conn.readHTTPHeader(5s);
                 assertEq(status.toInt(), hdr.status_code, label);
@@ -251,7 +253,7 @@ class SocketTransferEncodingFramingTest inherits QUnit::Test {
                     }
                     break;
                 }
-                if (!c) {
+                if (!c || TestConnectionCount::rejectForeign(c)) {
                     continue;
                 }
                 m.lock();

@@ -1,0 +1,654 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - async happy-eyeballs races over QUIC and TLS connections at the per-host connection limit, and the cancellation of a thread in their start
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    Tests that an async happy-eyeballs race (acquireConnectionAsync()) starts only when the pool of the origin has room
+    for its winner (qore#9003, qore#8896): the pool is checked with the lock of the races held, before any candidate is
+    created.
+    A pool that holds max_connections_per_host open connections (here connections leased for persistent sessions,
+    which the pooled fast path does not use) gives the caller HTTPCLIENT-CAPACITY-ERROR, or its pooled connection that
+    can take a request, and no candidate connects; a connection pooled after the fast path scanned the pool is given to
+    the caller.  Without the room check of acquireConnectionAsync() under the lock of the races (qore#8896,
+    0d398477db), the race started and its candidates connected beside the full pool, so the server saw more
+    connections from the manager than the limit (the winner was then closed, as the pool was full); the cases that
+    fill the pool after the pooled fast path scanned it also fail when the check is made before that lock.
+
+    The server (AsyncRaceTestServer) counts the TCP connections that it accepted and the highest number open at once.
+    It selects only HTTP/1.1 with ALPN, so the HTTP/2 candidate fails after its TLS handshake and the race starts an
+    HTTP/1.1 candidate, which wins; the HTTP/3 candidate stays connecting (its datagrams are received and never read).
+    The order of the steps is set with the step hook of the async races and the lock wait controls of a debug build of
+    the library (no timing): a caller is held in its wait for the lock of the races while the pool is filled, and a
+    thread is cancelled in the hook before the check of the room for the winner and at the start of the race.
+
+    Also tested: a race that starts with room pools its winner and closes its losers, which count against nothing, so a
+    later caller at the limit gets the winner; a cancelled start leaves no race, claim or candidate behind.
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}"
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+# the gated server of the races
+%requires AsyncRaceTestServer
+
+%exec-class HttpClientAsyncRacePoolLimitTest
+
+#! Gives the test the race state of the manager, its pool and the connections that it made
+class RacePoolManager inherits HttpClientConnectionManager {
+    private:internal {
+        #! guards @ref made
+        Mutex made_lock();
+        #! connection ID -> every connection that the manager created or submitted itself
+        hash<string, HttpClientConnection> made = {};
+    }
+
+    constructor(hash<HttpClientConnectionManagerOptions> opts) : HttpClientConnectionManager(opts) {
+    }
+
+    #! Returns the connections that the manager made, of the given protocol if any
+    list<HttpClientConnection> getMade(*string protocol) {
+        AutoLock al(made_lock);
+        return (select made.values() ?? (), !protocol || $1.getProtocol() == protocol) ?? ();
+    }
+
+    #! Records a connection created for a single connection, then returns it
+    private HttpClientConnection createConnection(hash<auto> url_info, string key, string protocol) {
+        HttpClientConnection conn = HttpClientConnectionManager::createConnection(url_info, key, protocol);
+        record(conn);
+        return conn;
+    }
+
+    #! Records a connection when it is submitted (the race candidates), then submits it
+    private submitConnectionToController(string key, HttpClientConnection conn, bool initial = True) {
+        record(conn);
+        HttpClientConnectionManager::submitConnectionToController(key, conn, initial);
+    }
+
+    private:internal record(HttpClientConnection conn) {
+        AutoLock al(made_lock);
+        made{string(conn.getConnectionId())} = conn;
+    }
+
+    #! Creates an HTTP/1.1 connection for the key and pools it, as a synchronous request that creates a connection does
+    /** The connection is not recorded in the connections that the manager made, and the protocol of the key is not
+        cached, so that an async caller still races
+    */
+    HttpClientConnection addPooledHttp1(string url) {
+        hash<auto> url_info = parseRequestUrl(url);
+        string key = getPoolKey(url_info);
+        HttpClientConnection conn = HttpClientConnectionManager::createConnection(url_info, key, "h1");
+        AutoWriteLock al(pool_lock);
+        if (!pool.hasKey(key)) {
+            pool{key} = ();
+        }
+        push pool{key}, conn;
+        conn.setControllerRef(controller);
+        HttpClientConnectionManager::submitConnectionToController(key, conn);
+        return conn;
+    }
+
+    #! Returns the lock of the async happy-eyeballs races
+    Mutex getAsyncRaceMutex() {
+        return async_race_lock;
+    }
+
+    #! Returns True if an async happy-eyeballs race for the key is in flight
+    bool hasAsyncRace(string key) {
+        AutoLock al(async_race_lock);
+        return async_races.hasKey(key);
+    }
+
+    #! Waits until nothing is in flight; returns True if nothing is in flight
+    bool waitInFlightDone(timeout to) {
+        return !in_flight.waitForZero(to);
+    }
+
+    #! Returns the claim of the creation of the key, if any
+    *int getClaim(string key) {
+        AutoLock al(create_mutex);
+        return creating{key};
+    }
+
+    #! Returns the connections in the pool of the key
+    list<HttpClientConnection> getPooled(string key) {
+        AutoReadLock al(pool_lock);
+        return pool{key} ?? ();
+    }
+
+    #! Returns the pool key of a URL
+    string getKey(string url) {
+        return getPoolKey(parseRequestUrl(url));
+    }
+
+    #! Returns True if HTTP/3 is available, so that an "auto" connection to an https URL runs a happy-eyeballs race
+    bool http3Available() {
+        return canUseHttp3();
+    }
+}
+
+class HttpClientAsyncRacePoolLimitTest inherits QUnit::Test {
+    public {
+        #! the bound of every wait, so that a race that does not end fails the test instead of hanging it
+        const GuardMs = 20000;
+
+        #! the connect timeout of the races, which must not end by themselves: longer than any wait of a case
+        const LongConnectTimeout = 60s;
+    }
+
+    private:internal {
+        #! guards @ref points
+        Mutex points_lock();
+        #! the points of the step hook reached for the key of the case
+        list<string> points = ();
+    }
+
+    constructor() : Test("HttpClientAsyncRacePoolLimitTest", "1.0") {
+        # the pool is full before the async caller starts: no race, no candidate (without the room check, the race
+        # connected beside it); a limit of one is covered by HttpClientRaceInPollOperation connectionLimitTest()
+        addTestCase("no race starts when the leased connections fill a limit of two", \testFullPool(), 2);
+        # the pool is filled after the pooled fast path scanned it, while the caller waits for the lock of the races
+        addTestCase("a leased connection pooled after the fast path fills the pool: no race starts",
+            \testFilledAfterFastPath(), (1, True));
+        addTestCase("a usable connection pooled after the fast path is given to the caller: no race starts",
+            \testFilledAfterFastPath(), (1, False));
+        addTestCase("with no limit, a race starts beside a connection leased after the fast path",
+            \testFilledAfterFastPath(), (0, True));
+        # general correctness checks of the paths around the room check, not regression cases of qore#9003 (neither
+        # the room check removed nor the check made before the lock of the races fails them): a race that starts with
+        # room pools its winner, and its losers count against nothing
+        addTestCase("a race in an empty pool at a limit of one pools its winner and closes its losers",
+            \testRaceWithRoom(), (1, 0));
+        addTestCase("a race beside a leased connection at a limit of two pools its winner and closes its losers",
+            \testRaceWithRoom(), (2, 1));
+        # cancellation; the cancellations at "scanned" and "claim" are general correctness checks (no race, claim or
+        # candidate is left), not regression cases of qore#9003
+        addTestCase("a cancellation before the check of the room for the winner leaves nothing behind",
+            \testCancelAt(), "scanned");
+        addTestCase("a cancellation at the start of a race with room leaves nothing counted against the limit",
+            \testCancelAt(), "claim");
+        addTestCase("a cancellation in the wait for the lock of the races at a full pool creates no connection",
+            \testCancelInLockWaitAtFullPool());
+        set_return_value(main());
+    }
+
+    #! The pool holds max_connections_per_host connections leased for persistent sessions: no race starts
+    /** The pooled fast path does not use a leased connection, so the caller reaches the start of the race.  Without
+        the room check of acquireConnectionAsync() under the lock of the races (qore#8896, 0d398477db), the race
+        started, its HTTP/2 and HTTP/1.1 candidates connected beside the leased connections (the server saw more
+        connections open than the limit), and its winner was closed, as the pool was full
+    */
+    testFullPool(int max) {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        RacePoolManager mgr = newManager(max);
+        on_exit mgr.closeAll();
+        checkRace(mgr);
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        list<HttpClientConnection> leased = addLeased(mgr, url, max);
+        assertEq(max, server.getTcpAccepted(), "the server accepted the leased connections");
+        recordPoints(key);
+        on_exit setStepHook();
+
+        hash<auto> rv = acquireAsync(mgr, url);
+        settle(mgr, rv);
+        # the server never sees more connections than the limit
+        assertNoRace(mgr, server, key, max);
+        assertEq("HTTPCLIENT-CAPACITY-ERROR", rv.err.err, sprintf("the caller gets the error of a full pool; got: %y",
+            rv.err ?? describe(rv)));
+        list<HttpClientConnection> in_pool = mgr.getPooled(key);
+        assertEq(max, in_pool.size(), "the pool holds the leased connections only");
+        foreach HttpClientConnection conn in (leased) {
+            assertTrue(inlist_hard(conn, in_pool), "the leased connection stays pooled");
+            assertEq(HttpClientConnectionState::Ready, conn.getConnectionState(), "the leased connection stays open");
+        }
+
+        # once a session ends, its connection takes the next caller, with no connection created
+        leased[0].setLeased(False);
+        rv = acquireAsync(mgr, url);
+        assertEq(NOTHING, rv.err, "the caller gets a connection");
+        assertEq(NOTHING, rv.notifier, "the connection is ready");
+        assertTrue(rv.conn === leased[0], "the caller gets the connection whose session ended");
+        assertNoRace(mgr, server, key, max);
+    }
+
+    #! The pool is filled after the pooled fast path of the caller scanned it, while the caller waits for the lock of
+    #! the races
+    /** The test holds the lock of the races; the caller scans the empty pool and waits for the lock, and the test pools
+        a connection then (leased for a session, or usable).  Without the room check of acquireConnectionAsync() under
+        the lock of the races (qore#8896, 0d398477db), or with that check made before the lock, the race started
+        whatever the pool held.
+
+        @param max the max_connections_per_host option (0: unlimited)
+        @param leased @ref True if the connection pooled is leased for a session
+    */
+    testFilledAfterFastPath(int max, bool leased) {
+        checkDebugging();
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        RacePoolManager mgr = newManager(max);
+        on_exit mgr.closeAll();
+        checkRace(mgr);
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+        recordPoints(key);
+        on_exit setStepHook();
+
+        Mutex m = mgr.getAsyncRaceMutex();
+        bool held = False;
+        Queue go();
+        Counter done(1);
+        *hash<auto> rv;
+        int tid = background sub () {
+            on_exit done.dec();
+            if (!go.get(GuardMs)) {
+                return;
+            }
+            rv = acquireAsync(mgr, url);
+        }();
+        on_exit {
+            go.push(False);
+            if (held) {
+                m.unlock();
+            }
+            done.waitForZero();
+        }
+
+        m.lock();
+        held = True;
+        call_function("dbg_lock_wait_arm", m, tid);
+        go.push(True);
+        call_function("dbg_lock_wait_wait", GuardMs);
+        # the caller has scanned the empty pool and waits for the lock of the races
+        HttpClientConnection pooled = mgr.addPooledHttp1(url);
+        assertTrue(pooled.waitForReady(GuardMs), "the pooled connection is ready");
+        if (leased) {
+            pooled.setLeased(True);
+        }
+        held = False;
+        m.unlock();
+        assertEq(0, done.waitForZero(GuardMs), "the caller ends");
+        settle(mgr, rv);
+
+        list<HttpClientConnection> in_pool;
+        if (!leased) {
+            # the caller gets the connection pooled since the fast path
+            assertNoRace(mgr, server, key, 1);
+            assertEq(NOTHING, rv.err, "the caller gets a connection");
+            assertTrue(rv.conn === pooled, "the caller gets the connection pooled since its fast path");
+            in_pool = mgr.getPooled(key);
+            assertEq(1, in_pool.size(), "the pool holds the connection only");
+        } else if (max) {
+            # the pool is full: no race starts
+            assertNoRace(mgr, server, key, 1);
+            assertEq("HTTPCLIENT-CAPACITY-ERROR", rv.err.err, sprintf("the caller gets the error of a full pool; "
+                "got: %y", rv.err ?? describe(rv)));
+            in_pool = mgr.getPooled(key);
+            assertEq(1, in_pool.size(), "the pool holds the leased connection only");
+        } else {
+            # with no limit, the race starts and pools its winner beside the leased connection
+            assertEq(NOTHING, rv.err, "the race starts");
+            assertTrue(inlist("claim", getPoints()), "the race started");
+            HttpClientConnection winner = checkRaceEnded(mgr, url, key, rv);
+            in_pool = mgr.getPooled(key);
+            assertEq(2, in_pool.size(), "the pool holds the leased connection and the winner");
+            assertTrue(inlist_hard(winner, in_pool), "the pool holds the winner");
+        }
+        assertTrue(inlist_hard(pooled, in_pool), "the connection pooled since the fast path stays pooled");
+        assertEq(HttpClientConnectionState::Ready, pooled.getConnectionState(), "it stays open");
+    }
+
+    #! A race that starts with room for its winner pools it and closes its losers, which count against nothing
+    /** A general correctness check of the path that the room check lets through, not a regression case of qore#9003
+
+        @param max the max_connections_per_host option
+        @param leased the number of connections leased for sessions in the pool before the race (fewer than \a max)
+    */
+    testRaceWithRoom(int max, int leased) {
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        RacePoolManager mgr = newManager(max);
+        on_exit mgr.closeAll();
+        checkRace(mgr);
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+        list<HttpClientConnection> leased_conns = addLeased(mgr, url, leased);
+
+        hash<auto> rv = acquireAsync(mgr, url);
+        assertEq(NOTHING, rv.err, "the race starts");
+        assertTrue(exists rv.notifier, "the caller waits for the race");
+        settle(mgr, rv);
+        HttpClientConnection winner = checkRaceEnded(mgr, url, key, rv);
+        list<HttpClientConnection> in_pool = mgr.getPooled(key);
+        assertEq(leased + 1, in_pool.size(), "the pool holds the leased connections and the winner");
+        assertEq(max, (select in_pool, !$1.isClosed() && !$1.isDraining()).size(), "the pool holds the limit");
+        foreach HttpClientConnection conn in (leased_conns) {
+            assertTrue(inlist_hard(conn, in_pool), "the leased connection stays pooled");
+        }
+        int accepted = server.getTcpAccepted();
+        # the HTTP/2 candidate and the HTTP/1.1 winner
+        assertEq(leased + 2, accepted, "the race's TCP candidates reached the server");
+
+        # at the limit, the next caller gets the pooled winner: the losers count against nothing
+        recordPoints(key);
+        on_exit setStepHook();
+        rv = acquireAsync(mgr, url);
+        assertEq(NOTHING, rv.err, "the caller gets a connection");
+        assertEq(NOTHING, rv.notifier, "the connection is ready");
+        assertTrue(rv.conn === winner, "the caller gets the pooled winner");
+        assertEq((), getPoints(), "no race starts");
+        assertEq(accepted, server.getTcpAccepted(), "no other connection reached the server");
+        hash<auto> resp = mgr.request(url, "GET", "/");
+        assertEq(200, resp.status_code, "a request is made on the winner");
+        assertEq(accepted, server.getTcpAccepted(), "no other connection reached the server");
+        hash<auto> stats = mgr.getStats();
+        assertEq(in_pool.size(), stats.total_connections, "the statistics count the connections of the pool");
+    }
+
+    #! A thread that starts a race is cancelled in the step hook at a point of the start, while the pool has room
+    /** A general correctness check, not a regression case of qore#9003.  The cancellation stays pending, and is
+        raised by the next cancellation point of the start.  At \c "scanned" (the pooled fast path found no connection,
+        before the pool is checked for room for the winner under the lock of the races) nothing has been created yet;
+        at \c "claim" (the race and its HTTP/3 candidate are registered) the race is ended with its candidate closed.
+        Either way no race, claim or open candidate is left, and a later caller at the limit of one starts a race that
+        pools its winner: the cancelled start left nothing counted against the limit
+
+        @param point the point of the step hook at which the thread is cancelled
+    */
+    testCancelAt(string point) {
+        checkDebugging();
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        RacePoolManager mgr = newManager(1);
+        on_exit mgr.closeAll();
+        checkRace(mgr);
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+
+        Queue reached();
+        Queue go();
+        setStepHook(sub (string hook_key, string hook_point) {
+            if (hook_key == key && hook_point == point) {
+                reached.push(gettid());
+                go.get(GuardMs);
+            }
+        });
+        on_exit setStepHook();
+
+        Counter done(1);
+        *hash<auto> rv;
+        background sub () {
+            on_exit done.dec();
+            # a thread that ends before it reaches the hook wakes the test
+            on_exit reached.push(-1);
+            rv = acquireAsync(mgr, url);
+            clear_thread_cancel();
+        }();
+        on_exit done.waitForZero();
+        # a thread held in the hook is let go before the test waits for it
+        on_exit go.push(True);
+
+        int tid = reached.get(GuardMs);
+        setStepHook();
+        assertTrue(tid > 0, sprintf("the caller reaches the %y point of the start of the race", point));
+        assertTrue(call_function("dbg_cancel_in_cancellable_wait", tid, "test cancel", GuardMs),
+            "the caller is cancelled in the wait of the hook");
+        assertEq(0, done.waitForZero(GuardMs), "the caller ends");
+        assertEq("THREAD-CANCELLED", rv.err.err, sprintf("the caller ends with THREAD-CANCELLED; got: %y",
+            rv.err ?? describe(rv)));
+
+        assertTrue(mgr.waitInFlightDone(GuardMs), "nothing is in flight");
+        assertFalse(mgr.hasAsyncRace(key), "no race is left");
+        assertEq(NOTHING, mgr.getClaim(key), "no claim is left");
+        assertEq((), mgr.getPooled(key), "nothing is pooled");
+        list<HttpClientConnection> made = mgr.getMade();
+        if (point == "scanned") {
+            assertEq((), made, "no candidate was created");
+        } else {
+            assertEq(1, made.size(), "only the HTTP/3 candidate was created");
+        }
+        foreach HttpClientConnection conn in (made) {
+            assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(),
+                sprintf("the %s candidate is closed", conn.getProtocol()));
+        }
+        assertEq(0, server.getTcpAccepted(), "no connection reached the server");
+
+        # a later caller starts a race and pools its winner at the limit of one
+        rv = acquireAsync(mgr, url);
+        assertEq(NOTHING, rv.err, "the race starts");
+        settle(mgr, rv);
+        HttpClientConnection winner = checkRaceEnded(mgr, url, key, rv);
+        assertEq(1, mgr.getPooled(key).size(), "the pool holds the winner");
+        assertEq(HttpClientConnectionState::Ready, winner.getConnectionState(), "the winner is ready");
+    }
+
+    #! A caller is cancelled in its wait for the lock of the races while the pool is full: no connection is created
+    testCancelInLockWaitAtFullPool() {
+        checkDebugging();
+        GatedHttp1Server server(GuardMs);
+        on_exit server.stop();
+        server.open();
+        RacePoolManager mgr = newManager(1);
+        on_exit mgr.closeAll();
+        checkRace(mgr);
+        string url = server.getUrl();
+        string key = mgr.getKey(url);
+        list<HttpClientConnection> leased = addLeased(mgr, url, 1);
+        recordPoints(key);
+        on_exit setStepHook();
+
+        Mutex m = mgr.getAsyncRaceMutex();
+        bool held = False;
+        Queue go();
+        Counter done(1);
+        *hash<auto> rv;
+        int tid = background sub () {
+            on_exit done.dec();
+            if (!go.get(GuardMs)) {
+                return;
+            }
+            rv = acquireAsync(mgr, url);
+            clear_thread_cancel();
+        }();
+        on_exit {
+            go.push(False);
+            if (held) {
+                m.unlock();
+            }
+            done.waitForZero();
+        }
+
+        m.lock();
+        held = True;
+        call_function("dbg_lock_wait_arm", m, tid);
+        go.push(True);
+        call_function("dbg_lock_wait_wait", GuardMs);
+        assertTrue(cancel_thread(tid, "test cancel"), "the caller is cancelled");
+        held = False;
+        m.unlock();
+        assertEq(0, done.waitForZero(GuardMs), "the caller ends");
+        assertEq("THREAD-CANCELLED", rv.err.err, sprintf("the caller ends with THREAD-CANCELLED; got: %y",
+            rv.err ?? describe(rv)));
+        assertNoRace(mgr, server, key, 1);
+        list<HttpClientConnection> in_pool = mgr.getPooled(key);
+        assertEq(1, in_pool.size(), "the pool holds the leased connection only");
+        assertTrue(in_pool[0] === leased[0], "the pool holds the leased connection");
+        assertEq(HttpClientConnectionState::Ready, leased[0].getConnectionState(), "the leased connection stays open");
+
+        # a caller that is not cancelled gets the error of the full pool, with no race
+        rv = acquireAsync(mgr, url);
+        settle(mgr, rv);
+        assertNoRace(mgr, server, key, 1);
+        assertEq("HTTPCLIENT-CAPACITY-ERROR", rv.err.err, sprintf("the caller gets the error of a full pool; got: %y",
+            rv.err ?? describe(rv)));
+    }
+
+    #! Checks that no race started: no candidate was created, no other connection reached the server, and nothing is
+    #! left behind
+    private assertNoRace(RacePoolManager mgr, GatedHttp1Server server, string key, int connections) {
+        assertTrue(server.getMaxTcpOpen() <= connections, sprintf("the server saw at most %d connections open at "
+            "once, the limit; it saw %d", connections, server.getMaxTcpOpen()));
+        assertEq(connections, server.getTcpAccepted(), "no other connection reached the server");
+        assertEq((), getPoints(), "no race was started");
+        assertEq((), mgr.getMade(), "no candidate was created");
+        assertTrue(mgr.waitInFlightDone(GuardMs), "nothing is in flight");
+        assertFalse(mgr.hasAsyncRace(key), "no race is in flight");
+        assertEq(NOTHING, mgr.getClaim(key), "no claim is left");
+    }
+
+    #! Checks that a race ended with its HTTP/1.1 winner pooled and its losers closed, and returns the winner
+    /** The caller tracked the HTTP/3 candidate, which lost the race; it acquires again and gets the pooled winner
+    */
+    private HttpClientConnection checkRaceEnded(RacePoolManager mgr, string url, string key, hash<auto> rv) {
+        assertTrue(mgr.waitInFlightDone(GuardMs), "the race ends");
+        assertFalse(mgr.hasAsyncRace(key), "the race has ended");
+        assertEq(NOTHING, mgr.getClaim(key), "the race's claim is released");
+        HttpClientConnection tracked = rv.conn;
+        assertEq("h3", tracked.getProtocol(), "the caller tracked the HTTP/3 candidate");
+        assertEq(HttpClientConnectionState::Closed, tracked.getConnectionState(), "the HTTP/3 candidate is closed");
+        assertTrue(tracked.lostRace(), "the HTTP/3 candidate lost the race");
+        list<HttpClientConnection> h1 = mgr.getMade("h1");
+        assertEq(1, h1.size(), "the race made one HTTP/1.1 candidate");
+        HttpClientConnection winner = h1[0];
+        foreach HttpClientConnection conn in (mgr.getMade()) {
+            if (conn !== winner) {
+                assertEq(HttpClientConnectionState::Closed, conn.getConnectionState(),
+                    sprintf("the %s candidate lost the race and is closed", conn.getProtocol()));
+                assertFalse(inlist_hard(conn, mgr.getPooled(key)), "a loser is not pooled");
+            }
+        }
+        *HttpClientConnection conn = rv.conn;
+        *EventNotifier n = mgr.acquireConnectionAsync(url, \conn);
+        assertEq(NOTHING, n, "the winner is ready");
+        assertTrue(conn === winner, "the caller gets the pooled winner");
+        assertTrue(inlist_hard(winner, mgr.getPooled(key)), "the winner is pooled");
+        return winner;
+    }
+
+    #! Adds connections leased for persistent sessions to the pool, and waits until they are ready
+    private list<HttpClientConnection> addLeased(RacePoolManager mgr, string url, int n) {
+        list<HttpClientConnection> rv = ();
+        for (int i = 0; i < n; ++i) {
+            HttpClientConnection conn = mgr.addPooledHttp1(url);
+            assertTrue(conn.waitForReady(GuardMs), "the pooled connection is ready");
+            conn.setLeased(True);
+            push rv, conn;
+        }
+        return rv;
+    }
+
+    #! Describes the result of acquireAsync() without an error: the protocol and state of the connection
+    private string describe(hash<auto> rv) {
+        return rv.conn
+            ? sprintf("%s connection %d in state %d, notifier: %y", rv.conn.getProtocol(), rv.conn.getConnectionId(),
+                rv.conn.getConnectionState(), exists rv.notifier)
+            : "no connection";
+    }
+
+    #! Calls acquireConnectionAsync() and returns its result: the connection, the notifier and the error, if any
+    private hash<auto> acquireAsync(RacePoolManager mgr, string url) {
+        *HttpClientConnection conn;
+        try {
+            *EventNotifier n = mgr.acquireConnectionAsync(url, \conn);
+            return {"conn": conn, "notifier": n};
+        } catch (hash<ExceptionInfo> ex) {
+            return {"conn": conn, "err": ex};
+        }
+    }
+
+    #! Waits for the notifier of an async caller, if any, so that a race that it waits for has ended
+    private settle(RacePoolManager mgr, *hash<auto> rv) {
+        if (*EventNotifier n = rv.notifier) {
+            assertTrue(mgr.getController().waitForNotifier(n, GuardMs, GuardMs), "the caller is woken");
+            n.acknowledge();
+        }
+    }
+
+    #! Records the points of the step hook of the async races reached for the key (a debug build of the library only)
+    /** The \c "scanned" point is not recorded: every async acquisition that the pooled fast path does not serve
+        reaches it, before the pool is checked for room for the winner of a race (qore#8896)
+    */
+    private recordPoints(string key) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        {
+            AutoLock al(points_lock);
+            points = ();
+        }
+        setStepHook(sub (string hook_key, string point) {
+            if (hook_key == key && point != "scanned") {
+                AutoLock al(points_lock);
+                push points, point;
+            }
+        });
+    }
+
+    #! Returns the points of the step hook reached for the key since recordPoints()
+    private list<string> getPoints() {
+        AutoLock al(points_lock);
+        return points;
+    }
+
+    #! Returns a manager for automatic protocol selection with HTTP/3
+    private RacePoolManager newManager(int max_connections_per_host) {
+        return new RacePoolManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "auto",
+            "accept_all_certs": True,
+            "connect_timeout": LongConnectTimeout,
+            "request_timeout": 60s,
+            "max_request_retries": 0,
+            "max_connections_per_host": max_connections_per_host,
+        });
+    }
+
+    #! Skips the case if HTTP/3 is not available, as there is no happy-eyeballs race then
+    private checkRace(RacePoolManager mgr) {
+        if (!mgr.http3Available()) {
+            testSkip("HTTP/3 is not available, so there is no happy-eyeballs race");
+        }
+    }
+
+    #! Skips the case without a debug build of the library, which has the step hook and the lock wait controls
+    private checkDebugging() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of the library for the async race step hook and the lock wait controls");
+        }
+    }
+
+    #! Sets the process-wide step hook of the async races, or removes it (a debug build of the library only)
+    private setStepHook(*code hook) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            return;
+        }
+        call_static_method("HttpClientIo::HttpClientConnectionManager", "dbgSetAsyncRaceStepHook", hook);
+    }
+}

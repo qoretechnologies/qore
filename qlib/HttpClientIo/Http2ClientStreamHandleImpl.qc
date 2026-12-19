@@ -181,9 +181,10 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
                 }
                 releaseReservationIfHeld();
                 throw "HTTPCLIENT-NOT-READY",
-                    "connection is not ready for async streaming request";
+                    "connection is not ready for async streaming request", getNotReadyArg();
             }
             timeout ready_wait = getReadyWait();
+            int wait_start = clock_get_monotonic_us();
             # resets the streaming state of the request when its wait for the connection ends it
             code reset = sub () {
                 AutoLock al(lock);
@@ -204,7 +205,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             if (!ready) {
                 reset();
                 # the reservation is released; the connection keeps connecting for other waiters (#6429, #6430)
-                throwConnectWaitExpired(ready_wait);
+                throwConnectWaitExpired(ready_wait, wait_start);
             }
         }
 
@@ -222,6 +223,8 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
 
         log(LoggerLevel::DEBUG, "starting streaming request: %s %s", method, http_client_diagnostic_target(path));
 
+        # test hook (a debug build of the library only; see HttpClientStreamHandle::dbgSetBeforeSubmitHook())
+        callBeforeSubmitHookIfSet();
         bool cancelled;
         try {
             cancelled = recordSubmittedStream(h2conn.submitRequestStreaming(method, path, headers, body,
@@ -278,6 +281,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         # Wait for connection to become ready if not already
         if (!conn.isReady()) {
             timeout ready_wait = getReadyWait();
+            int wait_start = clock_get_monotonic_us();
             # resets the streaming state of the request when its wait for the connection ends it
             code reset = sub () {
                 AutoLock al(lock);
@@ -296,7 +300,7 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             if (!ready) {
                 reset();
                 # the reservation is released; the connection keeps connecting for other waiters (#6429, #6430)
-                throwConnectWaitExpired(ready_wait);
+                throwConnectWaitExpired(ready_wait, wait_start);
             }
         }
 
@@ -537,8 +541,8 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
 
         @throw HTTPCLIENT-STATE-ERROR if not in streaming mode, the stream was not started or was cancelled, it is not
         yet established, or its request body is not streamed
-        @throw HTTPCLIENT-STREAM-CLOSED if the connection is closed, or if the
-        server has already closed the stream, for example with
+        @throw HTTPCLIENT-STREAM-CLOSED if the connection is closed (whether at entry or while sending, with any
+        recorded connection error in \c ex.arg), or if the server has already closed the stream, for example with
         \c RST_STREAM(NO_ERROR) after sending its complete response before the
         request was complete (RFC 9113 section 8.1); the response can still be
         read with @ref readData()
@@ -599,17 +603,20 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
         # Check connection state (lock-free atomic read) AFTER the stream-level
         # checks.  The underlying H2 connection may have been closed (TCP
         # reset) while the stream handle's state is still Open.  Catching this
-        # here produces a clean HTTPCLIENT-STREAM-CLOSED instead of the opaque
-        # HTTP2-STATE-ERROR from sendStreamData().  A draining connection (the
-        # server sent GOAWAY) still completes the streams in progress (RFC 9113
-        # section 6.8), so their requests can still be sent.
+        # here (and translating HTTP2-CONNECTION-CLOSED in the catch block
+        # below) produces a consistent HTTPCLIENT-STREAM-CLOSED regardless of
+        # whether the I/O thread has recorded the close yet (qore#9387).  A
+        # draining connection (the server sent GOAWAY) still completes the
+        # streams in progress (RFC 9113 section 6.8), so their requests can
+        # still be sent.
         if (h2conn.isClosed()) {
             if (end_stream && data.empty()) {
                 return;
             }
             throw "HTTPCLIENT-STREAM-CLOSED",
                 sprintf("cannot send data: H2 connection closed (state: %y)",
-                    h2conn.getConnectionState());
+                    h2conn.getConnectionState()),
+                h2conn.getPollOperation().getError();
         }
 
         # trailers end the request body in place of an empty end-of-stream DATA frame
@@ -634,6 +641,12 @@ public class Http2ClientStreamHandle inherits HttpClientStreamHandle {
             if (trailers && ex.err == "HTTP2-FLOW-CONTROL") {
                 AutoLock al(lock);
                 send_trailers = trailers;
+            }
+            if (ex.err == "HTTP2-CONNECTION-CLOSED") {
+                if (end_stream && data.empty()) {
+                    return;
+                }
+                throw "HTTPCLIENT-STREAM-CLOSED", sprintf("cannot send data: %s", ex.desc), ex.arg;
             }
             if (ex.err == "HTTP2-STREAM-CLOSED") {
                 throw "HTTPCLIENT-STREAM-CLOSED", sprintf("cannot send data: stream %d was closed by the server",

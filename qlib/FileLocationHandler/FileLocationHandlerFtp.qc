@@ -101,7 +101,8 @@ class FileLocationHandlerFtpPollOperation inherits Qore::AbstractPollOperation<a
         # NAMED-CALL-NOT-SUPPORTED, as the signature is not resolved at parse time
         # without ssl_verify_cert, the process-wide TLS verification mode applies (qore#8721)
         op = new FtpClientIo::FtpClientPollOperation(url_info.host, url_info.port ?? DefaultFtpPort, secure,
-            secure, url_info.username, url_info.password, NOTHING, ssl_verify_cert);
+            secure, decode_url_userinfo(url_info.username, False, "FTP-URL-ERROR"),
+            decode_url_userinfo(url_info.password, True, "FTP-URL-ERROR"), NOTHING, ssl_verify_cert);
     }
 
     #! Returns the goal of the operation
@@ -254,7 +255,10 @@ class FileLocationHandlerFtp inherits AbstractFileLocationHandler {
     */
     private Qore::AbstractPollOperation getIoPollerForLocationImpl(string scheme, string location,
             *hash<auto> opts) {
-        return new FileLocationHandlerFtpPollOperation(scheme, location, opts.ssl_verify_cert);
+        # the value is read only as a boolean value, as for a location string (qore#8909)
+        return new FileLocationHandlerFtpPollOperation(scheme, location, exists opts.ssl_verify_cert
+            ? location_bool_option(scheme + "://" + location, "ssl_verify_cert", opts.ssl_verify_cert)
+            : NOTHING);
     }
 
     #! Returns a stream reader for the file's data at the given location
@@ -376,9 +380,11 @@ class FileLocationHandlerFtp inherits AbstractFileLocationHandler {
             throw "LOCATION-ERROR", sprintf("FTP location %y missing file path", get_masked_url(location));
         }
         FtpClient f(url: location);
-        # without ssl_verify_cert, the process-wide TLS verification mode applies (qore#8721)
+        # without ssl_verify_cert, the process-wide TLS verification mode applies (qore#8721); the value is read only
+        # as a boolean value, as for a location string: by truthiness, an empty list, 0.0 or "0" turned
+        # verification off (qore#8909)
         if (exists opts.ssl_verify_cert) {
-            f.setSslVerifyCert(opts.ssl_verify_cert.toBool());
+            f.setSslVerifyCert(location_bool_option(location, "ssl_verify_cert", opts.ssl_verify_cert));
         }
         f.connect();
         string dir = dirname(url_info.path);

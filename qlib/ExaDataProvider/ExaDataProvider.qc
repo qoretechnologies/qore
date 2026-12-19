@@ -53,6 +53,23 @@ public class ExaDataProviderCommon inherits DataProvider::AbstractDataProvider {
                     }),
                 "desc": "The REST client object to use",
             },
+            "tls_options": <DataProviderOptionInfo>{
+                "display_name": "TLS options",
+                "short_desc": "The TLS client options of the REST client that the data provider creates",
+                "type": AbstractDataProviderTypeMap."*hash",
+                "desc": "The TLS client options of the REST client that the data provider creates when no `restclient` "
+                    "is given: "
+                    "`ssl_verify_cert`, `ssl_verify_mode`, `accept_all_certs`, `ssl_ca_file`, `ssl_ca_path`, "
+                    "`ssl_trust_store`, `ssl_pinned_cert`, `ssl_cert_path`, `ssl_cert_data`, `ssl_cert_der`, "
+                    "`ssl_key_path`, `ssl_key_data`, `ssl_key_der` and `ssl_key_password` (see "
+                    "`HttpClientIo::HttpClientTlsOptions`); other keys are ignored, and an option with a value of "
+                    "the wrong type raises `HTTPCLIENT-OPTION-ERROR`, which names the option but not its value.  "
+                    "The settings apply to the origin of the client's URL: a request of the client to another origin "
+                    "(ex: a redirect) verifies its server with the trust options only; without a verification setting, "
+                    "the server's TLS certificate and host name are verified "
+                    "as the process-wide TLS verification mode says, which verifies them by default",
+                "sensitive": True,
+            },
         };
     }
 
@@ -73,10 +90,12 @@ public class ExaDataProviderCommon inherits DataProvider::AbstractDataProvider {
                 throw "CONSTRUCTOR-ERROR",
                     "missing required 'apikey' argument for Exa API communication";
             }
+            # the TLS client options of the tls_options option; the server's TLS certificate and host name are
+            # verified unless they opt out (qore#9130)
             rest = new ExaRestClient::ExaRestClientIo({
                 "url": copts.url,
                 "apikey": copts.apikey,
-            });
+            } + HttpClientIo::http_client_tls_client_options(copts.tls_options));
         }
     }
 }
@@ -115,10 +134,19 @@ public class ExaDataProvider inherits RestSchemaActions::RestSchemaActionSetData
 
     #! Returns a client built from constructor options
     private static ExaRestClient::ExaRestClientIo getClient(*hash<auto> options) {
+        # the tls_options option is checked here, as the options are checked after the client is created: a
+        # value that is not a hash is refused without the value, which can hold secrets (qore#9130)
+        if (exists options.tls_options && options.tls_options.typeCode() != NT_HASH) {
+            throw "OPTION-VALUE-ERROR", sprintf("option \"tls_options\" of type \"*hash\" cannot be assigned a "
+                "value of type %y", options.tls_options.type());
+        }
         if (options.restclient) {
             return options.restclient;
         }
-        return new ExaRestClient::ExaRestClientIo(options - "restclient");
+        # the TLS client options of the tls_options option; the server's TLS certificate and host name are verified
+        # unless they opt out (qore#9130)
+        return new ExaRestClient::ExaRestClientIo(options - ("restclient", "tls_options")
+            + HttpClientIo::http_client_tls_client_options(options.tls_options));
     }
 }
 

@@ -1,0 +1,105 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run qore in each execution mode, qcc and its executables in child processes
+# test-platform: macos - the list element readers of the JIT and of AOT code in qcc executables and their reference counts
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%exec-class IRIndexedReadScalarTest
+
+/*  The list element readers of compiled code (qore_rt_list_index_access_compat() for an indexed read,
+    qore_rt_list_get_value() for the map of a typed list) return an inline element as the list holds it, without
+    taking a reference, and an element with an owner (a node, an opaque reference, an enum value, a weak reference,
+    which reads as its target) with a reference of the caller's (#5578).  The fixture's reads of each container type
+    and element representation, with negative and out-of-range indexes, must give the AST interpreter's results in
+    each mode and in qcc executables.
+*/
+class IRIndexedReadScalarTest inherits QUnit::Test {
+    private {
+        string qore = realpath(TestInterpreter::qore_interpreter());
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        # the build's qcc (TestInterpreter: the environment's, the one next to the interpreter, or the PATH's)
+        *string qcc = TestInterpreter::qcc_compiler();
+        string source = get_script_dir() + "/IRIndexedReadScalar.qr";
+        #! the AST interpreter's output of the fixture, once it is known
+        *string ast_output;
+    }
+
+    constructor() : Test("list element reads of inline and owned values", "1.0", \ARGV) {
+        addTestCase("each execution mode gives the AST interpreter's results", \checkModes());
+        addTestCase("qcc executables give the AST interpreter's results", \checkQcc());
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command, checks that it succeeds and returns its result
+    private hash<ExecModeHarness::ModeRunResult> runResult(list<string> args, string prefix = "") {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + "LD_LIBRARY_PATH="
+            + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
+            + " QORE_JIT_SYNC_COMPILE=1 QORE_IR_THRESHOLD=1 QORE_JIT_THRESHOLD=1 "
+            + (map quote($1), args).join(" "), NOTHING, "QORE_JIT_TIMING=1");
+        assertEq(0, r.rc, r.out);
+        return r;
+    }
+
+    #! runs a command, checks that it succeeds and returns its output
+    private string run(list<string> args, string prefix = "") {
+        return runResult(args, prefix).out;
+    }
+
+    #! returns the AST interpreter's output of the fixture, which it runs once
+    private string getExpected() {
+        if (exists ast_output) {
+            return ast_output;
+        }
+        string out = run((qore, "--exec-mode=ast", source));
+        # the fixture reads each container type and each element representation
+        assertRegex("\nlist:\\[1, 2\\]\n", out, "the fixture reads a list element");
+        assertRegex("\n\\[\"short\\|\", \"a string longer than inline storage\\|\", \"é\\|\", \"\\|\"\\]\n", out,
+            "the fixture maps a list of strings");
+        ast_output = out;
+        return out;
+    }
+
+    private checkModes() {
+        string expected = getExpected();
+        foreach string mode in (("ir", "jit", "tiered")) {
+            hash<ExecModeHarness::ModeRunResult> r = runResult((qore, "--exec-mode=" + mode, "--enable-debug",
+                source));
+            assertEq(expected, r.out, mode);
+            # jit and tiered must run the reads in native code, which calls the list element readers; ir must not
+            # compile to native code
+            ExecModeHarness::check_native(r);
+        }
+    }
+
+    private checkQcc() {
+        if (!qcc) {
+            testSkip("no qcc: none in the environment, next to the interpreter or in the PATH");
+        }
+        string compiler = qcc;
+        string expected = getExpected();
+        TmpDir dir("qore-index-scalar-");
+        foreach string level in (("-O0", "-O3")) {
+            foreach string prefix in (("", "QORE_AOT_EH=1 ", "QORE_AOT_NO_DEBUG_INFO=1 ",
+                    "MAKEFLAGS= QCC_JOBS=4 QCC_SPLIT_THRESHOLD=1 ")) {
+                string executable = dir.path + "/fixture";
+                string ir = run((compiler, level, "--strip-source", "-o", executable, source),
+                    prefix + "QORE_DUMP_LLVM_IR=1 ");
+                # the fixture's reads are made by the list element readers of compiled code
+                assertRegex("call i64 @qore_rt_list_index_access_compat\\(", ir, prefix + level + ": indexed read");
+                assertRegex("call i64 @qore_rt_list_get_value\\(", ir, prefix + level + ": typed list map");
+                assertEq(expected, run((executable,)), prefix + level);
+            }
+        }
+    }
+}

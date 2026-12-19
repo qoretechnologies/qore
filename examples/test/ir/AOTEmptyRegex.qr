@@ -6,7 +6,7 @@
 %modern
 
 # An empty regular expression pattern matches the empty string at every position of the subject; a global
-# substitution with an empty pattern raises an exception for a subject that is not empty.
+# substitution with an empty pattern replaces it at every position, as in Perl (qore#8957).
 
 class Holder {
     public {

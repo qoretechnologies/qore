@@ -73,6 +73,7 @@ cannot deadlock with a thread that keeps to the order.
 | 400 | thread counters (`thread_counter`, `tp_thread_counter`) | ACQUIRE | thread list, condition waker (cancellable waits) |
 | 450 | module locks whose holders check for cancellation (`QFR_MODULE_CANCELLABLE`: the sshutil registry) | ACQUIRE | thread list, leaf locks |
 | 470 | the entries of threads into the quiescent waits of type retirement (`qore_type_wait_entry_lock`, debug builds only; its condition is initialized again in the child) | ACQUIRE | thread list |
+| 480 | exit admission gate (`exit_admission->m`, qore#8294): a thread that `exit()` does not count allocates its TID with it held | ACQUIRE | thread list |
 | 500 | thread list (`thread_list.lck`) | ACQUIRE | condition waker, stack lock |
 | 510 | condition waker (`cond_waker.lck`) | ACQUIRE | — |
 | 520 | stack lock (`stack_lck`) | ACQUIRE | — (only `pthread_create()`) |
@@ -85,7 +86,7 @@ cannot deadlock with a thread that keeps to the order.
 | 1020 | the registry of the generic caches by the types their keys name (`QoreGenericCacheRegistry`), taken with the complex types lock held | ACQUIRE | the locks of the caches (one per object, not registered) |
 | 1025 | the stripes of the locks of the caches of generics that belong to one object each (`qore_cache_stripe_lock()`): the cache of the concrete declarations of a generic hashdecl, the specialized IR of a user variant and the extended type counts of an IR type profile, taken with the generic cache registry's lock held | ACQUIRE | — |
 | 1030 | the registry of the epoch holds of type retirement (`QoreTypeEpochHold`), taken with the JIT's background queue lock held | ACQUIRE | — |
-| 1040 | the debug registries of the live types and declarations (debug builds only), taken whenever a type or a declaration is created or destroyed | ACQUIRE | — |
+| 1040 | the debug registries of the live types and declarations (debug builds only), taken whenever a type or a declaration is created or destroyed; and the debug holds of the retirement and free of declarations (`type_retirement_hold`, debug builds only, taken with no type lock held; its condition is initialized again in the child) | ACQUIRE | — |
 | 1100 | LLVM target initialization (`qore_llvm_initialize_targets()`): held while LLVM registers its targets, once per process | ACQUIRE | — |
 | 1500 | environment (`SystemEnvironment`) | ACQUIRE | the secret key of the keyed hashes (1600), debug output, allocation tracking |
 | 1550 | the close-on-exec window of the pipes (`qore_cloexec_window` in `lib/QoreFile.cpp`, qore#8595): a POSIX read-write lock held shared only between `pipe()` and the `fcntl()` calls that make the ends close-on-exec where the running system has no `pipe2()` (macOS before 27), exclusively by the prepare handler and by the library's own `posix_spawn()` and `exec()` calls (`QoreCloexecWindowSpawnHelper`, after the environment lock); see "The close-on-exec window of pipes" | ACQUIRE (exclusive) | — |
@@ -482,7 +483,9 @@ Besides the locks:
 - **Thread counters**: `thread_counter` and `tp_thread_counter` keep only the forking thread's share
   (`qore_thread_counter_share`, `qore_tp_thread_counter_share`: its own run, and the ThreadPool task it runs), so
   that the end of the child's Programs and `qore_cleanup()` do not wait for threads that do not exist.
-- **Programs**: each Program's locks are initialized again (also its parse options mutex), its thread counts keep only
+- **Programs**: each Program's locks are initialized again (also its parse options mutex and its root namespace's
+  `QoreRuntimeNamespaceLock`, preserving a recursive write lock held by the forking thread, along with
+  `staticSystemNamespace`'s lock), its thread counts keep only
   the forking thread, and parse ownership held by another thread is released; the count of the calls in progress into
   its debug program keeps only those of the forking thread (`QoreForkCountedHold`), and the count of the copies in
   progress of its external data only the forking thread's copies (`ExtDataCopyFrame`, `getOwnExtDataCopies()`).  The

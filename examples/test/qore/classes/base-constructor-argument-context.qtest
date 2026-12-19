@@ -1,0 +1,74 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class BaseConstructorArgumentContextTest
+
+class Receiver {
+    public {
+        string value;
+    }
+
+    constructor(string v) {
+        value = v;
+    }
+}
+
+class Helpers {
+    private:hierarchy static string decorate(string v) {
+        return "static:" + v;
+    }
+
+    private:hierarchy string wrap(string v) {
+        return "instance:" + v;
+    }
+}
+
+# The argument belongs to the subclass, even when the helper comes from a different parent (qore#9518).
+class ReceiverFirst inherits Receiver, Helpers {
+    constructor(string v) : Receiver(Helpers::decorate(Helpers::wrap(v))) {
+    }
+}
+
+class HelpersFirst inherits Helpers, Receiver {
+    constructor(string v) : Receiver(Helpers::wrap(Helpers::decorate(v))) {
+    }
+}
+
+class BaseConstructorArgumentContextTest inherits QUnit::Test {
+    constructor() : QUnit::Test("BaseConstructorArgumentContextTest", "1.0", \ARGV) {
+        addTestCase("hierarchy methods in both parent orders", \testHierarchy());
+        addTestCase("private access is checked from the subclass", \testPrivate());
+        set_return_value(main());
+    }
+
+    testHierarchy() {
+        assertEq("static:instance:a", (new ReceiverFirst("a")).value);
+        assertEq("instance:static:b", (new HelpersFirst("b")).value);
+    }
+
+    testPrivate() {
+        foreach string modifier in ("static ", "") {
+            Program p(PO_NEW_STYLE | PO_STRONG_ENCAPSULATION);
+            assertThrows("PARSE-EXCEPTION", "hidden", \p.parse(), ("
+                class A {
+                    constructor(string v) {}
+                    private:internal " + modifier + "string hidden() { return \"x\"; }
+                }
+                class B inherits A {
+                    constructor() : A(A::hidden()) {}
+                }", "private-base-helper"));
+        }
+        # Plain private is hierarchy-visible, but a class outside the hierarchy cannot call it.
+        Program unrelated(PO_NEW_STYLE | PO_STRONG_ENCAPSULATION);
+        assertThrows("PARSE-EXCEPTION", "hidden", \unrelated.parse(), ("
+            class Other { private static string hidden() { return \"x\"; } }
+            class A { constructor(string v) {} }
+            class B inherits A { constructor() : A(Other::hidden()) {} }", "unrelated-helper"));
+    }
+}

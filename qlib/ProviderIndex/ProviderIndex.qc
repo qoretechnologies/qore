@@ -709,7 +709,8 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         index.failuremap = getFailureMap(qualification_report.unavailable, module_names);
         reportFailureMapDiagnostics(index.failuremap);
         # The scheme registry and data-provider catalog hold their registration locks across the O(1) revision
-        # checks and atomic file replacement, so neither can invalidate qualification between check and write.
+        # checks and atomic file replacement, so neither can invalidate qualification between check and write (the
+        # callers here are trusted: see publishStableRegistrySnapshot() for restricted callers, qore#9320).
         hash<auto> rv = ConnectionSchemeCache::publishStableRegistrySnapshot(
             scheme_registry_revision, hash<auto> sub () {
                 return DataProviderActionCatalog::publishQualifiedDiscovery(
@@ -963,6 +964,15 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         }
     }
 
+%ifdef QoreDebug
+    #! Counts occupied suffixes encountered while normalizing the keys of this hash (debug builds only)
+    static int dbgCountSuffixCollisions(hash<auto> value) {
+        Counter collisions(0);
+        normalizeHashKeys(value, False, collisions);
+        return collisions.getCount();
+    }
+%endif
+
     #! Normalizes hash keys to valid UTF-8 and transforms values without renaming keys that are already valid UTF-8
     /** Keys that are already valid UTF-8 keep their exact names; keys that require UTF-8 conversion or sanitization
         are added afterwards, and any collision with an existing key is disambiguated with a \c "#N" suffix using a
@@ -974,7 +984,12 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
 
         @return a new hash with valid UTF-8 keys and transformed values
     */
+%ifdef QoreDebug
+    private:internal static hash<auto> normalizeHashKeys(hash<auto> value, bool plain_data,
+            *Counter collisions = NOTHING) {
+%else
     private:internal static hash<auto> normalizeHashKeys(hash<auto> value, bool plain_data) {
+%endif
         hash<auto> rv = {};
         list<hash<auto>> deferred = ();
         # First pass: keep keys that are already valid UTF-8 unchanged so they are never renamed by an invalid key
@@ -997,6 +1012,11 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
             if (rv.hasKey(key)) {
                 int suffix = next_suffix{base} ?? 1;
                 while (rv.hasKey(sprintf("%s#%d", base, suffix))) {
+%ifdef QoreDebug
+                    if (collisions) {
+                        collisions.inc();
+                    }
+%endif
                     ++suffix;
                 }
                 key = sprintf("%s#%d", base, suffix);
@@ -2123,8 +2143,9 @@ exit(ProviderIndex::runIndexWorker(ARGV[0]));
         }
 
         # the staging directory is in the index directory, so worker output never crosses file systems
-        string staging_dir = sprintf("%s%s.qore-index-build-%d-%d", getWritableIndexDir(), DirSep, getpid(),
-            clock_getmicros());
+        # a random suffix, not the PID, which is external information that the calling code may not read (qore#9153)
+        string staging_dir = sprintf("%s%s.qore-index-build-%s-%d", getWritableIndexDir(), DirSep,
+            get_random_bytes(8).toHex(), clock_getmicros());
         mkdir(staging_dir, 0700);
         on_exit removeStagingDir(staging_dir);
 

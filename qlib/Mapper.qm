@@ -24,6 +24,7 @@
 
 # minimum required Qore version
 %requires qore >= 1.19.2
+%requires Logger >= 1.3
 
 # require type definitions everywhere
 
@@ -36,10 +37,10 @@
 %requires(reexport) MapperUtil
 
 # supports using the DataProvider module to describe input and output records
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.19
 
 module Mapper {
-    version = "1.8";
+    version = "1.10";
     desc = "user module providing basic data mapping infrastructure";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -350,7 +351,40 @@ m.mapData(input1);           # output record hash date_begin = start_date = time
 /** @page mapperrelnotes Release Notes
 
 
+    @section mapperv1_10 Mapper v1.10
+    - the duplicate record and its existing record are logged masked, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+
+    @section mapperv1_9 Mapper v1.9
+    - a tenant of an isolation domain can construct a mapper: the record and field types that the mapper builds for
+      it are built in a tenant build scope and belong to the tenant; the module requires DataProvider 3.19
+      (<a href="https://github.com/qoretechnologies/qore/issues/9189">issue 9189</a>)
+
     @section mapperv1_8 Mapper v1.8
+    - the errors of a mapper describe an option key, a key of a field's map hash, an output or input field name, or
+      an input row or value (\c STRING-TOO-LONG, \c MAPPER-FIELD-LIST-ERROR and the errors of a field's type) that
+      is not valid in its encoding instead of giving its invalid bytes; the module requires DataProvider 3.14
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the constructor raises \c MAP-ERROR, as documented, for an output field name that is not valid in its
+      encoding where the name is checked for a field path or against the output fields, instead of
+      \c INVALID-ENCODING
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the errors of the constructor's options, of the input and output providers' names, of the defined input and
+      output fields, of a field's map hash and its runtime keys and their types, of the deprecated runtime methods, of
+      a batch given to @ref Mapper::Mapper::mapBulk() "Mapper::mapBulk()", of a field's code or runtime key handler,
+      of a struct path in a type error and the mapper's name in its errors describe a name or a value that is not
+      valid in its encoding instead of giving its invalid bytes; such an input field name, and such a field type or
+      type of a runtime key that is compared with another key's type or with a key's value, raises \c MAP-ERROR
+      instead of \c INVALID-ENCODING or \c ENCODING-CONVERSION-ERROR, and such a \c "*" value type of a runtime key
+      no longer accepts a key without a value
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - the error for two runtime keys of a field with the same unique role gives the field's mapping hash, which it
+      gave as \c null
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
+    - a type name that is not valid in its encoding, of an input or output field or returned by a runtime key,
+      raises \c UNKNOWN-TYPE with the name described, as an unknown type name does, instead of
+      \c INVALID-ENCODING, \c ENCODING-CONVERSION-ERROR or an \c UNKNOWN-TYPE error with its invalid bytes
+      (<a href="https://github.com/qoretechnologies/qore/issues/9006">issue 9006</a>)
     - the bulk paths of @ref Mapper::Mapper::runAutonomous() "Mapper::runAutonomous()" and
       @ref Mapper::Mapper::mapAutoInput() "Mapper::mapAutoInput()" map each record of a block of records with no
       fields, which a bulk reader gives as a list of empty hashes
@@ -978,7 +1012,37 @@ Mapper mapv(DataMap);
     }
 
     private static AbstractDataProviderType getOutputType(hash<auto> hdesc, *hash<auto> mapdesc, *hash<auto> global_options, *bool has_default_value) {
+        if (!SandboxManager::isSandboxed()) {
+            return Mapper::getOutputTypeIntern(hdesc, mapdesc, global_options, has_default_value);
+        }
+        return Mapper::runTenantTypeBuild(AbstractDataProviderType sub () {
+            return Mapper::getOutputTypeIntern(hdesc, mapdesc, global_options, has_default_value);
+        });
+    }
+
+    #! Runs a build of the types and fields of the mapper's records in a tenant build scope (qore#9189)
+    /** The types and fields that the build creates for the tenant of an isolation domain that called the module's
+        code belong to that tenant, which can complete them, as for the type builds of the schema modules (see
+        @ref DataProvider::AbstractDataProviderType::runTenantTypeBuild() "AbstractDataProviderType::runTenantTypeBuild()");
+        the types that the module keeps for every caller are never built in a scope, and the build of other callers
+        runs as before.  The build runs directly for code that no sandbox governs.
+
+        @param build the build
+
+        @return the value that \a build returns
+    */
+    private:internal static auto runTenantTypeBuild(code build) {
+        # a build that runs within a build that the module started in the same call is part of it: a build is not
+        # nested in a scope
+        if (!SandboxManager::isSandboxed() || AbstractDataProviderType::inTenantTypeBuild()) {
+            return build();
+        }
+        return AbstractDataProviderType::runTenantTypeBuild(build);
+    }
+
+    private static AbstractDataProviderType getOutputTypeIntern(hash<auto> hdesc, *hash<auto> mapdesc, *hash<auto> global_options, *bool has_default_value) {
         *string fieldtype = hdesc.type ?? mapdesc.type;
+        Mapper::checkTypeNameEncoding(fieldtype);
         hash<auto> field_options;
         # use += here to ensure that field_options stays "hash<auto>"
         field_options += {
@@ -1043,6 +1107,16 @@ Mapper mapv(DataMap);
 
     private static hash<string, AbstractDataField> getInputFromHashIntern(hash<auto> input,
             *reference<bool> structured_input) {
+        # a closure cannot hold a reference: the build gives the fields and the flag
+        hash<auto> rv = SandboxManager::isSandboxed() ? Mapper::runTenantTypeBuild(auto sub () {
+            return Mapper::getInputFromHashBuild(input);
+        }) : Mapper::getInputFromHashBuild(input);
+        structured_input = rv.structured;
+        return rv.fields;
+    }
+
+    private static hash<auto> getInputFromHashBuild(hash<auto> input) {
+        bool structured_input = False;
         HashDataType input_data();
         foreach hash<auto> h in (input.pairIterator()) {
             switch (h.value.typeCode()) {
@@ -1061,15 +1135,25 @@ Mapper mapv(DataMap);
                         continue;
                     }
                     # continue to default and throw an exception
-                default: throw "INPUT-OPTION-ERROR", sprintf("\"input\" key %y value has type %y (value %y); "
-                    "expecting \"hash\"", h.key, h.value.type(), h.value);
+                default: throw "INPUT-OPTION-ERROR", sprintf("\"input\" key %s value has type %y (value %s); "
+                    "expecting \"hash\"", DataProvider::AbstractDataProvider::getErrorName(h.key), h.value.type(), DataProvider::AbstractDataProvider::getErrorValue(h.value));
             }
         }
-        return input_data.getFields();
+        return {"fields": input_data.getFields(), "structured": structured_input};
     }
 
     private static hash<string, AbstractDataField> getOutputFromHashIntern(hash<auto> output, *hash<auto> mapv,
             *hash<auto> global_options, *reference<bool> structured_output) {
+        hash<auto> rv = SandboxManager::isSandboxed() ? Mapper::runTenantTypeBuild(auto sub () {
+            return Mapper::getOutputFromHashBuild(output, mapv, global_options);
+        }) : Mapper::getOutputFromHashBuild(output, mapv, global_options);
+        structured_output = rv.structured;
+        return rv.fields;
+    }
+
+    private static hash<auto> getOutputFromHashBuild(hash<auto> output, *hash<auto> mapv,
+            *hash<auto> global_options) {
+        bool structured_output = False;
         HashDataType output_data();
         foreach hash<auto> h in (output.pairIterator()) {
             if (h.value === True || !exists h.value) {
@@ -1092,13 +1176,13 @@ Mapper mapv(DataMap);
                     oh = h.value;
                     break;
                 default:
-                    throw "OUTPUT-OPTION-ERROR", sprintf("\"output\" key %y value has type %y (value %y); "
-                        "expecting \"hash\"", h.key, h.value.type(), h.value);
+                    throw "OUTPUT-OPTION-ERROR", sprintf("\"output\" key %s value has type %y (value %s); "
+                        "expecting \"hash\"", DataProvider::AbstractDataProvider::getErrorName(h.key), h.value.type(), DataProvider::AbstractDataProvider::getErrorValue(h.value));
             }
             foreach string k in (keys oh) {
                 if (!OutputKeys{k}) {
-                    throw "OUTPUT-OPTION-ERROR", sprintf("\"output\" key %y hash has unknown key %y (valid keys: "
-                        "%y)", h.key, k, keys OutputKeys);
+                    throw "OUTPUT-OPTION-ERROR", sprintf("\"output\" key %s hash has unknown key %s (valid keys: "
+                        "%y)", DataProvider::AbstractDataProvider::getErrorName(h.key), DataProvider::AbstractDataProvider::getErrorName(k), keys OutputKeys);
                 }
             }
 
@@ -1107,7 +1191,7 @@ Mapper mapv(DataMap);
                     global_options, exists oh.default_value),
                 oh.default_value));
         }
-        return output_data.getFields();
+        return {"fields": output_data.getFields(), "structured": structured_output};
     }
 
     private checkInputOutputOption(hash<auto> opts, string var, *hash<auto> mapv) {
@@ -1169,13 +1253,14 @@ Mapper mapv(DataMap);
             input_request = opts.input_request;
             input_request_options = opts.input_request_options;
         } else {
-            error("\"input_provider\" %y passed to %s::constructor() does not support reading or the request/response "
-                "API", opts.input_provider.getName(), self.className());
+            error("\"input_provider\" %s passed to %s::constructor() does not support reading or the request/response "
+                "API", DataProvider::AbstractDataProvider::getErrorName(opts.input_provider.getName()),
+                self.className());
         }
 
         if (!exists input) {
-            error("\"input_provider\" %y passed to %s::constructor() has an empty record type",
-                input_provider.getName(), self.className());
+            error("\"input_provider\" %s passed to %s::constructor() has an empty record type",
+                DataProvider::AbstractDataProvider::getErrorName(input_provider.getName()), self.className());
         }
 
         if (opts.input_provider_search) {
@@ -1218,14 +1303,14 @@ Mapper mapv(DataMap);
             output_provider = opts.output_provider;
             output = output_provider.getSoftRecordType();
             if (!output) {
-                error("\"output_provider\" %y passed to %s::constructor() has an empty record type",
-                    output_provider.getName(), self.className());
+                error("\"output_provider\" %s passed to %s::constructor() has an empty record type",
+                    DataProvider::AbstractDataProvider::getErrorName(output_provider.getName()), self.className());
             }
             structured_output = True;
             if (opts.output_provider_upsert) {
                 if (!opts.output_provider.supportsUpsert()) {
-                    error("\"output_provider\" %y passed to %s::constructor() does not support upserting",
-                        output_provider.getName(), self.className());
+                    error("\"output_provider\" %s passed to %s::constructor() does not support upserting",
+                        DataProvider::AbstractDataProvider::getErrorName(output_provider.getName()), self.className());
                 }
                 if (opts.output_provider_bulk && !disable_bulk) {
                     output_provider_bulk_operation = output_provider.getBulkUpserter();
@@ -1245,8 +1330,9 @@ Mapper mapv(DataMap);
                 structured_output = True;
             }
         } else {
-            error("\"output_provider\" %y passed to %s::constructor() does not support writing or the "
-                "request/response API", opts.output_provider.getName(), self.className());
+            error("\"output_provider\" %s passed to %s::constructor() does not support writing or the "
+                "request/response API",
+                DataProvider::AbstractDataProvider::getErrorName(opts.output_provider.getName()), self.className());
         }
         if (opts.output_provider_passive) {
             output_provider_passive = True;
@@ -1273,11 +1359,13 @@ Mapper mapv(DataMap);
                     opts.submappers.type());
             }
             if (!submapper_get) {
-                error("the \"submappers\" option was provided without the \"submapper_get\" option (%y)",
-                    opts.submappers);
+                error("the \"submappers\" option was provided without the \"submapper_get\" option (%s)",
+                    DataProvider::AbstractDataProvider::getErrorValue(opts.submappers));
             }
-            map error("submappers option key %y has a value of type %y; expecting \"hash\" (%y)", $1.key,
-                $1.value.type(), $1.value), opts.submappers.pairIterator(), $1.value.typeCode() != NT_HASH;
+            map error("submappers option key %s has a value of type %y; expecting \"hash\" (%s)",
+                DataProvider::AbstractDataProvider::getErrorName($1.key), $1.value.type(),
+                DataProvider::AbstractDataProvider::getErrorValue($1.value)),
+                opts.submappers.pairIterator(), $1.value.typeCode() != NT_HASH;
 
             global_submappers = opts.submappers;
         }
@@ -1342,9 +1430,9 @@ Mapper mapv(DataMap);
             list<string> all_keys = keys optionKeys();
             *hash<auto> invalid_option_keys = opts - all_keys;
             if (invalid_option_keys) {
-                error("unknown option key%s %y passed to %s::constructor(); recognized option keys: %y",
-                    invalid_option_keys.size() == 1 ? "" : "s", keys invalid_option_keys, self.className(),
-                    all_keys);
+                error("unknown option key%s %s passed to %s::constructor(); recognized option keys: %y",
+                    invalid_option_keys.size() == 1 ? "" : "s", DataProvider::AbstractDataProvider::getErrorNames(
+                        keys invalid_option_keys), self.className(), all_keys);
             }
         }
 
@@ -1359,8 +1447,9 @@ Mapper mapv(DataMap);
         # runtime options
         if (opts.runtime) {
             if (opts.runtime.typeCode() != NT_HASH) {
-                error("option 'runtime' passed to %s::constructor() assigned to type %y (value %y); expecting \"hash\"",
-                        self.className(), opts.runtime.type(), opts.runtime);
+                error("option 'runtime' passed to %s::constructor() assigned to type %y (value %s); expecting "
+                    "\"hash\"", self.className(), opts.runtime.type(),
+                    DataProvider::AbstractDataProvider::getErrorValue(opts.runtime));
             }
             # the "{} + " construction is there to make sure m_runtime has type hash<auto>
             m_runtime = {} + opts.runtime;
@@ -1387,8 +1476,10 @@ Mapper mapv(DataMap);
                     }
 
                     if (!ok) {
-                        error("option 'runtime_keys' key %y passed to %s::constructor() has type %y; expecting "
-                            "\"hash<MapperRuntimeKeyInfo>\"", i.key, self.className(), i.value.fullType());
+                        error("option 'runtime_keys' key %s passed to %s::constructor() has type %y; expecting "
+                            "\"hash<MapperRuntimeKeyInfo>\"", DataProvider::AbstractDataProvider::getErrorName(i.key),
+                            self.className(),
+                            i.value.fullType());
                     }
                 }
                 runtime_keys{i.key} = i.value;
@@ -1452,12 +1543,16 @@ Mapper mapv(DataMap);
                 fh = {};
                 break;
             }
-            default: error("unsupported type %y assigned to output field %y", fh.type(), getFieldName(k));
+            default: error("unsupported type %y assigned to output field %s", fh.type(), getFieldErrorName(k));
         }
     }
 
     #! raises an error if invalid fields in structured input data are declared; sets "struct"
     private processStructuredInputField(string k, string name, reference<list<string>> struct) {
+        # a name that is not valid in its encoding cannot be split into its path (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(name)) {
+            invalidInputFieldNameError(k, name);
+        }
         # convert any escaped dots in "name" to a dot
         name =~ s/\\\././g;
         struct = ();
@@ -1498,14 +1593,20 @@ Mapper mapv(DataMap);
 
     #! Raises an error if invalid fields in structured output data are declared; sets "fh"
     private *AbstractDataField processStructuredOutputField(string k, reference<hash<auto>> fh) {
+        # a name that is not valid in its encoding cannot be split into its path (qore#9006)
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(k)) {
+            invalidOutputFieldNameError(k);
+        }
         list<string> field_list = splitDottedFields(k);
         *hash<string, AbstractDataField> fields = output;
         AbstractDataField rv;
         foreach string field_name in (field_list) {
             *AbstractDataField field = fields{field_name};
             if (!field) {
-                error("output field %y in %y is not a defined output field; known output fields at this "
-                    "level: %y", field_name, getFieldName(k), keys fields);
+                error("output field %s in %s is not a defined output field; known output fields at this "
+                    "level: %s", DataProvider::AbstractDataProvider::getErrorName(field_name), getFieldErrorName(k),
+                    # a field without fields (not a hash) has none at this level: "null", as before
+                    exists fields ? DataProvider::AbstractDataProvider::getErrorNames(keys fields) : "null");
             }
             if (!rv) {
                 rv = field;
@@ -1529,10 +1630,14 @@ Mapper mapv(DataMap);
 
     #! raises an error if an invalid input field name is declared; only call this if "input" is defined
     private checkInputField(string k, string name) {
-        string n = allow_dot ? name : splitDottedFields(name)[0];
-        if (!input{n}) {
-            error("output field %y requires unknown input field %y; valid input fields are: %y", getFieldName(k),
-                name, keys input);
+        # a name that is not valid in its encoding is an unknown input field when it would be split into its path or
+        # cannot be a key of a hash (a UTF-16 one) (qore#9006)
+        bool unknown = DataProvider::AbstractDataProvider::isEncodingInvalid(name)
+            && (!allow_dot || name.encoding() != "UTF-8");
+        if (unknown || !input{allow_dot ? name : splitDottedFields(name)[0]}) {
+            error("output field %s requires unknown input field %s; valid input fields are: %s", getFieldErrorName(k),
+                DataProvider::AbstractDataProvider::getErrorName(name),
+                DataProvider::AbstractDataProvider::getErrorNames(keys input));
         }
     }
 
@@ -1565,6 +1670,12 @@ Mapper mapv(DataMap);
                 field = processStructuredOutputField(k, \fh);
             } else {
                 if (!output.hasKey(k)) {
+                    # a name that is not valid in its encoding cannot be split into its path, so it is not a defined
+                    # output field (qore#9006)
+                    if (DataProvider::AbstractDataProvider::isEncodingInvalid(k)) {
+                        error("output field %s is not a defined output field; known output fields: %s",
+                            getFieldErrorName(k), DataProvider::AbstractDataProvider::getErrorNames(keys output));
+                    }
                     list<string> field_list = splitDottedFields(k);
                     if (field = output{field_list[0]}) {
                         if (field_list.size() > 1) {
@@ -1573,16 +1684,16 @@ Mapper mapv(DataMap);
                                 fh.output_key_path = field_list;
                                 k = field_list[0];
                             } else {
-                                error("output field %y is cannot be assigned to a hash; type is: %y",
-                                    getFieldName(field_list[0]), field.getTypeName());
+                                error("output field %s is cannot be assigned to a hash; type is: %y",
+                                    getFieldErrorName(field_list[0]), field.getTypeName());
                             }
                         } else if (field_list[0] != k) {
                             fh.name = field_list[0];
                             k = field_list[0];
                         }
                     } else {
-                        error("output field %y is not a defined output field; known output fields: %y",
-                            getFieldName(k), keys output);
+                        error("output field %s is not a defined output field; known output fields: %s",
+                            getFieldErrorName(k), DataProvider::AbstractDataProvider::getErrorNames(keys output));
                     }
                 }
                 if (!field) {
@@ -1605,11 +1716,17 @@ Mapper mapv(DataMap);
         # process "name" key
         if (fh.name) {
             if (fh.struct)
-                error("output field %y has both 'name' (%y) and 'struct' (%y) values; only one can be given to "
-                    "identify the input field", getFieldName(k), fh.name, fh.struct);
+                error("output field %s has both 'name' (%s) and 'struct' (%s) values; only one can be given to "
+                    "identify the input field", getFieldErrorName(k),
+                    DataProvider::AbstractDataProvider::getErrorValue(fh.name),
+                    DataProvider::AbstractDataProvider::getErrorValue(fh.struct));
             if (input && !fh.hasKey("constant") && !fh."code" && !exists fh.index && !exists fh.input_record
                 && !structured_input)
                 checkInputField(k, fh.name);
+            # a name that is not valid in its encoding cannot be split into its path (qore#9006)
+            if (!allow_dot && DataProvider::AbstractDataProvider::isEncodingInvalid(fh.name)) {
+                invalidInputFieldNameError(k, fh.name);
+            }
             if (!allow_dot && (!structured_input || fh.name =~ /\\\./) && fh.name =~ /\./) {
                 fh.struct = splitDottedFields(remove fh.name);
             } else if (structured_input) {
@@ -1621,8 +1738,13 @@ Mapper mapv(DataMap);
                     identh{k} = True;
             }
         } else if (fh.runtime) {
-            if (!m_runtime.hasKey(fh.runtime))
-                error("output field %y requires unregistered runtime key %y", getFieldName(k), fh.runtime);
+            # a UTF-16 key that is not valid in its encoding cannot be registered, and raised
+            # ENCODING-CONVERSION-ERROR in the lookup (qore#9006)
+            if ((DataProvider::AbstractDataProvider::isEncodingInvalid(fh.runtime)
+                    && fh.runtime.encoding() != "UTF-8")
+                || !m_runtime.hasKey(fh.runtime))
+                error("output field %s requires unregistered runtime key %s", getFieldErrorName(k),
+                    DataProvider::AbstractDataProvider::getErrorValue(fh.runtime));
         } else if (!fh."code" && !have_output_value && input && !fh.output_key_path && !fh.struct) {
             if (structured_input) {
                 processStructuredInputField(k, k, \fh.struct);
@@ -1635,10 +1757,14 @@ Mapper mapv(DataMap);
             case NT_NOTHING:
                 break;
             case NT_STRING:
+                # a path that is not valid in its encoding cannot be split (qore#9006)
+                if (DataProvider::AbstractDataProvider::isEncodingInvalid(fh.struct)) {
+                    invalidInputFieldNameError(k, fh.struct);
+                }
                 fh.struct = splitDottedFields(fh.struct); # then fall down to next case
             case NT_LIST: {
                 if (!fh.struct)
-                    error("output field %y has an empty 'struct' key", getFieldName(k));
+                    error("output field %s has an empty 'struct' key", getFieldErrorName(k));
                 if (fh.struct.size() == 1) {
                     fh.name = (remove fh.struct)[0];
                     if (input && !structured_input) {
@@ -1649,8 +1775,8 @@ Mapper mapv(DataMap);
                 }
                 break;
             }
-            default: error("output field %y has an invalid struct key assigned to type %y (%y)", getFieldName(k),
-                fh.struct.type(), fh);
+            default: error("output field %s has an invalid struct key assigned to type %y (%s)", getFieldErrorName(k),
+                fh.struct.type(), DataProvider::AbstractDataProvider::getErrorValue(fh));
         }
 
         bool explicit_type = exists fh.type;
@@ -1660,12 +1786,14 @@ Mapper mapv(DataMap);
             *string date_format = fh.date_format ?? fh.type_options."date.format";
             if (date_format) {
                 if (date_format.typeCode() != NT_STRING)
-                    error("field %y has a 'date_format' key assigned to type '%s'; expecting 'string'",
-                        getFieldName(k), date_format.type());
+                    error("field %s has a 'date_format' key assigned to type '%s'; expecting 'string'",
+                        getFieldErrorName(k), date_format.type());
                 if (exists fh.type) {
                     if (fh.type != "date")
-                        error("field %y has a 'date_format' key but the field's type is '%s'", getFieldName(k),
-                            fh.type);
+                        error("field %s has a 'date_format' key but the field's type is '%s'", getFieldErrorName(k),
+                            DataProvider::AbstractDataProvider::isEncodingInvalid(fh.type)
+                                ? DataProvider::AbstractDataProvider::getErrorName(fh.type)
+                                : fh.type);
                 } else {
                     fh.type = "date";
                     implicit_type_source = "\"date_format\" key";
@@ -1677,12 +1805,14 @@ Mapper mapv(DataMap);
             *string number_format = fh.number_format ?? fh.type_options."number.format";
             if (number_format) {
                 if (number_format.typeCode() != NT_STRING)
-                    error("field %y has a 'number_format' key assigned to type '%s'; expecting 'string'",
-                        getFieldName(k), number_format.type());
+                    error("field %s has a 'number_format' key assigned to type '%s'; expecting 'string'",
+                        getFieldErrorName(k), number_format.type());
                 if (exists fh.type) {
                     if (fh.type != "number")
-                        error("field %y has a 'number_format' key but the field's type is '%s'", getFieldName(k),
-                            fh.type);
+                        error("field %s has a 'number_format' key but the field's type is '%s'", getFieldErrorName(k),
+                            DataProvider::AbstractDataProvider::isEncodingInvalid(fh.type)
+                                ? DataProvider::AbstractDataProvider::getErrorName(fh.type)
+                                : fh.type);
                 } else {
                     fh.type = "number";
                     implicit_type_source = "\"number_format\" key";
@@ -1697,18 +1827,23 @@ Mapper mapv(DataMap);
                 if (mki.returns_type) {
                     if (fh.type) {
                         string field_type = fh.type;
-                        if (field_type =~ /^\*/) {
+                        # a type that is not valid in its encoding (one that an earlier runtime key returns) is not
+                        # matched with a regex and is compatible with no other type (qore#9006)
+                        bool invalid_type = DataProvider::AbstractDataProvider::isEncodingInvalid(field_type);
+                        if (!invalid_type && field_type =~ /^\*/) {
                             field_type = field_type[1..];
                         }
-                        if (mki.returns_type != field_type) {
-                            error("field %y has an %s type %y%s, but output key %y implies incompatible type %y",
-                                getFieldName(k), explicit_type ? "explicit" : "implicit", fh.type,
+                        if (invalid_type || mki.returns_type != field_type) {
+                            error("field %s has an %s type %s%s, but output key %s implies incompatible type %s",
+                                getFieldErrorName(k), explicit_type ? "explicit" : "implicit",
+                                DataProvider::AbstractDataProvider::getErrorValue(fh.type),
                                 implicit_type_source ? sprintf(" (derived from the %s)", implicit_type_source) : "",
-                                key, mki.returns_type);
+                                DataProvider::AbstractDataProvider::getErrorName(key),
+                                DataProvider::AbstractDataProvider::getErrorValue(mki.returns_type));
                         }
                     } else {
                         fh.type = mki.returns_type;
-                        implicit_type_source = sprintf("%y key", key);
+                        implicit_type_source = DataProvider::AbstractDataProvider::getErrorName(key) + " key";
                     }
                 }
             }
@@ -1717,23 +1852,26 @@ Mapper mapv(DataMap);
         # check for contradictory definitions and assign values according to the output definition
         if (field) {
             if (exists fh.mand && fh.mand != field.isMandatory()) {
-                error("field %y has the \"mand\" key set to %y but the output definition has mandatory flag: %y",
-                    getFieldName(k), fh.mand, field.isMandatory());
+                error("field %s has the \"mand\" key set to %s but the output definition has mandatory flag: %y",
+                    getFieldErrorName(k), DataProvider::AbstractDataProvider::getErrorValue(fh.mand),
+                    field.isMandatory());
             }
             if (exists fh.maxlen && fh.maxlen != field.getOptionValue("string.max_size_chars")) {
-                error("field %y has the \"maxlen\" key set to %y but the output definition has a maximum size of "
-                    "%y", getFieldName(k), fh.maxlen, field.getOptionValue("string.max_size_chars"));
+                error("field %s has the \"maxlen\" key set to %s but the output definition has a maximum size of "
+                    "%y", getFieldErrorName(k), DataProvider::AbstractDataProvider::getErrorValue(fh.maxlen),
+                    field.getOptionValue("string.max_size_chars"));
             }
             # check type compatibility
+            Mapper::checkTypeNameEncoding(fh.type);
             if (exists fh.type && !field.isAssignableFrom(new Type(fh.type))) {
-                error("field %y has the \"type\" key set to %y but the output definition has a type of "
+                error("field %s has the \"type\" key set to %y but the output definition has a type of "
                     "to %y, and the types are not compatible; remove or correct the type in the mapper "
-                    "definition to correct this error", getFieldName(k), fh.type, field.getTypeName());
+                    "definition to correct this error", getFieldErrorName(k), fh.type, field.getTypeName());
             }
             # check number_format
             if (fh.number_format) {
                 if (!(field.getType() instanceof QoreNumberDataTypeBase)) {
-                    error("field %y has a 'number_format' key but the field's type is '%s'", getFieldName(k),
+                    error("field %s has a 'number_format' key but the field's type is '%s'", getFieldErrorName(k),
                         field.getTypeName());
                 }
                 # override any existing number format
@@ -1742,7 +1880,7 @@ Mapper mapv(DataMap);
             # check date format
             if (fh.date_format) {
                 if (!(field.getType() instanceof QoreDateDataTypeBase)) {
-                    error("field %y has a 'date_format' key but the field's type is '%s'", getFieldName(k),
+                    error("field %s has a 'date_format' key but the field's type is '%s'", getFieldErrorName(k),
                         field.getTypeName());
                 }
                 # override any existing date format
@@ -1759,7 +1897,7 @@ Mapper mapv(DataMap);
         }
 
         if (fh.trunc && field.getOptionValue("string.max_size_chars") < 0) {
-            error("output field %y has the 'trunc' key set to True but has no 'maxlen' key", getFieldName(k));
+            error("output field %s has the 'trunc' key set to True but has no 'maxlen' key", getFieldErrorName(k));
         }
 
         if (field.getOptionValue("string.max_size_chars") >= 0 && !exists fh.trunc && trunc_all) {
@@ -1778,8 +1916,12 @@ Mapper mapv(DataMap);
             map all_valid_keys{$1} = True, keys runtime_keys;
             *hash<auto> invalid_keys = fh - (keys all_valid_keys);
             if (invalid_keys) {
-                error("output field %y in map hash contains unknown key%s %y (valid keys: %y)",
-                    getFieldName(k), invalid_keys.size() == 1 ? "" : "s", keys invalid_keys, keys all_valid_keys);
+                # the field name and the keys are described if they are not valid in their encoding (qore#9006)
+                error("output field %s in map hash contains unknown key%s %s (valid keys: %s)",
+                    getFieldErrorName(k),
+                    invalid_keys.size() == 1 ? "" : "s",
+                    DataProvider::AbstractDataProvider::getErrorNames(keys invalid_keys),
+                    DataProvider::AbstractDataProvider::getErrorNames(keys all_valid_keys));
             }
         }
 
@@ -1792,14 +1934,18 @@ Mapper mapv(DataMap);
                 # check for conflicts
                 foreach string role in (i.value.unique_roles) {
                     if (role == "*" && orig_fh.size() > 1) {
-                        error("output field %y key %y must be the only field in the output field mapping hash, "
-                            "however the following keys are present: %y", getFieldName(k), i.key, keys (orig_fh - i.key));
+                        error("output field %s key %s must be the only field in the output field mapping hash, "
+                            "however the following keys are present: %s", getFieldErrorName(k),
+                            DataProvider::AbstractDataProvider::getErrorName(i.key),
+                            DataProvider::AbstractDataProvider::getErrorNames(keys (orig_fh - i.key)));
                     }
                     if (conflicts{role}) {
-                        error("output field %y has key %y with unique role %y, but key %y with the same unique "
+                        error("output field %s has key %s with unique role %s, but key %s with the same unique "
                             "role has already been provided for this field.  Only one key with the same role can "
-                            "be provided in the output field mapping hash: %y", getFieldName(k), i.key, role,
-                            getFieldName(conflicts{role}));
+                            "be provided in the output field mapping hash: %s", getFieldErrorName(k),
+                            DataProvider::AbstractDataProvider::getErrorName(i.key),
+                            DataProvider::AbstractDataProvider::getErrorName(role), getFieldErrorName(conflicts{role}),
+                            DataProvider::AbstractDataProvider::getErrorValue(orig_fh));
                     }
                     conflicts{role} = i.key;
                 }
@@ -1807,7 +1953,9 @@ Mapper mapv(DataMap);
                 # check type
                 if (i.value.value_type != "any") {
                     string type = i.value.value_type;
-                    if (type[0] == "*") {
+                    # the first character of a UTF-16 type that is not valid in its encoding cannot be read
+                    # (qore#9006)
+                    if (!DataProvider::AbstractDataProvider::isEncodingInvalid(type) && type[0] == "*") {
                         if (!exists orig_fh{i.key}) {
                             continue;
                         }
@@ -1822,8 +1970,11 @@ Mapper mapv(DataMap);
                     if (type != vtype) {
                         # code == "closure" and "call reference"
                         if (type != "mapper-code" || (vtype != "closure" && vtype != "call reference")) {
-                            error("output field %y key %y has value %y with type %y which is not compatible with the "
-                                "expected type %y", getFieldName(k), i.key, orig_fh{i.key}, orig_fh{i.key}.type(), type);
+                            error("output field %s key %s has value %s with type %y which is not compatible with the "
+                                "expected type %s", getFieldErrorName(k),
+                                DataProvider::AbstractDataProvider::getErrorName(i.key),
+                                DataProvider::AbstractDataProvider::getErrorValue(orig_fh{i.key}),
+                                orig_fh{i.key}.type(), DataProvider::AbstractDataProvider::getErrorValue(type));
                         }
                     }
                 }
@@ -1831,32 +1982,38 @@ Mapper mapv(DataMap);
 
             # check required roles
             foreach hash<auto> i in (key_config{keys orig_fh}.pairIterator()) {
-                map error("output field %y key %y requires missing role/key %y", getFieldName(k), i.key, $1),
-                    i.value.requires_roles, !exists conflicts{$1};
+                map error("output field %s key %s requires missing role/key %s", getFieldErrorName(k),
+                    DataProvider::AbstractDataProvider::getErrorName(i.key),
+                    DataProvider::AbstractDataProvider::getErrorName($1)), i.value.requires_roles,
+                    !exists conflicts{$1};
             }
         }
 
         if (fh.submapper && !submapper_get) {
-            error("output field %y requires submapper %y, but no \"submapper_get\" option was provided to the mapper",
-                getFieldName(k), fh.submapper);
+            error("output field %s requires submapper %s, but no \"submapper_get\" option was provided to the mapper",
+                getFieldErrorName(k), DataProvider::AbstractDataProvider::getErrorValue(fh.submapper));
         }
 
         # convert old "number" tag to new "type" tag
         if (fh.number) {
             if (exists fh.type)
-                error("output field %y has both 'type' and deprecated 'number' tags", getFieldName(k));
+                error("output field %s has both 'type' and deprecated 'number' tags", getFieldErrorName(k));
             if (!field.getType().isEqual(NumberType)) {
-                error("output field %y type %y cannot be converted to \"number\" by the deprecated 'number' tag",
-                    getFieldName(k), field.getTypeName());
+                error("output field %s type %y cannot be converted to \"number\" by the deprecated 'number' tag",
+                    getFieldErrorName(k), field.getTypeName());
             }
             delete fh.number;
         }
 
         if (exists fh.code && !fh.code.callp()) {
-            error("output field %y has a code argument assigned to type '%s'", getFieldName(k), fh.code.type());
+            error("output field %s has a code argument assigned to type '%s'", getFieldErrorName(k), fh.code.type());
         }
 
         # check if the output field should be a hash
+        if (!allow_output_dot && DataProvider::AbstractDataProvider::isEncodingInvalid(k)) {
+            # a name that is not valid in its encoding cannot be matched or split into its path (qore#9006)
+            invalidOutputFieldNameError(k);
+        }
         if (!allow_output_dot && k =~ /\./) {
             fh.ostruct = splitDottedFields(k);
             mapo{fh.ostruct[0]} = NOTHING;
@@ -1911,9 +2068,12 @@ Mapper mapv(DataMap);
     */
     setRuntime(string key, auto value) {
         if (count > 0 && exists m_runtime{key} && m_runtime{key} != value) {
-            throw "RUNTIME-OPTION-CHANGED", sprintf("the runtime option %y "
-                    "has changed %y -> %y while already %y input rows have been "
-                    "processed", key, m_runtime{key}, value, count);
+            throw "RUNTIME-OPTION-CHANGED", sprintf("the runtime option %s "
+                    "has changed %s -> %s while already %y input rows have been "
+                    "processed", DataProvider::AbstractDataProvider::getErrorName(key),
+                    DataProvider::AbstractDataProvider::getErrorValue(m_runtime{key}),
+                    DataProvider::AbstractDataProvider::getErrorValue(value),
+                    count);
         }
         m_runtime{key} = value;
     }
@@ -1940,8 +2100,9 @@ Mapper mapv(DataMap);
     setRuntime(hash<auto> runtime) {
         if (count > 0 && m_runtime + runtime != m_runtime) {
             throw "RUNTIME-OPTION-CHANGED", sprintf("the runtime options "
-                    "has changed %y -> %y while already %y input rows have been "
-                    "processed", m_runtime, m_runtime + runtime, count);
+                    "has changed %s -> %s while already %y input rows have been "
+                    "processed", DataProvider::AbstractDataProvider::getErrorValue(m_runtime),
+                    DataProvider::AbstractDataProvider::getErrorValue(m_runtime + runtime), count);
         }
         m_runtime += runtime;
     }
@@ -1968,8 +2129,9 @@ Mapper mapv(DataMap);
     replaceRuntime(*hash<auto> runtime) {
         if (count > 0 && runtime != m_runtime) {
             throw "RUNTIME-OPTION-CHANGED", sprintf("the runtime options "
-                    "has changed %y -> %y while already %y input rows have been "
-                    "processed", m_runtime, runtime, count);
+                    "has changed %s -> %s while already %y input rows have been "
+                    "processed", DataProvider::AbstractDataProvider::getErrorValue(m_runtime),
+                    DataProvider::AbstractDataProvider::getErrorValue(runtime), count);
         }
         # the "{} + " construction is there to make sure m_runtime has type hash<auto>
         m_runtime = {} + runtime;
@@ -1994,6 +2156,37 @@ Mapper mapv(DataMap);
     #! returns a descriptive name of the given field if possible, otherwise returns the field name itself
     string getFieldName(string fname) {
         return name ? sprintf("%s.%s", name, fname) : fname;
+    }
+
+    #! raises MAP-ERROR for an output field name that is not valid in its encoding where it is checked for a path
+    /** (qore#9006): a name that needs no split (one of the output fields, for example) gets the same error, as it
+        cannot be checked for a dot
+    */
+    private:internal invalidOutputFieldNameError(string k) {
+        error("output field %s cannot be checked for a field path", getFieldErrorName(k));
+    }
+
+    #! raises MAP-ERROR for an input field name that is not valid in its encoding where it is split into its path
+    /** (qore#9006)
+    */
+    private:internal invalidInputFieldNameError(string k, string name) {
+        error("output field %s requires input field %s, which cannot be checked for a field path",
+            getFieldErrorName(k), DataProvider::AbstractDataProvider::getErrorName(name));
+    }
+
+    #! returns the name of an output field as an error writes it
+    /** the name written with \c "%y", or a description of a name that is not valid in its encoding (qore#9006)
+
+        @since Mapper 1.8
+    */
+    private:internal string getFieldErrorName(string fname) {
+        # the name is qualified with the mapper's name only when both are valid in their encodings: joining a UTF-16
+        # string that is not valid raises ENCODING-CONVERSION-ERROR
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(fname)
+            || (name && DataProvider::AbstractDataProvider::isEncodingInvalid(name))) {
+            return DataProvider::AbstractDataProvider::getErrorName(fname);
+        }
+        return DataProvider::AbstractDataProvider::getErrorName(getFieldName(fname));
     }
 
     #! returns a list of valid field keys for this class (can be overridden in subclasses)
@@ -2500,7 +2693,7 @@ Mapper mapv(DataMap);
         if (crec) {
             if (exists getRecListSize(crec)) {
                 throw "MAPPER-BATCH-ERROR", sprintf("%s::queueData() does not accept a batch as its 2nd "
-                    "argument, got %y", self.className(), crec);
+                    "argument, got %s", self.className(), DataProvider::AbstractDataProvider::getErrorValue(crec));
             }
         }
 
@@ -2663,7 +2856,7 @@ Mapper mapv(DataMap);
         } catch (hash<ExceptionInfo> ex) {
             if (ex.err == "DUPLICATE-RECORD" && output_create_ignore_duplicates) {
                 if (info_log) {
-                    info_log("duplicate record: %y; returning %y", rec, ex.arg);
+                    info_log("duplicate record: %y; returning %y", log_mask_value(rec), log_mask_value(ex.arg));
                 }
                 return ex.arg;
             }
@@ -2799,8 +2992,9 @@ Mapper mapv(DataMap);
         if (v_is_list) {
             if (do_list) {
                 if (list_size != v.size()) {
-                    error2("MAPPER-FIELD-LIST-ERROR", "field %y value passed is the list %y with length %d - the "
-                        "input batch length expected is %d", key, v, v.size(), list_size);
+                    error2("MAPPER-FIELD-LIST-ERROR", "field %s value passed is the list %s with length %d - the "
+                        "input batch length expected is %d", DataProvider::AbstractDataProvider::getErrorName(key),
+                        DataProvider::AbstractDataProvider::getErrorValue(v), v.size(), list_size);
                 }
                 if (ignore_missing_input) {
                     error2("MAPPER-FIELD-LIST-ERROR", "cannot use the \"ignore_missing_input\" option with bulk "
@@ -2863,7 +3057,7 @@ Mapper mapv(DataMap);
                         : $1.value.handler(m{$1.key}, ctx, \missing),
                         current_runtime_keys.pairIterator();
                 } catch (hash<ExceptionInfo> ex) {
-                    error2(ex.err, "%s (field %y)", ex.desc, key);
+                    error2(ex.err, "%s (field %s)", ex.desc, DataProvider::AbstractDataProvider::getErrorName(key));
                 }
             } else {
                 foreach hash<auto> i in (current_runtime_keys.pairIterator()) {
@@ -2876,7 +3070,9 @@ Mapper mapv(DataMap);
                             : i.value.handler(m{i.key}, ctx + {"input": getrec(rec, $#)})),
                             (v ?? xrange(rec.firstValue().lsize()));
                     } catch (hash<ExceptionInfo> ex) {
-                        error2(ex.err, "%s (field %y mapping key %y)", ex.desc, key, i.key);
+                        error2(ex.err, "%s (field %s mapping key %s)", ex.desc,
+                            DataProvider::AbstractDataProvider::getErrorName(key),
+                            DataProvider::AbstractDataProvider::getErrorName(i.key));
                     }
                 }
             }
@@ -2895,7 +3091,9 @@ Mapper mapv(DataMap);
                     v = m.code(v, rec);
                 }
             } catch (hash<ExceptionInfo> ex) {
-                ex.desc = sprintf("%y mapper field %y closure: %s", name, key, ex.desc);
+                ex.desc = sprintf("%s mapper field %s closure: %s",
+                    DataProvider::AbstractDataProvider::getErrorName(name),
+                    DataProvider::AbstractDataProvider::getErrorName(key), ex.desc);
                 throw ex.err, ex.desc, ex.arg;
             }
         }
@@ -2981,11 +3179,12 @@ Mapper mapv(DataMap);
 
         if (m.mand) {
             if (v_is_list) {
-                map error2("MISSING-INPUT", "field %y element %d/%d is marked as mandatory but is missing in the "
-                    "input row: %y", getFieldName(key), $# + 1, v.size(), getrec(rec, $#)), v, !exists $1;
+                map error2("MISSING-INPUT", "field %s element %d/%d is marked as mandatory but is missing in the "
+                    "input row: %s", getFieldErrorName(key), $# + 1, v.size(),
+                    DataProvider::AbstractDataProvider::getErrorValue(getrec(rec, $#))), v, !exists $1;
             } else if (!exists v)
-                error2("MISSING-INPUT", "field %y is marked as mandatory but is missing in the input row: %y",
-                    getFieldName(key), rec);
+                error2("MISSING-INPUT", "field %s is marked as mandatory but is missing in the input row: %s",
+                    getFieldErrorName(key), DataProvider::AbstractDataProvider::getErrorValue(rec));
         } else if (ignore_missing_input && !exists v && missing) {
             # suppressing output for field
             if (m.output_key_path) {
@@ -3104,8 +3303,11 @@ Mapper mapv(DataMap);
 
     #! called when a field exceeds its maximum length when processing hashes of lists
     private fieldLengthError(string k, string val, int ix, int sze, int maxlen, hash<auto> rc) {
-        error2("STRING-TOO-LONG", "field %y = %y%s, input length %d exceeds maximum byte length %d for input row: %y",
-                getFieldName(k), val, (sze > 0 ? sprintf(" element %d/%d", ix + 1, sze) : ""), val.size(), maxlen, rc);
+        # the value and the row are described if they are not valid in their encoding (qore#9006)
+        error2("STRING-TOO-LONG", "field %s = %s%s, input length %d exceeds maximum byte length %d for input row: %s",
+                getFieldErrorName(k), DataProvider::AbstractDataProvider::getErrorValue(val),
+                (sze > 0 ? sprintf(" element %d/%d", ix + 1, sze) : ""), val.size(), maxlen,
+                DataProvider::AbstractDataProvider::getErrorValue(rc));
     }
 
     #! calls the output logging @ref closure "closure" or @ref call_reference "call reference" (if any) to log the output record
@@ -3143,8 +3345,12 @@ Mapper mapv(DataMap);
         try {
             return type.acceptsValue(value);
         } catch (hash<ExceptionInfo> ex) {
-            rethrow ex.err, sprintf("error in field %y with value %y; %s; rec: %y; output value derived from %s (v: %y)", key,
-                value, ex.desc, rec, getMappingDescription(key, mapping), v), ex.arg;
+            # the values are described if they are not valid in their encoding (qore#9006)
+            rethrow ex.err, sprintf("error in field %s with value %s; %s; rec: %s; output value derived from %s (v: "
+                "%s)", DataProvider::AbstractDataProvider::getErrorName(key),
+                DataProvider::AbstractDataProvider::getErrorValue(value), ex.desc,
+                DataProvider::AbstractDataProvider::getErrorValue(rec), getMappingDescription(key, mapping),
+                DataProvider::AbstractDataProvider::getErrorValue(v)), ex.arg;
         }
     }
 
@@ -3159,13 +3365,17 @@ Mapper mapv(DataMap);
         if (exists mapping.runtime) {
             return sprintf("runtime value: %y", mapping.runtime);
         }
+        # the elements of a struct path that are not valid in their encoding are described (qore#9006)
         if (exists mapping.struct) {
-            return sprintf("input structure path (\"struct\") value: %s", (foldl $1 + " -> " + $2, mapping.struct));
+            return sprintf("input structure path (\"struct\") value: %s", (foldl $1 + " -> " + $2,
+                (map DataProvider::AbstractDataProvider::isEncodingInvalid($1)
+                    ? DataProvider::AbstractDataProvider::getErrorName($1)
+                    : $1, mapping.struct)));
         }
         if (mapping.use_input_record) {
             return "the entire input record (\"use_input_record\": True)";
         }
-        return sprintf("input record key %y", mapping.name ?? key);
+        return sprintf("input record key %s", DataProvider::AbstractDataProvider::getErrorValue(mapping.name ?? key));
     }
 
     #! raises an error if no input provider is present
@@ -3208,7 +3418,7 @@ Mapper mapv(DataMap);
     private error(string fmt, ...) {
         string err = vsprintf(fmt, argv);
         if (name)
-            err = sprintf("mapper %y: %s", name, err);
+            err = sprintf("mapper %s: %s", DataProvider::AbstractDataProvider::getErrorName(name), err);
         throw "MAP-ERROR", err;
     }
 
@@ -3216,7 +3426,7 @@ Mapper mapv(DataMap);
     private error2(string ex, string fmt, ...) {
         string err = vsprintf(fmt, argv);
         if (name)
-            err = sprintf("%y mapper: %s", name, err);
+            err = sprintf("%s mapper: %s", DataProvider::AbstractDataProvider::getErrorName(name), err);
         throw ex, err;
     }
 
@@ -3229,7 +3439,20 @@ Mapper mapv(DataMap);
         if (!type.val() || type == "any") {
             return AbstractDataProviderType::get(AutoType);
         }
+        Mapper::checkTypeNameEncoding(type);
         return AbstractDataProviderType::get(new Type(TypeMap{type} ?? type));
+    }
+
+    #! raises \c UNKNOWN-TYPE for a type name that is not valid in its encoding, which names no type
+    /** A regex match or a lookup of such a name raised \c INVALID-ENCODING or \c ENCODING-CONVERSION-ERROR, and
+        the error of \c Type::constructor() gave its bytes (qore#9006); a value that is not a string is left to the
+        caller
+    */
+    private:internal static checkTypeNameEncoding(auto type) {
+        if (DataProvider::AbstractDataProvider::isEncodingInvalid(type)) {
+            throw "UNKNOWN-TYPE", sprintf("cannot resolve %s to any known type",
+                DataProvider::AbstractDataProvider::getErrorName(type));
+        }
     }
 }
 

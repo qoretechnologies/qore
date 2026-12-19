@@ -132,7 +132,7 @@ public class HashDeclDataType inherits QoreDataType {
         string name = getName();
         return map {
             $1.getName(): new QoreDataField($1.getName(), sprintf("hashdecl %y member %y", name, $1.getName()),
-                soft_type ? AbstractDataProviderType::get($1.getType()).getSoftType() : $1.getType(), $1.getDefaultValue()),
+                soft_type ? Priv::get_data_type($1.getType()).getSoftType() : $1.getType(), $1.getDefaultValue()),
         }, hd.getMembers();
     }
 

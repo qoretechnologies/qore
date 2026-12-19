@@ -581,9 +581,16 @@ public class DpqlSerializer {
     /** Uses the symbol from the expression map when available, falling back to the
         internal name for backward compatibility.
 
-        @since DataProvider 3.4 symbol-based output
+        @throw DPQL-SERIALIZE-ERROR an argument that must be written as a literal is not one, such as the format
+        string of \c format, so the DPQL would not parse
+
+        @since DataProvider 3.4 symbol-based output; DataProvider 3.18 arguments that must be written as literals
+        are checked
     */
     private string serializeFunctionCall(string name, list<auto> args) {
+        if (*hash<DpLiteralArgIssue> issue = dp_definition_literal_arg_issue(name, expressions{name}, args)) {
+            throw "DPQL-SERIALIZE-ERROR", issue.msg;
+        }
         # Use symbol for DPQL output when available
         string sym = name_to_symbol{name} ?? name;
         list<string> arg_strs = ();

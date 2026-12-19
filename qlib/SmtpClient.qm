@@ -26,6 +26,7 @@
 
 # minimum qore version
 %requires qore >= 3.0
+%requires Logger >= 1.3
 
 # need mime definitions
 %requires Mime >= 1.9
@@ -33,7 +34,8 @@
 # need MailMessage classes
 %requires MailMessage >= 1.5.1
 
-%requires(reexport) ConnectionProvider >= 1.4
+%requires Util >= 3.1
+%requires(reexport) ConnectionProvider >= 3.5
 %requires(reexport) DataProvider
 
 # assume local var scope, do not use "$" for vars, members, and method calls
@@ -42,7 +44,7 @@
 module SmtpClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.2";
+    version = "2.3";
     desc = "SMTP client support module";
     author = "Wolfgang Ritzinger <aargon@rat.at>, Marian Bonda <marian_bonda@users.sourceforge.net>, "
         "Pavol Potoncok <ppotancok@gmail.com>";
@@ -185,7 +187,20 @@ smtp.sendMessage(msg);@endcode
 
     @section smtpclient_relnotes SmtpClient Release Notes
 
+    @subsection smtpclient_v2_3 SmtpClient 2.3
+    - URL user names and passwords for SmtpClient are percent-decoded once with
+      @ref Util::decode_url_userinfo() (qore#9290)
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+
     @subsection smtpclient_v2_2 SmtpClient 2.2
+    - the \c ssl_ca_file and \c ssl_ca_cert_data options of the client and of the \c smtp connection scheme give the
+      CA certificates that the server is verified against, and only those. These options require ConnectionProvider 3.5
+      (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
+    - the \c smtp connection scheme leaves out the trust options that HTTP connections have since ConnectionProvider
+      3.2 and that SmtpClient does not take (\c ssl_ca_path and \c ssl_trust_store)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
     - an error for a URL with an unsupported scheme gives the scheme only if it is a valid scheme, as the text that
       @ref Qore::parse_url() "parse_url()" returns as the scheme can hold the password of a URL without one
       (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
@@ -434,6 +449,10 @@ public class SmtpClient {
         # the TLS verification setting; NOTHING = the process-wide TLS verification mode applies (qore#8721)
         *bool ssl_verify_cert;
 
+        # the trust store of the CA certificates that verify the server; NOTHING = the system's CA certificates
+        # (qore#8969)
+        *SSLTrustStore ca_trust_store;
+
         # optional info log closure
         *code<nothing(string)> log_info;
 
@@ -635,8 +654,16 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
         - \c log (code): a closure or call reference for log messages
         - \c password (string): the password for authentication; conflicts with the \c token option
         - \c read_timeout (int): the read timeout in milliseconds
+        - \c ssl_ca_cert_data (string or binary): CA certificates in PEM format, or one in DER format, that the
+          server is verified against instead of the system trust; an empty value counts as not set (see
+          @ref ConnectionProvider::AbstractConnection::getCaTrustStore() "AbstractConnection::getCaTrustStore()";
+          since %SmtpClient 2.2)
+        - \c ssl_ca_file (string): a location of a file with CA certificates in PEM format, read when the client is
+          created, that the server is verified against instead of the system trust; an empty value counts as not set;
+          with \c ssl_ca_cert_data, the server is verified against the certificates of both (since %SmtpClient 2.2)
         - \c ssl_verify_cert (bool): @ref True "True": verify the TLS certificate chain and host name against
-          system trust; @ref False "False": do not verify the server; if not given, the process-wide TLS verification
+          system trust (or the CA certificates of \c ssl_ca_file or \c ssl_ca_cert_data, which turn the verification
+          on); @ref False "False": do not verify the server; if not given, the process-wide TLS verification
           mode applies (see set_global_tls_verify_mode()), which verifies the server by default
         - \c token (string): an OAuth2 bearer token; when set, a bearer-token SASL mechanism is used for
           authentication; conflicts with the \c password option and requires the \c username option
@@ -668,8 +695,14 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
                 throw "SMTPCLIENT-OPTION-ERROR", "ssl_verify_cert must be a boolean";
             }
             ssl_verify_cert = opts.ssl_verify_cert;
-            sock.setSslVerifyMode(ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
         }
+        # the CA certificates that verify the server, the only trust of the client (qore#8969); a trust store turns the
+        # verification on unless ssl_verify_cert is False, as for the HTTP clients
+        ca_trust_store = ConnectionProvider::AbstractConnection::getCaTrustStore(opts, "SMTPCLIENT-OPTION-ERROR");
+        if (ca_trust_store && !exists ssl_verify_cert) {
+            ssl_verify_cert = True;
+        }
+        applyTlsTrust(sock);
 
         *string username = opts.username;
         *string password = opts.password;
@@ -739,6 +772,12 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
     #! Parses the URL and sets the connection target and any credentials it carries
     private setupUrl(string url) {
         hash<UrlInfo> uh = parse_url(url, True);
+        if (exists uh.username) {
+            uh.username = decode_url_userinfo(uh.username, False, "SMTPCLIENT-INVALID-AUTHENTICATION");
+        }
+        if (exists uh.password) {
+            uh.password = decode_url_userinfo(uh.password, True, "SMTPCLIENT-INVALID-AUTHENTICATION");
+        }
 
         if (uh.protocol) {
             *hash<auto> ph = Protocols.(uh.protocol);
@@ -787,7 +826,7 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
         try {
             disconnect();
         } catch (hash<ExceptionInfo> ex) {
-            logDbg("SmtpClient disconnect: %s: %s", ex.err, ex.desc);
+            logDbg("SmtpClient disconnect: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -823,10 +862,26 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
     */
     Socket createSocket() {
         Socket rv();
-        if (exists ssl_verify_cert) {
-            rv.setSslVerifyMode(ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
-        }
+        applyTlsTrust(rv);
         return rv;
+    }
+
+    #! Applies the TLS verification setting and the CA certificates of the client to the given socket
+    /** Without a setting of the client, the socket's own setting or the process-wide TLS verification mode applies
+        (qore#8721); the CA certificates of the \c ssl_ca_file and \c ssl_ca_cert_data options are the trust of the
+        socket (qore#8969)
+
+        @param sock the socket to configure before it connects
+
+        @since %SmtpClient 2.2
+    */
+    applyTlsTrust(Socket sock) {
+        if (exists ssl_verify_cert) {
+            sock.setSslVerifyMode(ssl_verify_cert ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
+        }
+        if (ca_trust_store) {
+            sock.setSslTrustStore(ca_trust_store);
+        }
     }
 
     #! Set info log closure
@@ -1082,7 +1137,7 @@ smtp.setToken(new_access_token);
             }
             return reply;
         } catch(hash<ExceptionInfo> ex) {
-            logDbg("send error: %s: %s: %s", get_ex_pos(ex), ex.err, ex.desc);
+            logDbg("send error: %s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
             forceDisconnectIntern();
             rethrow;
         }
@@ -1575,10 +1630,7 @@ public class SmtpPingPollOperation inherits Qore::PollPipeline {
     constructor(SmtpClient smtp, Socket sock) : PollPipeline(sock) {
         # without a setting of the client, the socket's own setting or the process-wide TLS verification mode
         # applies (qore#8721)
-        *bool verify = smtp.getInfo().ssl_verify_cert;
-        if (exists verify) {
-            sock.setSslVerifyMode(verify ? SSL_VERIFY_PEER : SSL_VERIFY_NONE);
-        }
+        smtp.applyTlsTrust(sock);
         setup(smtp);
     }
 
@@ -2154,7 +2206,10 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
                 "smtps": True,
                 "smtp": True,
             },
-            "options": HttpConnection::ConnectionScheme.options + {
+            # SmtpClient takes the CA file and the CA data options of HTTP connections (qore#8969), and none of their
+            # other trust options (qore#9124)
+            "options": (HttpConnection::ConnectionScheme.options - HttpConnection::TrustOptionNames)
+                + HttpConnection::ConnectionScheme.options{HttpConnection::ProtocolTrustOptionNames} + {
                 "auth_mechanism": <ConnectionOptionInfo>{
                     "display_name": "Auth mechanism",
                     "short_desc": "Forces a specific SASL authentication mechanism",
@@ -2392,7 +2447,7 @@ public class SmtpConnection inherits ConnectionProvider::AbstractConnectionWithI
         hash<auto> copts = {
             "log": rtopts.log,
             "dbglog": rtopts.dbglog,
-        } + opts.("auth_mechanism", "token", "ssl_verify_cert",);
+        } + opts.("auth_mechanism", "token", "ssl_verify_cert", "ssl_ca_file", "ssl_ca_cert_data");
         # credentials in the URL take precedence, as documented for the username / password options;
         # the token is always passed through so that combining it with URL credentials is reported as
         # the conflict it is rather than being silently dropped

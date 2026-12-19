@@ -48,8 +48,11 @@ module QUnit {
     license = "MIT";
     # the module's own code uses process control: exit() for usage errors and the SIGUSR1 stack dump handler, only
     # when no caller restricts it (QUnit::Priv::callersMayControlProcess()); and thread control: the test case it
-    # keeps in thread data and gives to the threads a test starts (set_thread_init())
-    domains = "PROCESS_CONTROL,THREAD_CONTROL";
+    # keeps in thread data and gives to the threads a test starts (set_thread_init()); EMBEDDED_LOGIC: the Programs
+    # that the module creates for dependency injection (DependencyInjectedTest, whose constructors declare the
+    # domain); never a Program, Expression or ProgramControl that a caller gives, also through a member that a
+    # subclass sets (the proxy check of qore#9125 guards that)
+    domains = "PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
 }
 
 /** @mainpage QUnit Module
@@ -187,7 +190,8 @@ Ran 4 test cases, 1 succeeded, 1 failed, 1 error, 1 skipped (2 assertions, 1 suc
     failed an assertion, an \c error element when it raised an unexpected exception, and a \c skipped element when
     it was skipped; the \c message attribute of \c failure and \c error gives where the test case failed and their
     text gives the details.  In all formats, @ref QUnit::Test::main() "Test::main()" returns the number of test
-    cases that failed or ended with an error, which a test script gives as its exit status.
+    cases that failed or ended with an error, capped at 255 for use as a process exit status.
+    @ref QUnit::TestReporter::errors() "TestReporter::errors()" and the reports give the full count.
 
     @section qunit_stack_dump Call Stacks of a Test That Hangs
 
@@ -217,6 +221,8 @@ Ran 4 test cases, 1 succeeded, 1 failed, 1 error, 1 skipped (2 assertions, 1 suc
 
 
     @section qunit_v0_5_2 Version 0.5.2
+    - @ref QUnit::Test::main() "Test::main()" caps its return value at 255 so that 256 failed cases cannot give a
+      successful exit status
     - @ref QUnit::Test::getEnv() "Test::getEnv()" gives no values of the host's environment, the \c QUNIT_* options
       of the environment are not used, and the JUnit report names \c localhost instead of the hostname, for code
       restricted from external information (see @ref sandbox_ambient_host_data)
@@ -277,6 +283,12 @@ Ran 4 test cases, 1 succeeded, 1 failed, 1 error, 1 skipped (2 assertions, 1 suc
     - the summary of the plain formats lists the test cases that failed or ended with an error, with the failed
       assertion or the exception and where it was raised (see @ref unittestformats;
       <a href="https://github.com/qoretechnologies/qore/issues/3134">issue 3134</a>)
+    - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
+      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see
+      @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+    - @ref QUnit::DependencyInjectedTest "DependencyInjectedTest", which parses and runs a test script, cannot be
+      created by code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
 
     @section qunit_v0_4_3 Version 0.4.3
     - added constructors for use with languages that don't support lvalue references (ex: %Python)
@@ -1390,7 +1402,7 @@ public class TestReporter {
     }
 
     #! returns the number of test cases that failed an assertion or raised an unexpected exception
-    /** This is the value returned by @ref QUnit::Test::main() "Test::main()"; skipped test cases are not counted
+    /** This count excludes skipped test cases and has no upper limit of 255 as the exit status does.
     */
     int errors() {
         return countResults(TEST_FAILURE) + countResults(TEST_ERROR);
@@ -2965,7 +2977,10 @@ fail("Unexpected code executed");
         return mine;
     }
 
-    #! Run the whole suite, report results
+    #! Run the whole suite and report results
+    /** @return the number of failed cases and errors, capped at 255 so a nonzero count fits in an eight-bit
+        process exit status. Use @ref QUnit::TestReporter::errors() "errors()" for the full count.
+    */
     int main() {
         if (!testCases) {
             throw "TESTING-EXCEPTION", sprintf("Please define some tests first by calling %s::addTestCase()", self.className());
@@ -3089,7 +3104,8 @@ fail("Unexpected code executed");
         }
 
         printSummary();
-        return errors();
+        int count = errors();
+        return count > 255 ? 255 : count;
     }
 
     #! returns a timestamp prefix for assertion output if enabled
@@ -3187,19 +3203,20 @@ public class DependencyInjectedTest inherits QUnit::Test {
     }
 
     #! creates the injected test object
-    /** reads the file that the subclass names (getScriptPathImpl()) and parses it: code restricted from the file
-        system cannot create the object (qore#6874)
+    /** reads the file that the subclass names (getScriptPathImpl()) and parses it into a Program that it runs:
+        code restricted from the file system (qore#6874) or from embedded logic (qore#9125) cannot create the object
     */
-    constructor(string name, string version, reference<list<string>> p_argv, *hash<auto> opts) [dom=FILESYSTEM]
+    constructor(string name, string version, reference<list<string>> p_argv, *hash<auto> opts)
+            [dom=FILESYSTEM,EMBEDDED_LOGIC]
             : QUnit::Test(name, version, \p_argv, opts) {
         init();
     }
 
     #! creates the injected test object
-    /** reads the file that the subclass names (getScriptPathImpl()) and parses it: code restricted from the file
-        system cannot create the object (qore#6874)
+    /** reads the file that the subclass names (getScriptPathImpl()) and parses it into a Program that it runs:
+        code restricted from the file system (qore#6874) or from embedded logic (qore#9125) cannot create the object
     */
-    constructor(string name, string version, *list<auto> p_argv, *hash<auto> opts) [dom=FILESYSTEM]
+    constructor(string name, string version, *list<auto> p_argv, *hash<auto> opts) [dom=FILESYSTEM,EMBEDDED_LOGIC]
             : QUnit::Test(name, version, \p_argv, opts) {
         init();
     }

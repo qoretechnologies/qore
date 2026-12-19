@@ -3,7 +3,7 @@
 /*
     Qore Programming Language
 
-    Copyright (C) 2003 - 2025 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -32,16 +32,25 @@
 
 #define _QORE_MODULE_LOGGER_LOGGERINTERFACE_H
 
+#include "qore_logger.h"
+
 class QoreLoggerInterface : public AbstractPrivateData {
 public:
-    DLLLOCAL QoreLoggerInterface(QoreObject* self) : logArgs(self->getClass()->findMethod("logArgs")) {
-        assert(logArgs);
+    DLLLOCAL QoreLoggerInterface(QoreObject* self) : logArgs(qore_logger_find_method(*self->getClass(), "logArgs")) {
     }
 
     //! Returns itself after referencing
     DLLLOCAL QoreLoggerInterface* refSelf() const {
         ref();
         return const_cast<QoreLoggerInterface*>(this);
+    }
+
+    //! Calls the logArgs() method of the object's class with the given arguments
+    /** Raises a Qore exception if no logArgs() method was found for the object's class (it cannot happen for a class
+        that inherits LoggerInterface, as that declares it, but a null method is never dereferenced; qore#9310)
+    */
+    DLLLOCAL QoreValue evalLogArgs(QoreObject* self, const QoreListNode* args, ExceptionSink* xsink) const {
+        return qore_logger_eval_method(self, logArgs, "logArgs", args, xsink);
     }
 
     const QoreMethod* logArgs;

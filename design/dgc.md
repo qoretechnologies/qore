@@ -140,11 +140,13 @@ may scan, and another thread can take a real reference before the scan starts (a
 `qore_object_private::customDeref()` returns (`RSetHelper::deferred()`), as `ClosureVarValue::deref()` does. Deciding
 again could not succeed while the real reference is held: with an invalid set, it scanned and was deferred again until
 the real reference was released, and the thread spun (qore#8951). Nothing is lost by stopping: `rrefs` reaches zero only
-in `derefRealIntern()`, whose caller either takes the recorded scan (`RObject::deref()`) or keeps the reference, whose
-release takes it (`unsetRealReference()`), and the scan is then made with no real reference left. A closure-bound
-variable's only real reference is its frame's, which is released once, so its dereference never finds a real reference
-taken since. `examples/test/qore/misc/dgc-deferred-scan-real-ref.qtest` holds such a dereference and releases the real
-reference at the end of a block, at the end of a thread, by an exception and by moving the object to a list.
+in `derefRealIntern()`, whose caller either takes the recorded scan (`RObject::deref()`) or keeps the reference
+(`unsetRealReference()`), in which case the deferred scan is taken by the next dereference that finds no real reference
+(or cleared by a scan from another root reaching the object with no real reference via `needsScan()`), and the scan is
+then made with no real reference left. A closure-bound variable's only real reference is its frame's, which is released
+once, so its dereference never finds a real reference taken since.
+`examples/test/qore/misc/dgc-deferred-scan-real-ref.qtest` holds such a dereference and releases the real reference at
+the end of a block, at the end of a thread, by an exception and by copying the object to a list and removing the local.
 
 The set used to be discarded on every deferral instead, which cost a new set - and the exclusive r-section of the
 whole graph - each time: a plain local variable holding a cycle rebuilt its set when released, and the
@@ -1090,11 +1092,25 @@ In debug builds `RObject::tDeref()` asserts that it never frees an object with a
 thread (`qore_robject_deref_inprogress_on_this_thread()`), so a dereference path without the guard fails at the free
 rather than at a later use of the freed memory.
 
+### A constructor that throws can leave a cycle (#9100)
+
+The construction owns one reference. On failure, `qore_object_private::obliterate()` marks the object as
+incomplete before releasing that reference through the ordinary dereference path. A decrement alone misses the
+collection decision when the only references left are from the cycle. Clearing the members immediately would
+instead break a graph that the constructor published and another owner still holds.
+
+The decision to skip destructors belongs to the incomplete object. Its eventual deletion in `doDeleteIntern()`
+skips the entire destructor chain, including base classes, and releases native data and members as usual. The
+flag is atomic because another thread can own the published object and perform the deletion. Completed peers
+run their own destructors when collected. The same rule applies if an owner explicitly deletes a member of the
+cycle after the failure. An exception while releasing arguments after successful construction leaves the
+object complete and eligible for normal destruction.
+
 ### The deletion's reference is taken while the object is marked
 
 An object holds one base weak reference while it has references; once the object is being destroyed, the
 dereference that takes the count to zero releases it (`robject_dereference_helper::finalDeref()` with no references
-left, or `qore_object_private::obliterate()`). The deletion holds a reference of its own while the destructor runs,
+left). The deletion holds a reference of its own while the destructor runs,
 and the release of that reference is normally the one that takes the count to zero.
 
 A dereference that collects an object with its recursive set decides while references remain: all of them are held

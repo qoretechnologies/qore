@@ -47,6 +47,23 @@ public namespace CsvUtil {
         |\c "quote"|@ref string_type "string"|the field quote character (default: \c '\"'); a quote character in a quoted field is escaped by doubling it, as in RFC 4180 CSV data
         |\c "quote_escape"|@ref string_type "string"|the escape character(s) before a \c "quote" character in a quoted field that make it part of the field's text, in addition to doubling it; if not given or an empty string (the default), or if it is the quote character itself, a quote character in a quoted field is only escaped by doubling it and a backslash is an ordinary character, as in RFC 4180 CSV data; set to \c '\\' for data written by %CsvUtil before 1.12 with its default \c "quote_escape" (@since %CsvUtil 1.12)
         |\c "separator"|@ref string_type "string"|the string separating the fields in the file (default: \c ",")
+        |\c "source_row"|\c bool|if @ref True "True" (default @ref False "False"), adds an \c int field named \
+            \c "source_row" to each returned record hash (not to @ref AbstractCsvIterator::getRecordList() \
+            "getRecordList()", which returns only CSV column values) holding the 1-based physical line number on \
+            which the record starts in the input, counting title, header, blank, and any other physical lines; for \
+            a quoted multi-line record this is its first physical line (which differs from the record sequence \
+            number returned by @ref AbstractCsvIterator::index() "index()"); raises \c ABSTRACTCSVITERATOR-ERROR \
+            if the input already defines an output field named \c "source_row": checked at construction when \
+            \c "headers", \c "fields", or a multi-type spec come from options, and when headers are read from the \
+            input via \c "header_names", at the first @ref AbstractCsvIterator::next() "next()" or \
+            @ref AbstractCsvIterator::peek() "peek()" on the iterator (calling \
+            @ref AbstractCsvIterator::getRecordType() "getRecordType()" on the iterator before the first read does \
+            not read headers or raise; on @ref CsvUtil::CsvReadDataProvider "CsvReadDataProvider", \
+            \c getRecordType() and \c searchRecords() read the first record and raise). The collision check is \
+            case-sensitive on output field names: \c "tolwr" lowercases headers from \c "headers" or \
+            \c "header_names" (so \c "Source_Row" there collides when \c "tolwr" is @ref True "True"), whereas \
+            keys of the \c "fields" option are not lowercased by \c "tolwr" (so \c "Source_Row" in \c "fields" is \
+            not a collision even with \c "tolwr") (@since %CsvUtil 1.14)
         |\c "timezone"|@ref string_type "string"|the timezone to use when parsing dates (will be passed to @ref Qore::TimeZone::constructor())
         |\c "tolwr"|\c bool|if @ref True "True" then all header names will be converted to lower case letters
         |\c "verify_columns"|\c bool|if @ref True "True" (the default is @ref False "False") then if a line is parsed with a different column or field count than other lines, a \c CSVFILEITERATOR-DATA-ERROR exception is thrown
@@ -141,6 +158,7 @@ public namespace CsvUtil {
                 "quote": C_OPT1|C_OPT2,
                 "quote_escape": C_OPT1|C_OPT2,
                 "separator": C_OPT1|C_OPT2,
+                "source_row": C_OPT1|C_OPT2,
                 "timezone": C_OPT1|C_OPT2,
                 "tolwr": C_OPT1|C_OPT2,
                 "verify-columns": C_OPT1|C_OPT2,
@@ -189,6 +207,15 @@ public namespace CsvUtil {
             # current record count for the index() method
             int rc = 0;
 
+            # if True, add a 1-based physical starting line "source_row" field to each record (qore#9349)
+            bool sourceRow = False;
+
+            # 1-based physical line number on which the current record starts (qore#9349)
+            int record_start_line = 0;
+
+            # cached split values for the current record so multi-line records are not re-split (qore#9349)
+            *list<*string> current_values;
+
             # to resolve record type by rules
             hash<string, hash<string, list<hash<auto>>>> m_resolve_by_rule;
 
@@ -222,7 +249,8 @@ public namespace CsvUtil {
             processCommonOptions(opts, C_OPT1);
 
             if (headerNames && opts.headers)
-                throw errname, sprintf("\"header_names\" is True but \"headers\" has a value (%y)", opts.headers);
+                throw errname, sprintf("\"header_names\" is True but \"headers\" has a value (%s)",
+                    DataProvider::AbstractDataProvider::getErrorValue(opts.headers));
 
             processSpec(getSpec1(opts.fields));
 
@@ -251,11 +279,13 @@ public namespace CsvUtil {
                 }
             }
             if (headerNames && isMultiType())
-                throw errname, sprintf("\"header_names\" is True but multi-type is specified (%y)", m_specs);
+                throw errname, sprintf("\"header_names\" is True but multi-type is specified (%s)",
+                    DataProvider::AbstractDataProvider::getErrorValue(m_specs));
             processSpec(getSpec2(spec));
             # potential prepareFieldsFromHeaders() call does not support rule adjusting
             if (headerNames && m_resolve_by_rule)
-                throw errname, sprintf("\"header_names\" is True but a resolve rule is specified (%y)", m_specs);
+                throw errname, sprintf("\"header_names\" is True but a resolve rule is specified (%s)",
+                    DataProvider::AbstractDataProvider::getErrorValue(m_specs));
         }
 
         #! Returns configuration information about the object
@@ -274,7 +304,7 @@ public namespace CsvUtil {
         private processCommonOptions(*hash<auto> opts, int C_OPTx) {
             foreach hash<auto> i in (opts.pairIterator()) {
                 if (!exists Options.(i.key) || ((Options.(i.key) & C_OPTx) == 0))
-                    throw errname, sprintf("unknown option %y passed to AbstractCsvIterator::constructor() (valid options: %y)", i.key, (select Options.keys(), (Options.$1 & C_OPTx) != 0));
+                    throw errname, sprintf("unknown option %s passed to AbstractCsvIterator::constructor() (valid options: %y)", DataProvider::AbstractDataProvider::getErrorName(i.key), (select Options.keys(), (Options.$1 & C_OPTx) != 0));
                 string key = i.key;
                 if (key == "date-format") {
                     key = "date_format";
@@ -291,7 +321,7 @@ public namespace CsvUtil {
                     case "eol":
                     case "number_format": {
                         if (i.value.typeCode() != NT_STRING)
-                            throw errname, sprintf("expecting a string value to option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                            throw errname, sprintf("expecting a string value to option %s; got %s (type %s) instead", DataProvider::AbstractDataProvider::getErrorName(i.key), DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         if (key == "number_format") {
                             checkNumberFormat(i.value, "option \"number_format\"");
                         }
@@ -318,7 +348,7 @@ public namespace CsvUtil {
                         try {
                             headerLines = i.value;
                         } catch (hash<ExceptionInfo> ex) {
-                            throw errname, sprintf("expecting integer value or a value that can be converted to an integer for option %y; got %y (type %s) instead", i.key, i.value, i.value.type());
+                            throw errname, sprintf("expecting integer value or a value that can be converted to an integer for option %s; got %s (type %s) instead", DataProvider::AbstractDataProvider::getErrorName(i.key), DataProvider::AbstractDataProvider::getErrorValue(i.value), i.value.type());
                         }
                         break;
                     }
@@ -336,6 +366,10 @@ public namespace CsvUtil {
                     }
                     case "tolwr": {
                         tolwr = parse_boolean(i.value);
+                        break;
+                    }
+                    case "source_row": {
+                        sourceRow = parse_boolean(i.value);
                         break;
                     }
                 }
@@ -358,7 +392,9 @@ public namespace CsvUtil {
             # setup type resolving from spec
             foreach string k in (keys m_specs) {
                 if (m_specs{k}.typeCode() != NT_HASH)
-                    throw errname, sprintf("expecting a record description hash assigned to record key %y; got type %y instead (value: %y)", k, m_specs{k}.type(), m_specs{k});
+                    throw errname, sprintf("expecting a record description hash assigned to record key %s; got type "
+                        "%y instead (value: %s)", DataProvider::AbstractDataProvider::getErrorName(k),
+                        m_specs{k}.type(), DataProvider::AbstractDataProvider::getErrorValue(m_specs{k}));
 
                 list<hash<auto>> rec_rule = ();
                 m_resolve_by_idx{k} = ();
@@ -366,7 +402,9 @@ public namespace CsvUtil {
                     hash<auto> fld_rule;
                     if (exists m_specs{k}{c}.regex) {
                         if (exists m_specs{k}{c}.value) {
-                            throw errname, sprintf("Both value and regex used in field rule for field %y, record: %y", c, k);
+                            throw errname, sprintf("Both value and regex used in field rule for field %s, record: %s",
+                                DataProvider::AbstractDataProvider::getErrorName(c),
+                                DataProvider::AbstractDataProvider::getErrorName(k));
                         }
                         fld_rule.regex = m_specs{k}{c}.regex;
                     } else if (exists m_specs{k}{c}.value) {
@@ -390,6 +428,20 @@ public namespace CsvUtil {
                     m_resolve_by_count{cnt} += k;
                 }
             }
+            checkSourceRowCollision();
+        }
+
+        #! Refuses enabling source_row when the input already defines a "source_row" column/field
+        private checkSourceRowCollision() {
+            if (!sourceRow) {
+                return;
+            }
+            foreach hash<auto> i in (m_specs.pairIterator()) {
+                if (i.value.hasKey("source_row")) {
+                    throw errname, "cannot enable the \"source_row\" option: input already contains a "
+                        "column/field named \"source_row\"";
+                }
+            }
         }
 
         #! match headers provided at csv header or in options, never called for multi-type because header_names is False
@@ -405,6 +457,7 @@ public namespace CsvUtil {
                 m_resolve_by_count{headers.size()} = ();
             }
             push m_resolve_by_count{headers.size()}, k;
+            checkSourceRowCollision();
         }
 
         bool valid() {
@@ -446,6 +499,7 @@ public namespace CsvUtil {
                 read_ahead = False;
                 return True;
             } else {
+                remove current_values;
                 b = lineIterator.next();
             }
             if (b) {
@@ -456,9 +510,14 @@ public namespace CsvUtil {
                     }
                 }
 
+                if (b) {
+                    # capture the 1-based physical line where this record starts before any multi-line split
+                    record_start_line = lineIterator.index();
+                }
+
                 # generate fake header names with index positions if no header data is already available, note: multi-type has headers
                 if (b && (!m_specs || (m_specs.size() == 1 && exists m_specs{CSV_TYPE_SINGLE} && m_specs{CSV_TYPE_SINGLE}.size() == 0))) {
-                    list<*string> l = getLineAndSplit();
+                    list<*string> l = getCurrentSplitLine();
                     list<string> h = ();
                     map h += string($#), l;
                     prepareFieldsFromHeaders(h);
@@ -466,10 +525,13 @@ public namespace CsvUtil {
                 }
             }
 
-            if (b)
+            if (b) {
                 ++rc;
-            else
+            } else {
                 rc = 0;
+                record_start_line = 0;
+                remove current_values;
+            }
 
             return b;
         }
@@ -494,7 +556,9 @@ public namespace CsvUtil {
         auto memberGate(string name) {
             hash h = getRecord(True);
             if (!h.record.hasKey(name))
-                throw "ABSTRACTCSVITERATOR-FIELD-ERROR", sprintf("the requested header %y does not exist (known headers: %y)", name, keys m_specs{h.type} );
+                throw "ABSTRACTCSVITERATOR-FIELD-ERROR", sprintf("the requested header %s does not exist (known "
+                    "headers: %s)", DataProvider::AbstractDataProvider::getErrorName(name),
+                    DataProvider::AbstractDataProvider::getErrorNames(keys m_specs{h.type} ?? ()));
 
             return h.record{name};
         }
@@ -617,7 +681,17 @@ string quote_escape = i.getQuoteEscape();
 
         #! Returns the description of the record type, if any
         *hash<string, AbstractDataField> getRecordType() {
-            return CsvHelper::getRecordType();
+            *hash<string, AbstractDataField> rv = CsvHelper::getRecordType();
+            if (sourceRow) {
+                if (!rv) {
+                    rv = {};
+                }
+                rv.source_row = new QoreDataField("source_row",
+                    "The 1-based physical line number on which the record starts in the input (differs from the "
+                    "record sequence number when title, header, blank, or multi-line quoted rows are present)",
+                    AbstractDataProviderType::get(IntType));
+            }
+            return rv;
         }
 
         #! Returns the current record headers or @ref nothing if no headers have been detected or saved yet
@@ -752,13 +826,15 @@ while (i.next()) {
                         # the decimals)
                         string tmp = replace(val, fmt[0], "");
                         if (!is_int(tmp, True)) {
-                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %y", type, val);
+                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %s", type,
+                                DataProvider::AbstractDataProvider::getErrorValue(val));
                         }
                         rv = parse_int(val, fmt);
                     }
                     else {
                         if (!is_int(val))
-                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %y", type, val);
+                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %s", type,
+                                DataProvider::AbstractDataProvider::getErrorValue(val));
                         rv = int(val);
                     }
                     break;
@@ -769,13 +845,15 @@ while (i.next()) {
                         # check for invalid chars
                         string tmp = removeNumberSeparators(val, fmt);
                         if (!is_float(tmp)) {
-                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %y", type, val);
+                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %s", type,
+                                DataProvider::AbstractDataProvider::getErrorValue(val));
                         }
                         rv = parse_float(val, fmt);
                     }
                     else {
                         if (!is_float(val))
-                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %y", type, val);
+                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %s", type,
+                                DataProvider::AbstractDataProvider::getErrorValue(val));
                         rv = float(val);
                     }
                     break;
@@ -786,13 +864,15 @@ while (i.next()) {
                         # check for invalid chars
                         string tmp = removeNumberSeparators(val, fmt);
                         if (!is_number(tmp)) {
-                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %y", type, val);
+                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %s", type,
+                                DataProvider::AbstractDataProvider::getErrorValue(val));
                         }
                         rv = parse_number(val, fmt);
                     }
                     else {
                         if (!is_number(val))
-                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %y", type, val);
+                            throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %s", type,
+                                DataProvider::AbstractDataProvider::getErrorValue(val));
                         rv = number(val);
                     }
                     break;
@@ -843,20 +923,21 @@ while (i.next()) {
                     ? ValueMask::parseDate(val, fh.mask, tz, fh.mask_kind)
                     : ValueMask::parseDate(val, fh.mask, NOTHING, fh.mask_kind);
                 if (!exists rv) {
-                    throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %y does not fit the mask %y", type, val,
-                        fh.mask);
+                    throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %s does not fit the mask %y", type,
+                        DataProvider::AbstractDataProvider::getErrorValue(val), fh.mask);
                 }
                 return rv;
             }
             *number rv = ValueMask::parseNumber(val ?? "", fh.mask);
             if (!exists rv) {
-                throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %y does not fit the mask %y", type, val, fh.mask);
+                throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %s does not fit the mask %y", type,
+                    DataProvider::AbstractDataProvider::getErrorValue(val), fh.mask);
             }
             switch (type) {
                 case "int":
                     if (rv != rv.toInt()) {
-                        throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %y does not fit the mask %y as a whole "
-                            "number", type, val, fh.mask);
+                        throw "FIELD-VALUE-ERROR", sprintf("invalid %s value: %s does not fit the mask %y as a whole "
+                            "number", type, DataProvider::AbstractDataProvider::getErrorValue(val), fh.mask);
                     }
                     return rv.toInt();
                 case "float":
@@ -868,6 +949,14 @@ while (i.next()) {
         #! Read line split by separator/quote into list
         private list<*string> getLineAndSplit() {
             return lineIterator.getSplitLine(separator, quote, eol, ignoreWhitespace, quote_escape);
+        }
+
+        #! Returns cached split fields for the current record, splitting once on demand
+        private list<*string> getCurrentSplitLine() {
+            if (!exists current_values) {
+                current_values = getLineAndSplit();
+            }
+            return current_values;
         }
 
         #! Identify a fixed-length line type using identifyTypeImpl(); may be overridden if necessary.
@@ -882,9 +971,11 @@ while (i.next()) {
             *string type = identifyTypeImpl(rec);
             if (type != CSV_TYPE_UNKNOWN) {
                 if (!type)
-                    throw errname, sprintf("The input line could not be identified: %y", rec);
+                    throw errname, sprintf("The input line could not be identified: %s",
+                        DataProvider::AbstractDataProvider::getErrorValue(rec));
                 if (!m_specs.hasKey(type))
-                    throw errname, sprintf("Line identified to be of type %y that is not present in the spec: %y", type, rec);
+                    throw errname, sprintf("Line identified to be of type %y that is not present in the spec: %s", type,
+                        DataProvider::AbstractDataProvider::getErrorValue(rec));
             }
             return type;
         }
@@ -901,8 +992,9 @@ while (i.next()) {
             *string rv;
             int cnt = rec.size();
             if (!m_resolve_by_rule{cnt} && !m_resolve_by_count{cnt} && checkElementCounts)
-                throw errname, sprintf("Line of unexpected field count %d found; known counts: %y (record: %y)", cnt,
-                    sort(map ($1.toInt()), keys (m_resolve_by_rule + m_resolve_by_count)), rec);
+                throw errname, sprintf("Line of unexpected field count %d found; known counts: %y (record: %s)", cnt,
+                    sort(map ($1.toInt()), keys (m_resolve_by_rule + m_resolve_by_count)),
+                    DataProvider::AbstractDataProvider::getErrorValue(rec));
 
             if (m_resolve_by_rule{cnt}) {
                 # try match type by filter spec
@@ -943,8 +1035,10 @@ while (i.next()) {
                 }
                 if (m_resolve_by_count{cnt}.size() > 1)
                     throw errname, sprintf("Line with recourd count %d was not automatically matched since the "
-                        "following records have this length: %y; you need to provide your own identifyTypeImpl() "
-                        "method or specify rules (record: %y)", cnt, m_resolve_by_count{cnt}, rec);
+                        "following records have this length: %s; you need to provide your own identifyTypeImpl() "
+                        "method or specify rules (record: %s)", cnt,
+                        DataProvider::AbstractDataProvider::getErrorValue(m_resolve_by_count{cnt}),
+                        DataProvider::AbstractDataProvider::getErrorValue(rec));
             }
             if (!rv && !fakeHeaderNames && m_specs.size() == 1 && exists m_specs{CSV_TYPE_SINGLE}) {
                 # where there is only one type then process it, e.g. when optional fields are not mentioned at the end of line
@@ -958,7 +1052,7 @@ while (i.next()) {
 
         #! Parses a line in the file and returns a processed list of the fields
         private hash<auto> parseLine() {
-            list<*string> values = getLineAndSplit();
+            list<*string> values = getCurrentSplitLine();
             string type = identifyType(values);
             hash<auto> r;
             list<auto> l;
@@ -976,7 +1070,8 @@ while (i.next()) {
                         val = handleType(fh, val);
                     } catch (hash<ExceptionInfo> ex) {
                         if (ex.err == "FIELD-VALUE-ERROR") {
-                            throw ex.err, sprintf("field %y of type %y on line %d: %s", f, fh.type, lineNumber(),
+                            throw ex.err, sprintf("field %s of type %y on line %d: %s",
+                                DataProvider::AbstractDataProvider::getErrorName(f), fh.type, lineNumber(),
                                 ex.desc),
                                 ex.arg;
                         }
@@ -990,6 +1085,9 @@ while (i.next()) {
                     r{f} = val;
                     push l, val;
                 }
+            }
+            if (sourceRow) {
+                r.source_row = record_start_line;
             }
             return ("type": type, "spec_fields": r, "all_fields": l);
         }

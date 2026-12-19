@@ -67,6 +67,21 @@ class FakeShipStationHandler inherits AbstractHttpRequestHandler {
                 "domestic": False, "international": True},
         );
 
+        #! Two entries from the ShipStation Get Rates example response
+        const Rates = (
+            {"serviceName": "FedEx First Overnight®", "serviceCode": "fedex_first_overnight", "shipmentCost": 87.8,
+                "otherCost": 2.35},
+            {"serviceName": "FedEx Ground®", "serviceCode": "fedex_ground", "shipmentCost": 11.39,
+                "otherCost": 0.34},
+        );
+
+        #! A label from the ShipStation Create Shipment Label example response
+        const Label = {
+            "shipmentId": 72513480, "orderId": 43945660, "shipmentCost": 7.3, "insuranceCost": 0,
+            "trackingNumber": "248201115029520", "carrierCode": "fedex", "serviceCode": "fedex_ground",
+            "packageCode": "package", "voided": False, "labelData": "JVBERi0xLjQKJeLjz9MKMiAwIG9iago=",
+        };
+
         #! the requests received
         list<hash<auto>> requests = ();
         #! the rate-limit headers for requests still to be answered with 429 Too Many Requests
@@ -114,6 +129,20 @@ class FakeShipStationHandler inherits AbstractHttpRequestHandler {
                 "code": 200,
                 "hdr": {"Content-Type": MimeTypeJson},
                 "body": make_json({"orders": ({"orderNumber": "TEST-001"},)}),
+            };
+        }
+        if (hdr.path == "shipments/getrates") {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json(Rates),
+            };
+        }
+        if (hdr.path == "shipments/createlabel" || hdr.path == "orders/createlabelfororder") {
+            return <HttpResponseInfo>{
+                "code": 200,
+                "hdr": {"Content-Type": MimeTypeJson},
+                "body": make_json(Label),
             };
         }
         if (hdr.method == "POST") {
@@ -172,6 +201,7 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
         addTestCase("corner case tests", \cornerCaseTests());
         addTestCase("connection tests", \connectionTests());
         addTestCase("local server tests", \localServerTests());
+        addTestCase("rate and label tests", \rateAndLabelTests());
         addTestCase("url option tests", \urlOptionTests());
         addTestCase("connection url tests", \connectionUrlTests());
         addTestCase("sync client rate limit", \syncClientRateLimitTest());
@@ -328,6 +358,9 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
         assertTrue(children.contains("get-product"));
         assertTrue(children.contains("update-product"));
         assertTrue(children.contains("void-label"));
+        assertTrue(children.contains("get-rates"));
+        assertTrue(children.contains("create-label"));
+        assertTrue(children.contains("create-label-for-order"));
         assertTrue(children.contains("get-store"));
         assertTrue(children.contains("update-store"));
         assertTrue(children.contains("deactivate-store"));
@@ -538,6 +571,9 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
         assertTrue(actionNames.contains("list-shipments"));
         assertTrue(actionNames.contains("list-fulfillments"));
         assertTrue(actionNames.contains("void-label"));
+        assertTrue(actionNames.contains("get-rates"));
+        assertTrue(actionNames.contains("create-label"));
+        assertTrue(actionNames.contains("create-label-for-order"));
 
         # Store actions
         assertTrue(actionNames.contains("list-stores"));
@@ -2207,13 +2243,90 @@ public class ShipStationDataProviderTest inherits QUnit::Test {
         assertEq("https://proxy.example.com", url_without_auth(conn.get(False).getUrl()));
         assertEq("https://proxy.example.com", url_without_auth(conn.getAsync(False).getUrl()));
 
-        # the stored URL is updated to the API URL
+        # Installing the update hook must leave the selected URL intact.
         list<hash<auto>> updates = ();
         conn.setUpdateOptionsCode(sub (hash<auto> new_opts) { updates += new_opts; });
-        assertEq(({"url": ShipStationRestClient::ShipStationRestConnection::DefaultConnectionUrl},), updates);
+        assertEq((), updates);
     }
 
     #! Requests against a local server
+    #! The rate and label actions post what their options give, as ShipStation takes it, and type its answer
+    rateAndLabelTests() {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        on_exit server.stop();
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        FakeShipStationHandler handler();
+        server.setHandler("shipstation", "", NOTHING, handler);
+        server.setDefaultHandler("shipstation", handler);
+        ShipStationRestClient::ShipStationRestClientIo rest({
+            "api_key": "test-key",
+            "api_secret": "test-secret",
+            "url": "http://127.0.0.1:" + port,
+        });
+        ShipStationDataProvider::ShipStationDataProvider provider(rest);
+        hash<auto> weight = {"value": 3, "units": "ounces"};
+        hash<auto> address = {"name": "Jane Doe", "street1": "1 Main St", "city": "Austin", "state": "TX",
+            "postalCode": "78703", "country": "US"};
+
+        # get-rates: the list ShipStation answers with is given under rates, each rate typed
+        hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx(
+            ShipStationDataProvider::AppName, "get-rates");
+        hash<auto> opts = DataProviderActionCatalog::getTypeForActionOptions(action).acceptsValue({
+            "carrierCode": "fedex", "fromPostalCode": "78703", "toCountry": "US", "toPostalCode": "20500",
+            "weight": weight,
+        });
+        AbstractDataProvider rates = provider.getChildProviderPath(action.path);
+        hash<auto> resp = rates.doRequest(opts);
+        assertEq(("fedex_first_overnight", "fedex_ground"), map $1.serviceCode, resp.rates);
+        assertEq(87.8, resp.rates[0].shipmentCost);
+        assertEq("POST", handler.requests[0].method);
+        assertEq("shipments/getrates", handler.requests[0].path);
+        assertEq({"carrierCode": "fedex", "fromPostalCode": "78703", "toCountry": "US", "toPostalCode": "20500",
+            "weight": weight}, handler.requests[0].body{"carrierCode", "fromPostalCode", "toCountry", "toPostalCode",
+            "weight"});
+        # the response type takes each rate as ShipStation answers it, its costs as the shipment type's
+        assertEq(resp, rates.getResponseType().acceptsValue(resp));
+        # a request without its required options is refused before it is sent
+        assertThrows("MISSING-VALUE-ERROR", "fromPostalCode", sub () {
+            rates.getRequestType().acceptsValue({"carrierCode": "fedex"});
+        });
+
+        # create-label: the ship date is sent as ShipStation takes it, and the label is answered as a shipment
+        handler.requests = ();
+        action = DataProviderActionCatalog::getAppActionEx(ShipStationDataProvider::AppName, "create-label");
+        opts = DataProviderActionCatalog::getTypeForActionOptions(action).acceptsValue({
+            "carrierCode": "fedex", "serviceCode": "fedex_ground", "packageCode": "package",
+            "shipDate": 2026-12-14, "weight": weight, "shipFrom": address, "shipTo": address, "testLabel": True,
+        });
+        AbstractDataProvider label = provider.getChildProviderPath(action.path);
+        resp = label.doRequest(opts);
+        assertEq("shipments/createlabel", handler.requests[0].path);
+        assertEq("2026-12-14", handler.requests[0].body.shipDate);
+        assertEq(True, handler.requests[0].body.testLabel);
+        assertEq("248201115029520", resp.trackingNumber);
+        assertEq("JVBERi0xLjQKJeLjz9MKMiAwIG9iago=", resp.labelData);
+        assertEq(72513480, label.getResponseType().acceptsValue(resp).shipmentId);
+        assertThrows("MISSING-VALUE-ERROR", "shipTo", sub () {
+            label.getRequestType().acceptsValue({"carrierCode": "fedex", "serviceCode": "fedex_ground",
+                "packageCode": "package", "shipDate": 2026-12-14, "weight": weight, "shipFrom": address});
+        });
+
+        # create-label-for-order: the order's label, with its ID
+        handler.requests = ();
+        action = DataProviderActionCatalog::getAppActionEx(ShipStationDataProvider::AppName,
+            "create-label-for-order");
+        opts = DataProviderActionCatalog::getTypeForActionOptions(action).acceptsValue({
+            "orderId": 43945660, "carrierCode": "fedex", "serviceCode": "fedex_ground", "shipDate": 2026-12-14,
+        });
+        resp = provider.getChildProviderPath(action.path).doRequest(opts);
+        assertEq("orders/createlabelfororder", handler.requests[0].path);
+        assertEq(43945660, handler.requests[0].body.orderId);
+        assertEq("2026-12-14", handler.requests[0].body.shipDate);
+        assertEq(72513480, resp.shipmentId);
+    }
+
     localServerTests() {
         HttpServer server(<HttpServerOptionInfo>{
             "logger": new Logger("server", LoggerLevel::getLevelError()),

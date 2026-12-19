@@ -31,21 +31,22 @@
 # enable all warnings
 
 # supports using the DataProvider module
-%requires(reexport) DataProvider
+%requires(reexport) DataProvider >= 3.21
 
 # supports using the SqlUtil module
-%requires(reexport) SqlUtil
+%requires(reexport) SqlUtil >= 3.14
 
 # supports using the BulkSqlUtil module
 %requires(reexport) BulkSqlUtil
 
 # supports using the ConnectionProvider module
 %requires(reexport) ConnectionProvider
+%requires Logger >= 1.3
 
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
-    domains = "PROCESS_CONTROL";
-    version = "2.5";
+    domains = "DATABASE,PROCESS_CONTROL";
+    version = "2.11";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -81,6 +82,7 @@ module DbDataProvider {
             "short_desc": "Execute an SQL select statement",
             "desc": "Execute an SQL select statement",
             "action_code": DPAT_FIND,
+            "raw_sql": True,
             "data_dependent_options": True,
             "data_provider_info": DbDataProvider::ProviderInfo,
         });
@@ -97,6 +99,7 @@ module DbDataProvider {
             "action_code": DPAT_API,
             # The submitted SQL is opaque and can contain DDL or DML, so this action must fail closed.
             "mutates_state": True,
+            "raw_sql": True,
             "data_dependent_options": True,
             "data_provider_info": DbDataProvider::ProviderInfo,
         });
@@ -509,6 +512,20 @@ mv.doRequest({"concurrent": True});
     A view is not opened as a top-level child of a database data provider; the top-level fallback for a name that is
     not a child of the provider opens a table only, as before.
 
+    @subsection dbdataprovider_sandbox_lending Lending Data Providers to Restricted Code and Tenants
+
+    A @ref DbDataProvider::DbDataProvider "DbDataProvider" over a database (a datasource or a database object) gives
+    every table, view and materialized view of its connection as a child provider
+    (@ref DataProvider::AbstractDataProvider::getChildProvider() "getChildProvider()"): lending one to restricted
+    code, to code restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") or to a tenant lends
+    it structured read and write access to every table of that connection, also to tables that it gets by name and
+    that it would not get from a lent table (see @ref sqlutil_sandbox_table_names).  A host that gives such code only
+    some tables lends it a @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider" for each of them instead.
+    The provider gives such code no connection (see @ref sqlutil_sandbox_connection_owner) and runs no SQL text of a
+    tenant on a connection that the tenant was not given and does not own (see @ref sqlutil_sandbox_sql_text).
+    Lending the provider, not the datasource, is what keeps SQL text from a tenant: a datasource that the host gives a
+    tenant gives it the connection, including SQL text through a provider that the tenant creates on it.
+
     The following classes are provided by this module:
     - @ref DbDataProvider::AbstractDbTableBulkOperation "AbstractDbTableBulkOperation"
     - @ref DbDataProvider::DatasourceConnection "DatasourceConnection"
@@ -528,6 +545,70 @@ mv.doRequest({"concurrent": True});
 
     @section dbdataprovider_relnotes Release Notes
 
+    @subsection dbdataprovider_v2_11 DbDataProvider v2.11
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+
+    @subsection dbdataprovider_v2_10 DbDataProvider v2.10
+    - the \c datasource option of the data providers is declared sensitive, as a connection string holds the password
+      of the database (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
+
+    @subsection dbdataprovider_v2_9 DbDataProvider v2.9
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
+      (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a table or database object that the host lent it gets the same
+      outcome whether or not the object has already read its description from the database
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
+
+    @subsection dbdataprovider_v2_8 DbDataProvider v2.8
+    - code that may not take the connection of an object that it does not own (code restricted from external
+      information, \c PO_NO_EXTERNAL_INFO, with or without a sandbox, code restricted from database access, restricted
+      code, tenants and code of a sandbox of tenant isolation) cannot set or remove the table or datasource lookup
+      (@ref DbDataProvider::DbDataProviderBase::setTableLookup() "DbDataProviderBase::setTableLookup()" and
+      @ref DbDataProvider::DbDataProviderBase::setDatasourceLookup() "DbDataProviderBase::setDatasourceLookup()",
+      \c DATA-PROVIDER-REGISTRATION-DENIED), which get or choose the datasources of every caller, a lookup whose code
+      is restricted is not called (\c PERMISSION-DENIED), and both take @ref nothing to remove the lookup (see
+      @ref sqlutil_sandbox_connection_host_secrets;
+      <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>); the module requires SqlUtil 3.14
+
+    @subsection dbdataprovider_v2_7 DbDataProvider v2.7
+    - the \c select-sql and \c exec-sql actions declare
+      @ref DataProvider::DataProviderActionBaseInfo::raw_sql raw_sql as @ref True so callers listing actions for
+      sandbox-governed code can exclude actions whose purpose is executing caller-supplied SQL text
+      (<a href=https://github.com/qoretechnologies/qore/issues/8935>issue 8935</a>)
+
+    @subsection dbdataprovider_v2_6 DbDataProvider v2.6
+    - code whose sandbox refuses SQL text creates no object of a subclass that sandboxed code declares of the data
+      providers, record iterators, bulk record interfaces and bulk operations of the module that run SQL
+      (\c DB-SANDBOX-ERROR) (see @ref sandbox_raw_sql;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - the statement of @ref DbDataProvider::AbstractDbRecordIterator "AbstractDbRecordIterator", the database object
+      of @ref DbDataProvider::DbDataProviderBase "DbDataProviderBase" (subclasses use \c getDatabaseObject() and
+      \c setDatabaseObject()), and the tables of @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider",
+      @ref DbDataProvider::DbTableRecordIterator "DbTableRecordIterator" and
+      @ref DbDataProvider::DbViewDataProvider "DbViewDataProvider" are \c private:internal, as are the private
+      methods of DbTableDataProvider that run DDL; DbTableDataProvider keeps the database object of its table's
+      connection, which belongs to the table's owner, in a \c private:internal member instead of the member \c db of
+      its base class; code that was only lent a database object gives no SQL text on its connection
+      (\c DB-SANDBOX-ERROR for a tenant, see @ref sqlutil_sandbox_sql_text; \c PERMISSION-DENIED for host code that
+      serves a tenant and uses the tenant's object, see @ref sqlutil_sandbox_connection_owner), and the methods that
+      run SQL text are final, so that restricted code and
+      tenants that were lent a table or a database object get no statement and run no SQL of their own on its
+      connection, also through their own subclasses (see @ref sqlutil_sandbox_subclasses); the table of a view that
+      @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider" gives belongs to the database object's owner; the
+      sequence keys of a @ref DbDataProvider::DbTableDataProvider "DbTableDataProvider" no longer fail when they are
+      called before @ref DbDataProvider::DbTableDataProvider::getMapperRuntimeKeys() "getMapperRuntimeKeys()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
+    - SQL text (the \c exec-sql child provider, the \c sql search option and an index column that is not a field, an
+      expression) follows the owner rule of the connection: code of a tenant gives it through a provider whose
+      connection it may use (one that it created on a datasource that it was given or owns), not through one that the
+      host only lent it; other code that a sandbox restricts gives none, and every such refusal raises
+      \c DB-SANDBOX-ERROR (see @ref sqlutil_sandbox_sql_text; issue #6578,
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>); code whose sandbox refuses SQL
+      text gives none, also through a provider whose connection it may use, and gives neither the predicate
+      (\c where) nor the driver block (\c driver) of an index of a table description (see
+      @ref sqlutil_sandbox_sql_fragments)
+
     @subsection dbdataprovider_v2_5 DbDataProvider v2.5
     - added @ref DbDataProvider::DatasourceConnection::getCreatorSnapshot() "DatasourceConnection::getCreatorSnapshot()",
       which gives a subclass the snapshot of the code that created the connection, bound to its target, for the
@@ -539,8 +620,6 @@ mv.doRequest({"concurrent": True});
       @ref datasource_mask_options hold: the driver is loaded, registers the option with option flags without
       declaring it sensitive, the option name names no credential, and the value is a plain string, number or boolean
       that a datasource string can show (issue #7017, issue #7070)
-    - code that a sandbox governs cannot give SQL text: the \c exec-sql child provider, the \c sql search option and
-      an index column that is not a field (an expression) raise \c DB-SANDBOX-ERROR (issue #6578)
     - code that is restricted or that may not access a database (\c PO_NO_DATABASE) names
       no other table of the connection in a search, update or delete: a table name in an \c in_select sub-select
       (also in the expression form) or a

@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - exercise HTTP stream cancellation and concurrent close callbacks on loopback sockets
 
 /*  SseAllProtocols.qtest Copyright 2026 Qore Technologies, s.r.o.
 
@@ -36,6 +37,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires Mime
 %requires Logger
 %requires HttpServerUtil
@@ -54,6 +56,196 @@
 #! protocol handshakes and scheduler handoffs can exceed short wall-clock
 #! deadlines without indicating a missed wakeup.
 const SseTestTimeout = 30s;
+
+#! An SSE connection that counts its close hooks
+class CloseProbe inherits ServerSentEventHandler::ServerSentEventConnection {
+    public {
+        #! The number of connectionClosed() calls
+        Counter calls(0);
+    }
+
+    constructor(ServerSentEventHandler::ServerSentEventHandler handler, Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid) : ServerSentEventHandler::ServerSentEventConnection(handler, sock, cx, hdr, cid) {
+    }
+
+    connectionClosed() {
+        calls.inc();
+    }
+}
+
+#! Parks the peer-close notification of a stream: before it claims the peer-close callback, or after it has claimed
+#! it, in the close() that it calls before it reports the end
+class ResetGate {
+    public {
+        #! True: park in close(), after the claim; False: park before the claim
+        bool after_claim;
+        #! Signalled when the notification has parked
+        Counter entered(1);
+        #! Decremented by the test to let the parked notification continue
+        Counter resume_peer(1);
+        #! Signalled when the parked notifyPeerClosed() has returned
+        Counter finished(1);
+        #! Set when the parked notification was not released within SseTestTimeout
+        bool timed_out = False;
+    }
+
+    constructor(bool after_claim) {
+        self.after_claim = after_claim;
+    }
+
+    #! Parks the calling thread until the test releases it
+    hold() {
+        entered.dec();
+        timed_out = resume_peer.waitForZero(SseTestTimeout) != 0;
+    }
+}
+
+#! An HTTP/2 SSE stream that signals when the HTTP server has set up its end notifications
+/** @ref HttpServer::HttpServer sets the end callback of a multiplexed SSE stream right after it has registered the
+    stream's close notifier, so the signal tells a test that the server's setup of the stream is complete
+*/
+class BarrierHttp2SseStream inherits HttpServerAsyncIo::Http2SseStream {
+    public {
+        #! When set, the next peer-close notification parks at the point that the gate names
+        *ResetGate probe;
+        #! The number of calls of the server-end callback
+        Counter server_end_calls(0);
+        #! The number of calls of the peer-close callback
+        Counter peer_close_calls(0);
+    }
+
+    private:internal {
+        #! The gate of a notification that has claimed the peer-close callback
+        *ResetGate claimed;
+        Counter setup_done;
+    }
+
+    constructor(Socket sock, int stream_id, *code<nothing()> wake_callback, Counter setup_done)
+            : HttpServerAsyncIo::Http2SseStream(sock, stream_id, wake_callback, True) {
+        self.setup_done = setup_done;
+    }
+
+    #! Counts the calls of the server-end callback that the async I/O controller sets
+    setServerEndCallback(*code<nothing()> cb) {
+        if (cb) {
+            Counter n = server_end_calls;
+            code<nothing()> c = cb;
+            cb = sub () { n.inc(); c(); };
+        }
+        HttpServerAsyncIo::Http2SseStream::setServerEndCallback(cb);
+    }
+
+    #! Counts the calls of the peer-close callback that the HTTP server sets
+    setPeerCloseCallback(*code<nothing()> cb) {
+        if (cb) {
+            Counter n = peer_close_calls;
+            code<nothing()> c = cb;
+            cb = sub () { n.inc(); c(); };
+        }
+        HttpServerAsyncIo::Http2SseStream::setPeerCloseCallback(cb);
+    }
+
+    #! Parks the notification at the point that the gate set in @ref probe names
+    notifyPeerClosed() {
+        *ResetGate gate = remove probe;
+        on_exit { if (gate) { gate.finished.dec(); } }
+        if (gate) {
+            if (gate.after_claim) {
+                claimed = gate;
+            } else {
+                gate.hold();
+            }
+        }
+        HttpServerAsyncIo::Http2SseStream::notifyPeerClosed();
+    }
+
+    #! Parks a notification that has claimed the peer-close callback (see ResetGate::after_claim)
+    close() {
+        # notifyPeerClosed() calls close() after it has claimed the callback and released its mutex
+        *ResetGate gate = remove claimed;
+        if (gate) {
+            gate.hold();
+        }
+        HttpServerAsyncIo::Http2SseStream::close();
+    }
+
+    setEndCallback(*code<nothing()> cb) {
+        HttpServerAsyncIo::Http2SseStream::setEndCallback(cb);
+        setup_done.dec();
+    }
+}
+
+#! An HTTP/3 SSE stream that signals when the HTTP server has set up its end notifications; see BarrierHttp2SseStream
+class BarrierHttp3SseStream inherits HttpServerAsyncIo::Http3SseStream {
+    public {
+        #! When set, the next peer-close notification parks at the point that the gate names
+        *ResetGate probe;
+        #! The number of calls of the server-end callback
+        Counter server_end_calls(0);
+        #! The number of calls of the peer-close callback
+        Counter peer_close_calls(0);
+    }
+
+    private:internal {
+        #! The gate of a notification that has claimed the peer-close callback
+        *ResetGate claimed;
+        Counter setup_done;
+    }
+
+    constructor(Socket sock, int session_id, int stream_id, *code<nothing()> wake_callback, Counter setup_done)
+            : HttpServerAsyncIo::Http3SseStream(sock, session_id, stream_id, wake_callback, True) {
+        self.setup_done = setup_done;
+    }
+
+    #! Counts the calls of the server-end callback that the async I/O controller sets
+    setServerEndCallback(*code<nothing()> cb) {
+        if (cb) {
+            Counter n = server_end_calls;
+            code<nothing()> c = cb;
+            cb = sub () { n.inc(); c(); };
+        }
+        HttpServerAsyncIo::Http3SseStream::setServerEndCallback(cb);
+    }
+
+    #! Counts the calls of the peer-close callback that the HTTP server sets
+    setPeerCloseCallback(*code<nothing()> cb) {
+        if (cb) {
+            Counter n = peer_close_calls;
+            code<nothing()> c = cb;
+            cb = sub () { n.inc(); c(); };
+        }
+        HttpServerAsyncIo::Http3SseStream::setPeerCloseCallback(cb);
+    }
+
+    #! Parks the notification at the point that the gate set in @ref probe names
+    notifyPeerClosed() {
+        *ResetGate gate = remove probe;
+        on_exit { if (gate) { gate.finished.dec(); } }
+        if (gate) {
+            if (gate.after_claim) {
+                claimed = gate;
+            } else {
+                gate.hold();
+            }
+        }
+        HttpServerAsyncIo::Http3SseStream::notifyPeerClosed();
+    }
+
+    #! Parks a notification that has claimed the peer-close callback (see ResetGate::after_claim)
+    close() {
+        # notifyPeerClosed() calls close() after it has claimed the callback and released its mutex
+        *ResetGate gate = remove claimed;
+        if (gate) {
+            gate.hold();
+        }
+        HttpServerAsyncIo::Http3SseStream::close();
+    }
+
+    setEndCallback(*code<nothing()> cb) {
+        HttpServerAsyncIo::Http3SseStream::setEndCallback(cb);
+        setup_done.dec();
+    }
+}
 
 #! Minimal SSE handler that records connections so the test can push events
 class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandler {
@@ -76,12 +268,18 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
         Mutex gate_lock();
 
         #! When set, the next HTTP/2 connection releases its stream as the server does when the handler is done
-        bool release_h2_stream;
+        bool release_h2_stream = False;
+
+        #! When set, the next connection is stopped by the handler while it is being registered
+        bool stop_on_register = False;
+
+        #! When set, the next multiplexed connection gets a stream that decrements it once the server has set it up
+        *Counter setup_done;
     }
 
     public {
         #! Set once the stream of the connection has been released (see releaseHttp2StreamOnRegister())
-        bool h2_stream_released;
+        bool h2_stream_released = False;
 
         #! When set, the next HTTP/3 connection binds this Queue to its QUIC session: it gets a \c {"type":"close"}
         #! entry once the server has processed the close of the session
@@ -93,6 +291,11 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
 
     # "data": "none" — SSE payloads are already-formed strings, no re-serialization
     constructor() : ServerSentEventHandler::ServerSentEventHandler({"data": "none"}) {
+    }
+
+    ServerSentEventHandler::ServerSentEventConnection getConnectionImpl(Socket sock, hash<auto> cx, hash<auto> hdr,
+            string cid) {
+        return new CloseProbe(self, sock, cx, hdr, cid);
     }
 
     reset() {
@@ -109,6 +312,8 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
             AutoLock al(gate_lock);
             setup_gate = NOTHING;
             release_h2_stream = False;
+            stop_on_register = False;
+            setup_done = NOTHING;
             h2_stream_released = False;
             session_close_queue = NOTHING;
         }
@@ -125,6 +330,39 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
     releaseHttp2StreamOnRegister() {
         AutoLock al(gate_lock);
         release_h2_stream = True;
+    }
+
+    #! Gives the next HTTP/2 or HTTP/3 connection a stream that signals the end of the server's setup of the stream
+    /** @return the Counter that reaches zero once the HTTP server has registered the close notifier of the stream
+        (see BarrierHttp2SseStream)
+    */
+    Counter armSetupDone() {
+        AutoLock al(gate_lock);
+        return setup_done = new Counter(1);
+    }
+
+    #! Takes the Counter set with armSetupDone(), if any
+    private *Counter takeSetupDone() {
+        AutoLock al(gate_lock);
+        return remove setup_done;
+    }
+
+    #! Sets up the connection of a stream created for armSetupDone(), as ServerSentEventHandler does
+    private setupBarrierConnection(HttpServerAsyncIo::AbstractSseConnection sse_stream, Socket sock, hash<auto> cx,
+            hash<auto> hdr, string cid) {
+        configureSseStream(sse_stream, cx, cid);
+        ServerSentEventHandler::ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
+        conn.setAsyncSseConnection(sse_stream);
+        registerAndInvokeHooks(conn, cid, hdr);
+    }
+
+    #! Makes the handler stop the next connection in connectionRegisteredImpl()
+    /** @ref HttpServer::HttpServer sets up the peer-close notification of a multiplexed stream after the handler
+        has registered the connection, so the stream is then ended by the server before its close notifier exists
+    */
+    stopOnRegister() {
+        AutoLock al(gate_lock);
+        stop_on_register = True;
     }
 
     #! Arms the setup gate so the next SSE setup parks until releaseSetupGate() is called
@@ -157,6 +395,13 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
             sock.cleanupHttp2Stream(stream_id);
             h2_stream_released = True;
         }
+        *Counter done = takeSetupDone();
+        if (done) {
+            BarrierHttp2SseStream sse_stream(sock, stream_id, wake_callback, done);
+            sse_stream.setHeartbeat(heartbeat * 1000, heartbeat_msg);
+            setupBarrierConnection(sse_stream, sock, cx, hdr, cid);
+            return sse_stream;
+        }
         return ServerSentEventHandler::ServerSentEventHandler::setupAsyncSseConnectionHttp2(sock, cx, hdr, cid,
             stream_id, wake_callback);
     }
@@ -175,6 +420,13 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
             code deregister = cx."header-info".deregister_persistent_queue;
             session_close_deregister = sub () { deregister(key); };
         }
+        *Counter done = takeSetupDone();
+        if (done) {
+            BarrierHttp3SseStream sse_stream(sock, session_id, stream_id, wake_callback, done);
+            sse_stream.setHeartbeat(heartbeat * 1000, heartbeat_msg);
+            setupBarrierConnection(sse_stream, sock, cx, hdr, cid);
+            return sse_stream;
+        }
         return ServerSentEventHandler::ServerSentEventHandler::setupAsyncSseConnectionHttp3(sock, cx, hdr, cid,
             session_id, stream_id, wake_callback);
     }
@@ -183,9 +435,15 @@ class RecordingSseHandler inherits ServerSentEventHandler::ServerSentEventHandle
         last_conn = conn;
         registered.dec();
         *Counter gate;
+        bool stop;
         {
             AutoLock al(gate_lock);
             gate = setup_gate;
+            stop = stop_on_register;
+            stop_on_register = False;
+        }
+        if (stop) {
+            conn.stop();
         }
         if (gate) {
             gate.waitForZero(SseTestTimeout);
@@ -603,6 +861,11 @@ class PingHandler inherits HttpServer::AbstractHttpRequestHandler {
 
 class SseAllProtocolsTest inherits Test {
     private {
+        # Only this test's requests can register with the counted handlers after port reuse.
+        static string route = "/" + TestConnectionCount::makeToken();
+    }
+
+    private {
         *Logger::Logger mLogger;
         HttpServer::HttpServer server;
         RecordingSseHandler handler();
@@ -716,6 +979,30 @@ l50Xb2GWQesIt9k5jF5IOw==
             \testHttp3SseDeregisterOnStreamResetBeforeListener());
         addTestCase("H3 SSE connection is deregistered when its QUIC session closes before the close notifier is "
             "registered", \testHttp3SseDeregisterOnSessionCloseBeforeListener());
+        addTestCase("H1 SSE connection is deregistered when the handler stops it",
+            \testHttp1SseDeregisterOnServerStop());
+        addTestCase("H2 SSE connection is deregistered when the handler stops it",
+            \testHttp2SseDeregisterOnServerStop());
+        addTestCase("H3 SSE connection is deregistered when the handler stops it",
+            \testHttp3SseDeregisterOnServerStop());
+        addTestCase("H2 SSE connection is deregistered when the handler stops it with stopOne()",
+            \testHttp2SseDeregisterOnStopOne());
+        addTestCase("H3 SSE connection is deregistered when the handler stops it with stopOne()",
+            \testHttp3SseDeregisterOnStopOne());
+        addTestCase("H1 SSE connection stopped while it is registered is deregistered",
+            \testHttp1SseDeregisterOnStopAtRegister());
+        addTestCase("H2 SSE connection stopped before the close notifier registers is deregistered",
+            \testHttp2SseDeregisterOnStopAtRegister());
+        addTestCase("H3 SSE connection stopped before the close notifier registers is deregistered",
+            \testHttp3SseDeregisterOnStopAtRegister());
+        addTestCase("H2 stream reset overlapping stopOne() before the peer claim runs the close hooks once",
+            sub () { stopOneOverlap("h2", h2_port, False); });
+        addTestCase("H3 stream reset overlapping stopOne() before the peer claim runs the close hooks once",
+            sub () { stopOneOverlap("h3", h3_port, False); });
+        addTestCase("H2 stream reset overlapping stopOne() after the peer claim runs the close hooks once",
+            sub () { stopOneOverlap("h2", h2_port, True); });
+        addTestCase("H3 stream reset overlapping stopOne() after the peer claim runs the close hooks once",
+            sub () { stopOneOverlap("h3", h3_port, True); });
         set_return_value(main());
     }
 
@@ -729,9 +1016,9 @@ l50Xb2GWQesIt9k5jF5IOw==
             "logger": mLogger,
             "debug": True,
         });
-        server.setDefaultHandler("sse", handler);
-        server.setHandler("heartbeat-sse", "/heartbeat", NOTHING, heartbeat_handler);
-        server.setHandler("callback-sse", "/callback", NOTHING, callback_handler);
+        server.setHandler("sse", route + "/events", NOTHING, handler);
+        server.setHandler("heartbeat-sse", route + "/heartbeat", NOTHING, heartbeat_handler);
+        server.setHandler("callback-sse", route + "/callback", NOTHING, callback_handler);
         server.setHandler("ping", "/ping", NOTHING, new PingHandler());
         server.waitForAsyncIo();
 
@@ -777,7 +1064,7 @@ l50Xb2GWQesIt9k5jF5IOw==
     #! Drives one end-to-end SSE round trip: connect, push, read, assert
     private runSseFlow(string label, HttpClientIo::HttpClientConnectionManager mgr, string url) {
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            url, "GET", "/", {"Accept": "text/event-stream"});
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
         on_exit stream.cancel();
 
         HttpClientStreamingIo::SseStreamReader reader(stream);
@@ -812,7 +1099,7 @@ l50Xb2GWQesIt9k5jF5IOw==
 
     private runSseObservableFlow(string label, HttpClientIo::HttpClientConnectionManager mgr,
             string url, bool close_after_send) {
-        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/");
+        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", route + "/events");
         on_exit obs.stopEvents();
 
         RecordingSseObserver observer();
@@ -856,7 +1143,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             string url) {
         heartbeat_handler.reset();
 
-        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/heartbeat",
+        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", route + "/heartbeat",
             NOTHING, NOTHING, {
                 "idle_timeout": 5s,
                 "emit_heartbeat": True,
@@ -881,7 +1168,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             string url) {
         callback_handler.reset(2);
 
-        HttpClientStreamingIo::SseObservable obs1(mgr, url, "GET", "/callback");
+        HttpClientStreamingIo::SseObservable obs1(mgr, url, "GET", route + "/callback");
         on_exit obs1.stopEvents();
         RecordingSseObserver observer1();
         obs1.registerObserver(observer1);
@@ -891,7 +1178,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             sprintf("%s: first stream receives initial progress; events=%s actions=%s",
                 label, observer1.describeEvents(), callback_handler.describeActions()));
 
-        HttpClientStreamingIo::SseObservable obs2(mgr, url, "GET", "/callback");
+        HttpClientStreamingIo::SseObservable obs2(mgr, url, "GET", route + "/callback");
         on_exit obs2.stopEvents();
         RecordingSseObserver observer2();
         obs2.registerObserver(observer2);
@@ -924,7 +1211,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             HttpClientIo::HttpClientConnectionManager mgr2, string url) {
         callback_handler.reset(2);
 
-        HttpClientStreamingIo::SseObservable obs1(mgr1, url, "GET", "/callback");
+        HttpClientStreamingIo::SseObservable obs1(mgr1, url, "GET", route + "/callback");
         on_exit obs1.stopEvents();
         RecordingSseObserver observer1();
         obs1.registerObserver(observer1);
@@ -933,7 +1220,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertTrue(observer1.waitForDataEvent("progress", SseTestTimeout),
             label + ": first stream receives initial progress");
 
-        HttpClientStreamingIo::SseObservable obs2(mgr2, url, "GET", "/callback");
+        HttpClientStreamingIo::SseObservable obs2(mgr2, url, "GET", route + "/callback");
         on_exit obs2.stopEvents();
         RecordingSseObserver observer2();
         obs2.registerObserver(observer2);
@@ -996,7 +1283,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             });
         on_exit delete mgr2;
 
-        HttpClientStreamingIo::SseObservable obs1(mgr1, url, "GET", "/callback");
+        HttpClientStreamingIo::SseObservable obs1(mgr1, url, "GET", route + "/callback");
         on_exit obs1.stopEvents();
         RecordingSseObserver observer1();
         obs1.registerObserver(observer1);
@@ -1005,7 +1292,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         assertTrue(observer1.waitForDataEventCount("progress", 7, SseTestTimeout),
             label + ": first stream receives repeated progress before second stream");
 
-        HttpClientStreamingIo::SseObservable obs2(mgr2, url, "GET", "/callback");
+        HttpClientStreamingIo::SseObservable obs2(mgr2, url, "GET", route + "/callback");
         on_exit obs2.stopEvents();
         RecordingSseObserver observer2();
         obs2.registerObserver(observer2);
@@ -1058,7 +1345,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             });
         on_exit delete sse_mgr;
 
-        HttpClientStreamingIo::SseObservable obs(sse_mgr, url, "GET", "/callback");
+        HttpClientStreamingIo::SseObservable obs(sse_mgr, url, "GET", route + "/callback");
         on_exit obs.stopEvents();
         RecordingSseObserver observer();
         obs.registerObserver(observer);
@@ -1102,7 +1389,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         callback_handler.reset(1);
         callback_handler.markReady();
 
-        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/callback");
+        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", route + "/callback");
         on_exit obs.stopEvents();
         RecordingSseObserver observer();
         obs.registerObserver(observer);
@@ -1132,7 +1419,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         on_exit rest.close();
 
         HttpClientStreamingIo::SseObservable obs = rest.restObserveSse("GET",
-            "/callback", NOTHING, NOTHING, {
+            route + "/callback", NOTHING, NOTHING, {
                 "serialization": "none",
                 "timeout": 15s,
                 "idle_timeout": 15s,
@@ -1282,7 +1569,7 @@ l50Xb2GWQesIt9k5jF5IOw==
             "debug": True,
         });
         on_exit delete idle_server;
-        idle_server.setDefaultHandler("sse", idle_handler);
+        idle_server.setHandler("sse", route + "/events", NOTHING, idle_handler);
         idle_server.waitForAsyncIo();
         int idle_port = idle_server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
@@ -1304,7 +1591,7 @@ l50Xb2GWQesIt9k5jF5IOw==
 
         string url = sprintf("https://127.0.0.1:%d/", idle_port);
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            url, "GET", "/", {"Accept": "text/event-stream"});
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
         on_exit stream.cancel();
 
         HttpClientStreamingIo::SseStreamReader reader(stream);
@@ -1442,7 +1729,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         HttpClientIo::HttpClientConnectionManager mgr = makeManager(proto);
 
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            url, "GET", "/", {"Accept": "text/event-stream"});
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
 
         assertEq(0, handler.registered.waitForZero(SseTestTimeout),
             label + ": connection should register on server");
@@ -1471,7 +1758,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         on_exit delete mgr;
 
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            url, "GET", "/", {"Accept": "text/event-stream"});
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
 
         assertEq(0, handler.registered.waitForZero(SseTestTimeout),
             label + ": connection should register on server");
@@ -1519,7 +1806,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         on_exit delete mgr;
 
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            url, "GET", "/", {"Accept": "text/event-stream"});
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
 
         assertEq(0, handler.registered.waitForZero(SseTestTimeout),
             label + ": connection should register on server");
@@ -1554,7 +1841,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         on_exit delete mgr;
 
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
-            url, "GET", "/", {"Accept": "text/event-stream"});
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
 
         assertEq(0, handler.registered.waitForZero(SseTestTimeout),
             label + ": connection should register on server");
@@ -1569,6 +1856,171 @@ l50Xb2GWQesIt9k5jF5IOw==
             label + ": connection should be deregistered after the stream is reset");
         assertEq((), handler.getConnectionIds() ?? (),
             label + ": no connections remain registered");
+    }
+
+    #! Asserts that a connection that the handler stops is deregistered while its client keeps the stream (qore#8903)
+    /** On HTTP/2 and HTTP/3 the server resets the stream, which the transport does not report to the stream's close
+        notifier (it reports only an end that the peer causes), so the connection stayed registered with its handler,
+        and its close hooks did not run, until the client closed the stream or the connection; HTTP/1.x deregistered
+        it at once.  The client's stream is released only after the checks: a reset of the stream by the client is
+        reported by the transport and deregisters the connection by itself.
+
+        @param label the label of the assertions
+        @param proto the protocol: \c "h1", \c "h2" or \c "h3"
+        @param url the URL of the server's listener for the protocol
+        @param stop_one stops the connection with ServerSentEventHandler::stopOne(), which holds the handler's lock
+        while it stops the connection, as the lock that deregisters it is the handler's write lock
+
+        On HTTP/2 and HTTP/3 the connection is stopped only after the server has registered the close notifier of the
+        stream (see RecordingSseHandler::armSetupDone()), so that its end is reported on the thread that stops it, not
+        when the notifier is registered (see runSseDeregisterOnStopAtRegisterFlow())
+    */
+    private runSseDeregisterOnServerStopFlow(string label, string proto, string url, bool stop_one) {
+        handler.reset();
+        *Counter setup_done = proto != "h1" ? handler.armSetupDone() : NOTHING;
+        HttpClientIo::HttpClientConnectionManager mgr = makeManager(proto);
+        on_exit delete mgr;
+
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
+        on_exit stream.cancel();
+
+        assertEq(0, handler.registered.waitForZero(SseTestTimeout),
+            label + ": connection should register on server");
+        if (setup_done) {
+            assertEq(0, setup_done.waitForZero(SseTestTimeout), label + ": the server has set up the stream");
+        }
+        string cid = handler.last_conn.cid;
+        assertEq((cid,), handler.getConnectionIds(), label + ": the connection is registered");
+
+        if (stop_one) {
+            handler.stopOne(cid);
+        } else {
+            handler.last_conn.stop();
+        }
+
+        assertEq(0, handler.deregistered.waitForZero(SseTestTimeout),
+            label + ": connection should be deregistered after the handler stops it");
+        assertEq((), handler.getConnectionIds() ?? (), label + ": no connections remain registered");
+    }
+
+    #! Asserts that a connection that the handler stops while it is registered is deregistered (qore#8903)
+    /** The handler stops the connection in connectionRegisteredImpl(): on HTTP/2 and HTTP/3 that is before the close
+        notifier of the stream is set up, so the end of the stream must be reported to the notifier when it is
+        registered.  The client's stream is released only after the checks (see
+        runSseDeregisterOnServerStopFlow()).
+    */
+    private runSseDeregisterOnStopAtRegisterFlow(string label, string proto, string url) {
+        handler.reset();
+        handler.stopOnRegister();
+        HttpClientIo::HttpClientConnectionManager mgr = makeManager(proto);
+        on_exit delete mgr;
+
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
+        on_exit stream.cancel();
+
+        assertEq(0, handler.registered.waitForZero(SseTestTimeout),
+            label + ": connection should register on server");
+        assertEq(0, handler.deregistered.waitForZero(SseTestTimeout),
+            label + ": connection should be deregistered after the handler stops it while it is registered");
+        assertEq((), handler.getConnectionIds() ?? (), label + ": no connections remain registered");
+    }
+
+    #! A stream reset by the client while the handler stops the connection with stopOne()
+    /** The peer-close notification is parked before it claims the peer-close callback (@p after_claim False: the
+        server's end of the stream is reported by the server-end callback), or after it has claimed it (@p after_claim
+        True: the server-end callback is not run, and the end is reported by the parked notification); either way
+        the peer-close callback and the close hooks run once and the connection is deregistered
+    */
+    private stopOneOverlap(string proto, int port, bool after_claim) {
+        string label = sprintf("%s after_claim=%y", proto, after_claim);
+        handler.reset();
+        Counter ready = handler.armSetupDone();
+        HttpClientIo::HttpClientConnectionManager mgr = makeManager(proto);
+        on_exit delete mgr;
+        string url = sprintf("https://127.0.0.1:%d", port);
+        HttpClientIo::HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(
+            url, "GET", route + "/events", {"Accept": "text/event-stream"});
+        assertEq(0, ready.waitForZero(SseTestTimeout), label + ": setup");
+        CloseProbe conn = cast<CloseProbe>(handler.last_conn);
+        HttpServerAsyncIo::AbstractSseConnection target = conn.getAsyncSseConnection();
+        ResetGate gate(after_claim);
+        Counter server_end_calls;
+        Counter peer_close_calls;
+        if (proto == "h2") {
+            BarrierHttp2SseStream s = cast<BarrierHttp2SseStream>(target);
+            server_end_calls = s.server_end_calls;
+            peer_close_calls = s.peer_close_calls;
+            s.probe = gate;
+        } else {
+            BarrierHttp3SseStream s = cast<BarrierHttp3SseStream>(target);
+            server_end_calls = s.server_end_calls;
+            peer_close_calls = s.peer_close_calls;
+            s.probe = gate;
+        }
+        {
+            on_exit gate.resume_peer.dec();
+            stream.cancel();
+            assertEq(0, gate.entered.waitForZero(SseTestTimeout), label + ": parked");
+            assertEq(0, conn.calls.getCount(), label + ": no close hook while parked");
+            assertFalse(target.hasEnded(), label + ": not ended while parked");
+            handler.stopOne(conn.cid);
+            assertTrue(target.hasEnded(), label + ": ended by stopOne()");
+            # the server-end callback runs on the thread that ends the stream, unless the peer has claimed the end
+            assertEq(after_claim ? 0 : 1, server_end_calls.getCount(), label + ": server-end callback");
+            if (after_claim) {
+                # the end is left to the parked notification
+                assertEq(0, peer_close_calls.getCount(), label + ": no peer-close callback while parked");
+                assertEq(0, conn.calls.getCount(), label + ": no close hook while parked after stopOne()");
+                assertEq((conn.cid,), handler.getConnectionIds(), label + ": registered while parked");
+            }
+        }
+        assertEq(0, gate.finished.waitForZero(SseTestTimeout), label + ": notification finished");
+        assertFalse(gate.timed_out, label + ": notification released");
+        assertEq(0, handler.deregistered.waitForZero(SseTestTimeout), label + ": deregistered");
+        assertEq(1, peer_close_calls.getCount(), label + ": peer-close callback once");
+        assertEq(1, conn.calls.getCount(), label + ": close hooks once");
+        # a repeated notification is ignored
+        target.notifyPeerClosed();
+        assertEq(1, peer_close_calls.getCount(), label + ": peer-close callback once after a repeat");
+        assertEq(1, conn.calls.getCount(), label + ": close hooks once after a repeat");
+        assertEq(after_claim ? 0 : 1, server_end_calls.getCount(), label + ": server-end callback unchanged");
+    }
+
+    testHttp1SseDeregisterOnServerStop() {
+        runSseDeregisterOnServerStopFlow("H1 SSE server stop", "h1", sprintf("http://127.0.0.1:%d", h1_port), False);
+    }
+
+    testHttp2SseDeregisterOnServerStop() {
+        runSseDeregisterOnServerStopFlow("H2 SSE server stop", "h2", sprintf("https://127.0.0.1:%d", h2_port), False);
+    }
+
+    testHttp3SseDeregisterOnServerStop() {
+        runSseDeregisterOnServerStopFlow("H3 SSE server stop", "h3", sprintf("https://127.0.0.1:%d", h3_port), False);
+    }
+
+    testHttp2SseDeregisterOnStopOne() {
+        runSseDeregisterOnServerStopFlow("H2 SSE stopOne", "h2", sprintf("https://127.0.0.1:%d", h2_port), True);
+    }
+
+    testHttp3SseDeregisterOnStopOne() {
+        runSseDeregisterOnServerStopFlow("H3 SSE stopOne", "h3", sprintf("https://127.0.0.1:%d", h3_port), True);
+    }
+
+    testHttp1SseDeregisterOnStopAtRegister() {
+        runSseDeregisterOnStopAtRegisterFlow("H1 SSE stop at register", "h1",
+            sprintf("http://127.0.0.1:%d", h1_port));
+    }
+
+    testHttp2SseDeregisterOnStopAtRegister() {
+        runSseDeregisterOnStopAtRegisterFlow("H2 SSE stop at register", "h2",
+            sprintf("https://127.0.0.1:%d", h2_port));
+    }
+
+    testHttp3SseDeregisterOnStopAtRegister() {
+        runSseDeregisterOnStopAtRegisterFlow("H3 SSE stop at register", "h3",
+            sprintf("https://127.0.0.1:%d", h3_port));
     }
 
     #! Creates a connection manager pinned to the given protocol
@@ -1655,7 +2107,7 @@ l50Xb2GWQesIt9k5jF5IOw==
         on_exit handler.releaseSetupGate();
 
         HttpClientIo::HttpClientConnectionManager mgr = makeManager("h3");
-        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", "/");
+        HttpClientStreamingIo::SseObservable obs(mgr, url, "GET", route + "/events");
         RecordingSseObserver observer();
         obs.registerObserver(observer);
         obs.observersReady();

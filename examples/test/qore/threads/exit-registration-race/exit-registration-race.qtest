@@ -1,0 +1,162 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - a native thread registering with the library while exit() ends the process (static destruction)
+# test-exec-mode: children - its checks run in child processes that set their own --exec-mode
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires ../../../TestInterpreter.qm
+%requires ../../../ExecModeHarness.qm
+
+%exec-class ExitRegistrationRaceTest
+
+#! exit() and a thread of another runtime that registers at the same time see each other (qore#8294)
+/** exit() calls libc exit(), which runs the static destructors, only if no other thread is registered; otherwise it
+    ends the process with _Exit().  It set the exiting flag and then read the number of threads, and a thread of
+    another runtime (q_register_foreign_thread()) was counted and then read the flag, all with relaxed atomics: each
+    side could miss the other's store, and a thread could also register after exit() had counted the threads.  The
+    thread then ran while the static destructors ran.  exit() now closes an admission gate, which libc exit() does not
+    destroy, before it counts the threads; a thread that is not counted gets its TID with the gate's lock held, and is
+    refused once the gate is closed.  When exit() ends the process with _Exit(), the gate is opened again.
+
+    Each child holds one side at its critical section with dbg_exit_registration_race() and lets the other side run:
+    - exit() decides first and holds the lock; the thread then registers (or reserves a TID): it must be refused, as
+      it reaches the lock only after the decision, and exit() runs the static destructors (\c end=exit)
+    - the thread registers first and is held before it returns; exit() then decides: it must count the thread and
+      end the process with _Exit() (\c end=quick), and the thread sees the exiting flag after its registration
+
+    - a thread registers and reserves a TID after libc exit() has destroyed thread_list (from a static destructor
+      defined before it): both must be refused by the exit admission gate, which libc exit() does not destroy, without
+      touching thread_list (a debug build asserts in QoreThreadList::get() after its destruction)
+    - after the exit decision, a thread that is not registered runs the exit hooks, or deletes a QoreProgramHelper:
+      its registration is refused, and it must neither run the hook of the script nor enter the Program (it would
+      run Qore code without thread data)
+    - another thread is registered when exit() decides, so the process ends with _Exit(), which runs no static
+      destructor: a registration after the decision is accepted, as before exit() began
+
+    A registration that is accepted while exit() runs the static destructors (\c rc=0 \c end=exit) is the bug.  Before
+    the fix, the first race gave that result deterministically: the hold point of exit() is after it has counted the
+    threads, which is the window in which a thread could register after the count.  The store-load reordering of the
+    relaxed accesses cannot be forced by holding threads, as a hold synchronizes the two sides: the test cannot tell
+    whether the decision is made under the lock, only that the protocol refuses or counts the thread.  A hold that
+    ends by its timeout prints a line that fails the test.
+*/
+class ExitRegistrationRaceTest inherits QUnit::Test {
+    public {
+        #! exit() decides first, and then a thread registers with q_register_foreign_thread()
+        const ExitRegister = 1;
+        #! exit() decides first, and then a thread reserves a TID with q_reserve_foreign_thread_id()
+        const ExitReserve = 2;
+        #! a thread registers first, and then exit() decides
+        const RegisterExit = 3;
+        #! a thread that is not registered runs the exit hooks after the exit decision
+        const ExitHooks = 5;
+        #! a thread that is not registered deletes a QoreProgramHelper after the exit decision
+        const Teardown = 6;
+        #! another thread is registered when exit() decides: the process ends with _Exit(), and a registration after
+        #! the decision is accepted
+        const QuickRegister = 7;
+        #! exit() is called by the signal thread: the process ends with _Exit(), and a registration after the decision
+        #! is accepted
+        const SignalExit = 8;
+
+        #! the limit of a run, in seconds
+        const Limit = 120;
+    }
+
+    private {
+        *string timeout_cmd;
+    }
+
+    constructor() : QUnit::Test("exit registration race", "1.0", \ARGV) {
+        foreach string cmd in (("timeout", "gtimeout")) {
+            if (strlen(backquote(sprintf("command -v %s 2>/dev/null || true", cmd)))) {
+                timeout_cmd = sprintf("%s -k 10 %d ", cmd, Limit);
+                break;
+            }
+        }
+        addTestCase("exit() decides first: a registration is refused", \exitRegisterTest());
+        addTestCase("exit() decides first: a TID reservation is refused", \exitReserveTest());
+        addTestCase("a registration first: exit() counts the thread", \registerExitTest());
+        addTestCase("exit hooks are not run by a refused thread", \exitHooksTest());
+        addTestCase("a Program helper is not torn down by a refused thread", \teardownTest());
+        addTestCase("registrations are admitted again when exit() ends with _Exit()", \quickRegisterTest());
+        addTestCase("registrations are admitted again when the signal thread calls exit()", \signalExitTest());
+        set_return_value(main());
+    }
+
+    exitRegisterTest() {
+        checkRace(ExitRegister, -1, "exit");
+    }
+
+    exitReserveTest() {
+        checkRace(ExitReserve, -1, "exit");
+    }
+
+    registerExitTest() {
+        checkRace(RegisterExit, 0, "quick");
+    }
+
+    exitHooksTest() {
+        checkOutput(ExitHooks, "exiting\nexit race hooks: rc=-1 returned end=exit\n");
+    }
+
+    teardownTest() {
+        checkOutput(Teardown, "exiting\nexit race teardown: rc=-1 returned end=exit\n");
+    }
+
+    #! no static destructor runs on the _Exit() path, so the gate is open again: a thread of another runtime is not
+    #! refused there, as before exit() began
+    quickRegisterTest() {
+        checkOutput(QuickRegister, "exiting\nexit race quick: rc=0 first=0 end=quick\n");
+    }
+
+    #! the signal thread is not counted, so exit() called by it ends the process with _Exit(), although the count
+    #! alone would allow libc exit(): the gate is opened again then too
+    signalExitTest() {
+        if (!Option::HAVE_SIGNAL_HANDLING) {
+            testSkip("needs signal handling");
+        }
+        checkOutput(SignalExit, "exiting\nexit race signal: rc=0 tid=0 end=quick\n");
+    }
+
+    #! runs a race in each execution mode and checks its whole output
+    private checkOutput(int race, string expected) {
+        foreach hash<ExecModeHarness::ModeRunResult> r in (runRace(race)) {
+            string label = sprintf("race %d, %s", race, r.mode);
+            assertEq(0, r.rc, label + ": status (124: the run hung, 134: an assertion): " + r.out);
+            assertEq(expected, r.out, label + ": output");
+        }
+    }
+
+    #! runs a race in each execution mode
+    private list<hash<ExecModeHarness::ModeRunResult>> runRace(int race) {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build (dbg_exit_registration_race())");
+        }
+        if (!timeout_cmd) {
+            testSkip("no timeout command: a hang would hang the test");
+        }
+        string script = get_script_dir() + DirSep + "exit-registration-race.q";
+        return map ExecModeHarness::run_command(sprintf("%s%s --enable-debug --exec-mode=%s %s %d", timeout_cmd,
+            TestInterpreter::qore_interpreter(), $1, script, race), NOTHING, "QORE_JIT_TIMING=1"),
+            ("ast", "ir", "jit", "tiered");
+    }
+
+    #! runs a race of exit() with a registration in each execution mode and checks its result
+    private checkRace(int race, int rc, string end) {
+        foreach hash<ExecModeHarness::ModeRunResult> r in (runRace(race)) {
+            string label = sprintf("race %d, %s", race, r.mode);
+            assertEq(0, r.rc, label + ": status (124: the run hung): " + r.out);
+            *list<*string> m = (r.stdout =~ x/exit race: rc=(-?[0-9]+) exiting=([01]) end=([a-z]+)/);
+            assertTrue(exists m[2], label + ": the race reports its result: " + r.out);
+            # the bug: a thread registered while exit() runs the static destructors
+            assertFalse(m[0] == "0" && m[2] == "exit", label + ": a registered thread runs while exit() runs the "
+                "static destructors: " + r.out);
+            assertEq(sprintf("exiting\nexit race: rc=%d exiting=1 end=%s\n", rc, end), r.out, label + ": output");
+        }
+    }
+}

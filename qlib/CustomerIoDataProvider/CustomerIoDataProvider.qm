@@ -32,12 +32,15 @@
 
 %requires(reexport) DataProvider
 %requires(reexport) CustomerIoRestClient
+# masks the request and response data in debug output
+%requires HttpServerUtil >= 1.6
 %requires json
+%requires Logger >= 1.3
 
 module CustomerIoDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "User module providing a data provider API for Customer.io marketing automation services";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -1366,7 +1369,22 @@ cio.getChildProvider("track-event").doRequest({
 });
     @endcode
 
+    @section customeriodataprovider_tls TLS Options of the Track API
+
+    The clients of the Track API (v1 and v2), another server than the App API, take the TLS options of the App API
+    client for the Track API's URL (see @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"):
+    its trust options (\c ssl_ca_file, \c ssl_ca_path and \c ssl_trust_store), with which the Track API server is
+    verified.  A certificate pinned with \c ssl_pinned_cert and a verification opt-out (\c ssl_verify_cert
+    @ref False "False", \c accept_all_certs @ref True "True" or a \c ssl_verify_mode without \c SSL_VERIFY_PEER) of
+    the App API client apply only to the App API's origin: with either, the Track API server is verified whatever the
+    process-wide TLS verification mode.
+
     @section customeriodataproviderrelnotes Release Notes
+
+    @subsection customeriodataproviderv1_1 CustomerIoDataProvider v1.1
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection customeriodataproviderv1_0 CustomerIoDataProvider v1.0
     - initial release

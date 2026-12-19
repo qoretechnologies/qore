@@ -216,7 +216,7 @@ public namespace EdifactUtil {
                 case NT_INT:
                     return sprintf("%d", val);
                 case NT_FLOAT:
-                    return sprintf("%.25g", val);
+                    return Util::serialize_to_string(val);
                 case NT_BOOLEAN:
                     return val ? "true" : "false";
                 case NT_DATE:
@@ -321,7 +321,8 @@ public namespace EdifactUtil {
             ensureDir(release_root);
             string schema_path = getSchemaPath(schema.release);
             string contents = serializeCacheValue(schema.toHash());
-            string tmp_path = sprintf("%s.%d.tmp", schema_path, getpid());
+            # a random suffix, not the PID, which is external information that the calling code may not read (qore#9153)
+            string tmp_path = sprintf("%s.%s.tmp", schema_path, get_random_bytes(8).toHex());
             FileLocationHandler::writeFileToLocation(tmp_path, contents);
             rename(tmp_path, schema_path);
         }

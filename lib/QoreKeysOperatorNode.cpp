@@ -142,10 +142,14 @@ FunctionalOperatorInterface* QoreKeysOperatorNode::getKeysIterator(ValueOptional
         return new QoreFunctionalKeysOperator(marg.takeReferencedNode<QoreHashNode>(), xsink);
     }
     if (t == NT_OBJECT) {
+        ReferenceHolder<QoreHashNode> h(
+            qore_object_private::get(*marg->get<QoreObject>())->getRuntimeMemberHash(xsink), xsink);
+        if ((xsink && *xsink) || !h) {
+            value_type = FunctionalOperator::nothing;
+            return nullptr;
+        }
         value_type = FunctionalOperator::list;
-        return new QoreFunctionalKeysOperator(
-            qore_object_private::get(*marg->get<QoreObject>())->getRuntimeMemberHash(xsink), xsink
-        );
+        return new QoreFunctionalKeysOperator(h.release(), xsink);
     }
     value_type = FunctionalOperator::nothing;
     return nullptr;

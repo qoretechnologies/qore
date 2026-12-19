@@ -28,13 +28,14 @@
 %requires DebugCmdLine
 %requires Util
 %requires json
+%requires Logger >= 1.3
 
 %modern
 %no-debugging
 %allow-weak-references
 
 module VscDebugAdapter {
-    version = "0.3";
+    version = "0.4";
     desc = "Implements Visual Studio Code Debug Adapter protocol";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -111,7 +112,14 @@ module VscDebugAdapter {
       reaches it
     - the client is not notified when another debugger client changes a breakpoint
 
+    @subsection vda_v0_4
+    - the errors that the adapter logs are masked, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+
     @subsection vda_v0_3
+    - the debug log gives the type, command and sequence number of the protocol messages and events and the size
+      of the received requests, not their data, which has the values of the debugged program
+      (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
     - data breakpoints: the \c supportsDataBreakpoints capability and the \c dataBreakpointInfo and
       \c setDataBreakpoints requests, for local, global and closure-bound variables and the members of objects, with
       \c condition and \c hitCondition; only the \c write access type is supported, a data breakpoint with \c read or
@@ -245,7 +253,7 @@ public class VscDebugLogger inherits Logger {
                 # the appender writes nothing until it is opened
                 appender.open();
             } catch (hash<ExceptionInfo> ex) {
-                stderr.printf("%s\n", get_exception_string(ex));
+                stderr.printf("%s\n", log_get_masked_exception_string(ex));
                 m_logging = False;
             }
 
@@ -361,7 +369,8 @@ public class VscDebugAdapter inherits DebugCommandLine {
     #! push event from debug server in queue
     public nothing pushEvent(auto event) {
         if (event.type != "vsc_output") {
-            debug("Event: %y", event);
+            # only the type of the event: its data has values of the debugged program (qore#9192)
+            debug("Event: type: %y cmd: %y", event.type, event.cmd);
         }
         m_queue.push(event);
     }
@@ -401,13 +410,14 @@ public class VscDebugAdapter inherits DebugCommandLine {
                     # the IDE closed the input
                     break;
                 }
-                debug("%s", s);
+                # only the size: a request has values of the debugged program (qore#9192)
+                debug("received a request of %d bytes", s.size());
                 m_lock.lock();
                 on_exit m_lock.unlock();
                 handleVscRequest(s);
             }
         } catch (hash<ExceptionInfo> ex) {
-            info("ex: %y", ex);
+            info("ex: %y", log_mask_value(ex));
             stopEvents(events_done);
             rethrow;
         }
@@ -450,7 +460,7 @@ vda.run();
                 return False;
             }
         } catch (hash<ExceptionInfo> ex) {
-            debug("the output of programs is not captured: %s", get_exception_string(ex));
+            debug("the output of programs is not captured: %s", log_get_masked_exception_string(ex));
             return False;
         }
         m_outputCapture = capture;
@@ -531,7 +541,7 @@ vda.run();
                     }
                 }
             } catch (hash<ExceptionInfo> ex) {
-                info("ex: %y", ex);
+                info("ex: %y", log_mask_value(ex));
                 # the error is shown in the debug console of the IDE; otherwise a thread whose event could not be
                 # handled would stay stopped without the IDE showing why
                 try {
@@ -541,7 +551,7 @@ vda.run();
                     });
                 } catch (hash<ExceptionInfo> ex1) {
                     # the IDE cannot be reached; the error is logged above
-                    info("ex: %y", ex1);
+                    info("ex: %y", log_mask_value(ex1));
                 }
             }
         }
@@ -606,7 +616,7 @@ vda.run();
             resp.success = False;
             # the error of a command of the debugger is given without the error of the command that it was sent with
             resp.message = VscDebugAdapter::getErrorText(ex);
-            debug("%s", get_exception_string(ex));
+            debug("%s", log_get_masked_exception_string(ex));
         }
         resp.request_seq = request.seq;
         resp.command = request.command;
@@ -644,7 +654,7 @@ vda.run();
                 updateProgramCache(doCommand(("cmd": "program/="+event.pgmid+"/list", "listFiles": True)));
             }
         }
-        debug("processDebugEvent: %y", event);
+        debug("processDebugEvent: type: %y cmd: %y", event.type, event.cmd);
         switch (event.cmd) {
         case "interrupt":
             if (event.func == "detach") {
@@ -1078,10 +1088,12 @@ vda.run();
     #! parse request from VSC frontend
     private:internal hash parseVscRequest(string msg) {
         auto req = parse_json(msg);
-        debug("receiveVsc: %y", req);
         if (req.typeCode() != NT_HASH) {
+            debug("receiveVsc: %s", req.type());
             throw "VDA-ERROR", "Invalid message datatype";
         }
+        # only the kind of the message: its arguments have values of the debugged program (qore#9192)
+        debug("receiveVsc: type: %y command: %y seq: %y", req.type, req.command, req.seq);
         if (req.type != "request") {
             throw "VDA-ERROR", sprintf("Wrong type: %y", req.type);
         }
@@ -1091,7 +1103,7 @@ vda.run();
     #! send message for VSC frontend
     private:internal sendVscMessage(hash msg) {
         if (msg.event != "output") {
-            debug("sendVsc: %y", msg);
+            debug("sendVsc: type: %y command: %y event: %y seq: %y", msg.type, msg.command, msg.event, msg.seq);
         }
         string resp = make_json(msg);
         binary b = binary(resp);
@@ -1416,7 +1428,8 @@ vda.run();
                 lines = exists code ? code.split("\n") : ();
             } catch (hash<ExceptionInfo> ex) {
                 # the server does not give the text of the source
-                debug("the source of %s %y is not available: %s", type, name, VscDebugAdapter::getErrorText(ex));
+                debug("the source of %s %y is not available: %s", type, name,
+                    log_mask_data(VscDebugAdapter::getErrorText(ex)));
                 lines = False;
             }
             m_programState{m_currentPgmId}.sourceLines{key} = lines;
@@ -1618,7 +1631,7 @@ vda.run();
                 resumeThread(tid);
             } catch (hash<ExceptionInfo> ex) {
                 # a thread that a step resumed in the meantime is not stopped
-                debug("thread %d not resumed: %s", tid, VscDebugAdapter::getErrorText(ex));
+                debug("thread %d not resumed: %s", tid, log_mask_data(VscDebugAdapter::getErrorText(ex)));
             }
         }
         return {"allThreadsContinued": True};
@@ -1840,7 +1853,7 @@ vda.run();
             m_programState{m_currentPgmId}.thread{threadId}.locals{frameId} = l;
         } catch (hash<ExceptionInfo> ex) {
             debug("cannot list the local variables of thread %d frame %d: %s", threadId, frameId,
-                get_exception_string(ex));
+                log_get_masked_exception_string(ex));
         }
         return l ?? ();
     }
@@ -1857,7 +1870,7 @@ vda.run();
             )).result;
             m_programState{m_currentPgmId}.thread{0}.globals = l;
         } catch (hash<ExceptionInfo> ex) {
-            debug("cannot list the global variables: %s", get_exception_string(ex));
+            debug("cannot list the global variables: %s", log_get_masked_exception_string(ex));
         }
         return l ?? ();
     }
@@ -2346,7 +2359,7 @@ vda.run();
                         continue;
                     }
                     # it ended meanwhile: it is created again below
-                    debug("data breakpoint %d cannot be enabled: %s", cur.id, get_exception_string(ex));
+                    debug("data breakpoint %d cannot be enabled: %s", cur.id, log_get_masked_exception_string(ex));
                 }
             }
             try {
@@ -2364,7 +2377,7 @@ vda.run();
                     doCommand({"cmd": sprintf("program/%d/databreakpoint/%d/delete", pgm_id, i.value.id)});
                 } catch (hash<ExceptionInfo> ex) {
                     # deleted meanwhile, as by another client
-                    debug("data breakpoint %d cannot be deleted: %s", i.value.id, get_exception_string(ex));
+                    debug("data breakpoint %d cannot be deleted: %s", i.value.id, log_get_masked_exception_string(ex));
                 }
             }
         }
@@ -2559,7 +2572,7 @@ vda.run();
         try {
             doCommand({"cmd": "exception/filter/set", "value": (map $1.lwr(), filters) + codes});
         } catch (hash<ExceptionInfo> ex) {
-            debug("the debug server does not filter exceptions: %s", VscDebugAdapter::getErrorText(ex));
+            debug("the debug server does not filter exceptions: %s", log_mask_data(VscDebugAdapter::getErrorText(ex)));
         }
     }
 
@@ -2618,7 +2631,7 @@ vda.run();
                 doCommand(("cmd": "program/" + m_currentPgmId + "/terminate"));
             } catch (hash<ExceptionInfo> ex) {
                 # a program that has ended
-                info("program %d not ended: %s: %s", m_currentPgmId, ex.err, ex.desc);
+                info("program %d not ended: %s: %s", m_currentPgmId, ex.err, log_get_masked_exception_desc(ex));
             }
         }
         # the other threads continue

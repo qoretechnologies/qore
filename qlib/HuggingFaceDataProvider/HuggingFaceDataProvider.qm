@@ -30,11 +30,12 @@
 %requires(reexport) DataProvider
 %requires(reexport) HuggingFaceRestClient
 %requires RestClientIo
+%requires Logger >= 1.3
 
 module HuggingFaceDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing a data provider API for Hugging Face services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -454,7 +455,16 @@ module HuggingFaceDataProvider {
 
     To use this module, use \c "%requires HuggingFaceDataProvider" in your code.
 
+    The client of the Inference API, another server than the Hub's, takes the TLS options of the Hub client for its
+    URL (see @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()"): its trust options, without
+    its pinned certificate and without a verification opt-out, which apply only to the Hub's origin.
+
     @section HuggingFaceDataProviderRelnotes Release Notes
+
+    @subsection HuggingFaceDataProviderv1_1 HuggingFaceDataProvider v1.1
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection HuggingFaceDataProviderv1_0 HuggingFaceDataProvider v1.0
     - initial release

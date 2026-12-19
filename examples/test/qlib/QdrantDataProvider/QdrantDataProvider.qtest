@@ -1134,22 +1134,25 @@ public class QdrantDataProviderTest inherits QUnit::Test {
         QdrantSnapshotsCreateStorageDataProvider create_storage(rest);
         try {
             h = create_storage.doRequest({"wait": True});
-            assertEq(Type::Hash, h.type());
-            assertTrue(h.hasKey("name"));
-            string storage_snap = h.name;
-
-            QdrantSnapshotsListStorageDataProvider list_storage(rest);
-            h = list_storage.doRequest();
-            assertEq(Type::List, h.type());
-            assertTrue(h.size() > 0);
-
-            QdrantSnapshotsDeleteStorageDataProvider del_storage(rest);
-            h = del_storage.doRequest({"snapshot_name": storage_snap});
-            assertTrue(h.result);
         } catch (hash<ExceptionInfo> ex) {
-            testSkip(sprintf("storage snapshots not supported: %s: %s", ex.desc,
-                ex.arg.body.status.error ?? "unknown"));
+            if (ex.err == "REST-RESPONSE-ERROR" || ex.err == "HTTP-CLIENT-RECEIVE-ERROR") {
+                testSkip(sprintf("storage snapshots not supported: %s: %s", ex.desc,
+                    ex.arg.body.status.error ?? "unknown"));
+            }
+            rethrow;
         }
+        assertEq(Type::Hash, h.type());
+        assertTrue(h.hasKey("name"));
+        string storage_snap = h.name;
+
+        QdrantSnapshotsListStorageDataProvider list_storage(rest);
+        h = list_storage.doRequest();
+        assertEq(Type::List, h.type());
+        assertTrue(h.size() > 0);
+
+        QdrantSnapshotsDeleteStorageDataProvider del_storage(rest);
+        h = del_storage.doRequest({"snapshot_name": storage_snap});
+        assertTrue(h.result);
     }
 
     #! Test cluster info

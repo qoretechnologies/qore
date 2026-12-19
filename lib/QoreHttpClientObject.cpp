@@ -59,6 +59,7 @@
 #include "qore/intern/qore_encoding_private.h"
 #include "qore/intern/QoreHttpBodyCharset.h"
 #include "qore/intern/QoreHttpHeaderPairs.h"
+#include "qore/intern/QoreHttpHeaderTokens.h"
 #include "qore/intern/SocketSyncPoll.h"
 #include "qore/intern/ql_crypto.h"
 
@@ -352,24 +353,24 @@ static qore_uncompress_to_string_max_t get_decoder_for_content_encoding(const ch
     token.concat(start, end - start);
     const char* tok = token.c_str();
 
-    if (!strcasecmp(tok, "identity")) {
+    if (!qore_ascii_strcasecmp(tok, "identity")) {
         ignore_encoding = true;
         return nullptr;
     }
 
-    if (!strcasecmp(tok, "deflate") || !strcasecmp(tok, "x-deflate")) {
+    if (!qore_ascii_strcasecmp(tok, "deflate") || !qore_ascii_strcasecmp(tok, "x-deflate")) {
         return qore_inflate_to_string;
     }
-    if (!strcasecmp(tok, "gzip") || !strcasecmp(tok, "x-gzip")) {
+    if (!qore_ascii_strcasecmp(tok, "gzip") || !qore_ascii_strcasecmp(tok, "x-gzip")) {
         return qore_gunzip_to_string;
     }
-    if (!strcasecmp(tok, "bzip2") || !strcasecmp(tok, "x-bzip2")) {
+    if (!qore_ascii_strcasecmp(tok, "bzip2") || !qore_ascii_strcasecmp(tok, "x-bzip2")) {
         return qore_bunzip2_to_string;
     }
-    if (!strcasecmp(tok, "br")) {
+    if (!qore_ascii_strcasecmp(tok, "br")) {
         return qore_unbrotli_to_string;
     }
-    if (!strcasecmp(tok, "zstd")) {
+    if (!qore_ascii_strcasecmp(tok, "zstd")) {
         return qore_unzstd_to_string;
     }
 
@@ -384,22 +385,22 @@ static qore_uncompress_to_string_max_t get_decoder_for_content_encoding(const ch
 */
 static qore_uncompress_to_binary_max_t get_binary_decoder_for_content_encoding(const char* content_encoding,
         ExceptionSink* xsink) {
-    if (!strcasecmp(content_encoding, "deflate") || !strcasecmp(content_encoding, "x-deflate")) {
+    if (!qore_ascii_strcasecmp(content_encoding, "deflate") || !qore_ascii_strcasecmp(content_encoding, "x-deflate")) {
         return qore_inflate_to_binary;
     }
-    if (!strcasecmp(content_encoding, "gzip") || !strcasecmp(content_encoding, "x-gzip")) {
+    if (!qore_ascii_strcasecmp(content_encoding, "gzip") || !qore_ascii_strcasecmp(content_encoding, "x-gzip")) {
         return qore_gunzip_to_binary;
     }
-    if (!strcasecmp(content_encoding, "bzip2") || !strcasecmp(content_encoding, "x-bzip2")) {
+    if (!qore_ascii_strcasecmp(content_encoding, "bzip2") || !qore_ascii_strcasecmp(content_encoding, "x-bzip2")) {
         return qore_bunzip2_to_binary;
     }
-    if (!strcasecmp(content_encoding, "br")) {
+    if (!qore_ascii_strcasecmp(content_encoding, "br")) {
         return qore_unbrotli_to_binary;
     }
-    if (!strcasecmp(content_encoding, "zstd")) {
+    if (!qore_ascii_strcasecmp(content_encoding, "zstd")) {
         return qore_unzstd_to_binary;
     }
-    if (!strcasecmp(content_encoding, "identity")) {
+    if (!qore_ascii_strcasecmp(content_encoding, "identity")) {
         return nullptr;
     }
     xsink->raiseException("HTTP-CLIENT-RECEIVE-ERROR",
@@ -691,13 +692,109 @@ static std::string mask_url_query_values(const std::string& url) {
     return qore_msg_text(rv.c_str());
 }
 
+// returns true if the octet of a request target must be percent-encoded: every octet that is not a printable ASCII
+// character (a control character, the space, which would end the request target in the request line (qore#9089), DEL
+// and every octet >= 0x80), the characters that RFC 3986 does not allow in a URI ("<>\\^`{|}), "#", as a request
+// target cannot carry a fragment, and "[" and "]", which are only allowed in the host of a URI; this is the set that
+// HttpClientIo's encode_http_request_target() refuses with pre_encoded = True, plus "[" and "]" (qore#9098)
+static bool pre_encoded_target_octet_must_be_encoded(unsigned char c) {
+    if (c <= 0x20 || c >= 0x7f) {
+        return true;
+    }
+    switch (c) {
+        case '"':
+        case '#':
+        case '<':
+        case '>':
+        case '[':
+        case '\\':
+        case ']':
+        case '^':
+        case '`':
+        case '{':
+        case '|':
+        case '}':
+            return true;
+        default:
+            return false;
+    }
+}
+
+// returns true if the octet is an ASCII hex digit
+static bool is_ascii_hex_digit(unsigned char c) {
+    return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
+}
+
+// checks a request target that the caller has percent-encoded (the pre_encoded_urls option): raises
+// URL-ENCODING-ERROR and returns -1 if it has an octet that must be percent-encoded or a "%" that does not start a
+// percent-encoded octet, else returns 0; the target is reported with its query values masked (qore#9001) and the
+// octet as an unsigned value with its offset (qore#9098)
+static int check_pre_encoded_request_target(ExceptionSink* xsink, const char* target) {
+    const unsigned char* start = reinterpret_cast<const unsigned char*>(target);
+    size_t cancel_check = 0;
+    for (const unsigned char* p = start; *p; ++p) {
+        if (++cancel_check % 100 == 0 && qore_check_cancel(xsink, "HTTP request path check")) {
+            return -1;
+        }
+        size_t offset = p - start;
+        if (*p == '%') {
+            // the string is NUL-terminated, so the second test is only made if the first octet is a hex digit
+            if (is_ascii_hex_digit(p[1]) && is_ascii_hex_digit(p[2])) {
+                p += 2;
+                continue;
+            }
+            xsink->raiseException("URL-ENCODING-ERROR", "URI path '%s' contains a '%%' at offset %zu that is not "
+                "followed by two hex digits, when the 'pre_encoded_urls' option is set, URLs must be already encoded "
+                "with percent encoding", mask_url_query_values(target).c_str(), offset);
+            return -1;
+        }
+        if (pre_encoded_target_octet_must_be_encoded(*p)) {
+            xsink->raiseException("URL-ENCODING-ERROR", "URI path '%s' contains an unencoded character ('%%%02X') at "
+                "offset %zu, when the 'pre_encoded_urls' option is set, URLs must be already encoded with percent "
+                "encoding", mask_url_query_values(target).c_str(), static_cast<unsigned>(*p), offset);
+            return -1;
+        }
+    }
+    return 0;
+}
+
 // returns true if both connections address the same origin (RFC 6454: scheme, host, and port)
 static bool is_same_origin(const con_info& a, const con_info& b) {
     if (a.ssl != b.ssl || a.is_unix != b.is_unix || a.port != b.port) {
         return false;
     }
     // a UNIX domain socket is identified by its filesystem path, which is case-sensitive
-    return a.is_unix ? a.host == b.host : !strcasecmp(a.host.c_str(), b.host.c_str());
+    return a.is_unix ? a.host == b.host : !qore_ascii_strcasecmp(a.host.c_str(), b.host.c_str());
+}
+
+// returns true if the TLS settings of a client's connection manager are bound to the origin of its requests: an
+// opt-out of the verification of the server (accept_all_certs, or a verification mode set without SSL_VERIFY_PEER),
+// a pinned server certificate or, unless kept, a client certificate or key; a redirect to another origin then needs
+// a manager of its own (qore#9201)
+static bool tls_options_bound_to_origin(const HttpClientConnectionManagerBase::Options& opts,
+        bool keep_client_credentials) {
+    return opts.accept_all_certs
+        || (opts.ssl_verify_mode != QORE_SSL_VERIFY_MODE_UNSET && !(opts.ssl_verify_mode & SSL_VERIFY_PEER))
+        || !opts.ssl_pinned_cert_der.empty()
+        || (!keep_client_credentials && (opts.client_cert || opts.client_key));
+}
+
+// sets the TLS settings of the connections that a redirect makes to another origin than that of the original
+// request from the settings of the client's connection manager: the server is verified (SSL_VERIFY_PEER is set
+// explicitly, so that neither an opt-out of the client nor the process-wide TLS verification mode, which can be
+// TlsVerifyMode::Tolerant, turns verification off), with the default CAs or the CA settings of the client (CA file
+// and path, trust store), the certificate pinned for the original origin does not apply, and no client certificate
+// or key is presented unless kept (qore#9201)
+static void set_cross_origin_tls_options(HttpClientConnectionManagerBase::Options& opts,
+        bool keep_client_credentials) {
+    opts.accept_all_certs = false;
+    opts.ssl_verify_mode = (opts.ssl_verify_mode == QORE_SSL_VERIFY_MODE_UNSET ? 0 : opts.ssl_verify_mode)
+        | SSL_VERIFY_PEER;
+    opts.ssl_pinned_cert_der.clear();
+    if (!keep_client_credentials) {
+        opts.client_cert = nullptr;
+        opts.client_key = nullptr;
+    }
 }
 
 // returns the origin of a connection as an absolute URL prefix with no user information and no path
@@ -708,8 +805,9 @@ static std::string get_origin_url(const con_info& c) {
         rv += c.unix_urlencoded_path;
         return rv;
     }
-    // an IPv6 address literal must be enclosed in brackets (RFC 3986 section 3.2.2)
-    qore_append_url_host(rv, c.host.c_str(), c.host.size());
+    // an IPv6 address literal must be enclosed in brackets (RFC 3986 section 3.2.2), with its zone after the RFC 6874
+    // delimiter "%25", also for an IPv6 host in brackets (qore#8789)
+    q_url_append_host_value(rv, c.host.c_str(), c.host.size());
     if (c.port && c.port != (c.ssl ? 443 : 80)) {
         rv += ':';
         rv += std::to_string(c.port);
@@ -893,7 +991,7 @@ QoreHashNode* qore_http_get_credential_headers() {
 // the request headers that describe request content; removed when a redirect turns the request into one without
 // a body (RFC 9110 section 15.4)
 static bool is_content_header(const char* name) {
-    return !strncasecmp(name, "content-", 8) || !strcasecmp(name, "transfer-encoding");
+    return !qore_ascii_strncasecmp(name, "content-", 8) || !qore_ascii_strcasecmp(name, "transfer-encoding");
 }
 
 // removes all headers matching the given predicate from a request header hash
@@ -928,7 +1026,7 @@ static QoreValue get_response_headers_raw(const QoreHashNode* src) {
 static bool has_header(const QoreHashNode& h, const char* name) {
     ConstHashIterator hi(&h);
     while (hi.next()) {
-        if (!strcasecmp(hi.getKey(), name)) {
+        if (!qore_ascii_strcasecmp(hi.getKey(), name)) {
             return true;
         }
     }
@@ -956,6 +1054,13 @@ struct HttpRedirectChain {
     QoreHashNode* origin_headers = nullptr;
     //! Additional lower-case names of sensitive headers bound to the original origin, if any
     http_sensitive_header_set_t extra_origin_headers;
+    //! True if the first request of the chain was sent to another origin than the client's (a target of sendUrl())
+    /** The client's credentials are then used at no request of the chain: a redirect from that target back to the
+        client's origin is not a request that the caller made there, so its authentication challenge is not answered,
+        it is made without the client certificate and key, and it is not followed if it would send a request body
+        there (see isReturnToClientOrigin(); qore#9281)
+    */
+    bool started_at_other_origin = false;
 
     DLLLOCAL HttpRedirectChain(const con_info& origin, http_sensitive_header_set_t extra_origin_headers = {})
             : origin(origin), credential_origin(origin), extra_origin_headers(std::move(extra_origin_headers)) {
@@ -1019,7 +1124,15 @@ struct HttpRedirectChain {
         target, in which case the credentials still belong only to the client's URL.
     */
     DLLLOCAL bool canAuthenticate(const con_info& target) const {
-        return is_same_origin(credential_origin, target);
+        return !started_at_other_origin && is_same_origin(credential_origin, target);
+    }
+
+    //! Returns true if the given target is the client's origin, reached by a chain that started at another origin
+    /** Such a request is made without any of the client's credentials (see @ref started_at_other_origin;
+        qore#9281)
+    */
+    DLLLOCAL bool isReturnToClientOrigin(const con_info& target) const {
+        return started_at_other_origin && is_same_origin(credential_origin, target);
     }
 
     //! Returns a copy of the redirects followed, if any
@@ -1040,15 +1153,57 @@ struct HttpRedirectTarget {
     bool drop_body = false;
 };
 
+//! One consistent copy of the client's URL and default path (qore#9291)
+/** Taken once per request under the client's lock; the request derives everything from the copy that depends on the
+    client's URL: its target, the credentials that belong to the origin of the URL, the Host header and the origin
+    decisions of redirects
+*/
+struct ClientUrlSnapshot {
+    //! The client's URL
+    con_info conn;
+    //! The client's proxy URL with its credentials, taken under the same lock (qore#9291)
+    con_info proxy;
+    //! The client's default path
+    std::string default_path;
+
+    DLLLOCAL ClientUrlSnapshot(const con_info& conn, const con_info& proxy, const std::string& default_path)
+            : conn(conn), proxy(proxy), default_path(default_path) {
+    }
+};
+
 //! The target of a request that selects its own URL instead of using the client's
 /** Resolved once before the request is sent; the client's own URL and configuration are never changed, so
     requests that select different targets can run at the same time on one client.
 */
 struct HttpRequestTarget {
+    //! The client's URL that the target was resolved against, copied under the client's lock
+    /** The origin that the client's configured credentials and the TLS settings that are bound to an origin belong
+        to for this request, so that the resolution and the origin decisions of the request use the same URL also
+        when setURL() changes it meanwhile (qore#9281)
+    */
+    con_info client_conn;
     //! The connection of the target
     con_info conn;
     //! The request target (path and query); already percent-encoded
     std::string target;
+};
+
+//! The connection managers that a client derives from its own for requests that must not use some of its settings
+/** Each is made from the client's manager on first use, only when the client's settings differ for it, and is
+    replaced, retired and closed with the client's manager
+*/
+struct HttpDerivedConnMgrs {
+    //! The manager of the requests to another origin than the client's (see set_cross_origin_tls_options();
+    //! qore#9201)
+    std::shared_ptr<HttpClientConnectionManagerBase> xo;
+    //! The manager of the requests to the client's origin that a chain started at another origin leads back to: the
+    //! client's settings without the client certificate and key (see HttpRedirectChain::isReturnToClientOrigin();
+    //! qore#9281)
+    std::shared_ptr<HttpClientConnectionManagerBase> ret;
+
+    DLLLOCAL explicit operator bool() const {
+        return xo || ret;
+    }
 };
 
 // ============================================================================
@@ -1217,6 +1372,287 @@ static QoreHashNode* remove_http_field_copies(QoreHashNode* h, ExceptionSink* xs
         rv->setKeyValue(key, hi.get().refSelf(), xsink);
     }
     return rv.release();
+}
+
+// Returns true if a character separates the segments of a text for mask_text_url_user_info()
+static bool is_url_segment_separator(char c) {
+    return c == '/' || c == '\\' || c == '\r' || c == '\n';
+}
+
+// Returns true if a character is ASCII white space
+static bool is_ascii_space(char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
+}
+
+// Returns true if a character is "/" or "\\", which a URL parser takes for "/" after a special scheme
+static bool is_url_slash(char c) {
+    return c == '/' || c == '\\';
+}
+
+// Returns true if a special scheme (http, https, ws, wss, ftp), whose authority a URL parser finds after any number
+// of slashes or backslashes, ends with the ":" at colon; with boundary, only if no letter, digit or "_" is before it
+static bool is_special_scheme_colon(const std::string& str, size_t colon, size_t min, bool boundary) {
+    static const char* schemes[] = {"https", "http", "wss", "ws", "ftp"};
+    if (str[colon] != ':') {
+        return false;
+    }
+    for (const char* scheme : schemes) {
+        size_t len = strlen(scheme);
+        if (colon < min + len) {
+            continue;
+        }
+        size_t start = colon - len;
+        if (qore_ascii_strncasecmp(str.data() + start, scheme, len)) {
+            continue;
+        }
+        if (boundary && start > 0) {
+            char c = str[start - 1];
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') {
+                continue;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+// Masks the user information of every URL in a string, as http_mask_text_url_user_info() of the HttpServerUtil module
+// does: the text is taken in segments separated by "/", "\\", CR and LF; the user information of a URL ends at the
+// last "@" of a segment, and starts at the start of a segment after two of "/" and "\\", or after a special scheme
+// and one of them, or after the first special scheme in the segment ("http:u:p@h"); it is replaced with "<masked>";
+// returns true if the string was changed (qore#9392)
+// INVARIANT: the time taken is linear in the size of the string: each segment is scanned a constant number of times
+static bool mask_text_url_user_info_intern(std::string& str) {
+    std::string rv;
+    size_t copied = 0;
+    bool changed = false;
+    size_t n = str.size();
+    size_t s = 0;
+    while (s <= n) {
+        // find the end of the segment and its last "@"
+        size_t e = s;
+        size_t last_at = std::string::npos;
+        while (e < n && !is_url_segment_separator(str[e])) {
+            if (str[e] == '@') {
+                last_at = e;
+            }
+            ++e;
+        }
+        if (last_at != std::string::npos) {
+            size_t m = std::string::npos;
+            if (s >= 2 && is_url_slash(str[s - 1]) && is_url_slash(str[s - 2])) {
+                m = s;
+            } else if (s >= 2 && is_url_slash(str[s - 1]) && is_special_scheme_colon(str, s - 2, 0, false)) {
+                m = s;
+            } else {
+                for (size_t j = s; j < last_at; ++j) {
+                    if (is_special_scheme_colon(str, j, s, true)) {
+                        m = j + 1;
+                        break;
+                    }
+                }
+            }
+            if (m != std::string::npos) {
+                rv.append(str, copied, m - copied);
+                rv += "<masked>";
+                // the "@" is kept
+                copied = last_at;
+                changed = true;
+            }
+        }
+        s = e + 1;
+    }
+    if (!changed) {
+        return false;
+    }
+    rv.append(str, copied, std::string::npos);
+    str.swap(rv);
+    return true;
+}
+
+// Masks the user information of every URL in a string (see mask_text_url_user_info_intern()); as a URL parser removes
+// the tabs of a URL before parsing it ("ht\ttp:/\t/u:p@h"), if the text without its tabs has user information that
+// the text has not, the text without its tabs is given, masked, as http_mask_text_url_user_info() of the
+// HttpServerUtil module does; returns true if the string was changed (qore#9392)
+static bool mask_text_url_user_info(std::string& str) {
+    // a match can replace "<masked>" with itself, so a change is found by comparing the strings
+    std::string orig = str;
+    mask_text_url_user_info_intern(str);
+    if (str.find('\t') != std::string::npos && str.find('@') != std::string::npos) {
+        std::string untabbed;
+        untabbed.reserve(str.size());
+        for (char c : str) {
+            if (c != '\t') {
+                untabbed += c;
+            }
+        }
+        std::string masked = untabbed;
+        mask_text_url_user_info_intern(masked);
+        if (masked != untabbed) {
+            str.swap(masked);
+        }
+    }
+    return str != orig;
+}
+
+// Masks the user information of a URL without "//" at the given offset of the value of a header that carries a
+// URL ("user:password@host"), as http_mask_url_header_user_info() of the HttpServerUtil module does: the text before
+// the last "@" before the first "/" or "\\" is replaced with "<masked>", as a password can hold any other character; a
+// value that starts with "/" or "\\" (after white space and a quote or "<") is a path; returns true if the string was
+// changed (qore#9392)
+static bool mask_schemeless_url_user_info(std::string& str, size_t offset = 0) {
+    size_t start = str.find_first_not_of(" \t\r\n\v\f", offset);
+    if (start != std::string::npos && (str[start] == '"' || str[start] == '\'' || str[start] == '<')) {
+        // white space after the quote is kept too
+        start = str.find_first_not_of(" \t\r\n\v\f", start + 1);
+        if (start == std::string::npos) {
+            return false;
+        }
+    }
+    if (start >= str.size() || is_ascii_space(str[start]) || is_url_slash(str[start])) {
+        return false;
+    }
+    size_t end = str.find_first_of("/\\", start);
+    size_t at = str.rfind('@', end == std::string::npos ? std::string::npos : end - 1);
+    if (at == std::string::npos || at < start) {
+        return false;
+    }
+    str.replace(start, at - start, "<masked>");
+    return true;
+}
+
+// Masks the user information of a URL without "//" in the value of a Refresh header ("5; url=user:password@host" or
+// "5; user:password@host"), as http_mask_url_header_user_info() of the HttpServerUtil module does; returns true if
+// the string was changed (qore#9392)
+static bool mask_refresh_url_user_info(std::string& str) {
+    size_t p = str.find_first_of(";,");
+    if (p == std::string::npos) {
+        // a delay followed by white space ("5 user:password@host")
+        p = str.find_first_not_of(" \t\r\n\v\f");
+        size_t end = p == std::string::npos ? p : str.find_first_not_of("0123456789.", p);
+        if (end == std::string::npos || end == p || !is_ascii_space(str[end])) {
+            return false;
+        }
+        p = end;
+    }
+    p = str.find_first_not_of(" \t\r\n\v\f", p + 1);
+    if (p == std::string::npos) {
+        return false;
+    }
+    // an optional "url =" and a quote, which mask_schemeless_url_user_info() skips
+    if (p + 3 <= str.size() && !qore_ascii_strncasecmp(str.data() + p, "url", 3)) {
+        size_t q = str.find_first_not_of(" \t", p + 3);
+        if (q != std::string::npos && str[q] == '=') {
+            p = q + 1;
+        }
+    }
+    return mask_schemeless_url_user_info(str, p);
+}
+
+// The kinds of headers whose values mask_response_arg_value() masks with a rule of their own
+enum class UrlHeaderKind {
+    None,
+    Single,
+    Refresh,
+};
+
+// Returns the kind of a header whose value can be a URL without "//"
+static UrlHeaderKind get_url_header_kind(const char* key) {
+    if (!qore_ascii_strcasecmp(key, "location") || !qore_ascii_strcasecmp(key, "content-location")
+        || !qore_ascii_strcasecmp(key, "referer") || !qore_ascii_strcasecmp(key, "destination")) {
+        return UrlHeaderKind::Single;
+    }
+    if (!qore_ascii_strcasecmp(key, "refresh")) {
+        return UrlHeaderKind::Refresh;
+    }
+    return UrlHeaderKind::None;
+}
+
+// Masks the user information of the URLs in a string of a response for mask_response_arg_value(); returns true if the
+// string was changed
+static bool mask_response_string(std::string& str, UrlHeaderKind kind) {
+    bool changed = mask_text_url_user_info(str);
+    if (kind == UrlHeaderKind::Single && mask_schemeless_url_user_info(str)) {
+        changed = true;
+    } else if (kind == UrlHeaderKind::Refresh && mask_refresh_url_user_info(str)) {
+        changed = true;
+    }
+    return changed;
+}
+
+// Returns a copy of a value of the response given in the argument of an HTTP-CLIENT-RECEIVE-ERROR exception with the
+// user information of the URLs in its strings masked (see mask_response_string()), except in the response body at
+// the top level, which is the data that the caller requested; a header that is not a URL header, such as a custom
+// one, can hold a URL with credentials; kind is the kind of the header of the value; a value that cannot be searched
+// is masked whole (qore#9392)
+static QoreValue mask_response_arg_value(QoreValue v, int depth, UrlHeaderKind kind, ExceptionSink* xsink) {
+    switch (v.getType()) {
+        case NT_STRING: {
+            // a string can be an inline short string, which get<QoreStringNode>() does not give (#7038)
+            QoreStringDataHelper str(v);
+            if (!str || !str.getEncoding()->isAsciiCompat()) {
+                return new QoreStringNode("<masked>");
+            }
+            std::string s(str.c_str(), str.size());
+            if (!mask_response_string(s, kind)) {
+                break;
+            }
+            return new QoreStringNode(s, str.getEncoding());
+        }
+        case NT_HASH: {
+            if (depth >= 32) {
+                return new QoreStringNode("<masked: nested too deeply>");
+            }
+            const QoreHashNode* h = v.get<const QoreHashNode>();
+            ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+            ConstHashIterator hi(h);
+            while (hi.next()) {
+                const char* key = hi.getKey();
+                // the response body is the caller's data; a header or trailer named "body" is not, nor is a copy of
+                // one at the top level, as reserved names are not copied there (qore#6811)
+                if (!depth && !strcmp(key, "body")) {
+                    rv->setKeyValue(key, hi.get().refSelf(), xsink);
+                    continue;
+                }
+                rv->setKeyValue(key, mask_response_arg_value(hi.get(), depth + 1, get_url_header_kind(key), xsink),
+                    xsink);
+            }
+            return rv.release();
+        }
+        case NT_LIST: {
+            if (depth >= 32) {
+                return new QoreStringNode("<masked: nested too deeply>");
+            }
+            const QoreListNode* l = v.get<const QoreListNode>();
+            ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
+            ConstListIterator li(l);
+            while (li.next()) {
+                // each value of a header given more than once
+                rv->push(mask_response_arg_value(li.getValue(), depth + 1, kind, xsink), xsink);
+            }
+            return rv.release();
+        }
+        default:
+            break;
+    }
+    return v.refSelf();
+}
+
+// Returns the response hash given in the argument of an HTTP-CLIENT-RECEIVE-ERROR exception for an error status with
+// the user information of the URLs of its headers masked (see mask_response_arg_value()); takes the reference of h
+static QoreHashNode* mask_response_arg(QoreHashNode* h, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> src(h, xsink);
+    if (!h) {
+        return nullptr;
+    }
+    return mask_response_arg_value(h, 0, UrlHeaderKind::None, xsink).get<QoreHashNode>();
+}
+
+// Returns the status message of a response for the description of an HTTP-CLIENT-RECEIVE-ERROR exception, with the
+// user information of its URLs masked, as a server can send a URL with credentials in it (qore#9392)
+static std::string mask_status_message(std::string msg) {
+    mask_text_url_user_info(msg);
+    return msg;
 }
 
 // Transform a clean HttpClientResponseInfo-shaped response hash into the
@@ -1481,7 +1917,7 @@ struct qore_httpclient_priv {
         if (!owned_origin) {
             return 0;
         }
-        if (target.has_url() && scheme && !strcasecmp(scheme, target.ssl ? "https" : "http")) {
+        if (target.has_url() && scheme && !qore_ascii_strcasecmp(scheme, target.ssl ? "https" : "http")) {
             if (is_same_origin(*owned_origin, target)) {
                 return 0;
             }
@@ -1618,6 +2054,25 @@ struct qore_httpclient_priv {
     std::shared_ptr<HttpClientConnectionManagerBase> conn_mgr;
     mutable std::mutex conn_mgr_lock;
 
+    //! The connection manager of the requests that a redirect sends to another origin than the original request's
+    //! and of the requests that select another origin than the client's (sendUrl(); qore#9281)
+    /** Created by getCrossOriginConnMgr() when the TLS settings of @ref conn_mgr are bound to the origin of the
+        requests (see tls_options_bound_to_origin()), so that a connection made with them is never used for another
+        origin; protected by @ref conn_mgr_lock (qore#9201)
+    */
+    std::shared_ptr<HttpClientConnectionManagerBase> xo_conn_mgr;
+    //! The manager of the client that @ref xo_conn_mgr was made for; protected by @ref conn_mgr_lock
+    std::weak_ptr<HttpClientConnectionManagerBase> xo_conn_mgr_base;
+    //! The connection manager of the requests to the client's origin that a redirect chain started at another origin
+    //! leads back to (sendUrl(); qore#9281)
+    /** Created by getCrossOriginConnMgr() when @ref conn_mgr has a client certificate or key, with the same settings
+        without them, so that a connection made with them is never used for such a request; protected by
+        @ref conn_mgr_lock
+    */
+    std::shared_ptr<HttpClientConnectionManagerBase> ret_conn_mgr;
+    //! The manager of the client that @ref ret_conn_mgr was made for; protected by @ref conn_mgr_lock
+    std::weak_ptr<HttpClientConnectionManagerBase> ret_conn_mgr_base;
+
     //! Set during user-initiated disconnect() to map HTTP1-ABORT errors
     //! on pending poll ops to SOCKET-NOT-OPEN (matching legacy semantics).
     std::atomic<bool> user_disconnect_in_progress{false};
@@ -1642,6 +2097,13 @@ struct qore_httpclient_priv {
         that reports the end of the body; released by clearStreamingChannel()
     */
     QoreHashNode* streaming_trailers = nullptr;
+
+    //! The data of the response body received from streaming_recv_channel that a read of the whole body received
+    //! before it timed out
+    /** The next read from the channel returns it first, so that a read that times out loses no data (qore#8991);
+        cleared by clearStreamingChannel()
+    */
+    std::string streaming_pending_body;
 
     //! Active conn_mgr-backed HTTP/2 extended CONNECT stream state.
     HttpClientConnectionBase* h2_connect_conn = nullptr;
@@ -1748,7 +2210,7 @@ struct qore_httpclient_priv {
     }
 
     //! Returns the Proxy-Authorization value for the connection manager, or an empty string if not needed
-    DLLLOCAL std::string getConnMgrProxyAuthorization() const {
+    DLLLOCAL static std::string getConnMgrProxyAuthorization(const con_info& proxy_connection) {
         if (!proxy_connection.has_url() || proxy_connection.username.empty()) {
             return std::string();
         }
@@ -1759,14 +2221,19 @@ struct qore_httpclient_priv {
         return rv.c_str();
     }
 
-    DLLLOCAL std::string getConnMgrProxyUrl() const {
+    DLLLOCAL static std::string getConnMgrProxyUrl(const con_info& proxy_connection) {
         if (!proxy_connection.has_url()) {
             return std::string();
         }
 
-        // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645)
+        // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645), with its zone after the
+        // RFC 6874 delimiter "%25", so that the proxy URL parser of the connection manager gives the host back: a zone
+        // that starts with "25" written after a single '%' would be read with that delimiter (qore#8789)
         std::string rv(proxy_connection.ssl ? "https://" : "http://");
-        qore_append_url_host(rv, proxy_connection.host.c_str(), proxy_connection.host.size());
+        // an IPv6 host in brackets (a "socket=" host in brackets) is written the same way; a host that the writer
+        // cannot give in a URL that is read back is written as given, with the bytes of an invalid zone
+        // percent-encoded, and the proxy URL parser of the connection manager refuses the URL with an exception
+        q_url_append_host_value(rv, proxy_connection.host.c_str(), proxy_connection.host.size());
         rv += ':';
         rv += std::to_string(proxy_connection.port);
         return rv;
@@ -1779,11 +2246,128 @@ struct qore_httpclient_priv {
     }
 
     //! Detaches the connection manager; a new one is created on the next request
-    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> detachConnMgr() {
+    /** @param old_xo_mgr output: the managers derived from it (see HttpDerivedConnMgrs), if any, which the caller
+        retires and closes with closeDetachedXoConnMgr() once the lock of the client's socket is released (qore#9201)
+    */
+    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> detachConnMgr(HttpDerivedConnMgrs& old_xo_mgr) {
         std::lock_guard<std::mutex> lk(conn_mgr_lock);
         std::shared_ptr<HttpClientConnectionManagerBase> old_mgr = std::move(conn_mgr);
         conn_mgr.reset();
+        old_xo_mgr = takeCrossOriginConnMgrLocked();
         return old_mgr;
+    }
+
+    //! Retires and closes the detached managers derived from the client's manager (qore#9201, qore#9281)
+    /** Retired first, so that no request acquires a connection from them any more; must not be called with priv->m
+        held, nor on the async I/O thread
+    */
+    DLLLOCAL static void closeDetachedXoConnMgr(const HttpDerivedConnMgrs& old_xo_mgr) {
+        for (const std::shared_ptr<HttpClientConnectionManagerBase>* m : {&old_xo_mgr.xo, &old_xo_mgr.ret}) {
+            if (*m) {
+                qore_http_manager_ops(m->get()).retire();
+                closeDetachedConnMgr(*m);
+            }
+        }
+    }
+
+    //! Retires the managers derived from a manager that the client replaced (qore#9201, qore#9281)
+    DLLLOCAL void retireDerivedConnMgrs(HttpDerivedConnMgrs&& old_xo_mgr) {
+        if (old_xo_mgr.xo) {
+            retireConnMgr(std::move(old_xo_mgr.xo));
+        }
+        if (old_xo_mgr.ret) {
+            retireConnMgr(std::move(old_xo_mgr.ret));
+        }
+    }
+
+    //! Detaches the managers derived from the client's manager, if any; called with conn_mgr_lock held (qore#9201,
+    //! qore#9281)
+    DLLLOCAL HttpDerivedConnMgrs takeCrossOriginConnMgrLocked() {
+        HttpDerivedConnMgrs rv;
+        rv.xo = std::move(xo_conn_mgr);
+        xo_conn_mgr.reset();
+        xo_conn_mgr_base.reset();
+        rv.ret = std::move(ret_conn_mgr);
+        ret_conn_mgr.reset();
+        ret_conn_mgr_base.reset();
+        return rv;
+    }
+
+    //! Returns the connection manager for a request that a redirect sends to another origin than the original one
+    //! or that selects another origin than the client's (sendUrl(); qore#9281)
+    /** A manager whose TLS settings are bound to the origin of the requests (an opt-out of the verification of the
+        server, a pinned certificate, or a client certificate or key; see tls_options_bound_to_origin()) has a
+        manager of its own for such requests, made with the same settings except those (see
+        set_cross_origin_tls_options()): it is created on first use and kept as long as \a base is the manager it
+        was made for, so that a connection made with the settings of the original origin is never used for another
+        one.  Client credentials supplied as objects with the origins they may be presented at are kept, as a
+        redirect to an origin that is not in that list is refused for them.  Otherwise \a base is returned.
+
+        A request whose manager \a base is no longer the client's (it was replaced or detached meanwhile) gets
+        \c HTTPCLIENT-SHUTDOWN, as an acquire on that manager does, so that a blocking request repeats on the
+        client's current manager (see send_internal_conn_mgr()).
+
+        Takes conn_mgr_lock and may create a connection manager (and retire none: the manager for redirects to
+        other origins is cleared with the client's manager), so it must not be called with conn_mgr_lock held; the
+        blocking path calls it in send_internal_conn_mgr(), and a poll operation from its redirect task, without
+        op_lock (qore#9201)
+
+        With \a return_to_client_origin, returns instead the manager for a request to the client's origin that a
+        redirect chain started at another origin leads back to: one with the client's settings without its client
+        certificate and key, which keeps the pinned certificate and the verification settings of the client's origin,
+        or \a base if it has neither (see HttpRedirectChain::isReturnToClientOrigin(); qore#9281)
+    */
+    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> getCrossOriginConnMgr(
+            const std::shared_ptr<HttpClientConnectionManagerBase>& base, ExceptionSink* xsink,
+            bool return_to_client_origin = false) {
+        bool keep_client_credentials = (bool)owned_origin;
+        if (return_to_client_origin) {
+            const HttpClientConnectionManagerBase::Options& base_opts = base->getOptions();
+            if (!base_opts.client_cert && !base_opts.client_key) {
+                return base;
+            }
+        } else if (!tls_options_bound_to_origin(base->getOptions(), keep_client_credentials)) {
+            return base;
+        }
+        std::shared_ptr<HttpClientConnectionManagerBase>& slot = return_to_client_origin ? ret_conn_mgr : xo_conn_mgr;
+        std::weak_ptr<HttpClientConnectionManagerBase>& slot_base = return_to_client_origin
+            ? ret_conn_mgr_base
+            : xo_conn_mgr_base;
+        std::shared_ptr<HttpClientConnectionManagerBase> rv;
+        {
+            std::lock_guard<std::mutex> lk(conn_mgr_lock);
+            // a request on a manager that the client has replaced or detached fails as an acquire on that manager
+            // does; the manager of the redirects to other origins of the client's current manager is neither
+            // installed nor retired for it
+            if (conn_mgr != base) {
+                xsink->raiseException("HTTPCLIENT-SHUTDOWN", "the connection manager of the request has been "
+                    "replaced or closed; cannot follow the redirect to another origin");
+                return nullptr;
+            }
+            if (slot && slot_base.lock() == base) {
+                return slot;
+            }
+            // the manager is cleared with the client's manager whenever that changes (getConnMgr(),
+            // replaceConnMgrIf(), detachConnMgr()), so a manager here was made for \a base
+            assert(!slot);
+            HttpClientConnectionManagerBase::Options opts = base->getOptions();
+            if (return_to_client_origin) {
+                // the client's settings for its origin, without its client certificate and key (qore#9281)
+                opts.client_cert = nullptr;
+                opts.client_key = nullptr;
+            } else {
+                set_cross_origin_tls_options(opts, keep_client_credentials);
+            }
+            std::shared_ptr<HttpClientConnectionManagerBase> new_mgr(
+                new HttpClientConnectionManagerBase(opts, xsink));
+            if (*xsink) {
+                return nullptr;
+            }
+            slot = std::move(new_mgr);
+            slot_base = base;
+            rv = slot;
+        }
+        return rv;
     }
 
     //! Closes all connections of a detached connection manager
@@ -1869,6 +2453,7 @@ struct qore_httpclient_priv {
     */
     DLLLOCAL bool replaceConnMgrIf(const std::shared_ptr<HttpClientConnectionManagerBase>& expected, bool h3) {
         std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
+        HttpDerivedConnMgrs old_xo_mgr;
         {
             std::lock_guard<std::mutex> lk(conn_mgr_lock);
             if (conn_mgr != expected) {
@@ -1876,6 +2461,7 @@ struct qore_httpclient_priv {
             }
             old_mgr = std::move(conn_mgr);
             conn_mgr.reset();
+            old_xo_mgr = takeCrossOriginConnMgrLocked();
             http3_active = h3;
             if (h3) {
                 http2_active = false;
@@ -1883,6 +2469,7 @@ struct qore_httpclient_priv {
             }
         }
         retireConnMgr(std::move(old_mgr));
+        retireDerivedConnMgrs(std::move(old_xo_mgr));
         return true;
     }
 
@@ -1929,8 +2516,11 @@ struct qore_httpclient_priv {
         return HttpClientProtocol::H1;
     }
 
-    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> getConnMgr(ExceptionSink* xsink) {
+    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> getConnMgr(ExceptionSink* xsink,
+            const con_info& proxy) {
         std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
+        // the managers derived from a manager replaced (qore#9201, qore#9281)
+        HttpDerivedConnMgrs old_xo_mgr;
         std::shared_ptr<HttpClientConnectionManagerBase> rv;
         {
             // Check if SSL settings or the effective protocol changed since
@@ -1943,11 +2533,11 @@ struct qore_httpclient_priv {
                 // Recompute the effective protocol
                 bool want_required;
                 HttpClientProtocol want_proto = getConnMgrProtocol(want_required);
-                std::string proxy_url = getConnMgrProxyUrl();
+                std::string proxy_url = getConnMgrProxyUrl(proxy);
                 if (opts.protocol != want_proto
                         || opts.protocol_required != want_required
                         || opts.proxy_url != proxy_url
-                        || opts.proxy_authorization != getConnMgrProxyAuthorization()
+                        || opts.proxy_authorization != getConnMgrProxyAuthorization(proxy)
                         || opts.connect_timeout_ms != connect_timeout_ms
                         || opts.request_timeout_ms != timeout
                         || opts.max_response_body_size != max_response_body_size
@@ -1962,6 +2552,7 @@ struct qore_httpclient_priv {
                         || opts.client_key != httpKey()) {
                     old_mgr = std::move(conn_mgr);
                     conn_mgr.reset();
+                    old_xo_mgr = takeCrossOriginConnMgrLocked();
                 }
             }
             if (!conn_mgr) {
@@ -1990,8 +2581,8 @@ struct qore_httpclient_priv {
                 opts.client_cert = httpCertificate();
                 opts.client_key = httpKey();
                 // Proxy URL from the existing connection info
-                opts.proxy_url = getConnMgrProxyUrl();
-                opts.proxy_authorization = getConnMgrProxyAuthorization();
+                opts.proxy_url = getConnMgrProxyUrl(proxy);
+                opts.proxy_authorization = getConnMgrProxyAuthorization(proxy);
 #ifdef DEBUG
                 // a test of max_age sets it with dbg_http_client_max_age() (#6150)
                 opts.max_age_ms = QoreHttpClientDrainDebug::get().max_age_ms.load(std::memory_order_acquire);
@@ -2027,6 +2618,7 @@ struct qore_httpclient_priv {
         // (qore#7741)
         if (old_mgr) {
             retireConnMgr(std::move(old_mgr));
+            retireDerivedConnMgrs(std::move(old_xo_mgr));
         } else {
             reapRetiredConnMgrs();
         }
@@ -2122,11 +2714,6 @@ struct qore_httpclient_priv {
     }
 
     method_map_t additional_methods_map;
-
-    // characters that must be encoded when pre_encoded_urls is enabled - all control chars, the space (which would
-    // end the request target in the request line, qore#9089) plus {}|\\^[]`
-    static constexpr const char* must_encode_chars = "\x01\x02\x03\x04\x05\x06\x07\x08\x09\x0a\x0b\x0c\x0d\x0e"
-        "\x0f\x10\x11\x12\x13\x14\x15\x16\x17\x18\x19\x1a\x1b\x1c\x1d\x1e\x1f {}|\\^[]`";
 
     // characters subject to percent encoding by Qore
     typedef std::map<char, const char*> pct_encoding_map_t;
@@ -2496,10 +3083,13 @@ struct qore_httpclient_priv {
 
         Sets user_disconnect_in_progress which poll ops use to distinguish user disconnect from other errors.  The
         flag stays set until the next new conn_mgr is created (see getConnMgr).
+
+        @param old_xo_mgr output: the managers derived from it (see HttpDerivedConnMgrs), if any, which the caller
+        retires and closes with closeDetachedXoConnMgr() after releasing priv->m (qore#9201)
     */
-    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> resetConnMgr() {
+    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> resetConnMgr(HttpDerivedConnMgrs& old_xo_mgr) {
         user_disconnect_in_progress.store(true, std::memory_order_release);
-        std::shared_ptr<HttpClientConnectionManagerBase> old_mgr = detachConnMgr();
+        std::shared_ptr<HttpClientConnectionManagerBase> old_mgr = detachConnMgr(old_xo_mgr);
         // Flag stays set — cleared on next getConnMgr() that creates
         // a new manager.  This ensures poll ops whose futures are
         // rejected asynchronously (after resetConnMgr returns) still
@@ -2554,6 +3144,20 @@ struct qore_httpclient_priv {
 
             qore_socket_private* active = msock->socket->priv;
             qore_socket_private* old = adopted_msock->socket->priv;
+            int64 old_bs = 0, old_br = 0, old_us = 0, old_ur = 0;
+            old->takeTransferStats(old_bs, old_br, old_us, old_ur);
+            // Clear pre-adoption pooled socket transfer stats so Layer 1 counters are neither
+            // double-counted with event_sink nor leaked from other pooled requests, while
+            // preserving any direct-socket stats previously accumulated on msock.
+            active->clearStats();
+            if (old_bs > 0 || old_us > 0) {
+                active->tp_bytes_sent.fetch_add(old_bs, std::memory_order_relaxed);
+                active->tp_us_sent.fetch_add(old_us, std::memory_order_relaxed);
+            }
+            if (old_br > 0 || old_ur > 0) {
+                active->tp_bytes_recv.fetch_add(old_br, std::memory_order_relaxed);
+                active->tp_us_recv.fetch_add(old_ur, std::memory_order_relaxed);
+            }
             active->swapEventQueueState(*old);
             active->swapWarningQueueState(*old);
             // events reported for the client's requests identify the socket the client now owns
@@ -2588,7 +3192,7 @@ struct qore_httpclient_priv {
         then releases its stream reservation.  @a proxy_connection is checked
         first so the correct scheme/host/port is used for proxied setups.
     */
-    DLLLOCAL int connectViaConnMgr(ExceptionSink* xsink) {
+    DLLLOCAL int connectViaConnMgr(ExceptionSink* xsink, const con_info& proxy) {
         if (!connection.has_url()) {
             xsink->raiseException("HTTPCLIENT-CONNECT-ERROR",
                 "no URL set — cannot connect");
@@ -2599,13 +3203,13 @@ struct qore_httpclient_priv {
         // the origin that conn_mgr handles internally from the
         // proxy_info it was configured with in getConnMgr().
         const char* scheme = connection.ssl ? "https" : "http";
-        std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink);
+        std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink, proxy);
         if (*xsink || !mgr_holder) {
             return -1;
         }
         HttpClientConnectionManagerBase& mgr = *mgr_holder;
-        HttpClientConnectionBase* conn = mgr.acquireConnectionRef(scheme,
-            connection.host.c_str(), connection.port, xsink);
+        HttpClientConnectionBase* conn = qore_http_manager_ops(mgr).acquireConnectionRefForSink(scheme,
+            connection.host.c_str(), connection.port, false, event_sink, xsink);
         if (!conn || *xsink) {
             return -1;
         }
@@ -2652,9 +3256,23 @@ struct qore_httpclient_priv {
             streaming_trailers->deref(&xsink);
             streaming_trailers = nullptr;
         }
+        streaming_pending_body.clear();
         sse_recv_buffer.clear();
         sse_decoder.reset();
         sse_framer.reset();
+    }
+
+    //! Keeps the data of a read of the whole streamed body that timed out for the next read (qore#8991)
+    /** Nothing is kept if the read failed otherwise, or if the stream is gone: the response was abandoned then.
+
+        Must be called with the client lock held.
+    */
+    DLLLOCAL void keepTimedOutStreamedBody(const BinaryNode& body, ExceptionSink& xsink) {
+        if (!streaming_recv_channel || !body.size()
+                || QoreStringDataHelper(xsink.getExceptionErr()) != "SOCKET-TIMEOUT") {
+            return;
+        }
+        streaming_pending_body.assign(static_cast<const char*>(body.getPtr()), body.size());
     }
 
     //! Clears the conn_mgr-backed HTTP/2 extended CONNECT stream state.
@@ -2728,7 +3346,7 @@ struct qore_httpclient_priv {
         // creating a replacement connection.
         std::shared_ptr<HttpClientConnectionManagerBase> mgr = getConnMgrIfPresent();
         if ((!mgr || !mgr->getConnectionCount(connection.host.c_str(), connection.port, connection.ssl))
-                && connectViaConnMgr(xsink)) {
+                && connectViaConnMgr(xsink, proxy_connection)) {
             return;
         }
 
@@ -2949,19 +3567,85 @@ struct qore_httpclient_priv {
         @return 0 if the URL was resolved, -1 if an exception was raised
     */
     DLLLOCAL int resolveRequestUrlUnlocked(ExceptionSink* xsink, const QoreString& url, HttpRequestTarget& rv) {
+        return resolveRequestUrlFrom(xsink, url, connection, default_path, rv);
+    }
+
+    //! Resolves the URL of a request that selects its own target against a copy of the client's URL
+    /** The client's URL and default path are copied under the client's lock into \a rv.client_conn, which the
+        request then uses for its origin decisions (see HttpRequestTarget::client_conn; qore#9281); must not be
+        called with the client's lock held
+
+        @return 0 if the URL was resolved, -1 if an exception was raised
+    */
+    DLLLOCAL int resolveRequestUrl(ExceptionSink* xsink, const QoreString& url, HttpRequestTarget& rv) {
+        ClientUrlSnapshot snap = snapshotClientUrl();
+        rv.client_conn = snap.conn;
+        return resolveRequestUrlFrom(xsink, url, rv.client_conn, snap.default_path, rv);
+    }
+
+    //! One consistent copy of the client's URL and default path, taken under the client's lock
+    /** A request takes it once and uses only the copy for everything that derives from the client's URL (the
+        connection target, the credentials, the Host header, the path and the origin decisions of redirects), so that
+        a setURL() or setDefaultPath() in another thread meanwhile affects only later requests (qore#9291); must not
+        be called with the client's lock held
+    */
+    DLLLOCAL ClientUrlSnapshot snapshotClientUrl() {
+        AutoLocker al(msock->m);
+        return ClientUrlSnapshot(connection, proxy_connection, default_path);
+    }
+
+    //! One consistent copy of the client's proxy URL and its credentials, taken under the client's lock
+    /** For a request that selects its own target, whose copy of the client's URL is not taken here, and for the callers
+        that need only the proxy; the target of a proxy and its credentials are always taken together, so that a
+        setProxyURL() or setProxyUserPassword() in another thread meanwhile cannot combine the target of one proxy
+        with the credentials of another (qore#9291); must not be called with the client's lock held
+    */
+    DLLLOCAL con_info snapshotProxy() {
+        AutoLocker al(msock->m);
+        return proxy_connection;
+    }
+
+#ifdef DEBUG
+    //! Debug-only: sets the URL armed with dbg_http_client_set_url_after_snapshot() on the client, as another thread
+    //! calling setURL() would while a request is in progress (qore#9291); must be called after the request's copy of
+    //! the client's URL was taken
+    DLLLOCAL void debugSetUrlAfterSnapshot() {
+        auto& state = QoreHttpClientDrainDebug::get();
+        std::string url = state.takeSetUrlAfterSnapshot();
+        // the proxy URL armed with dbg_http_client_set_proxy_after_snapshot() is set the same way (qore#9291)
+        std::string proxy = state.takeSetProxyAfterSnapshot();
+        if (url.empty() && proxy.empty()) {
+            return;
+        }
+        ExceptionSink xsink;
+        AutoLocker al(msock->m);
+        if (!url.empty()) {
+            setUrlUnlocked(url.c_str(), &xsink);
+            xsink.clear();
+        }
+        if (!proxy.empty()) {
+            setProxyUrlUnlocked(proxy.c_str(), &xsink);
+            xsink.clear();
+        }
+    }
+#endif
+
+    //! Resolves the URL of a request that selects its own target against the given client URL and default path
+    DLLLOCAL int resolveRequestUrlFrom(ExceptionSink* xsink, const QoreString& url, const con_info& base,
+            const std::string& def_path, HttpRequestTarget& rv) {
         TempEncodingHelper str(url, QCS_UTF8, xsink);
         if (*xsink) {
             return -1;
         }
         // the base is the client's URL, whose path is the one a request without a path is sent to
-        std::string base_path = connection.path.empty()
-            ? (default_path.empty() ? std::string("/") : default_path)
-            : connection.path;
+        std::string base_path = base.path.empty()
+            ? (def_path.empty() ? std::string("/") : def_path)
+            : base.path;
         // the URL is given with any password masked in an error (qore#8912); the text ends at any NUL character, as
         // the message always did, while the reference is resolved with its whole size
         HttpRefName what{str->c_str(), strlen(str->c_str()), nullptr, 0};
         return resolveRequestTargetUnlocked(xsink, "HTTP-CLIENT-URL-ERROR", what, str->c_str(),
-            str->size(), connection, base_path, rv.conn, rv.target);
+            str->size(), base, base_path, rv.conn, rv.target);
     }
 
     //! Processes a redirect response that is followed and determines the next request of the chain
@@ -3007,11 +3691,11 @@ struct qore_httpclient_priv {
         next.method = method;
         next.drop_body = !has_body;
         if (code == 303) {
-            if (strcasecmp(method, "HEAD")) {
+            if (qore_ascii_strcasecmp(method, "HEAD")) {
                 next.method = "GET";
             }
             next.drop_body = true;
-        } else if ((code == 301 || code == 302) && !strcasecmp(method, "POST")) {
+        } else if ((code == 301 || code == 302) && !qore_ascii_strcasecmp(method, "POST")) {
             next.method = "GET";
             next.drop_body = true;
         }
@@ -3019,6 +3703,16 @@ struct qore_httpclient_priv {
             xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot follow redirect code %d from '%s' to '%s': "
                 "the %s request body was streamed and cannot be sent again", code,
                 mask_url_query_values(request_url).c_str(), mask_url_query_values(target_url).c_str(), method);
+            return -1;
+        }
+        // a request body that the caller sent to another origin than the client's is not sent to the client's
+        // origin by a redirect from there, which would make that origin receive a request with the caller's body that
+        // the caller did not send there (qore#9281)
+        if (!next.drop_body && chain.isReturnToClientOrigin(next.conn)) {
+            xsink->raiseException("HTTP-CLIENT-REDIRECT-ERROR", "cannot follow redirect code %d from '%s' to '%s': "
+                "the %s request was sent to another origin than the client's, and its body is not sent to the "
+                "client's origin", code, mask_url_query_values(request_url).c_str(),
+                mask_url_query_values(target_url).c_str(), method);
             return -1;
         }
 
@@ -3058,7 +3752,8 @@ struct qore_httpclient_priv {
         }
     }
 
-    DLLLOCAL int setUrlUnlocked(const char* str, ExceptionSink* xsink) {
+    //! Sets the URL of the client; enc is the encoding of its text (qore#9200)
+    DLLLOCAL int setUrlUnlocked(const char* str, ExceptionSink* xsink, const QoreEncoding* enc = QCS_DEFAULT) {
         ExceptionSink parse_sink;
         QoreURL url(&parse_sink, str, 0);
 
@@ -3074,7 +3769,7 @@ struct qore_httpclient_priv {
 
         con_info next;
         bool port_set = false;
-        if (next.set_url(url, port_set, xsink)) {
+        if (next.set_url(url, port_set, xsink, enc)) {
             return -1;
         }
 
@@ -3110,8 +3805,8 @@ struct qore_httpclient_priv {
         // The original URL of connection-owned credentials is an HTTP(S) URL. Constructor protocol overrides
         // must not reinterpret its scheme or implicit port when establishing the binding.
         if (!owned_origin && (owned_cert || owned_key)) {
-            bool https = tmp && !strcasecmp(tmp->c_str(), "https");
-            if (!tmp || (!https && strcasecmp(tmp->c_str(), "http")) || https != next.ssl
+            bool https = tmp && !qore_ascii_strcasecmp(tmp->c_str(), "https");
+            if (!tmp || (!https && qore_ascii_strcasecmp(tmp->c_str(), "http")) || https != next.ssl
                     || (!next.is_unix && !url.getPort() && next.port != (https ? 443 : 80))) {
                 xsink->raiseException("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR",
                     "TLS client credentials require an unambiguous HTTP or HTTPS origin");
@@ -3122,7 +3817,9 @@ struct qore_httpclient_priv {
         return 0;
     }
 
-    DLLLOCAL int setProxyUrlUnlocked(const char* pstr, ExceptionSink* xsink) {
+    //! Sets the proxy URL of the client; enc is the encoding of its text (qore#9200)
+    DLLLOCAL int setProxyUrlUnlocked(const char* pstr, ExceptionSink* xsink,
+            const QoreEncoding* enc = QCS_DEFAULT) {
         ExceptionSink parse_sink;
         QoreURL url(&parse_sink, pstr, 0);
 
@@ -3137,13 +3834,13 @@ struct qore_httpclient_priv {
         // the proxy URL is set only if it is valid: a URL that is refused leaves the proxy URL as it was (qore#8710)
         con_info next;
         bool port_set = false;
-        if (next.set_url(url, port_set, xsink)) {
+        if (next.set_url(url, port_set, xsink, enc)) {
             return -1;
         }
 
         const QoreString *tmp = url.getProtocol();
         if (tmp) {
-            if (strcasecmp(tmp->c_str(), "http") && strcasecmp(tmp->c_str(), "https")) {
+            if (qore_ascii_strcasecmp(tmp->c_str(), "http") && qore_ascii_strcasecmp(tmp->c_str(), "https")) {
                 // the parser refuses a URL whose text before "://" is not a scheme, so the protocol is a scheme and
                 // cannot hold the user information (qore#8912, qore#8959)
                 assert(QoreUriReference::isValidScheme(tmp->c_str(), tmp->size()));
@@ -3371,24 +4068,25 @@ struct qore_httpclient_priv {
 
     // called locked
     DLLLOCAL const char* getMsgPath(ExceptionSink* xsink, const con_info& connection, const char* mpath,
-            QoreString& pstr, bool already_encoded = false) {
+            QoreString& pstr, bool already_encoded, const std::string* snapshot_default_path) {
         pstr.clear();
+
+        // the default path of the request's copy of the client's URL (qore#9291); required, so that no request can
+        // quietly read the client's live default path
+        assert(snapshot_default_path);
+        const std::string& def_path = *snapshot_default_path;
 
         // use default path if no path is set
         if (!mpath || !mpath[0]) {
             mpath = connection.path.empty()
-                ? (default_path.empty() ? "/" : (const char*)default_path.c_str())
+                ? (def_path.empty() ? "/" : (const char*)def_path.c_str())
                 : (const char*)connection.path.c_str();
         }
 
         if (already_encoded) {
             pstr.concat(mpath);
         } else if (pre_encoded_urls) {
-            const char* p = strchrs(mpath, must_encode_chars);
-            if (p) {
-                xsink->raiseException("URL-ENCODING-ERROR", "URI path '%s' contains at least one unencoded character "
-                    "('%%%02X'), when the 'pre_encoded_urls' option is set, URLs must be already encoded with percent "
-                    "encoding", mask_url_query_values(mpath).c_str(), *p);
+            if (check_pre_encoded_request_target(xsink, mpath)) {
                 return nullptr;
             }
             pstr.concat(mpath);
@@ -3459,10 +4157,18 @@ struct qore_httpclient_priv {
     */
     DLLLOCAL QoreHashNode* getRequestHeaders(ExceptionSink* xsink, const QoreHashNode* headers,
             const QoreEncoding* string_body_enc, bool msg_body, bool send_chunked, bool& keep_alive,
-            bool& host_override, bool suppress_configured_origin_headers = false,
-            const std::set<std::string>* extra_origin_headers = nullptr) {
-        // a header value would be sent cut at a NUL character, or corrupt the message
-        if (q_check_http_header_values(headers, "HTTP-CLIENT-HEADER-ERROR", xsink)) {
+            bool& host_override, bool suppress_configured_origin_headers,
+            const std::set<std::string>* extra_origin_headers, const con_info* credential_conn) {
+        // the client's URL that the credentials come from: the copy that the request made its origin decisions with,
+        // if given (qore#9281)
+        assert(credential_conn);
+        const con_info& cred_conn = *credential_conn;
+        // a header value would be sent cut at a NUL character, or corrupt the message; a name is an ASCII HTTP token
+        // (RFC 9110 section 5.6.2), as the HTTP/1.1 writer and HTTP/2 and HTTP/3 require (one such as "Host " or with
+        // ':' would be read as another field), checked here so that the error is this class's; a pseudo-header field
+        // name (":" first) is refused on every protocol, as the client sets the pseudo-header fields of a request
+        // itself (qore#9195)
+        if (q_check_http_header_values(headers, "HTTP-CLIENT-HEADER-ERROR", xsink, QHNR_TOKEN_NO_PSEUDO)) {
             return nullptr;
         }
         ReferenceHolder<QoreHashNode> nh(new QoreHashNode(autoTypeInfo), xsink);
@@ -3483,25 +4189,25 @@ struct qore_httpclient_priv {
                 // otherwise set the value in the hash
                 const QoreValue n = hi.get();
                 if (!n.isNothing()) {
-                    if (!strcasecmp(hi.getKey(), "transfer-encoding")) {
+                    if (!qore_ascii_strcasecmp(hi.getKey(), "transfer-encoding")) {
                         transfer_encoding = true;
-                    } else if (!strcasecmp(hi.getKey(), "host")) {
+                    } else if (!qore_ascii_strcasecmp(hi.getKey(), "host")) {
                         host_override = true;
                     }
 
                     addAppendHeader(hdrs, **nh, hi.getKey(), n, xsink);
 
-                    if (!strcasecmp(hi.getKey(), "connection")
-                        || (proxy_connection.has_url() && !strcasecmp(hi.getKey(), "proxy-connection"))) {
+                    if (!qore_ascii_strcasecmp(hi.getKey(), "connection")
+                        || (proxy_connection.has_url() && !qore_ascii_strcasecmp(hi.getKey(), "proxy-connection"))) {
                         const char* conn = get_string_header(xsink, **nh, hi.getKey(), true);
                         if (*xsink) {
                             disconnect_unlocked();
                             return 0;
                         }
-                        if (conn && !strcasecmp(conn, "close")) {
+                        if (conn && !qore_ascii_strcasecmp(conn, "close")) {
                             keep_alive = false;
                         }
-                    } else if (!strcasecmp(hi.getKey(), "content-type")) {
+                    } else if (!qore_ascii_strcasecmp(hi.getKey(), "content-type")) {
                         const char* ct_value = get_string_header(xsink, **nh, hi.getKey(), true);
                         if (*xsink) {
                             disconnect_unlocked();
@@ -3517,6 +4223,11 @@ struct qore_httpclient_priv {
 
         // add default headers if they weren't overridden
         for (auto& hdri : default_headers) {
+            // a pseudo-header field is set by the client itself (qore#9195): the Qore methods refuse one as a default
+            // header, and one set with the C++ API (setDefaultHeaderValue() or addDefaultHeaders()) is not sent
+            if (hdri.first[0] == ':') {
+                continue;
+            }
             // a default header that names or authenticates the client's origin belongs to that origin only
             if (suppress_configured_origin_headers
                     && is_origin_bound_header(hdri.first.c_str(), extra_origin_headers)) {
@@ -3527,7 +4238,7 @@ struct qore_httpclient_priv {
                 bool skip = false;
                 ConstHashIterator hi(headers);
                 while (hi.next()) {
-                    if (!strcasecmp(hi.getKey(), hdri.first.c_str())) {
+                    if (!qore_ascii_strcasecmp(hi.getKey(), hdri.first.c_str())) {
                         skip = true;
                         break;
                     }
@@ -3574,13 +4285,13 @@ struct qore_httpclient_priv {
         }
 
         // the credentials configured on the client belong to the origin of its URL and are sent only there
-        if (!connection.username.empty() && !suppress_configured_origin_headers) {
+        if (!cred_conn.username.empty() && !suppress_configured_origin_headers) {
             // check for "Authorization" header
             bool auth_found = false;
             if (headers) {
                 ConstHashIterator hi(headers);
                 while (hi.next()) {
-                    if (!strcasecmp(hi.getKey(), "Authorization")) {
+                    if (!qore_ascii_strcasecmp(hi.getKey(), "Authorization")) {
                         auth_found = true;
                         break;
                     }
@@ -3589,7 +4300,7 @@ struct qore_httpclient_priv {
 
             if (!auth_found) {
                 QoreString tmp;
-                tmp.sprintf("%s:%s", connection.username.c_str(), connection.password.c_str());
+                tmp.sprintf("%s:%s", cred_conn.username.c_str(), cred_conn.password.c_str());
                 QoreStringNode* auth_str = new QoreStringNode("Basic ");
                 auth_str->concatBase64(&tmp);
                 nh->setKeyValue("Authorization", auth_str, xsink);
@@ -3707,7 +4418,7 @@ struct qore_httpclient_priv {
             }
 
             // check for misuse of this header by including a character encoding value
-            if (!token.empty() && (!strncasecmp(token.c_str(), "iso", 3) || !strncasecmp(token.c_str(), "utf-", 4))) {
+            if (!token.empty() && (!qore_ascii_strncasecmp(token.c_str(), "iso", 3) || !qore_ascii_strncasecmp(token.c_str(), "utf-", 4))) {
                 // an untrusted name, as for the Content-Type charset above (qore#6460)
                 const QoreEncoding* enc = qore_find_untrusted_encoding(token.c_str(), token.size());
                 if (enc) {
@@ -3761,7 +4472,7 @@ struct qore_httpclient_priv {
             ++end;
         }
         std::string token(start, end - start);
-        if (token.empty() || (strncasecmp(token.c_str(), "iso", 3) && strncasecmp(token.c_str(), "utf-", 4))) {
+        if (token.empty() || (qore_ascii_strncasecmp(token.c_str(), "iso", 3) && qore_ascii_strncasecmp(token.c_str(), "utf-", 4))) {
             return rv;
         }
         qore_http_media_type_param charset;
@@ -3847,7 +4558,7 @@ struct qore_httpclient_priv {
         if (headers) {
             ConstHashIterator hi(headers);
             while (hi.next()) {
-                if (!strcasecmp(hi.getKey(), "Proxy-Authorization")) {
+                if (!qore_ascii_strcasecmp(hi.getKey(), "Proxy-Authorization")) {
                     pauth = hi.getReferenced();
                     h.setKeyValue("Proxy-Authorization", pauth, xsink);
                     assert(!*xsink);
@@ -3892,9 +4603,9 @@ struct qore_httpclient_priv {
 
         // Normalize scheme to title case
         if (!result.scheme.empty()) {
-            result.scheme[0] = qore_toupper(result.scheme[0]);
+            result.scheme[0] = qore_ascii_toupper(result.scheme[0]);
             for (size_t i = 1; i < result.scheme.size(); ++i) {
-                result.scheme[i] = qore_tolower(result.scheme[i]);
+                result.scheme[i] = qore_ascii_tolower(result.scheme[i]);
             }
         }
 
@@ -3922,7 +4633,7 @@ struct qore_httpclient_priv {
 
             // Lowercase the key
             for (auto& c : key) {
-                c = qore_tolower(c);
+                c = qore_ascii_tolower(c);
             }
 
             if (*p != '=') {
@@ -4009,7 +4720,7 @@ struct qore_httpclient_priv {
         bool use_sha256 = false;
         auto algo_it = ac.params.find("algorithm");
         if (algo_it != ac.params.end()) {
-            if (strcasecmp(algo_it->second.c_str(), "SHA-256") == 0) {
+            if (qore_ascii_strcasecmp(algo_it->second.c_str(), "SHA-256") == 0) {
                 use_sha256 = true;
             }
         }
@@ -4085,15 +4796,21 @@ struct qore_httpclient_priv {
         @param mpath request path
         @param req_conn the connection that the request was sent to: the client's own, or the one of a request that
         names its own target or of a followed redirect
+        @param client_conn the client's URL that the request made its origin decisions with, whose credentials answer
+        a 401 challenge (qore#9281)
+        @param proxy_connection the client's proxy URL that the request made its proxy decisions with, whose
+        credentials answer a 407 challenge: the copy taken with the client's URL, not the client's live proxy
+        (qore#9291)
         @param nh request headers (will be modified to add auth header)
         @param xsink exception sink
         @return true if an auth header was computed and the request should be retried
     */
     bool tryAuthChallenge(int code, QoreHashNode& ans, const char* meth,
-            const char* mpath, const con_info& req_conn, QoreHashNode* nh, ExceptionSink* xsink) {
+            const char* mpath, const con_info& req_conn, const con_info& client_conn, const con_info& proxy_connection,
+            QoreHashNode* nh, ExceptionSink* xsink) {
         const char* challenge_hdr = (code == 401) ? "www-authenticate" : "proxy-authenticate";
         const char* auth_hdr = (code == 401) ? "Authorization" : "Proxy-Authorization";
-        const con_info& creds = (code == 401) ? connection : proxy_connection;
+        const con_info& creds = (code == 401) ? client_conn : proxy_connection;
 
         if (creds.username.empty()) {
             return false;
@@ -4149,7 +4866,7 @@ struct qore_httpclient_priv {
                 sent = v.c_str();
             } else if (code == 407) {
                 // the credentials that the connection manager sends to the proxy with every request
-                sent = getConnMgrProxyAuthorization();
+                sent = getConnMgrProxyAuthorization(proxy_connection);
             }
             if (!sent.empty() && sent == auth_value->c_str()) {
                 return false;
@@ -4306,7 +5023,7 @@ void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client, QoreSSL
         QoreURL url(value.c_str());
         const QoreString* scheme = url.getProtocol();
         if (!url.isValid() || !url.getHost() || !scheme
-                || (strcasecmp(scheme->c_str(), "https") && strcasecmp(scheme->c_str(), "http"))) {
+                || (qore_ascii_strcasecmp(scheme->c_str(), "https") && qore_ascii_strcasecmp(scheme->c_str(), "http"))) {
             xsink->raiseException("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", "expected an absolute HTTP(S) credential origin");
             return;
         }
@@ -4331,7 +5048,7 @@ void qore_httpclient_set_owned_credentials(QoreHttpClientObject& client, QoreSSL
             xsink->raiseException("HTTP-CLIENT-CREDENTIAL-ORIGIN-ERROR", "ambiguous credential origin host");
             return;
         }
-        origin.ssl = !strcasecmp(scheme->c_str(), "https");
+        origin.ssl = !qore_ascii_strcasecmp(scheme->c_str(), "https");
         if (!has_port && !origin.is_unix) {
             origin.port = origin.ssl ? 443 : 80;
         }
@@ -4367,7 +5084,10 @@ void QoreHttpClientObject::setConnectionPath(const char* path) {
 
 void QoreHttpClientObject::setDefaultPath(const char* def_path) {
     // issue #2610: assigning a std::string a nullptr causes a crash
-    http_priv->default_path = def_path ? def_path : "";
+    // issue #9291: written under the client's lock, as the request snapshots read it under that lock
+    std::string path = def_path ? def_path : "";
+    AutoLocker al(http_priv->msock->m);
+    http_priv->default_path = std::move(path);
 }
 
 void QoreHttpClientObject::setTimeout(int to) {
@@ -4508,7 +5228,7 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         // a URL would be parsed cut at a NUL character, and its host is sent in the Host header, where a CR or LF
         // would start another header; it is not shown, as it can contain a password
         if (q_check_http_string(**val, "proxy URL", "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink, false)
-            || http_priv->setProxyUrlUnlocked(str.c_str(), xsink)) {
+            || http_priv->setProxyUrlUnlocked(str.c_str(), xsink, converted ? QCS_UTF8 : val->getEncoding())) {
             return -1;
         }
     }
@@ -4536,7 +5256,7 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
         // a URL would be parsed cut at a NUL character, and its host is sent in the Host header, where a CR or LF
         // would start another header; it is not shown, as it can contain a password
         if (q_check_http_string(**val, "URL", "URLs", "HTTP-CLIENT-URL-ERROR", true, xsink, false)
-            || http_priv->setUrlUnlocked(str.c_str(), xsink)) {
+            || http_priv->setUrlUnlocked(str.c_str(), xsink, converted ? QCS_UTF8 : val->getEncoding())) {
             return -1;
         }
     }
@@ -4632,8 +5352,10 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
                 "\"headers\" key in the options hash");
             return -1;
         }
-        // the values are sent as C strings, which would be cut at a NUL character
-        if (q_check_http_header_values(n.get<const QoreHashNode>(), "HTTP-CLIENT-OPTION-ERROR", xsink)) {
+        // the values are sent as C strings, which would be cut at a NUL character; a name is an ASCII HTTP token and
+        // not a pseudo-header field, as for the headers of a request (see getRequestHeaders())
+        if (q_check_http_header_values(n.get<const QoreHashNode>(), "HTTP-CLIENT-OPTION-ERROR", xsink,
+                QHNR_TOKEN_NO_PSEUDO)) {
             return -1;
         }
         addDefaultHeaders(n.get<const QoreHashNode>());
@@ -5079,7 +5801,7 @@ int QoreHttpClientObject::setHTTPVersion(const char* version, ExceptionSink* xsi
         http_priv->http11 = true;
         http_priv->http2_mode = HTTP2_MODE_DISABLED;
         http_priv->http3_mode = HTTP3_MODE_DISABLED;
-    } else if (!strcasecmp(version, "auto")) {
+    } else if (!qore_ascii_strcasecmp(version, "auto")) {
         http_priv->http11 = true;
         http_priv->http2_mode = HTTP2_MODE_AUTO;
         // ALPN protocols are set at connect time based on both object mode and global mode
@@ -5256,11 +5978,16 @@ QoreStringNode* QoreHttpClientObject::getHttpVersion() const {
 // copies the request headers of an extended CONNECT request into the header hash that is sent, as the other request
 // paths do with qore_httpclient_priv::addAppendHeader(): a value that is not a string is sent as a string, the
 // elements of a list as repeated headers, and an empty value is not sent; these headers were copied only if they were
-// a string or a list, so that an int header was silently dropped
+// a string or a list, so that an int header was silently dropped; a pseudo-header field is not copied, as the client
+// sets the pseudo-header fields of the request itself (the ":protocol" from the protocol argument): the Qore methods
+// refuse one with HTTP-CLIENT-HEADER-ERROR before this (qore#9195), and one given by a caller of the C++ API is not sent
 static int qore_copy_connect_request_headers(const QoreHashNode& headers, QoreHashNode& out, ExceptionSink* xsink) {
     strcase_set_t hdrs;
     ConstHashIterator hi(&headers);
     while (hi.next()) {
+        if (hi.getKey()[0] == ':') {
+            continue;
+        }
         qore_httpclient_priv::addAppendHeader(hdrs, out, hi.getKey(), hi.get(), xsink);
         if (*xsink) {
             return -1;
@@ -5276,7 +6003,8 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
         return nullptr;
     }
 
-    con_info this_connection = http_priv->connection;
+    ClientUrlSnapshot client_snapshot = http_priv->snapshotClientUrl();
+    con_info this_connection = client_snapshot.conn;
     const char* scheme = this_connection.ssl ? "https" : "http";
     int timeout_ms = http_priv->timeout;
 
@@ -5287,7 +6015,8 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
 
     QoreString pathstr(http_priv->enc ? http_priv->enc : QCS_UTF8);
     bool path_already_encoded = false;
-    const char* msgpath = http_priv->getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded);
+    const char* msgpath = http_priv->getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded,
+        &client_snapshot.default_path);
     if (*xsink) {
         return nullptr;
     }
@@ -5303,14 +6032,14 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
         return nullptr;
     }
 
-    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = http_priv->getConnMgr(xsink);
+    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = http_priv->getConnMgr(xsink, client_snapshot.proxy);
     if (*xsink || !mgr_holder) {
         return nullptr;
     }
     HttpClientConnectionManagerBase& mgr = *mgr_holder;
 
-    HttpClientConnectionBase* conn = mgr.acquireConnectionForStreamingSendRef(scheme, this_connection.host.c_str(),
-        this_connection.port, xsink);
+    HttpClientConnectionBase* conn = qore_http_manager_ops(mgr).acquireConnectionRefForSink(scheme,
+        this_connection.host.c_str(), this_connection.port, true, http_priv->getEventSink(), xsink);
     if (!conn || *xsink) {
         return nullptr;
     }
@@ -5361,9 +6090,12 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
     };
     // the submit takes the streaming-send slot of the reservation whatever its result; the stream slot is released
     // after it
+    HttpClientEventSink* event_sink = http_priv->getEventSink();
+    int64_t connect_recv_start_us = event_sink ? q_get_monotonic_us() : 0;
     reservation.streamingSendSubmitted();
     ReferenceHolder<QoreHashNode> submit_result(
-        conn->submitRequestStreamingSend("CONNECT", msgpath, *h2_headers, true, channel_raw, xsink), xsink);
+        conn->submitRequestStreamingSend("CONNECT", msgpath, *h2_headers, true, channel_raw, xsink, event_sink),
+        xsink);
     reservation.release();
     if (*xsink || !submit_result || !channel_raw) {
         close_channel_raw();
@@ -5388,7 +6120,12 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
             return nullptr;
         }
         if (timed_out) {
+            if (event_sink) {
+                event_sink->recordTimeoutWarning(q_get_monotonic_us(), connect_recv_start_us,
+                    channel_raw->getPhaseState());
+            }
             cleanup_failed_connect();
+            mgr.abandonRequest(conn, stream_id);
             xsink->raiseException("HTTP2-CONNECT-ERROR",
                 "timeout waiting for HTTP/2 CONNECT response (timeout: %d ms)", timeout_ms);
             return nullptr;
@@ -5481,7 +6218,8 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
         return nullptr;
     }
 
-    con_info this_connection = http_priv->connection;
+    ClientUrlSnapshot client_snapshot = http_priv->snapshotClientUrl();
+    con_info this_connection = client_snapshot.conn;
     int timeout_ms = http_priv->timeout;
 
     if (this_connection.is_unix) {
@@ -5495,7 +6233,8 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
 
     QoreString pathstr(http_priv->enc ? http_priv->enc : QCS_UTF8);
     bool path_already_encoded = false;
-    const char* msgpath = http_priv->getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded);
+    const char* msgpath = http_priv->getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded,
+        &client_snapshot.default_path);
     if (*xsink) {
         return nullptr;
     }
@@ -5532,7 +6271,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
         }
     };
 
-    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = http_priv->getConnMgr(xsink);
+    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = http_priv->getConnMgr(xsink, client_snapshot.proxy);
     if (*xsink || !mgr_holder) {
         restore_forced_h3();
         return nullptr;
@@ -5540,8 +6279,8 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
     forced_mgr = mgr_holder;
     HttpClientConnectionManagerBase& mgr = *mgr_holder;
 
-    HttpClientConnectionBase* conn = mgr.acquireConnectionForStreamingSendRef("https", this_connection.host.c_str(),
-        this_connection.port, xsink);
+    HttpClientConnectionBase* conn = qore_http_manager_ops(mgr).acquireConnectionRefForSink("https",
+        this_connection.host.c_str(), this_connection.port, true, http_priv->getEventSink(), xsink);
     if (!conn || *xsink) {
         restore_forced_h3();
         return nullptr;
@@ -5595,9 +6334,12 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
     };
     // the submit takes the streaming-send slot of the reservation whatever its result; the stream slot is released
     // after it
+    HttpClientEventSink* event_sink = http_priv->getEventSink();
+    int64_t connect_recv_start_us = event_sink ? q_get_monotonic_us() : 0;
     reservation.streamingSendSubmitted();
     ReferenceHolder<QoreHashNode> submit_result(
-        conn->submitRequestStreamingSend("CONNECT", msgpath, *h3_headers, true, channel_raw, xsink), xsink);
+        conn->submitRequestStreamingSend("CONNECT", msgpath, *h3_headers, true, channel_raw, xsink, event_sink),
+        xsink);
     reservation.release();
     if (*xsink || !submit_result || !channel_raw) {
         close_channel_raw();
@@ -5624,7 +6366,12 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
             return nullptr;
         }
         if (timed_out) {
+            if (event_sink) {
+                event_sink->recordTimeoutWarning(q_get_monotonic_us(), connect_recv_start_us,
+                    channel_raw->getPhaseState());
+            }
             cleanup_failed_connect();
+            mgr.abandonRequest(conn, stream_id);
             restore_forced_h3();
             xsink->raiseException("HTTP3-CONNECT-ERROR",
                 "timeout waiting for HTTP/3 CONNECT response (timeout: %d ms)", timeout_ms);
@@ -6063,6 +6810,8 @@ BinaryNode* QoreHttpClientObject::readHttp3StreamData(int64_t stream_id, int tim
 int QoreHttpClientObject::setProxyURL(const char* proxy, ExceptionSink* xsink)  {
     qore_socket_private* close_priv = nullptr;
     std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
+    // the managers derived from the client's (qore#9201, qore#9281)
+    HttpDerivedConnMgrs old_xo_mgr;
     int rc;
 
     {
@@ -6079,9 +6828,10 @@ int QoreHttpClientObject::setProxyURL(const char* proxy, ExceptionSink* xsink)  
         } else {
             rc = http_priv->setProxyUrlUnlocked(proxy, xsink);
         }
-        old_mgr = http_priv->resetConnMgr();
+        old_mgr = http_priv->resetConnMgr(old_xo_mgr);
     }
     qore_httpclient_priv::closeDetachedConnMgr(old_mgr);
+    qore_httpclient_priv::closeDetachedXoConnMgr(old_xo_mgr);
     // the managers that the client retired are closed with it (qore#7741)
     http_priv->closeRetiredConnMgrs();
     qore_httpclient_priv::closeReferencedSocket(close_priv);
@@ -6120,13 +6870,16 @@ QoreStringNode* QoreHttpClientObject::getSafeProxyURL()  {
 void QoreHttpClientObject::clearProxyURL() {
     qore_socket_private* close_priv = nullptr;
     std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
+    // the managers derived from the client's (qore#9201, qore#9281)
+    HttpDerivedConnMgrs old_xo_mgr;
     {
         SafeLocker sl(priv->m);
         close_priv = http_priv->disconnect_unlocked_prepare_close();
         http_priv->proxy_connection.clear();
-        old_mgr = http_priv->resetConnMgr();
+        old_mgr = http_priv->resetConnMgr(old_xo_mgr);
     }
     qore_httpclient_priv::closeDetachedConnMgr(old_mgr);
+    qore_httpclient_priv::closeDetachedXoConnMgr(old_xo_mgr);
     // the managers that the client retired are closed with it (qore#7741)
     http_priv->closeRetiredConnMgrs();
     qore_httpclient_priv::closeReferencedSocket(close_priv);
@@ -6212,21 +6965,24 @@ int QoreHttpClientObject::connect(ExceptionSink* xsink) {
     close_priv = http_priv->disconnect_unlocked_prepare_close();
     sl.unlock();
     qore_httpclient_priv::closeReferencedSocket(close_priv);
-    return http_priv->connectViaConnMgr(xsink);
+    return http_priv->connectViaConnMgr(xsink, http_priv->snapshotProxy());
 }
 
 void QoreHttpClientObject::disconnect() {
     qore_socket_private* close_priv = nullptr;
     std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
+    // the managers derived from the client's (qore#9201, qore#9281)
+    HttpDerivedConnMgrs old_xo_mgr;
     {
         SafeLocker sl(priv->m);
         close_priv = http_priv->disconnect_unlocked_prepare_close();
         // User-initiated disconnect: reset conn_mgr so pending poll ops fail
         // with SOCKET-NOT-OPEN and new connections are created on next request
-        old_mgr = http_priv->resetConnMgr();
+        old_mgr = http_priv->resetConnMgr(old_xo_mgr);
     }
     // the connections are closed after the lock is released; see qore_httpclient_priv::resetConnMgr()
     qore_httpclient_priv::closeDetachedConnMgr(old_mgr);
+    qore_httpclient_priv::closeDetachedXoConnMgr(old_xo_mgr);
     // the managers that the client retired are closed with it (qore#7741)
     http_priv->closeRetiredConnMgrs();
     qore_httpclient_priv::closeReferencedSocket(close_priv);
@@ -6401,14 +7157,14 @@ void check_headers(const char* str, int len, bool &multipart, QoreHashNode& ans,
         ExceptionSink* xsink) {
     // see if the string starts with "multipart/"
     if (!multipart) {
-        if (len > 10 && !strncasecmp(str, "multipart/", 10)) {
+        if (len > 10 && !qore_ascii_strncasecmp(str, "multipart/", 10)) {
             ans.setKeyValue("_qore_multipart", new QoreStringNode(str + 10, len - 10, enc), xsink);
             multipart = true;
         }
     } else {
-        if (len > 9 && !strncasecmp(str, "boundary=", 9))
+        if (len > 9 && !qore_ascii_strncasecmp(str, "boundary=", 9))
             ans.setKeyValue("_qore_multipart_boundary", new QoreStringNode(str + 9, len - 9, enc), xsink);
-        else if (len > 6 && !strncasecmp(str, "start=", 6))
+        else if (len > 6 && !qore_ascii_strncasecmp(str, "start=", 6))
             ans.setKeyValue("_qore_multipart_start", new QoreStringNode(str + 6, len - 6, enc), xsink);
     }
 }
@@ -6517,7 +7273,19 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         const HttpRequestTarget* request_target) {
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", mname, xsink);
 
-    con_info this_connection = connection;
+    // the client's URL: the origin of the client's credentials and of its TLS settings that are bound to an origin;
+    // for a request that selected its own URL, the copy that the URL was resolved against (qore#9281)
+    // (one consistent copy under the client's lock, so that a setURL() in another thread meanwhile cannot give the
+    // request the target of one URL and the credentials of another; qore#9291)
+    ClientUrlSnapshot client_snapshot = request_target ? ClientUrlSnapshot(request_target->client_conn, snapshotProxy(), std::string())
+        : snapshotClientUrl();
+    const con_info& client_connection = client_snapshot.conn;
+    con_info this_connection = request_target ? request_target->conn : client_connection;
+#ifdef DEBUG
+    if (!request_target) {
+        debugSetUrlAfterSnapshot();
+    }
+#endif
 
     // Build path
     QoreString pathstr(enc ? enc : QCS_UTF8);
@@ -6527,10 +7295,9 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     // the target is already resolved and percent-encoded
     bool cross_origin = false;
     if (request_target) {
-        this_connection = request_target->conn;
         mpath = request_target->target.c_str();
         path_already_encoded = true;
-        cross_origin = !is_same_origin(connection, this_connection);
+        cross_origin = !is_same_origin(client_connection, this_connection);
     }
 
     bool bodyp = false;
@@ -6551,7 +7318,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     bool host_override = false;
     ReferenceHolder<QoreHashNode> nh(getRequestHeaders(xsink, headers,
         msg_body ? msg_body->getEncoding() : nullptr, (data && size), false,
-        keep_alive, host_override, cross_origin, effective_sensitive_headers.get()), xsink);
+        keep_alive, host_override, cross_origin, effective_sensitive_headers.get(), &client_connection), xsink);
     if (*xsink) {
         return nullptr;
     }
@@ -6569,7 +7336,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
 
     // Redirect + auth retry loop; the headers the request carries are bound to the origin it targets, while the
     // credentials configured on the client stay bound to the origin of the client's URL
-    HttpRedirectChain chain(this_connection, connection, std::move(effective_sensitive_headers));
+    HttpRedirectChain chain(this_connection, client_connection, std::move(effective_sensitive_headers));
+    // a request that sendUrl() sends to another origin than the client's uses none of the client's credentials, also
+    // where a redirect leads back to the client's origin (qore#9281)
+    chain.started_at_other_origin = cross_origin;
     chain.init(**nh, xsink);
     if (*xsink) {
         return nullptr;
@@ -6609,7 +7379,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     int code = 0;
 
     while (true) {
-        const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, path_already_encoded);
+        const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, path_already_encoded,
+            &client_snapshot.default_path);
         if (*xsink) {
             return nullptr;
         }
@@ -6674,11 +7445,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         }
 
         // Submit request via conn_mgr
-        std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink);
+        std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink, client_snapshot.proxy);
         if (*xsink || !mgr_holder) {
             return nullptr;
         }
-        HttpClientConnectionManagerBase& mgr = *mgr_holder;
         last_mgr = mgr_holder;
         // a request that its manager refused (HTTPCLIENT-SHUTDOWN, raised only when a connection is acquired, before
         // anything is sent) because another thread of the client replaced and retired it meanwhile is repeated on the
@@ -6704,6 +7474,40 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             xsink->clear();
             return true;
         };
+        // each request of the chain whose origin is not the client's (a target that sendUrl() selects, or a redirect
+        // target) is sent without the TLS settings bound to the client's origin, on connections of their own, and a
+        // request of the chain to the client's origin with them (qore#9201, qore#9281), except that a redirect back
+        // there from a target of sendUrl() on another origin is made without the client certificate and key, while
+        // the pinned certificate and the client's verification settings still apply there (see
+        // HttpRedirectChain::started_at_other_origin); the origin is compared only after a redirect or for a target
+        // of sendUrl() on another origin, as the first request of the client's own targets the client's origin; a
+        // manager that another thread replaced meanwhile raises HTTPCLIENT-SHUTDOWN, and the request is repeated on
+        // the client's current manager
+#ifdef DEBUG
+        // a test of the repetition of a request on the client's new manager has the manager replaced once before a
+        // request of the chain with dbg_http_client_replace_manager_before_hop() (qore#9281)
+        {
+            int hop = chain.count;
+            if (QoreHttpClientDrainDebug::get().replace_manager_before_hop.compare_exchange_strong(hop, -1,
+                    std::memory_order_acq_rel)) {
+                replaceConnMgrIf(mgr_holder, http3_active.load());
+            }
+        }
+#endif
+        std::shared_ptr<HttpClientConnectionManagerBase> xo_mgr_holder;
+        if (cross_origin || chain.count) {
+            bool client_origin = is_same_origin(chain.credential_origin, this_connection);
+            if (!client_origin || chain.started_at_other_origin) {
+                xo_mgr_holder = getCrossOriginConnMgr(mgr_holder, xsink, client_origin);
+                if (*xsink || !xo_mgr_holder) {
+                    if (repeat_on_retired_mgr()) {
+                        continue;
+                    }
+                    return nullptr;
+                }
+            }
+        }
+        HttpClientConnectionManagerBase& mgr = xo_mgr_holder ? *xo_mgr_holder : *mgr_holder;
         if (!checkPersistentConnMgrConnection(this_connection, xsink)) {
             return nullptr;
         }
@@ -6727,8 +7531,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
 
             // Acquire connection manually (can't use mgr.request() because
             // body must be pushed between submit and future-get)
-            HttpClientConnectionBase* conn = mgr.acquireConnectionForStreamingSendRef(scheme,
-                this_connection.host.c_str(), this_connection.port, xsink);
+            HttpClientConnectionBase* conn = qore_http_manager_ops(mgr).acquireConnectionRefForSink(scheme,
+                this_connection.host.c_str(), this_connection.port, true, event_sink, xsink);
             if (!conn || *xsink) {
                 if (repeat_on_retired_mgr()) {
                     continue;
@@ -6983,6 +7787,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     return deliver_data(b);
                 };
 
+                int64_t ch_start_us = event_sink ? q_get_monotonic_us() : 0;
                 while (true) {
                     bool timed_out = false;
                     bool has_value = false;
@@ -6992,6 +7797,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         return nullptr;
                     }
                     if (timed_out) {
+                        if (event_sink) {
+                            event_sink->recordTimeoutWarning(q_get_monotonic_us(), ch_start_us,
+                                channel->getPhaseState());
+                        }
                         channel->close();
                         xsink->raiseException("HTTP-CLIENT-TIMEOUT",
                             "timed out after %dms waiting for streaming response", timeout_ms);
@@ -7091,8 +7900,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         // Handle 401/407 auth challenges in streaming path
                         if (!auth_retried && !error_passthru
                                 && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
-                            if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection,
-                                    *nh, xsink)) {
+                            if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin,
+                                    client_snapshot.proxy, *nh, xsink)) {
                                 if (*xsink) {
                                     channel->close();
                                     return nullptr;
@@ -7257,14 +8066,20 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 QoreObject* future_obj = const_cast<QoreObject*>(
                     future_v.get<const QoreObject>());
                 future_obj->ref();
+                std::shared_ptr<HttpClientRequestPhaseState> req_phase = event_sink
+                    ? event_sink->takeRequestPhaseState(future_obj) : nullptr;
 
                 // the request's own timeout, which a repetition reduces to what remains of it (qore#7741)
                 int effective_timeout = request_timeout_ms > 0 ? request_timeout_ms : timeout;
+                int64_t wait_start_us = event_sink ? q_get_monotonic_us() : 0;
                 QoreValue result = q_future_get_blocking(future_obj,
                     effective_timeout, xsink);
                 future_obj->deref(xsink);
 
                 if (*xsink) {
+                    if (event_sink && QoreStringDataHelper(xsink->getExceptionErr()) == "FUTURE-TIMEOUT") {
+                        event_sink->recordTimeoutWarning(q_get_monotonic_us(), wait_start_us, req_phase.get());
+                    }
                     // a request whose wait timed out reports the state of its HTTP/2 stream (qore#7826)
                     qore_http2_append_request_stream_state(xsink, ss_guard.conn, ss_guard.stream_id);
                     // the request future's timeout is this client's own "timeout" option expiring; report
@@ -7402,6 +8217,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                 b->append(data, len);
                 return deliver_chunk(*b);
             };
+            int64_t ch_start_us = event_sink ? q_get_monotonic_us() : 0;
             while (true) {
                 bool timed_out = false;
                 bool has_value = false;
@@ -7411,6 +8227,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     return nullptr;
                 }
                 if (timed_out) {
+                    if (event_sink) {
+                        event_sink->recordTimeoutWarning(q_get_monotonic_us(), ch_start_us,
+                            channel->getPhaseState());
+                    }
                     channel->close();
                     xsink->raiseException("HTTP-CLIENT-TIMEOUT",
                         "timed out after %dms waiting for streaming response", timeout_ms);
@@ -7511,7 +8331,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         }
                         std::optional<std::string> ce = get_string_header_value(xsink, **ans,
                             "content-encoding");
-                        if (ce && !ce->empty() && strcasecmp(ce->c_str(), "identity")) {
+                        if (ce && !ce->empty() && qore_ascii_strcasecmp(ce->c_str(), "identity")) {
                             resp_content_encoding = *ce;
                         }
                         if (*xsink) {
@@ -7544,7 +8364,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                             if (*xsink) {
                                 xsink->clear();
                             }
-                            if (ct && strcasestr(ct->c_str(), "text/event-stream")) {
+                            if (ct && qore_ascii_strcasestr(ct->c_str(), "text/event-stream")) {
                                 is_event_stream = true;
                             }
                         }
@@ -7589,8 +8409,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     // Handle 401/407 auth challenges
                     if (!auth_retried && !error_passthru
                             && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
-                        if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection,
-                                *nh, xsink)) {
+                        if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin,
+                                client_snapshot.proxy, *nh, xsink)) {
                             if (*xsink) {
                                 channel->close();
                                 return nullptr;
@@ -7833,6 +8653,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
             bool channel_done = false;
 
             // Read only headers from the channel — body stays for later reads
+            int64_t ch_start_us = event_sink ? q_get_monotonic_us() : 0;
             while (true) {
                 bool timed_out = false;
                 bool has_value = false;
@@ -7842,6 +8663,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     return nullptr;
                 }
                 if (timed_out) {
+                    if (event_sink) {
+                        event_sink->recordTimeoutWarning(q_get_monotonic_us(), ch_start_us,
+                            channel->getPhaseState());
+                    }
                     channel->close();
                     xsink->raiseException("HTTP-CLIENT-TIMEOUT",
                         "timed out after %dms waiting for streaming response headers",
@@ -8100,7 +8925,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         // Handle 401/407 auth challenges — retry once with computed credentials
         if (!auth_retried && !error_passthru
                 && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
-            if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, *nh, xsink)) {
+            if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin,
+                    client_snapshot.proxy, *nh, xsink)) {
                 if (*xsink) {
                     return nullptr;
                 }
@@ -8315,8 +9141,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         // (qore#6811)
         QoreHashNode* arg = http_fields_at_top_level.load(std::memory_order_relaxed) ? ans.release()
             : remove_http_field_copies(ans.release(), xsink);
+        // the headers can hold a URL with credentials, also in a header that is not a URL header (qore#9392)
+        arg = mask_response_arg(arg, xsink);
         xsink->raiseExceptionArg("HTTP-CLIENT-RECEIVE-ERROR", arg,
-            "HTTP status code %d received: message: %s", code, msg.c_str());
+            "HTTP status code %d received: message: %s", code, mask_status_message(msg).c_str());
         return nullptr;
     }
 
@@ -8328,13 +9156,22 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
         const void* data, unsigned size, QoreHashNode* info, int timeout_ms,
         const ResolvedCallReferenceNode* recv_callback, QoreObject* obj,
         const HttpRequestTarget* request_target) {
-    con_info this_connection = connection;
+    // one consistent copy of the client's URL for the whole request (qore#9291)
+    ClientUrlSnapshot client_snapshot = request_target ? ClientUrlSnapshot(request_target->client_conn, snapshotProxy(), std::string())
+        : snapshotClientUrl();
+    con_info this_connection = client_snapshot.conn;
+#ifdef DEBUG
+    if (!request_target) {
+        debugSetUrlAfterSnapshot();
+    }
+#endif
     // a request that selected its own URL is upgraded on the target it names, with the same origin rules
     bool cross_origin = false;
     if (request_target) {
         this_connection = request_target->conn;
         mpath = request_target->target.c_str();
-        cross_origin = !is_same_origin(connection, this_connection);
+        // against the copy of the client's URL that the target was resolved against (qore#9281)
+        cross_origin = !is_same_origin(request_target->client_conn, this_connection);
     }
     if (!this_connection.has_url()) {
         xsink->raiseException("HTTP-CLIENT-CONNECT-ERROR",
@@ -8347,7 +9184,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     bool host_override = false;
     ReferenceHolder<QoreHashNode> nh(getRequestHeaders(xsink, headers,
         msg_body ? msg_body->getEncoding() : nullptr, (data && size), false,
-        keep_alive, host_override, cross_origin, effective_sensitive_headers.get()), xsink);
+        keep_alive, host_override, cross_origin, effective_sensitive_headers.get(), &client_snapshot.conn), xsink);
     if (*xsink) {
         return nullptr;
     }
@@ -8363,7 +9200,8 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     }
 
     QoreString pathstr(enc ? enc : QCS_UTF8);
-    const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, request_target != nullptr);
+    const char* msgpath = getMsgPath(xsink, this_connection, mpath, pathstr, request_target != nullptr,
+        &client_snapshot.default_path);
     if (*xsink) {
         return nullptr;
     }
@@ -8403,8 +9241,13 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     opts.ssl_pinned_cert_der = msock->socket->priv->ssl_pinned_cert_der;
     opts.client_cert = httpCertificate();
     opts.client_key = httpKey();
-    opts.proxy_url = getConnMgrProxyUrl();
-    opts.proxy_authorization = getConnMgrProxyAuthorization();
+    opts.proxy_url = getConnMgrProxyUrl(client_snapshot.proxy);
+    opts.proxy_authorization = getConnMgrProxyAuthorization(client_snapshot.proxy);
+    // a request that selects another origin than the client's is made without the TLS settings bound to the client's
+    // origin, as a redirect to another origin is (see qore_httpclient_priv::getCrossOriginConnMgr(); qore#9281)
+    if (cross_origin && tls_options_bound_to_origin(opts, (bool)owned_origin)) {
+        set_cross_origin_tls_options(opts, (bool)owned_origin);
+    }
 
     HttpClientConnectionManagerBase mgr(opts, xsink);
     if (*xsink) {
@@ -8412,8 +9255,8 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     }
 
     const char* scheme = this_connection.ssl ? "https" : "http";
-    HttpClientConnectionBase* conn = mgr.acquireConnectionRef(scheme,
-        this_connection.host.c_str(), this_connection.port, xsink);
+    HttpClientConnectionBase* conn = qore_http_manager_ops(mgr).acquireConnectionRefForSink(scheme,
+        this_connection.host.c_str(), this_connection.port, false, event_sink, xsink);
     if (!conn || *xsink) {
         return nullptr;
     }
@@ -8458,6 +9301,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
 
     ReferenceHolder<QoreHashNode> ans(xsink);
     int code = 0;
+    int64_t ch_start_us = event_sink ? q_get_monotonic_us() : 0;
     while (true) {
         bool timed_out = false;
         bool has_value = false;
@@ -8467,6 +9311,10 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
             return nullptr;
         }
         if (timed_out) {
+            if (event_sink) {
+                event_sink->recordTimeoutWarning(q_get_monotonic_us(), ch_start_us,
+                    channel->getPhaseState());
+            }
             channel->close();
             xsink->raiseException("HTTP-CLIENT-TIMEOUT",
                 "timed out after %dms waiting for WebSocket Upgrade response", timeout_ms);
@@ -8572,8 +9420,10 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
         // (qore#6811)
         QoreHashNode* arg = http_fields_at_top_level.load(std::memory_order_relaxed) ? ans.release()
             : remove_http_field_copies(ans.release(), xsink);
+        // the headers can hold a URL with credentials, also in a header that is not a URL header (qore#9392)
+        arg = mask_response_arg(arg, xsink);
         xsink->raiseExceptionArg("HTTP-CLIENT-RECEIVE-ERROR", arg,
-            "HTTP status code %d received: message: %s", code, msg.c_str());
+            "HTTP status code %d received: message: %s", code, mask_status_message(msg).c_str());
         return nullptr;
     }
 
@@ -8581,46 +9431,6 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     // its own, and the protocol of a request that selected its own target (qore#7720)
     last_url_protocol = request_target ? 1 : 0;
     return ans.release();
-}
-
-// returns true if a header value has the given token, compared case-insensitively; the value is a comma-separated
-// token list (RFC 9110 section 5.6.1) given as a string, as a list of values, which are sent as repeated headers, or as
-// another value, which is sent as a string; with protocol_version, a token also matches with a "/version" suffix, as
-// in the Upgrade header (RFC 9110 section 7.8)
-static bool qore_http_header_has_token(const QoreValue& v, const char* token, bool protocol_version) {
-    if (v.getType() == NT_LIST) {
-        ConstListIterator li(v.get<const QoreListNode>());
-        while (li.next()) {
-            if (li.getValue().getType() != NT_LIST
-                    && qore_http_header_has_token(li.getValue(), token, protocol_version)) {
-                return true;
-            }
-        }
-        return false;
-    }
-    QoreStringValueHelper str(v);
-    size_t token_len = strlen(token);
-    const char* p = str->c_str();
-    const char* end = p + str->size();
-    while (p < end) {
-        const char* comma = static_cast<const char*>(memchr(p, ',', end - p));
-        const char* elem_end = comma ? comma : end;
-        // trim optional whitespace
-        while (p < elem_end && (*p == ' ' || *p == '\t')) {
-            ++p;
-        }
-        const char* e = elem_end;
-        while (e > p && (e[-1] == ' ' || e[-1] == '\t')) {
-            --e;
-        }
-        size_t len = e - p;
-        if (len >= token_len && !strncasecmp(p, token, token_len)
-                && (len == token_len || (protocol_version && p[token_len] == '/'))) {
-            return true;
-        }
-        p = comma ? comma + 1 : end;
-    }
-    return false;
 }
 
 QoreHashNode* qore_httpclient_priv::send_internal(ExceptionSink* xsink, const char* mname, const char* meth,
@@ -8635,8 +9445,7 @@ QoreHashNode* qore_httpclient_priv::send_internal(ExceptionSink* xsink, const ch
     assert(!info || info->is_unique());
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", mname, xsink);
 
-    // issue #4841: do not override the connection path when sending
-    con_info this_connection = connection;
+    // issue #4841: the connection path is not overridden when sending
 
     bool bodyp = false;
     meth = checkMethod(xsink, meth, bodyp);
@@ -8679,12 +9488,12 @@ QoreHashNode* qore_httpclient_priv::send_internal(ExceptionSink* xsink, const ch
             ConstHashIterator hi(headers);
             while (hi.next()) {
                 const char* key = hi.getKey();
-                if (!strcasecmp(key, "Connection")) {
-                    if (qore_http_header_has_token(hi.get(), "upgrade", false)) {
+                if (!qore_ascii_strcasecmp(key, "Connection")) {
+                    if (q_http_header_has_token(hi.get(), "upgrade", false)) {
                         has_conn_upgrade = true;
                     }
-                } else if (!strcasecmp(key, "Upgrade")) {
-                    if (qore_http_header_has_token(hi.get(), "websocket", true)) {
+                } else if (!qore_ascii_strcasecmp(key, "Upgrade")) {
+                    if (q_http_header_has_token(hi.get(), "websocket", true)) {
                         has_upgrade_ws = true;
                     }
                 }
@@ -8733,7 +9542,7 @@ QoreHashNode* QoreHttpClientObject::send(const char* meth, const char* new_path,
 QoreHashNode* QoreHttpClientObject::sendUrl(const char* meth, const QoreString& url, const QoreHashNode* headers,
         const void* data, unsigned size, bool getbody, QoreHashNode* info, ExceptionSink* xsink) {
     HttpRequestTarget request_target;
-    if (http_priv->resolveRequestUrlUnlocked(xsink, url, request_target)) {
+    if (http_priv->resolveRequestUrl(xsink, url, request_target)) {
         return nullptr;
     }
     return http_priv->send_internal(xsink, "sendUrl", meth, nullptr, headers, nullptr, data, size, nullptr,
@@ -8744,7 +9553,7 @@ QoreHashNode* QoreHttpClientObject::sendUrl(const char* meth, const QoreString& 
 QoreHashNode* QoreHttpClientObject::sendUrl(const char* meth, const QoreString& url, const QoreHashNode* headers,
         const QoreStringNode& body, bool getbody, QoreHashNode* info, ExceptionSink* xsink) {
     HttpRequestTarget request_target;
-    if (http_priv->resolveRequestUrlUnlocked(xsink, url, request_target)) {
+    if (http_priv->resolveRequestUrl(xsink, url, request_target)) {
         return nullptr;
     }
     const QoreEncoding* enc = http_priv->getEncoding();
@@ -8812,8 +9621,13 @@ public:
         @ref op_lock held
     */
     struct RequestState {
-        //! The connection manager of the client
+        //! The connection manager of the current request
         std::shared_ptr<HttpClientConnectionManagerBase> mgr;
+        //! The connection manager of the client that the original request was sent with
+        /** A redirect to another origin is sent with the client's manager for such requests, if it has one (see
+            qore_httpclient_priv::getCrossOriginConnMgr(); qore#9201)
+        */
+        std::shared_ptr<HttpClientConnectionManagerBase> origin_mgr;
         //! The redirects followed and the origin-bound headers of the original request
         HttpRedirectChain chain;
         //! The connection of the current request
@@ -8982,6 +9796,7 @@ public:
         // clearPending() via pending_mgr->releaseConnection (stream slot)
         // and explicit pending_conn->deref().
         pending_conn->ref();
+        connect_start_us = q_get_monotonic_us();
         if (client_obj) {
             client_obj->ref();
         }
@@ -9036,6 +9851,7 @@ public:
             client_obj->ref();
         }
         pending_conn->ref();
+        connect_start_us = q_get_monotonic_us();
     }
 
     //! Constructor for deferred error mode
@@ -9200,6 +10016,7 @@ public:
         assert(!request);
         request.reset(new RequestState(origin, std::move(extra_origin_headers)));
         request->headers = headers;
+        request->origin_mgr = mgr;
         request->mgr = std::move(mgr);
         request->target = target && target[0] ? target : "/";
         request->method = method;
@@ -9250,6 +10067,20 @@ public:
     DLLLOCAL void attachEventSink(AbstractAsyncAction* action) {
         if (priv_ref) {
             action->setEventSink(priv_ref->getEventSink());
+        }
+    }
+
+    DLLLOCAL void recordConnectTiming() {
+        if (connect_start_us > 0) {
+            int64_t start = connect_start_us;
+            connect_start_us = 0;
+            if (priv_ref) {
+                HttpClientEventSink* sink = priv_ref->getEventSink();
+                if (sink && sink->hasOperationWarning()) {
+                    int64_t dt = q_get_monotonic_us() - start;
+                    sink->recordOperationWarning("connect", dt > 0 ? dt : 0);
+                }
+            }
         }
     }
 
@@ -9460,7 +10291,8 @@ public:
                         // only from the client's current manager: a request that completes on a manager that
                         // another thread's request replaced and retired does not change the client (qore#7741)
                         assert(request);
-                        if (!strcmp(p, "h2") && request && priv_ref->getConnMgrIfPresent() == request->mgr) {
+                        if (!strcmp(p, "h2") && request
+                                && priv_ref->getConnMgrIfPresent() == request->origin_mgr) {
                             priv_ref->http2_active = true;
                         }
                         // the response of a request of the client's own: getHttpVersion() reports the client's
@@ -9545,6 +10377,7 @@ public:
         connect_mode_wait_armed = false;
 
         if (pending_conn->isClosed() && !pending_conn->wasReady()) {
+            recordConnectTiming();
             ReferenceHolder<QoreHashNode> err_info(
                 pending_conn->getReferencedErrorInfo(), xsink);
             const char* err_str = "HTTP-CLIENT-CONNECT-ERROR";
@@ -9572,12 +10405,14 @@ public:
         // acquire path used to leave it.  No stream slot is reserved: this mode
         // only establishes the connection.
         if (!finalizePendingConn(false, xsink)) {
+            recordConnectTiming();
             done = true;
             phase = Phase::DONE;
             clearPendingUnlocked(xsink);
             return nullptr;
         }
 
+        recordConnectTiming();
         done = true;
         phase = Phase::DONE;
         // connect mode: the established connection is the goal
@@ -9655,6 +10490,7 @@ public:
 
         // Connection reached a decided state (READY or CLOSED).
         if (pending_conn->isClosed()) {
+            recordConnectTiming();
             // Surface the connection's error, if any.
             ReferenceHolder<QoreHashNode> err_info(
                 pending_conn->getReferencedErrorInfo(), xsink);
@@ -9684,6 +10520,7 @@ public:
         // a request — hand it over to its concrete H1/H2 form first.  The stream
         // slot the acquire reserved moves to the concrete connection with it.
         if (!finalizePendingConn(true, xsink)) {
+            recordConnectTiming();
             done = true;
             phase = Phase::DONE;
             clearPendingUnlocked(xsink);
@@ -9712,6 +10549,7 @@ public:
             // let the state checks below handle it
         }
         if (pending_conn->isClosed() && !pending_conn->wasReady()) {
+            recordConnectTiming();
             ReferenceHolder<QoreHashNode> err_info(
                 pending_conn->getReferencedErrorInfo(), xsink);
             std::string err_str = "HTTP-CLIENT-CONNECT-ERROR";
@@ -9736,6 +10574,7 @@ public:
             return nullptr;
         }
 
+        recordConnectTiming();
         // Submit the request now.  Dispatch via the virtual
         // submitRequestWithAction — H1 and H2 both implement it, H3
         // raises HTTPCLIENT-NOT-IMPLEMENTED.
@@ -9890,7 +10729,7 @@ public:
         std::string content_type = ct ? ct->c_str() : "";
         // a character encoding misused as a content encoding is the charset of the body
         bool charset_token = !token.empty()
-            && (!strncasecmp(token.c_str(), "iso", 3) || !strncasecmp(token.c_str(), "utf-", 4));
+            && (!qore_ascii_strncasecmp(token.c_str(), "iso", 3) || !qore_ascii_strncasecmp(token.c_str(), "utf-", 4));
         if (charset_token) {
             qore_http_media_type_param charset;
             if (content_type.empty() || !qore_find_http_media_type_param(content_type.c_str(), "charset", charset)) {
@@ -10092,6 +10931,29 @@ public:
             xsink);
     }
 
+    //! Returns the client's connection manager for a redirect to another origin than the original request's
+    /** See qore_httpclient_priv::getCrossOriginConnMgr(); must not be called on an async I/O execution path or with
+        op_lock held (qore#9201)
+
+        @param base the connection manager of the original request
+        @param xsink exception sink
+
+        @return the manager, or nullptr if an exception was raised
+    */
+    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> getCrossOriginConnMgr(
+            const std::shared_ptr<HttpClientConnectionManagerBase>& base, ExceptionSink* xsink) {
+        // the client holds the manager; hold its private data while it is used
+        PrivateDataRefHolder<QoreHttpClientObject> client(client_obj, CID_HTTPCLIENT, xsink);
+        if (!client) {
+            if (!*xsink) {
+                xsink->raiseException("OBJECT-ALREADY-DELETED",
+                    "HTTPClient has been deleted; poll operation aborted");
+            }
+            return nullptr;
+        }
+        return qore_httpclient_priv::get(**client)->getCrossOriginConnMgr(base, xsink);
+    }
+
     //! Raises the error of a connection that closed before it could be used
     DLLLOCAL static void raiseConnectionError(HttpClientConnectionBase* conn, ExceptionSink* xsink) {
         ReferenceHolder<QoreHashNode> err_info(conn->getReferencedErrorInfo(), xsink);
@@ -10208,6 +11070,7 @@ public:
         pending_streaming_response = request->streaming_response;
         future = new_future.release();
         waiting_connect_armed = false;
+        connect_start_us = q_get_monotonic_us();
         next_phase = Phase::WAITING_CONNECT;
         return 0;
     }
@@ -10240,20 +11103,28 @@ public:
     DLLLOCAL void runRedirectTask(ExceptionSink* xsink) {
         std::shared_ptr<HttpClientConnectionManagerBase> mgr;
         con_info target;
+        bool cross_origin;
         {
             AutoLocker al(op_lock);
             if (done || phase != Phase::WAITING_REDIRECT) {
                 return;
             }
-            mgr = request->mgr;
+            mgr = request->origin_mgr;
             target = request->conn;
+            cross_origin = !is_same_origin(request->chain.origin, target);
         }
 
         // the connection is acquired without op_lock, so that the operation can be aborted meanwhile; the request
         // state and its immutable sandbox context remain valid while the operation exists
         ExceptionSink task_xsink;
-        HttpClientConnectionBase* conn = acquireRedirectConnection(mgr, target, request->sandbox_context,
-            &task_xsink);
+        // a redirect to another origin than the original request's is sent without the TLS settings bound to the
+        // original origin, on connections of their own (qore#9201)
+        if (cross_origin) {
+            mgr = getCrossOriginConnMgr(mgr, &task_xsink);
+        }
+        HttpClientConnectionBase* conn = mgr
+            ? acquireRedirectConnection(mgr, target, request->sandbox_context, &task_xsink)
+            : nullptr;
 
         AutoLocker al(op_lock);
         if (done || phase != Phase::WAITING_REDIRECT) {
@@ -10267,6 +11138,9 @@ public:
         }
         // the connection is installed by continuePollLocked(); see RequestState::task_conn
         assert(!request->task_conn);
+        if (mgr) {
+            request->mgr = std::move(mgr);
+        }
         request->task_conn = conn;
         request->task_xsink.assimilate(task_xsink);
         if (!conn && !request->task_xsink) {
@@ -10429,6 +11303,7 @@ private:
     bool connect_mode = false;
     bool connect_mode_pre_notified = false;
     bool connect_mode_wait_armed = false;
+    int64_t connect_start_us = 0;
     //! HTTPClient QoreObject (ref'd) — used to detect OBJECT-ALREADY-DELETED
     //! when the client is destroyed while the poll op is still active.
     QoreObject* client_obj = nullptr;
@@ -10491,7 +11366,12 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
         const QoreEncoding* body_enc, bool streaming_response) {
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", "startPollSendRecv", xsink);
 
-    con_info this_connection = connection;
+    // one consistent copy of the client's URL for the whole request (qore#9291)
+    ClientUrlSnapshot client_snapshot = snapshotClientUrl();
+    con_info this_connection = client_snapshot.conn;
+#ifdef DEBUG
+    debugSetUrlAfterSnapshot();
+#endif
 
     http_sensitive_header_set_t effective_sensitive_headers = copySensitiveHeaders();
 
@@ -10500,7 +11380,8 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     bool keep_alive = true;
     bool host_override = false;
     ReferenceHolder<QoreHashNode> nh(getRequestHeaders(xsink, headers,
-        body_enc, (data && size), false, keep_alive, host_override, false, effective_sensitive_headers.get()), xsink);
+        body_enc, (data && size), false, keep_alive, host_override, false, effective_sensitive_headers.get(),
+        &client_snapshot.conn), xsink);
     if (*xsink) {
         return nullptr;
     }
@@ -10526,7 +11407,8 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     const char* scheme = this_connection.ssl ? "https" : "http";
     QoreString pathstr(enc ? enc : QCS_UTF8);
     bool path_already_encoded = false;
-    const char* msgpath = getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded);
+    const char* msgpath = getMsgPath(xsink, this_connection, path, pathstr, path_already_encoded,
+        &client_snapshot.default_path);
     if (*xsink) {
         return nullptr;
     }
@@ -10534,7 +11416,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     // Acquire connection without waiting — a fresh connection is returned
     // in CONNECTING state so the poll op can report "connecting" until the
     // I/O thread finishes TCP/SSL setup.
-    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink);
+    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink, client_snapshot.proxy);
     if (*xsink || !mgr_holder) {
         return nullptr;
     }
@@ -10954,13 +11836,15 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
         QoreHttpClientObject* client) {
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", "startPollConnect", xsink);
 
-    con_info this_connection = connection;
+    // issue #9291: one consistent copy of the URL taken under the client's lock
+    ClientUrlSnapshot client_snapshot = snapshotClientUrl();
+    con_info this_connection = client_snapshot.conn;
     const char* scheme = this_connection.ssl ? "https" : "http";
 
     // Acquire connection without waiting.  A fresh connection is returned
     // in CONNECTING state so the returned poll op can report "connecting"
     // until the async I/O controller finishes TCP/SSL setup.
-    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink);
+    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink, client_snapshot.proxy);
     if (*xsink || !mgr_holder) {
         return nullptr;
     }
@@ -11187,11 +12071,13 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkConnMgr(int timeout_ms, Excepti
     }
 
     QoreChannel* ch_raw = nullptr;
+    std::string pending;
     {
         SafeLocker sl(priv->m);
         if (http_priv->streaming_recv_channel) {
             ch_raw = http_priv->streaming_recv_channel;
             ch_raw->ref();
+            pending.swap(http_priv->streaming_pending_body);
         }
     }
     if (!ch_raw) {
@@ -11200,6 +12086,17 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkConnMgr(int timeout_ms, Excepti
     }
     ReferenceHolder<QoreChannel> ch(ch_raw, xsink);
 
+    // the data that a read of the whole body received before it timed out comes first (qore#8991)
+    if (!pending.empty()) {
+        SimpleRefHolder<BinaryNode> b(new BinaryNode);
+        b->append(pending.data(), pending.size());
+        ReferenceHolder<QoreHashNode> result(new QoreHashNode(autoTypeInfo), xsink);
+        result->setKeyValue("body", b.release(), xsink);
+        return result.release();
+    }
+
+    HttpClientEventSink* event_sink = http_priv->getEventSink();
+    int64_t wait_start_us = event_sink ? q_get_monotonic_us() : 0;
     bool timed_out = false;
     bool has_value = false;
     ValueHolder rv(ch->recv(timeout_ms <= 0 ? 0 : timeout_ms, xsink, timed_out, has_value), xsink);
@@ -11209,6 +12106,10 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkConnMgr(int timeout_ms, Excepti
         return nullptr;
     }
     if (timed_out) {
+        if (event_sink) {
+            int64_t dt = q_get_monotonic_us() - wait_start_us;
+            event_sink->recordOperationWarning("recv", dt > 0 ? dt : 0, ch->getRecvWarningFlag());
+        }
         xsink->raiseException("SOCKET-TIMEOUT",
             "timed out after %dms waiting for HTTP chunk data", timeout_ms);
         return nullptr;
@@ -11412,6 +12313,9 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkedBodyConnMgr(int timeout_ms, E
     while (true) {
         ReferenceHolder<QoreHashNode> chunk(readHTTPChunkConnMgr(timeout_ms, xsink), xsink);
         if (*xsink) {
+            // the data received is read again by the next read, as a read that times out loses no data (qore#8991)
+            SafeLocker sl(priv->m);
+            http_priv->keepTimedOutStreamedBody(**body, *xsink);
             return nullptr;
         }
         if (!chunk) {
@@ -11481,6 +12385,9 @@ QoreHashNode* QoreHttpClientObject::readHTTPChunkedBodyBinaryConnMgr(int timeout
     while (true) {
         ReferenceHolder<QoreHashNode> chunk(readHTTPChunkConnMgr(timeout_ms, xsink), xsink);
         if (*xsink) {
+            // the data received is read again by the next read, as a read that times out loses no data (qore#8991)
+            SafeLocker sl(priv->m);
+            http_priv->keepTimedOutStreamedBody(**body, *xsink);
             return nullptr;
         }
         if (!chunk) {
@@ -11786,7 +12693,7 @@ int64 qore_http_client_object_ops::dbgStreamHoldImpl(QoreHttpClientObject* b, in
         {
             AutoLocker al(b->priv->m);
             target = b->http_priv->connection;
-            mgr = b->http_priv->getConnMgr(xsink);
+            mgr = b->http_priv->getConnMgr(xsink, b->http_priv->proxy_connection);
         }
         if (*xsink || !mgr) {
             return -1;
@@ -11817,17 +12724,21 @@ int64 qore_http_client_object_ops::dbgStreamHoldImpl(QoreHttpClientObject* b, in
 void qore_http_client_object_ops::cleanupImpl(QoreHttpClientObject* b, ExceptionSink* xsink) {
     qore_socket_private* close_priv = nullptr;
     std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
+    // the managers derived from the client's (qore#9201, qore#9281)
+    HttpDerivedConnMgrs old_xo_mgr;
     {
         AutoLocker al(b->priv->m);
         close_priv = b->http_priv->disconnect_unlocked_prepare_close();
-        old_mgr = b->http_priv->resetConnMgr();
+        old_mgr = b->http_priv->resetConnMgr(old_xo_mgr);
         b->priv->invalidate();
     }
     qore_httpclient_priv::closeDetachedConnMgr(old_mgr);
+    qore_httpclient_priv::closeDetachedXoConnMgr(old_xo_mgr);
     // the managers that the client retired are closed with it (qore#7741)
     b->http_priv->closeRetiredConnMgrs();
     qore_httpclient_priv::closeReferencedSocket(close_priv);
     b->http_priv->getEventSink()->clear(xsink);
+    b->http_priv->getEventSink()->clearWarningQueue(xsink);
     b->priv->socket->cleanup(xsink);
 }
 
@@ -11931,22 +12842,38 @@ unsigned QoreHttpClientObject::getPersistentCount() const {
 void QoreHttpClientObject::clearWarningQueue(ExceptionSink* xsink) {
     AutoLocker al(priv->m);
     priv->socket->clearWarningQueue(xsink);
+    if (http_priv && http_priv->getEventSink()) {
+        http_priv->getEventSink()->clearWarningQueue(xsink);
+    }
 }
 
 void QoreHttpClientObject::setWarningQueue(ExceptionSink* xsink, int64 warning_ms, int64 warning_bs, Queue* wq,
         QoreValue arg, int64 min_ms) {
     AutoLocker al(priv->m);
+    ReferenceHolder<Queue> qref(wq ? wq->queueRefSelf() : nullptr, xsink);
+    ValueHolder aref(arg.refSelf(), xsink);
     priv->socket->setWarningQueue(xsink, warning_ms, warning_bs, wq, arg, min_ms);
+    if (!*xsink && http_priv && http_priv->getEventSink()) {
+        http_priv->getEventSink()->setWarningQueue(xsink, warning_ms, warning_bs, qref.release(), aref.release(),
+            min_ms);
+    }
 }
 
 QoreHashNode* QoreHttpClientObject::getUsageInfo() const {
     AutoLocker al(priv->m);
-    return priv->socket->getUsageInfo();
+    QoreHashNode* h = priv->socket->getUsageInfo();
+    if (h && http_priv && http_priv->getEventSink()) {
+        http_priv->getEventSink()->addUsageInfo(*h);
+    }
+    return h;
 }
 
 void QoreHttpClientObject::clearStats() {
     AutoLocker al(priv->m);
     priv->socket->clearStats();
+    if (http_priv && http_priv->getEventSink()) {
+        http_priv->getEventSink()->clearStats();
+    }
 }
 
 bool QoreHttpClientObject::setEncodingPassthru(bool set) {

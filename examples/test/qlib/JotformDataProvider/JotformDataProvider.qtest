@@ -278,7 +278,7 @@ public class JotformDataProviderTest inherits QUnit::Test {
         assertEq("https://proxy.example.com", conn.get(False).getUrl());
         assertEq("https://proxy.example.com", conn.getAsync(False).getUrl());
 
-        # the stored URL is updated to the URL derived from the API domain
+        # Installing the update hook must leave the selected URL intact.
         list<hash<auto>> updates = ();
         conn = new JotformRestClient::JotformRestConnection("test", "test", "jotform://api.jotform.com", {},
             {"apikey": "k", "api_domain": "eu-api.jotform.com"});
@@ -288,7 +288,7 @@ public class JotformDataProviderTest inherits QUnit::Test {
         conn = new JotformRestClient::JotformRestConnection("test", "test", "jotform://api.jotform.com/x", {},
             {"apikey": "k", "api_domain": "eu-api.jotform.com"});
         conn.setUpdateOptionsCode(sub (hash<auto> new_opts) { updates += new_opts; });
-        assertEq(({"url": "jotform://eu-api.jotform.com"},), updates);
+        assertEq((), updates);
     }
 
     #! Requests against a local server

@@ -964,6 +964,19 @@ public hashdecl DataProviderArgInfo {
 
     #! A label hint for display after the argument
     *string label_after;
+
+    #! Must the argument be written as a literal in the expression?
+    /** If @ref True, the argument must be a literal that is known before the expression is expanded: a template
+        reference, a field reference or another expression is refused when the expression is validated (see
+        @ref DataProvider::AbstractDataProvider::getLiteralArgIssues() "AbstractDataProvider::getLiteralArgIssues()");
+        a string must be valid in its encoding, a literal of another type is refused if the type of the argument's
+        signature is a string type that does not accept it, and if the argument has @ref allowed_values and
+        @ref allowed_values_creatable is not @ref True, the literal must be one of them (compared strictly, with
+        @ref logical_absolute_equality_operator "===")
+
+        @since DataProvider 3.18
+    */
+    *bool literal;
 }
 
 #! Data provider expression info shared by data providers and the data provider index
@@ -1724,16 +1737,27 @@ public const DataProviderGenericExpressions = cast<hash<string, hash<DataProvide
 /** Use this function to get the complete expression map including module-conditional serialization expressions
     (YAML, JSON, XML) that are registered at module init time.
 
+    @param locale optional presentation locale (since DataProvider 3.20). Without a locale the original
+        definitions are returned.
+        Use the localized copy for display and the original definitions for validation and evaluation.
+        Missing or stale translations fall back to the original text. Technical names, symbols, types,
+        allowed values and examples are preserved.
+    @param discovery_opts optional catalog discovery options for @ref DataProviderPresentationCatalog
+
     @return a hash of expression name to DataProviderExpressionInfo; includes all built-in and extra expressions
 
     @since DataProvider 3.3
 */
-public hash<string, hash<DataProviderExpressionInfo>> sub dp_get_all_expression_info() {
+public hash<string, hash<DataProviderExpressionInfo>> sub dp_get_all_expression_info(*string locale,
+        *hash<auto> discovery_opts) {
     hash<string, hash<DataProviderExpressionInfo>> rv = DataProviderGenericExpressions;
-    if (*hash<auto> extra = AbstractDataProvider::ExtraExpressionImplementations) {
-        rv += cast<hash<string, hash<DataProviderExpressionInfo>>>(
-            map {$1.key: $1.value."exp"}, extra.pairIterator()
-        );
+    rv += AbstractDataProvider::getExtraExpressionInfo();
+    if (locale.val()) {
+        DataProviderPresentationCatalog catalog(DataProviderPresentation::defaultCatalogDomain(QoreApp::AppName),
+            locale, discovery_opts);
+        return dp_expression_texts(rv, string sub (string id, string source) {
+            return catalog.lookupSourceMessage(id, source) ?? source;
+        });
     }
     return rv;
 }
@@ -1834,12 +1858,16 @@ list<string> sub dp_get_all_typed_hash_member_names(TypedHash th) {
 
 #! The AbstractDataProvider class
 public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializable, AbstractDataProcessor {
-    public {
-        #! Extra expression implementations added at module init time (module-dependent expressions)
-        /** @since DataProvider 3.3
+    private:internal {
+        #! The extra expression implementations (process-wide): the module-dependent ones that the module registers at
+        #! initialization and those that trusted code registers
+        /** Only this class's own methods reach it: not subclasses, other classes or code outside the module; see
+            registerExpressionImplementation() (qore#9497)
         */
-        static hash<auto> ExtraExpressionImplementations = {};
+        static hash<auto> extra_expression_implementations = {};
+    }
 
+    public {
         #! Generic expression implementations for data providers without native search functionality
         const GenericExpressionImplementations = ExtendedExpressionImplementations + {
             DP_OP_AND: {
@@ -2449,7 +2477,7 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
                 "display_name": "Offset",
                 "short_desc": "The offset in the record list for records to return",
                 "desc": "The offset in the record list for records to return",
-                "type": AbstractDataProviderType::get(IntType),
+                "type": Priv::get_data_type(IntType),
             },
             "requires_result": RequiresResultOption,
         };
@@ -2567,11 +2595,25 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
     }
 
     #! Creates the data provider
+    /** Checks static initialization first (see DataProvider::checkStaticInit())
+
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR code that may not run the static initializers registered with
+        DataProvider::registerStaticInitializer() is loading a module, or has no catalog worker to run them
+        @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the static initializers
+        @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for the calling thread
+    */
     constructor() {
         DataProvider::checkStaticInit();
     }
 
     #! Creates the data provider with the given Logger
+    /** Checks static initialization first (see DataProvider::checkStaticInit())
+
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR code that may not run the static initializers registered with
+        DataProvider::registerStaticInitializer() is loading a module, or has no catalog worker to run them
+        @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the static initializers
+        @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for the calling thread
+    */
     constructor(LoggerInterface logger) : LoggerWrapper(logger) {
         DataProvider::checkStaticInit();
     }
@@ -2672,7 +2714,9 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         @return the data written to the data provider
 
         @throw INVALID-OPERATION the data provider does not support record creation
-        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        is raised with its own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
 
@@ -2689,14 +2733,19 @@ public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializ
         @return the data written to the data provider
 
         @throw INVALID-OPERATION the data provider does not support record creation
-        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation
+        @throw CREATE-RECORD-ERROR the data provider raised an exception in the record creation operation; a sandbox
+        or security policy denial (see @ref DataProvider::DpqlSandboxDenialErrorCodes "DpqlSandboxDenialErrorCodes")
+        is raised with its own code
         @throw DUPLICATE-RECORD this exception should be thrown if the provider fails due to an attempt to create a
         duplicate record
     */
     *hash<auto> createRecord(hash<auto> rec, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2767,7 +2816,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> createRecordsBulk(hash<auto> recs, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2790,7 +2842,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> createRecordsBulk(auto recs, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2811,7 +2866,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> createRecordsShape(auto recs, DataProviderShape shape, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2859,7 +2917,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> createRecordsBulk(AbstractDataProviderBulkRecordInterface stream, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -2889,7 +2950,10 @@ hash<GeneratedDataInfo> output = prov.finishCreate();
     *hash<auto> createRecordsBulk(HashListIterator i, *hash<auto> create_options) {
         checkCreate();
         on_error {
-            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR") {
+            # a sandbox or security policy denial is raised unchanged, as by the record updates and deletes
+            # (qore#8947, qore#9135)
+            if ($1.err != "DUPLICATE-RECORD" && $1.err != "CREATE-RECORD-ERROR"
+                    && !dp_is_sandbox_denial_error($1.err)) {
                 rethrow "CREATE-RECORD-ERROR", sprintf("%s: %s", $1.err, $1.desc), getWrappedExceptionArg($1);
             }
         }
@@ -4321,17 +4385,19 @@ if (provider.supportsRequestObservation()) {
             try {
                 rt = getRequestTypeWithData(req);
             } catch (hash<ExceptionInfo> ex) {
+                DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::RequestTypeFailed);
                 logCaughtError("%s (%s): failed to get the request type for data of type %y; using the request "
                     "type without the data: %s", getName(), self.className(), req.fullType(),
-                    get_exception_string(ex));
+                    log_get_masked_exception_string(ex));
                 rt = getRequestType();
             }
             if (rt && (*hash<auto> fields = rt.getFields())) {
                 return DataProviderActionCatalog::getActionOptionFromFields(fields);
             }
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::RequestTypeFailed);
             logCaughtError("%s (%s): failed to get the request type for data of type %y; no action options can be "
-                "returned: %s", getName(), self.className(), req.fullType(), get_exception_string(ex));
+                "returned: %s", getName(), self.className(), req.fullType(), log_get_masked_exception_string(ex));
         }
     }
 
@@ -4575,9 +4641,11 @@ if (provider.supportsRequestObservation()) {
         try {
             return tryGetActionOptionsWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of action %s/%s with options %y; no action options "
                 "can be returned: %s", getName(), self.className(), action.app, action.action, keys options,
-                get_exception_string(ex));
+                log_get_masked_exception_string(ex));
         }
     }
 
@@ -4599,9 +4667,11 @@ if (provider.supportsRequestObservation()) {
             checkObservable();
             return tryGetActionOptionsForEventWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of event action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -4623,9 +4693,11 @@ if (provider.supportsRequestObservation()) {
             checkRequest();
             return tryGetActionOptionsForRequestWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of request action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -4647,9 +4719,11 @@ if (provider.supportsRequestObservation()) {
             checkMessages();
             return tryGetActionOptionsForMessageWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of message action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -4671,9 +4745,11 @@ if (provider.supportsRequestObservation()) {
             checkRead();
             return tryGetActionOptionsForSearchWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of search action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -4695,9 +4771,11 @@ if (provider.supportsRequestObservation()) {
             checkCreate();
             return tryGetActionOptionsForCreateWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of create action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -4719,9 +4797,11 @@ if (provider.supportsRequestObservation()) {
             checkUpsert();
             return tryGetActionOptionsForUpsertWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of upsert action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -4741,9 +4821,11 @@ if (provider.supportsRequestObservation()) {
             checkUpdate();
             return tryGetActionOptionsForUpdateWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of update action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -4765,9 +4847,11 @@ if (provider.supportsRequestObservation()) {
             checkDelete();
             return tryGetActionOptionsForDeleteWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of delete action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -4789,9 +4873,11 @@ if (provider.supportsRequestObservation()) {
             checkPipelineProcessor();
             return tryGetActionOptionsForPipelineProcessorWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of pipeline processor action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -5730,7 +5816,7 @@ if (provider.supportsRequestObservation()) {
         try {
             return getReferenceData(type, action_opts);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::debug("%s", get_exception_string(ex));
+            LoggerWrapper::debug("%s", log_get_masked_exception_string(ex));
         }
     }
 
@@ -5751,7 +5837,7 @@ if (provider.supportsRequestObservation()) {
         try {
             return getReferenceData(type, action_opts);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::debug("%s", get_exception_string(ex));
+            LoggerWrapper::debug("%s", log_get_masked_exception_string(ex));
         }
 
         if (!(*hash<string, bool> rd = getSupportedReferenceData()){type}) {
@@ -5820,7 +5906,7 @@ if (provider.supportsRequestObservation()) {
         try {
             return getElementReferenceData(type, action_opts);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::debug("%s", get_exception_string(ex));
+            LoggerWrapper::debug("%s", log_get_masked_exception_string(ex));
         }
     }
 
@@ -5841,7 +5927,7 @@ if (provider.supportsRequestObservation()) {
         try {
             return getElementReferenceData(type, action_opts);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::debug("%s", get_exception_string(ex));
+            LoggerWrapper::debug("%s", log_get_masked_exception_string(ex));
         }
 
         if (!(*hash<string, bool> rd = getSupportedElementReferenceData()){type}) {
@@ -5909,7 +5995,7 @@ if (provider.supportsRequestObservation()) {
         try {
             return getReferenceDataValue(type, action_opts);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::debug("%s", get_exception_string(ex));
+            LoggerWrapper::debug("%s", log_get_masked_exception_string(ex));
         }
     }
 
@@ -5930,7 +6016,7 @@ if (provider.supportsRequestObservation()) {
         try {
             return getReferenceDataValue(type, action_opts);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::debug("%s", get_exception_string(ex));
+            LoggerWrapper::debug("%s", log_get_masked_exception_string(ex));
         }
 
         if (!(*hash<string, bool> rd = getSupportedReferenceDataValues()){type}) {
@@ -6542,9 +6628,13 @@ if (provider.supportsRequestObservation()) {
     */
     static private hash<DataProviderExpressionInfo> getExpression(int role, string exp,
             *hash<string, hash<DataProviderExpressionInfo>> expmap) {
-        *hash<DataProviderExpressionInfo> expinfo = expmap{exp} ?? expmap{OperatorAliasMap{exp}};
+        # a name that is not valid in its encoding is no expression, and cannot be looked up (a UTF-16 name raises
+        # ENCODING-CONVERSION-ERROR as a hash key) nor written (qore#9006)
+        *hash<DataProviderExpressionInfo> expinfo = AbstractDataProvider::isEncodingInvalid(exp)
+            ? NOTHING : (expmap{exp} ?? expmap{OperatorAliasMap{exp}});
         if (!expinfo) {
-            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("There is no operation %y", exp);
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("There is no operation %s",
+                AbstractDataProvider::getErrorName(exp));
         }
         if (!(expinfo.role & role)) {
             throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("expression %y is invalid in role %y; valid "
@@ -6653,6 +6743,89 @@ if (provider.supportsRequestObservation()) {
         return val;
     }
 
+    # process-wide registry (qore#8245, qore#9497)
+    #! Registers an extra expression implementation, or replaces the one with the same name
+    /** The implementation is process-wide: it is used for the expressions of every caller, also of other sandboxes
+        and of trusted code, so code that is sandboxed or acts for sandboxed code cannot register one (see
+        @ref sandbox_process_wide_registries)
+
+        @param name the name of the expression
+        @param impl the implementation: a hash with the keys \c exp (a @ref DataProviderExpressionInfo hash) and
+        \c impl (the code that evaluates it), as in @ref GenericExpressionImplementations
+
+        @throw DATA-PROVIDER-EXPRESSION-ERROR \a impl has no @ref DataProviderExpressionInfo hash under \c exp named
+        \a name or no code under \c impl
+        @throw SANDBOX-REGISTRATION-ERROR the calling code is sandboxed or acts for sandboxed code, or the
+        implementation holds code or objects that sandboxed code created
+
+        @note this method and the others of this registry replace the public static member
+        \c ExtraExpressionImplementations, which was removed: any code could write it (qore#9497)
+
+        @since DataProvider 3.24
+    */
+    static registerExpressionImplementation(string name, hash<auto> impl) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("register a data provider expression implementation", impl);
+        # an invalid implementation would fail the expressions of every caller when they are evaluated
+        if (!(impl.exp instanceof hash<DataProviderExpressionInfo>) || impl.exp.name != name) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("the implementation of expression %y has no "
+                "DataProviderExpressionInfo hash with the same name under \"exp\"", name);
+        }
+        if (!(impl.impl instanceof code)) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("the implementation of expression %y has no code under "
+                "\"impl\"", name);
+        }
+        extra_expression_implementations{name} = impl;
+    }
+
+    # process-wide registry (qore#8245, qore#9497)
+    #! Removes an extra expression implementation
+    /** @param name the name of the expression
+
+        @return @ref True if an implementation with the name was registered and is removed
+
+        @throw SANDBOX-REGISTRATION-ERROR the calling code is sandboxed or acts for sandboxed code
+
+        @since DataProvider 3.24
+    */
+    static bool removeExpressionImplementation(string name) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("remove a data provider expression implementation");
+        return exists remove extra_expression_implementations{name};
+    }
+
+    # process-wide registry getter (qore#8245)
+    #! Returns the extra expression implementations: the module's and those of registerExpressionImplementation()
+    /** @return the implementations, a hash of expression names to hashes with the keys \c exp and \c impl, or
+        @ref nothing "NOTHING" if none is registered or if the calling code is sandboxed or acts for sandboxed code,
+        which does not get the host's code (see @ref sandbox_process_wide_registries); getExtraExpressionInfo() gives
+        the descriptions of the expressions to any code
+
+        @since DataProvider 3.24
+    */
+    static *hash<auto> getExtraExpressionImplementations() [dom=PROCESS_CONTROL] {
+        if (!SandboxManager::isProcessWideRegistrationAllowed()) {
+            return;
+        }
+        if (extra_expression_implementations) {
+            return extra_expression_implementations;
+        }
+    }
+
+    # process-wide registry getter (qore#8245)
+    #! Returns the descriptions of the extra expressions (see getExtraExpressionImplementations())
+    /** @return a hash of expression names to their descriptions; the code of the implementations is not given, and
+        the type objects of the descriptions are those of the implementations, as dp_get_all_expression_info() gives
+        them
+
+        @since DataProvider 3.24
+    */
+    static hash<string, hash<DataProviderExpressionInfo>> getExtraExpressionInfo() {
+        hash<string, hash<DataProviderExpressionInfo>> rv = {};
+        foreach hash<auto> i in (extra_expression_implementations.pairIterator()) {
+            rv{i.key} = i.value."exp";
+        }
+        return rv;
+    }
+
     #! Applies key access to a value (used by DP_FUNC_KEY expression operator)
     /** @param value the value to access (must be a hash, or a list to map over)
         @param key_list the keys to access
@@ -6708,22 +6881,26 @@ if (provider.supportsRequestObservation()) {
             *hash<auto> template_context) {
         # Check the application registry first; custom expressions override built-in ones
         *hash<auto> expinfo;
-        if (*hash<auto> custom_map = get_app_registry("dp-custom-expressions")) {
-            expinfo = custom_map{exp.exp};
+        # a name that is not valid in its encoding is no operator; looking it up would raise
+        # ENCODING-CONVERSION-ERROR for a UTF-16 string with a lone surrogate
+        if (!DataProvider::AbstractDataProvider::isEncodingInvalid(exp.exp)) {
+            if (*hash<auto> custom_map = get_app_registry("dp-custom-expressions")) {
+                expinfo = custom_map{exp.exp};
+            }
+            if (!expinfo) {
+                expinfo = AbstractDataProvider::GenericExpressionImplementations{exp.exp}
+                    ?? AbstractDataProvider::GenericExpressionImplementations{OperatorAliasMap{exp.exp}};
+            }
+            # Check module-conditional extra expressions (YAML/JSON/XML)
+            if (!expinfo && extra_expression_implementations) {
+                expinfo = extra_expression_implementations{exp.exp}
+                    ?? extra_expression_implementations{OperatorAliasMap{exp.exp}};
+            }
         }
         if (!expinfo) {
-            expinfo = AbstractDataProvider::GenericExpressionImplementations{exp.exp}
-                ?? AbstractDataProvider::GenericExpressionImplementations{OperatorAliasMap{exp.exp}};
-        }
-        # Check module-conditional extra expressions (YAML/JSON/XML)
-        if (!expinfo && ExtraExpressionImplementations) {
-            expinfo = ExtraExpressionImplementations{exp.exp}
-                ?? ExtraExpressionImplementations{OperatorAliasMap{exp.exp}};
-        }
-        if (!expinfo) {
-            throw "INVALID-OPERATION", sprintf("operator %y is unknown; supported "
-                "operators: %y", exp.exp, keys GenericExpressionImplementations
-                    + (ExtraExpressionImplementations ? keys ExtraExpressionImplementations : ()));
+            throw "INVALID-OPERATION", sprintf("operator %s is unknown; supported "
+                "operators: %y", DataProvider::AbstractDataProvider::getErrorName(exp.exp), keys GenericExpressionImplementations
+                    + (extra_expression_implementations ? keys extra_expression_implementations : ()));
         }
         # an error that evaluating the expression raises keeps its own description; only a result that the return
         # type does not accept is an error in the return value type
@@ -6933,6 +7110,92 @@ hash<DataProviderExpression> exp = AbstractDataProvider::translateFieldReference
     static list<hash<DataProviderOptionInteraction>> getOptionInteractions(*hash<auto> option_info) {
         return map cast<hash<DataProviderOptionInteraction>>($1), option_info.metadata{OptionInteractionsKey}
             ?? ();
+    }
+
+    #! Returns the arguments of an expression that must be written as literals and do not follow the rules
+    /** For a caller that holds an expression before its templates are expanded, such as a user interface: each
+        argument that must be written as a literal (see @ref DataProviderArgInfo::literal) must be known before the
+        expression is expanded.
+
+        The name is resolved to its definition:
+        - when \a expressions is given (also when it is empty), in \a expressions only, with
+          @ref OperatorAliasMap for an alias that it does not have; a name that it does not have has no issues
+        - otherwise as when the expression is validated and evaluated: in the custom expressions of the application
+          (\c dp-custom-expressions) by its name, then in the built-in expressions, with @ref OperatorAliasMap for
+          an alias
+
+        The rules of the built-in expressions apply to their built-in definitions, also to an unchanged copy of one
+        under another name (the definitions are compared as they are in the process, with their type objects; a
+        definition converted from the form of a provider index is not the built-in one): the format string of
+        @ref DP_FUNC_FORMAT "format" and the type name of @ref DP_FUNC_IS_TYPE "is_type" are string literals, the
+        format string has no field width or precision above 1024 and takes as many values as are given, and the type
+        name is one of the type names.  Any other definition has the rules of its arguments marked
+        @ref DataProviderArgInfo::literal "literal": known before expansion (a field reference, a template reference
+        or an expression is refused), not a literal of another type than string where the type of the argument's
+        signature is a string type that does not accept it, valid in its encoding if a string, and one of the
+        @ref DataProviderArgInfo::allowed_values "allowed values" unless the argument accepts others.  An argument
+        that is not marked literal has no new rules.  The messages of the rules of a definition name the expression
+        as \a name gives it; those of the built-in rules name the built-in expression.  An allowed value is compared
+        strictly (with @ref logical_absolute_equality_operator "===").
+
+        When \a expressions is given and does not have the name, there are no issues; the DPQL parser and serializer
+        given the same expressions apply the rules of the built-in expressions to a name that they do not have, so
+        a caller that uses them with a map that lacks @ref DP_FUNC_FORMAT "format" or @ref DP_FUNC_IS_TYPE "is_type"
+        should check those names without the map.
+
+        @param name the name of the expression
+        @param args the arguments as they are written, before any template is expanded; an argument that is a list
+        is one argument
+        @param dynamic one flag for each argument, in the same order: @ref True if the argument is not known before
+        the expression is expanded (text with a template reference in it, a reference or a value computed later);
+        a field reference, a template reference (@ref DataProviderTemplateReference) or an expression in an argument
+        that must be a literal is refused also when its flag is @ref False
+        @param expressions the expressions where the name is looked up, if not the application's and the built-in
+        ones
+
+        @return the issues, at most one for each argument, in the order of the arguments, or an empty list if the
+        arguments follow the rules or the name is not known; an issue with the number of arguments (position -1) is
+        the only issue returned
+
+        @throw DATA-PROVIDER-EXPRESSION-ERROR \a dynamic does not have one flag for each argument; nothing is checked
+        @throw RUNTIME-TYPE-ERROR the definition of a custom expression of the application is not a
+        @ref DataProviderExpressionInfo hash; it is refused in the same way when it is validated
+
+        @since DataProvider 3.18
+    */
+    static list<hash<DataProviderArgIssue>> getLiteralArgIssues(string name, list<auto> args, list<bool> dynamic,
+            *hash<string, hash<DataProviderExpressionInfo>> expressions) {
+        if (dynamic.size() != args.size()) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("AbstractDataProvider::getLiteralArgIssues(): %d dynamic "
+                "flag%s given for %d argument%s; one flag is needed for each argument", dynamic.size(),
+                dynamic.size() == 1 ? "" : "s", args.size(), args.size() == 1 ? "" : "s");
+        }
+        if (AbstractDataProvider::isEncodingInvalid(name)) {
+            return ();
+        }
+        *string alias = OperatorAliasMap{name};
+        *hash<DataProviderExpressionInfo> info;
+        if (exists expressions) {
+            info = expressions{name} ?? (alias ? expressions{alias} : NOTHING);
+        } else {
+            # the definition that is validated and evaluated: see verifyGenericExpressionNode()
+            *hash<auto> impl;
+            if (*hash<auto> custom_map = get_app_registry("dp-custom-expressions")) {
+                impl = custom_map{name};
+            }
+            if (!impl) {
+                impl = AbstractDataProvider::GenericExpressionImplementations{name}
+                    ?? AbstractDataProvider::GenericExpressionImplementations{alias};
+            }
+            if (!impl && extra_expression_implementations) {
+                impl = extra_expression_implementations{name} ?? extra_expression_implementations{alias};
+            }
+            info = impl.exp;
+        }
+        if (!info) {
+            return ();
+        }
+        return dp_literal_arg_issues(name, info, args, dynamic);
     }
 
     #! Pre-processes an expression tree for repeated evaluation
@@ -7338,6 +7601,10 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             *hash<string, AbstractDataField> fields) {
         hash<DataProviderExpressionInfo> expinfo = AbstractDataProvider::getExpression(role, exp.exp, expmap);
         AbstractDataProvider::verifyExpressionArgs(role, expinfo, caps, exp);
+        # arguments that must be written as literals (DataProvider 3.18)
+        if (*hash<DpLiteralArgIssue> issue = dp_definition_literal_arg_issue(exp.exp, expinfo, exp.args)) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", issue.msg;
+        }
         # verify the nested expressions in the arguments as well; a nested expression that the provider does not
         # have can be evaluated on the client for providers that support client-side filtering, so it must be known
         # for generic evaluation instead
@@ -7348,7 +7615,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
                 hash<DataProviderExpression> nested = cast<hash<DataProviderExpression>>(arg);
                 {
                     on_error rethrow $1.err, sprintf("%s (in an argument of expression %y)", $1.desc, exp.exp);
-                    if (expmap{nested.exp} || expmap{OperatorAliasMap{nested.exp}}) {
+                    if (!AbstractDataProvider::isEncodingInvalid(nested.exp)
+                        && (expmap{nested.exp} || expmap{OperatorAliasMap{nested.exp}})) {
                         AbstractDataProvider::verifyExpressionTree(role, expmap, caps, nested, fields);
                     } else {
                         AbstractDataProvider::verifyGenericExpressionTree(nested, fields);
@@ -7540,10 +7808,15 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @param fields the fields of the record that the expression is evaluated on, if known, to verify the types of
         field references
 
-        @throw DATA-PROVIDER-EXPRESSION-ERROR an expression is unknown, has too few or too many arguments, or has an
-        argument of a type that its argument position does not accept
+        An argument that the expression requires to be written as a literal must be one: the format string of
+        @ref DataProvider::DP_FUNC_FORMAT "format", with as many values as it takes, and the type name of
+        @ref DataProvider::DP_FUNC_IS_TYPE "is_type", which must be one of its type names.
 
-        @since DataProvider 3.9
+        @throw DATA-PROVIDER-EXPRESSION-ERROR an expression is unknown, has too few or too many arguments, has an
+        argument of a type that its argument position does not accept, or has an argument that must be written as a
+        literal and is not, or is not valid
+
+        @since DataProvider 3.9; DataProvider 3.18 arguments that must be written as literals
     */
     static verifyGenericExpression(hash<DataProviderExpression> exp, *hash<string, AbstractDataField> fields) {
         AbstractDataProvider::verifyGenericExpressionTree(exp, fields);
@@ -7578,6 +7851,11 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
 
     #! Verifies one expression for generic evaluation, without its nested expressions, and returns its definition
     private static *hash<DataProviderExpressionInfo> verifyGenericExpressionNode(hash<DataProviderExpression> exp) {
+        # a name that is not valid in its encoding is no expression, and cannot be looked up nor written (qore#9006)
+        if (AbstractDataProvider::isEncodingInvalid(exp.exp)) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("expression %s is unknown",
+                AbstractDataProvider::getErrorName(exp.exp));
+        }
         *hash<auto> impl;
         if (*hash<auto> custom_map = get_app_registry("dp-custom-expressions")) {
             impl = custom_map{exp.exp};
@@ -7586,16 +7864,23 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             impl = AbstractDataProvider::GenericExpressionImplementations{exp.exp}
                 ?? AbstractDataProvider::GenericExpressionImplementations{OperatorAliasMap{exp.exp}};
         }
-        if (!impl && ExtraExpressionImplementations) {
-            impl = ExtraExpressionImplementations{exp.exp}
-                ?? ExtraExpressionImplementations{OperatorAliasMap{exp.exp}};
+        if (!impl && extra_expression_implementations) {
+            impl = extra_expression_implementations{exp.exp}
+                ?? extra_expression_implementations{OperatorAliasMap{exp.exp}};
         }
         if (!impl) {
             throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("expression %y is unknown", exp.exp);
         }
         *hash<DataProviderExpressionInfo> info = impl.exp;
-        # an expression without an argument signature is not checked
-        if (!info || !exists info.args) {
+        if (!info) {
+            return;
+        }
+        # an expression without an argument signature is not checked, except for the arguments that its definition
+        # marks literal
+        if (!exists info.args) {
+            if (*hash<DpLiteralArgIssue> issue = dp_definition_literal_arg_issue(exp.exp, info, exp.args)) {
+                throw "DATA-PROVIDER-EXPRESSION-ERROR", issue.msg;
+            }
             return info;
         }
         int actual = exp.args.lsize();
@@ -7608,6 +7893,12 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         if (!info.varargs && actual > info.args.size()) {
             throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("expression %y accepts at most %d argument%s; got %d",
                 exp.exp, info.args.size(), info.args.size() == 1 ? "" : "s", actual);
+        }
+        # arguments that must be written as literals, such as the format string of the built-in format expression
+        # (DataProvider 3.18); an expression of the same name that an application defines has the rules of its
+        # definition: its arguments marked literal
+        if (*hash<DpLiteralArgIssue> issue = dp_definition_literal_arg_issue(exp.exp, info, exp.args)) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", issue.msg;
         }
         return info;
     }
@@ -7623,11 +7914,21 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         @param expected_type the type the expression should be compatible with
         @param exp the expression to process
 
-        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has an error; argument mismatch, type error, etc
+        @throw DATA-PROVIDER-EXPRESSION-ERROR the expression has an error; argument mismatch, type error, an
+        argument that must be written as a literal and is not (as with
+        @ref AbstractDataProvider::verifyGenericExpression()), etc
+
+        @since DataProvider 3.18 arguments that must be written as literals are verified
     */
     static verifyExpression(int role, hash<DataProviderExpressionInfo> expinfo, int caps,
             AbstractDataProviderType expected_type, hash<DataProviderExpression> exp) {
         AbstractDataProvider::verifyExpressionArgs(role, expinfo, caps, exp);
+        # arguments that must be written as literals, such as the format string of the built-in format expression
+        # (DataProvider 3.18); an expression of the same name that a data provider defines has the rules of its
+        # definition: its arguments marked literal
+        if (*hash<DpLiteralArgIssue> issue = dp_definition_literal_arg_issue(exp.exp, expinfo, exp.args)) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", issue.msg;
+        }
         if (!expected_type.isAssignableFrom(expinfo.return_type)) {
             throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("The expression %y gives %y, but %y is needed here.",
                 expinfo.name, expinfo.return_type.getName(), expected_type.getName());
@@ -7639,7 +7940,8 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             hash<DataProviderExpression> exp) {
         if (exp.args.lsize() > expinfo.args.size() && !expinfo.varargs) {
             throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("Value provided for expression %y has too many values "
-                "(%d); only max %d are accepted (%y)", expinfo.name, exp.args.lsize(), expinfo.args.size(), exp.args);
+                "(%d); only max %d are accepted (%s)", expinfo.name, exp.args.lsize(), expinfo.args.size(),
+                AbstractDataProvider::getErrorValue(exp.args));
         }
         map AbstractDataProvider::verifyExpressionArgValue(role, caps, expinfo, exp.args, $#), expinfo.args;
         if (exp.args.lsize() > expinfo.args.size()) {
@@ -7826,6 +8128,26 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         if (*string text = AbstractDataProvider::getValueText(value)) {
             return sprintf("%s %s", what, text);
         }
+        return AbstractDataProvider::getInvalidValueDesc(value);
+    }
+
+    #! Returns a value for an error message, as \c "%y" writes it, or a description of a value that cannot be written
+    /** Like getErrorValueDesc() without the word before the value, for a message that has its own
+
+        @param value the value
+
+        @return the value written with \c "%y" (ex: <tt>"x"</tt>), or, if the value is or holds a string that is not
+        valid in its encoding, <tt>a string that is not valid in its encoding</tt>, or for example <tt>a list that
+        holds a string that is not valid in its encoding</tt>
+
+        @since DataProvider 3.14
+    */
+    static string getErrorValue(auto value) {
+        return AbstractDataProvider::getValueText(value) ?? AbstractDataProvider::getInvalidValueDesc(value);
+    }
+
+    #! Returns the description of a value that cannot be written as valid text
+    private static string getInvalidValueDesc(auto value) {
         return value.typeCode() == NT_STRING
             ? "a string that is not valid in its encoding"
             : sprintf("%s %s that holds a string that is not valid in its encoding",
@@ -7856,7 +8178,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
         an option value can be a credential; the sanitizer of the C++ library, which escapes the invalid bytes and cuts
         the text for a log, does not apply.  Invalid UTF-8 does not raise when it is compared with a string in the same
         encoding, so a value that holds invalid UTF-8 equal byte for byte to an allowed value in UTF-8 is that
-        allowed value; compared with a string in another encoding it raises, and is not allowed.
+        allowed value.  Compared with a string in another encoding, a bare invalid string is not equal to it
+        without raising, but inside a list or a hash the comparison raises \c ENCODING-CONVERSION-ERROR, which makes
+        it not allowed as well.
 
         @param value the value to compare
         @param allowed the allowed value
@@ -9528,7 +9852,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             # example data always being available (e.g. design-time Qog/FSM
             # simulation of exec-search states).
             LoggerWrapper::debug("Failed to retrieve example row; returning generated data: %s",
-                get_exception_string(ex));
+                log_get_masked_exception_string(ex));
         }
         *hash<string, AbstractDataField> rec = getRecordTypeImpl();
         return rec ? generateExampleData(rec) : {};
@@ -10113,6 +10437,183 @@ list<string> fields = AbstractDataProvider::parseFieldList(
             }
         }
         return result;
+    }
+
+    #! Masks a file-path password in an error message, returning \c "<masked>" if the message cannot be checked safely
+    /** Shared by file-reading data providers (such as the NDJSON and YAML document read data providers) so that a
+        path with userinfo password is masked in place only when the rest of the message does not repeat the password
+        (qore#8827, qore#9022).
+
+        The candidates are the text that the masking hid and its runs between \c ':', \c '@', \c '/', \c '?' and
+        \c '#'.  Each candidate is looked for in the rest of the message and in each part of the rest of the path
+        between those delimiters (such as a file name or a user name that repeats the password; a run whose normalized
+        form is a single letter or digit is not looked for there, as nearly every path holds one; the whole hidden text
+        is also looked for in the whole rest of the path, as a delimiter can split it there, and in the masked message
+        outside the masked text, where the end of the path and the text after it can join), both as it is (in
+        lower case) and in a normalized form (one percent-decoding pass, accents removed, lower case, ASCII letters and
+        digits only), which is also looked for in the normalized form of each part without the decoding, as the
+        decoding of a part can consume the start of a password that follows a \c '%' in it (as in \c "%41xyzW" for
+        the password \c "41xyzW").
+
+        @note Defence-in-depth limits: the normalized form applies a single percent-decoding pass and an ASCII-alnum
+        @ref Qore::zzz8stringzzz9::unaccent() "unaccent()" form without NFKC full-width folding, and candidates are
+        compared whole rather than as arbitrary substrings; double percent-encoding, full-width equivalents, or partial
+        repeats in non-path text (including a part of a password between percent-encoded delimiters) are not matched.
+
+        @param desc the original error message
+        @param path the file path whose password (if any) must be masked
+
+        @return the message as given if the path holds no password, the message with the path masked where it gives
+        it as is, or \c "<masked>" if the message gives the path in another form (for example with a NUL character
+        escaped), as the password cannot be found in it then, if the path is masked whole (as get_masked_url() masks a
+        path that the URL parser refuses), or if the rest of the message or the rest of the path may repeat the
+        password or cannot be decoded
+    */
+    private:hierarchy static string maskPathError(string desc, string path) {
+        string utf8;
+        try {
+            utf8 = convert_encoding(path, "UTF-8");
+        } catch () {
+            # a path that is not valid in its encoding cannot be checked
+            return "<masked>";
+        }
+        string masked = get_masked_url(utf8);
+        if (masked == utf8) {
+            return desc;
+        }
+        string text;
+        try {
+            text = convert_encoding(desc, "UTF-8");
+        } catch () {
+            return "<masked>";
+        }
+        # the message must give the path as is, so that the password is found in it
+        if (text.find(utf8) < 0) {
+            return "<masked>";
+        }
+        # a path that is masked whole, as one that the URL parser refuses (ex: one with an ambiguous authority),
+        # has no password that can be found in the rest of the message: the message is masked whole
+        if (masked == "<masked>") {
+            return "<masked>";
+        }
+        # ... and no other text that holds the password (a fail-safe): the text that the masking of the path hides,
+        # between the parts that the path and the masked path have in common at their start and their end
+        int len = min(utf8.length(), masked.length());
+        int pre = 0;
+        while (pre < len && utf8[pre] == masked[pre]) {
+            ++pre;
+        }
+        int suf = 0;
+        while (suf < (len - pre) && utf8[utf8.length() - suf - 1] == masked[masked.length() - suf - 1]) {
+            ++suf;
+        }
+        string hidden = utf8.substr(pre, utf8.length() - pre - suf);
+        # the message is not checked with get_masked_url(), as it is no URL: any text that the URL parser refuses,
+        # such as a message with the path's '/' before its ':' and its '@' (an ambiguous authority) or with a ':'
+        # that is not followed by a port, is "<masked>" for it (qore#8827)
+        # the rest of the path is checked as well, as another part of it (such as the user name or a file name) can
+        # give the password: each of its parts between the delimiters of the hidden text's runs, without the text
+        # that masking replaced, and the whole rest for the whole hidden text, which a delimiter can split there
+        string rest = utf8.substr(0, pre) + "/" + utf8.substr(utf8.length() - suf);
+        *list<*string> path_parts = (rest =~ x/([^:@\/?#]+)/g);
+        if (hidden.empty() || AbstractDataProvider::messageGivesSecret(text.split(utf8), hidden)
+            || (path_parts && AbstractDataProvider::messageGivesSecret(path_parts, hidden, 2))
+            || AbstractDataProvider::messageGivesSecret((rest,), hidden, MAXINT)) {
+            return "<masked>";
+        }
+        string result = replace(text, utf8, masked);
+        # the masked message must not give the whole hidden text where a part of the path and the text that the
+        # message gives right before or after the path join
+        if (AbstractDataProvider::messageGivesSecret(result.split("<masked>"), hidden, MAXINT)) {
+            return "<masked>";
+        }
+        return result;
+    }
+
+    #! Returns @ref True if a part of the message or of the rest of the path may give the hidden password
+    /** The candidates are the hidden text and each run of it between the delimiters \c ':', \c '@', \c '/',
+        \c '?' and \c '#' (the parser can read a longer span than the password, such as up to a later \c '@').
+        Each candidate is looked for in each message part in lower case as it is, and its normalized form (single
+        percent-decoding, accent removal, lower case, ASCII letters and digits only) in the normalized form of each
+        part, with and without the percent-decoding and decoded from the character after each \c '%' in it: the
+        decoding of a part can consume the start of a candidate that follows a \c '%' in it, so the normalized
+        comparison alone does not find it.  A candidate without such
+        letters or digits cannot be compared and fails closed to @ref True; any decoding error (such as an invalid
+        percent sequence) also fails closed to @ref True.
+
+        @param parts the parts of the message outside the occurrences of the path, or the parts of the rest of the path
+        between the delimiters
+        @param hidden the text that the masking of the path hid; not empty
+        @param min_run the length that the compare form of a run of the hidden text (not the whole hidden text)
+        must have at least to be looked for; the parts of the rest of the path are checked with 2, as nearly every
+        path holds a single letter or digit, and the whole rest with \c MAXINT, for the whole
+        hidden text only
+
+        @return @ref True if a part may give the password or if it cannot be checked
+    */
+    private:internal static bool messageGivesSecret(list<string> parts, string hidden, int min_run = 0) {
+        try {
+            list<string> cands = (hidden,);
+            *list<*string> hidden_runs = (hidden =~ x/([^:@\/?#]+)/g);
+            if (hidden_runs) {
+                cands += hidden_runs;
+            }
+            # each part in lower case as it is, in its compare form, and in its compare form without the decoding,
+            # as the decoding of a part can consume the start of a candidate that follows a '%' in it
+            list<hash<auto>> forms = map ("lwr": $1.lwr(), "cmp": AbstractDataProvider::getCompareForm($1),
+                "raw": AbstractDataProvider::getCompareForm($1, False),
+                "shifted": AbstractDataProvider::getShiftedCompareForms($1)), parts;
+            foreach string c in (cands) {
+                if (c.empty()) {
+                    continue;
+                }
+                string cmp = AbstractDataProvider::getCompareForm(c);
+                if (cmp.empty()) {
+                    return True;
+                }
+                if ($# && cmp.length() < min_run) {
+                    continue;
+                }
+                string lwr = c.lwr();
+                foreach hash<auto> f in (forms) {
+                    if (f.lwr.find(lwr) >= 0 || f.cmp.find(cmp) >= 0 || f.raw.find(cmp) >= 0) {
+                        return True;
+                    }
+                    if (f.shifted && (select f.shifted, $1.find(cmp) >= 0)) {
+                        return True;
+                    }
+                }
+            }
+            return False;
+        } catch () {
+            # a text that cannot be decoded or compared is taken to give the password
+            return True;
+        }
+    }
+
+    #! Returns the compare forms of a text decoded from the character after each \c '%' in it, as the decoding of
+    #! the whole text can consume the start of a password that follows a \c '%' and decode the rest of it
+    private:internal static list<string> getShiftedCompareForms(string str) {
+        list<string> rv = ();
+        int i = -1;
+        while ((i = str.find("%", i + 1)) >= 0 && (i + 1) < str.length()) {
+            string tail = str.substr(i + 1);
+            try {
+                rv += AbstractDataProvider::getCompareForm(tail);
+            } catch () {
+                # a shift into an encoded multi-byte character cannot be decoded: compared without the decoding
+                rv += AbstractDataProvider::getCompareForm(tail, False);
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the form of a text in which messageGivesSecret() compares it: percent-decoded (unless @p decode is
+    #! @ref False), without accents, in lower case and with only ASCII letters and digits
+    private:internal static string getCompareForm(string str, bool decode = True) {
+        string rv = (decode ? decode_url(str) : str).unaccent().lwr();
+        rv =~ s/[^a-z0-9]//g;
+        return rv;
     }
 }
 }

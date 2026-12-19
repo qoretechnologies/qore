@@ -77,7 +77,7 @@ namespace {
     the ordinary path otherwise, as for a module call, which needs the runtime parse options override of the
     crossing.
 */
-class QoreAOTBuiltinCallFrame final : public QoreStackLocation {
+class QoreAOTBuiltinCallFrame final : public QoreInternalStackLocation {
 public:
     QoreAOTBuiltinCallFrame(RuntimeConfig& rc, const std::string& call_name,
             const AbstractQoreFunctionVariant& variant, QoreProgram* pgm_ctx, ExceptionSink* xsink)
@@ -147,6 +147,10 @@ public:
     }
 
     QoreProgram* getProgram() const override {
+        return pgm;
+    }
+
+    const QoreProgram* getCodeProgram() const override {
         return pgm;
     }
 

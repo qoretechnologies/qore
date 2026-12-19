@@ -87,6 +87,12 @@ class FailingSubmitController inherits HttpAsyncSocketIoController {
     constructor(AsyncSocketIoController ctrl, *LoggerInterface logger) : HttpAsyncSocketIoController(ctrl, logger) {
     }
 
+    #! returns True if the listener with the given hash is registered
+    bool hasListener(string owner) {
+        AutoReadLock al(m);
+        return listeners.hasKey(owner);
+    }
+
     #! the number of accept operations that are counted for a listener
     int getAcceptCount(string owner) {
         AutoReadLock al(m);
@@ -123,11 +129,20 @@ class FailingSubmitController inherits HttpAsyncSocketIoController {
 #! a server whose code deletes its async target
 class TargetDroppingServer inherits HttpServer {
     constructor(hash<HttpServerOptionInfo> opts, bool failing_submit = False) : HttpServer(opts) {
-        if (failing_submit) {
-            asyncIo.stop();
-            asyncIo = new FailingSubmitController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger);
-            asyncIo.start();
-        }
+        asyncIo.stop();
+        asyncIo = new FailingSubmitController(AsyncSocketIo::getGlobalAsyncIoController(), opts.logger);
+        asyncIo.start();
+    }
+
+    #! returns the listener object (a Socket) for the given ID so tests can verify socket close directly
+    HttpListener getListenerObject(int id) {
+        AutoGate ag(lm);
+        return listeners{id};
+    }
+
+    #! returns the async I/O controller for inspecting listener registration and accept state
+    FailingSubmitController getController() {
+        return cast<FailingSubmitController>(asyncIo);
     }
 
     #! hands the controller an accept of the listener with the given ID that failed while its listening socket was not
@@ -221,10 +236,12 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         StopCapture cap = s.capture;
         int id = s.ids[0];
         hash<auto> info = srv.getListeners(){id};
+        HttpListener l = srv.getListenerObject(id);
+        assertListenerOpen(srv, l, id);
         assertEq("HTTP/1.1 200 OK", get(s.ports[0]), "the listener serves before the target is deleted");
 
         srv.dropTarget();
-        checkStopped(srv, cap, id, s.ports[0], info);
+        checkStopped(srv, cap, id, s.ports[0], info, l);
         # the other listener of the server, which accepted no connection since, was not stopped
         assertTrue(srv.getListeners().hasKey(s.ids[1]), "the other listener is still listed");
     }
@@ -238,7 +255,8 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         on_exit srv.stop();
         StopCapture cap = s.capture;
         int id = s.ids[0];
-        hash<auto> info = srv.getListeners(){id};
+        HttpListener l = srv.getListenerObject(id);
+        assertListenerOpen(srv, l, id);
         assertEq("HTTP/1.1 200 OK", get(s.ports[0]), "the listener serves before its accepts are stopped");
 
         srv.failAcceptAsDeleted(id);
@@ -246,8 +264,7 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         assertRegex(sprintf("listener %d .*: its listening socket was deleted", id), msg, "the server logs the stop");
         # a stop by the application waits for the server's stop of the listener, and raises no error
         srv.stopListenerID(id);
-        assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
-        assertRegex("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
+        assertListenerClosed(srv, srv.getController(), l, id);
         assertEq(1, cap.controller_stops.size(), "the controller logs the stop once");
 
         # the other listener serves on
@@ -289,6 +306,8 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         on_exit srv.stop();
         StopCapture cap = s.capture;
         int id = s.ids[0];
+        HttpListener l = srv.getListenerObject(id);
+        assertListenerOpen(srv, l, id);
         assertEq("HTTP/1.1 200 OK", get(s.ports[0]), "the listener serves before its submissions fail");
 
         srv.failSubmissions(id);
@@ -299,8 +318,7 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
             "the server logs the stop");
         # a stop by the application waits for the server's stop of the listener, and raises no error
         srv.stopListenerID(id);
-        assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
-        assertRegex("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
+        assertListenerClosed(srv, srv.getController(), l, id);
         assertEq(1, cap.submit_stops.size(), "the controller logs the stop once");
         assertRegex("ASYNC-IO-ERROR: cannot submit task", cap.submit_stops.get(HangGuard),
             "with the error of the submission");
@@ -362,6 +380,8 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         on_exit srv.stop();
         StopCapture cap = s.capture;
         int id = s.ids[0];
+        HttpListener l = srv.getListenerObject(id);
+        assertListenerOpen(srv, l, id);
         assertEq("HTTP/1.1 200 OK", get(s.ports[0]), "the listener serves before its accepts are stopped");
 
         cap.raise_on = "accepts no new connections";
@@ -382,8 +402,7 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         assertRegex(sprintf("listener %d .*: %s", id, StopPaths{path}), msg, "the server is told and logs the stop");
         # a stop by the application waits for the server's stop of the listener, and raises no error
         srv.stopListenerID(id);
-        assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
-        assertRegex("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
+        assertListenerClosed(srv, srv.getController(), l, id);
         assertEq(0, cap.server_stops.size(), "the server logs the stop once");
         cap.raise_on = NOTHING;
 
@@ -402,6 +421,8 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         on_exit srv.stop();
         StopCapture cap = s.capture;
         int id = s.ids[0];
+        HttpListener l = srv.getListenerObject(id);
+        assertListenerOpen(srv, l, id);
         assertEq("HTTP/1.1 200 OK", get(s.ports[0]), "the listener serves before its accepts are stopped");
 
         cap.raise_on = "is stopped: the async I/O controller stopped accepting on it";
@@ -420,8 +441,7 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         }();
         assertEq(True, stopped.get(HangGuard), "the stop of the listener ends");
         cap.raise_on = NOTHING;
-        assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
-        assertRegex("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
+        assertListenerClosed(srv, srv.getController(), l, id);
         assertEq(0, cap.server_stops.size(), "the server logs the stop once");
 
         # the other listener serves on, with its accept operations
@@ -435,10 +455,12 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         on_exit srv.stop();
         int id = s.ids[0];
         hash<auto> info = srv.getListeners(){id};
+        HttpListener l = srv.getListenerObject(id);
+        assertListenerOpen(srv, l, id);
         assertEq("HTTP/1.1 200 OK", get(s.ports[0]), "the listener serves before the target is deleted");
 
         srv.dropTarget();
-        checkStopped(srv, s.capture, id, s.ports[0], info);
+        checkStopped(srv, s.capture, id, s.ports[0], info, l);
         assertEq({}, srv.getListeners(), "the server has no listener left");
     }
 
@@ -458,6 +480,9 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         }
         StopCapture cap = s.capture;
         int id = s.ids[0];
+        HttpListener l = srv.getListenerObject(id);
+        FailingSubmitController ctl = srv.getController();
+        assertListenerOpen(srv, l, id);
 
         # the thread that stops the listener waits in its hook until the stop of the server waits for it
         Queue in_thread();
@@ -524,7 +549,7 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         if (!destroy) {
             assertEq({}, srv.getListeners(), "the server has no listener left");
         }
-        assertRegex("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
+        assertListenerClosed(srv, ctl, l, id, destroy);
     }
 
     #! an error of the thread that stops a listener stopped by the controller is logged, and the listener can be
@@ -648,6 +673,8 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         on_exit srv.stop();
         StopCapture cap = s.capture;
         int id = s.ids[0];
+        HttpListener l = srv.getListenerObject(id);
+        assertListenerOpen(srv, l, id);
         assertEq("HTTP/1.1 200 OK", get(s.ports[0]), "the listener serves before simulated listener stop bg failure");
 
         call_static_method("HttpServer::HttpServer", "dbgSetControllerStopBgFailHook",
@@ -684,8 +711,7 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         }();
         assertEq(True, app_stopped.get(HangGuard),
             "stopListenerID() completes without hanging after reservation release");
-        assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
-        assertRegex("SOCKET-CONNECT-ERROR", get(s.ports[0]), "the listening socket is closed");
+        assertListenerClosed(srv, srv.getController(), l, id);
         # no APPENDER-ERROR escaped stopListenerStoppedByController() into controllerStopThread()'s catch
         assertEq(0, cap.stop_errors.size(), "no logger error escaped to controllerStopThread()");
         assertEq(0, cap.listener_stop_errors.size(), "the listener stop error is logged once");
@@ -695,8 +721,32 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         assertEq("HTTP/1.1 200 OK", get(s.ports[1]), "the other listener serves on");
     }
 
+    #! verifies the precondition that the listener and its listening socket are live before a stop
+    private assertListenerOpen(TargetDroppingServer srv, HttpListener l, int id) {
+        assertTrue(l.isOpen(), "the listening socket is open before stop");
+        assertFalse(l.isStopped(), "the listener is running before stop");
+        assertTrue(srv.getListeners().hasKey(id), "the server lists the listener before stop");
+        assertTrue(srv.getController().hasListener(l.uniqueHash()), "the controller lists the listener before stop");
+        assertGt(0, srv.getController().getAcceptCount(l.uniqueHash()),
+            "the controller has active accept operations before stop");
+    }
+
+    #! verifies the listening socket was actually closed and the listener removed from server and controller
+    private assertListenerClosed(*TargetDroppingServer srv, FailingSubmitController ctl, HttpListener l, int id,
+            bool destroyed = False) {
+        assertFalse(l.isOpen(), "the listening socket is closed");
+        assertThrows("SOCKET-NOT-OPEN", \l.getSocketInfo());
+        assertTrue(l.isStopped(), "the listener is stopped");
+        if (!destroyed) {
+            assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
+        }
+        assertFalse(ctl.hasListener(l.uniqueHash()), "the controller no longer lists the listener");
+        assertEq(0, ctl.getAcceptCount(l.uniqueHash()), "the controller holds no accept operations for the listener");
+    }
+
     #! checks the stop of a listener by the controller and the server
-    private checkStopped(TargetDroppingServer srv, StopCapture cap, int id, int port, hash<auto> info) {
+    private checkStopped(TargetDroppingServer srv, StopCapture cap, int id, int port, hash<auto> info,
+            HttpListener l) {
         # the accept of this connection finds the target deleted: the controller stops the listener's accepts (its
         # listening socket is closed first) and closes the connection without a response
         assertNeq("HTTP/1.1 200 OK", get(port), "the connection is not served");
@@ -705,8 +755,7 @@ class HttpServerControllerStoppedListenerTest inherits QUnit::Test {
         assertRegex(sprintf("listener %d .*: its async target was deleted", id), msg, "the server logs the stop");
         # a stop by the application waits for the server's stop of the listener, and raises no error
         srv.stopListenerID(id);
-        assertFalse(srv.getListeners().hasKey(id), "the server no longer lists the listener");
-        assertRegex("SOCKET-CONNECT-ERROR", get(port), "the listening socket is closed");
+        assertListenerClosed(srv, srv.getController(), l, id);
         # later stops of the listener do nothing
         srv.stopListenerID(id);
         srv.stopListenerIDNoWait(id);

@@ -57,6 +57,20 @@ class qore_class_private;
 class QoreProgram;
 struct QoreTypeOwnerGroup;
 
+#ifdef DEBUG
+//! Takes \a m, the lock of the namespace of the class, hashdecl or enum \a name, for namespaceDeleted(), which the
+//! root namespace of a Program calls before it destroys its namespace tree (qore#8591)
+/** If another thread holds the lock (a reader of the namespace in another thread, or a declaration whose lock is the
+    same lock stripe), point 19 of qore_dbg_set_decl_path_hook() is reached with no lock held before it waits for it;
+    debug builds only
+*/
+DLLLOCAL void qore_decl_ns_clear_lock(std::mutex& m, const char* name);
+#else
+DLLLOCAL inline void qore_decl_ns_clear_lock(std::mutex& m, const char*) {
+    m.lock();
+}
+#endif
+
 //! A class, hashdecl or enum declaration, whose types can be named after it is destroyed (issue #5790)
 /** A value or an object refers to the declaration of its own type with a reference, but its types are also named
     with plain pointers: by a derived type built on them (\c list<*Foo>, \c Box<*Foo>, \c hash<string, Foo>,
@@ -143,7 +157,8 @@ static constexpr size_t QORE_TYPE_REF_SLOTS = 4096 / sizeof(QoreTypeRefShard);
 typedef std::array<uint64_t, 2 * QORE_TYPE_REF_SHARDS> QoreTypeRefCounts;
 
 //! the offset of the shard of the current thread in the arena (its shard * QORE_TYPE_REF_SLOTS), -1 until assigned
-DLLLOCAL extern thread_local ptrdiff_t qore_type_ref_shard_offset;
+// Expose constant initialization to Clang in translation units that use the hidden TLS symbol.
+DLLLOCAL extern thread_local constinit ptrdiff_t qore_type_ref_shard_offset;
 //! Assigns the current thread its shard (round robin) and returns its offset (issue #6419)
 DLLLOCAL ptrdiff_t qore_assign_type_ref_shard();
 
@@ -237,18 +252,21 @@ public:
     //! the binary module declarations that they name directly or through compound types (qore_type_owner_add_name())
     DLLLOCAL virtual void getTypeOwnerNames(std::vector<QoreTypeOwner*>& names) const = 0;
 
-    //! Returns the namespace of the declaration, or nullptr if it has none (anymore)
-    /** Its root namespace tells the Program that owns a declaration that a binary module added to a Program
-        (qore_type_owner_take_runtime_refs(), qore#7680)
-    */
-    DLLLOCAL virtual const qore_ns_private* getTypeOwnerNamespace() const = 0;
-
     //! Returns the Program that owns the namespace of the declaration, or nullptr if it has none (anymore) or one that
     //! no Program owns
     /** The namespace of a class is not dereferenced, as the Program that owns it can destroy it in another thread
         (qore#8155)
     */
     DLLLOCAL virtual const QoreProgram* getTypeOwnerProgram() const = 0;
+
+    //! Returns the ID of the Program that owns the namespace of the declaration, or 0 if it has none (anymore) or one
+    //! that no Program owns
+    /** Read under the lock of the namespace of a hashdecl or an enum; for a class, the ID of its cached namespace owner
+        (qore_class_private::getNamespaceOwner()), whose namespace is not dereferenced.  An ID is not reused, unlike the
+        address of a deleted Program: a thread unknown to Qore, which cannot keep the Program from being freed, compares
+        IDs (qore_type_owner_take_runtime_refs(), qore#8866)
+    */
+    DLLLOCAL virtual qore_program_id_t getTypeOwnerProgramId() const = 0;
 
     //! Adds the declarations that this one holds a reference to beyond the names (type_owner_refs): the base classes
     //! of a class, the source of an imported class, the parent and the source of a hashdecl
@@ -318,7 +336,9 @@ public:
         a binary module added to a Program, the import copy of a builtin class, an instance of such a generic hashdecl;
         qore_type_owner_take_runtime_refs()): the other Program can be deleted first, and its declarations are freed
         with it unless something references them.  The declarations of its own Program are left to its
-        QoreTypeOwnerBatch, which decides them together
+        QoreTypeOwnerBatch, which decides them together; an instance of a generic hashdecl made on a thread unknown to
+        Qore tells them by the ID of the Program (qore#8866).  Once its Program has been deleted, a declaration
+        references what it names
     */
     std::vector<QoreTypeOwner*> type_owner_xrefs;
     //! true if the references of qore_type_owner_take_runtime_refs() could not be taken (an allocation failed) and are
@@ -375,6 +395,11 @@ public:
     bool type_owner_unfreeable = false;
     //! true once the declaration is being freed after its retirement (qore_type_owner_released() returns false)
     bool type_owner_freeing = false;
+    //! true once its retirement has taken the retired derived types recorded as naming it; guarded by the type lock
+    /** A retired derived type found to name it afterwards is orphaned from it at once by the thread that finds it
+        (issue #8442)
+    */
+    bool type_owner_naming_taken = false;
     //! the tombstone of the declaration once it has been made, guarded by the tombstone registry's lock
     /** Made while the declaration and what it names are alive (QoreTypeOwnerBatch), so that a later lookup does not
         read what can have been freed since
@@ -404,14 +429,43 @@ public:
 //! Returns the Program that owns the namespace \a ns, or nullptr (see QoreTypeOwner::getTypeOwnerProgram())
 DLLLOCAL const QoreProgram* qore_type_owner_ns_program(const qore_ns_private* ns);
 
-//! Returns the Program that owns the namespace of a declaration (see QoreTypeOwner::getTypeOwnerProgram())
+//! Returns the Program that owns the namespace of a hashdecl or an enum (see QoreTypeOwner::getTypeOwnerProgram())
+/** Read under the lock of the declaration's namespace, which the Program that owns it takes to clear it before it is
+    destroyed (qore#8591)
+*/
 template <class T>
 const QoreProgram* qore_type_owner_program(const T* owner) {
-    return qore_type_owner_ns_program(owner->getTypeOwnerNamespace());
+    const QoreProgram* pgm = nullptr;
+    owner->withNamespaceLocked([&pgm](const qore_ns_private& n) {
+        pgm = qore_type_owner_ns_program(&n);
+    });
+    return pgm;
 }
 
 //! Returns the Program that owns the namespace of a class, which is not dereferenced (qore#8155)
 DLLLOCAL const QoreProgram* qore_type_owner_program(const qore_class_private* owner);
+
+//! Returns the ID of the Program that owns the namespace \a ns, or 0 (see QoreTypeOwner::getTypeOwnerProgramId())
+/** Called under the lock of the namespace of a declaration, which the Program that owns the namespace takes to clear it
+    before the Program is freed (qore#8866)
+*/
+DLLLOCAL qore_program_id_t qore_type_owner_ns_program_id(const qore_ns_private* ns);
+
+//! Returns the ID of the Program that owns the namespace of a hashdecl or an enum (see
+//! QoreTypeOwner::getTypeOwnerProgramId())
+/** Read under the lock of the declaration's namespace, as qore_type_owner_program() (qore#8866)
+*/
+template <class T>
+qore_program_id_t qore_type_owner_program_id(const T* owner) {
+    qore_program_id_t id = 0;
+    owner->withNamespaceLocked([&id](const qore_ns_private& n) {
+        id = qore_type_owner_ns_program_id(&n);
+    });
+    return id;
+}
+
+//! Returns the ID of the Program that owns the namespace of a class, which is not dereferenced (qore#8866)
+DLLLOCAL qore_program_id_t qore_type_owner_program_id(const qore_class_private* owner);
 
 template <class T>
 class QoreTypeOwnerOf : public QoreTypeOwner {
@@ -467,12 +521,12 @@ public:
         owner->getTypeOwnerHeldRefs(refs);
     }
 
-    DLLLOCAL virtual const qore_ns_private* getTypeOwnerNamespace() const {
-        return owner->getTypeOwnerNamespace();
-    }
-
     DLLLOCAL virtual const QoreProgram* getTypeOwnerProgram() const {
         return qore_type_owner_program(owner);
+    }
+
+    DLLLOCAL virtual qore_program_id_t getTypeOwnerProgramId() const {
+        return qore_type_owner_program_id(owner);
     }
 
     DLLLOCAL virtual void getTypeOwnerCachedDecls(std::vector<QoreTypeOwner*>& owners) const {
@@ -546,10 +600,16 @@ DLLLOCAL void qore_upgrade_program_local_derived_types(const type_vec_t& marked_
     be complete when it becomes mortal: a method or member added to it later is not walked for them.  Called under the
     runtime namespace write lock of \a root, if any; takes the type lock
 
+    @param owners the declarations
+    @param root the root namespace of a Program, whose declarations are not referenced, or nullptr
+    @param own_pgm_id with no \a root, the ID of the Program whose declarations are not referenced, or 0: the Program
+    that owns the namespace of an instance of a generic hashdecl made on a thread unknown to Qore, which cannot enter
+    the namespace to read its root (qore#8866)
+
     @return true if the references were taken (or nothing was to be taken), false if an allocation failed
 */
 DLLLOCAL bool qore_type_owner_take_runtime_refs(const std::vector<QoreTypeOwner*>& owners,
-        const qore_root_ns_private* root);
+        const qore_root_ns_private* root, qore_program_id_t own_pgm_id = 0);
 
 //! Flags the declarations of \a owners whose references of qore_type_owner_take_runtime_refs() are not taken as
 //! pending (QoreTypeOwner::type_owner_refs_pending) and returns the number flagged now; takes the type lock, does not
@@ -571,6 +631,10 @@ DLLLOCAL void qore_dbg_fail_next_runtime_refs(int count);
     cycle is unexpected
 */
 DLLLOCAL size_t qore_dbg_cross_program_cycle_count();
+
+//! Returns the number of declarations of other Programs that \a o references (QoreTypeOwner::type_owner_xrefs); takes
+//! the type lock (debug builds, qore#8866)
+DLLLOCAL size_t qore_dbg_type_owner_xrefs(const QoreTypeOwner* o);
 
 //! Returns the number of builtin declarations added at run time to a namespace that no Program owns (a module's or
 //! the static system namespace) that name a mortal declaration of a Program (debug builds, qore#7680)
@@ -673,6 +737,40 @@ private:
 //! Returns the number of declarations retired and not freed yet (see QoreTypeOwner)
 DLLLOCAL size_t qore_retired_type_owner_count();
 
+#ifdef DEBUG
+//! The points at which a debug hold can stop the retirement or free of declarations (issue #8442)
+enum QoreTypeRetirementHoldPoint : int {
+    //! a retirement, after the declaration was marked retired, before its purge
+    QTRH_RETIRED = 0,
+    //! a retirement, after its purge took the derived types, before they are orphaned
+    QTRH_PURGED = 1,
+    //! a retirement, after it orphaned its derived types that name other declarations, before it records them
+    QTRH_ORPHANED = 2,
+    //! the orphaning of derived types from declarations whose retirement took its record, before it orphans them
+    QTRH_LATE = 3,
+    //! qore_type_retirement_free(), after it read its candidates, before it reads the epochs of the threads
+    QTRH_FREE_CANDIDATES = 4,
+    //! the hand-off of derived types made immortal, after it orphaned them, before it records them
+    QTRH_IMMORTAL_ORPHANED = 5,
+    //! the hand-off of derived types made immortal, at its start, before it publishes its epoch
+    QTRH_IMMORTAL_START = 6,
+    QTRH_COUNT = 7,
+};
+
+//! Arms the hold at \a point for the thread \a tid (0: any thread), once; returns false for an unknown point
+DLLLOCAL bool qore_type_dbg_retirement_hold_arm(int point, int tid);
+//! Waits until a thread is held at \a point; returns false on timeout
+DLLLOCAL bool qore_type_dbg_retirement_hold_wait(int point, int64_t timeout_ms);
+//! Releases the thread held at \a point, if any, and disarms it; with \a done_timeout_ms > 0, waits until the
+//! thread completed what the point guards (QTRH_FREE_CANDIDATES: the free returned) and returns false on timeout
+DLLLOCAL bool qore_type_dbg_retirement_hold_release(int point, int64_t done_timeout_ms);
+//! Adds, for each class, hashdecl and enum spec of \a ti and of the element types of its complex specs (one level),
+//! whether it names a tombstone; the pointers are compared, not read
+/** The element types read must be derived types (a union, for example) or the types of tombstones, which are kept
+*/
+DLLLOCAL void qore_type_dbg_decl_spec_tombstones(const QoreTypeInfo* ti, std::vector<bool>& out, int depth = 0);
+#endif
+
 //! Counts the declarations and derived types kept until library cleanup, by kind, and the cache entries, for debug
 //! checks (issue #6419)
 DLLLOCAL void qore_type_retention_breakdown(std::map<std::string, int64_t>& out);
@@ -726,6 +824,17 @@ struct QoreTypeRetirementInfo {
     size_t tombstone_classes = 0;
     size_t tombstone_hashdecls = 0;
     size_t tombstone_enums = 0;
+    //! true if the next scan examines the retired declarations and the groups of survivors
+    //! (qore_type_retirement_pending) (qore#8923)
+    bool retirement_pending = false;
+    //! the number of cycle searches answered by the cached negative result (qore_free_retired_cycles()) (qore#8923)
+    int64_t neg_cycle_cache_hits = 0;
+    //! the number of cached negative results dropped because a derived type that blocked a declaration changed
+    //! (type_owner_neg_blockers_unchanged()) (qore#8923)
+    int64_t neg_cycle_cache_blocker_invalidations = 0;
+    //! the number of scans started (qore_type_retirement_free()); a scan whose number is a multiple of
+    //! QORE_TYPE_CYCLE_BLOCKER_CHECK_RATE checks the blockers of a cached negative result (qore#8923)
+    int64_t retirement_scans = 0;
 };
 
 //! Returns the bookkeeping of the retired declarations and derived types; the threads are scanned after the items are
@@ -738,9 +847,12 @@ DLLLOCAL void qore_type_retirement_info(QoreTypeRetirementInfo& info);
     Called after retirements, at the outermost exit of a thread from Qore code, at the end of a quiescent wait and by
     the debug hooks; a call made while one runs in the same thread does nothing.
 
+    @param drain_all if true, every group of survivors with holds that no sweep released yet is swept; otherwise a
+    scan sweeps such a group only once the scans since its last sweep pay for it (qore_drain_unswept_groups())
+
     @return the number of declarations freed
 */
-DLLLOCAL size_t qore_type_retirement_free();
+DLLLOCAL size_t qore_type_retirement_free(bool drain_all = false);
 
 //! Makes a mortal derived type immortal, with the mortal derived types that it is built on and caches, as an
 //! immortal type built on it does; returns true if \a ti was mortal (issue #6419)
@@ -761,6 +873,9 @@ DLLLOCAL void qore_dbg_hold_derived_deref(int tid);
 //! As qore_dbg_hold_derived_deref(), but the thread is held in Qore code with its published epoch, as a thread that
 //! releases a reference to a type that it still uses
 DLLLOCAL void qore_dbg_hold_derived_deref_in_code(int tid);
+//! As qore_dbg_hold_derived_deref(), but the thread is held before the release, after it read whether the type is
+//! retired (qore_deref_derived_type()), without a published epoch (qore#8923)
+DLLLOCAL void qore_dbg_hold_derived_deref_before_release(int tid);
 //! Waits until a thread is held by qore_dbg_hold_derived_deref(); returns false on timeout
 DLLLOCAL bool qore_dbg_wait_derived_deref_held(int timeout_ms);
 //! Releases the thread held by qore_dbg_hold_derived_deref() (or disarms the hold)
@@ -779,6 +894,46 @@ DLLLOCAL void qore_dbg_release_type_scan();
 //! Returns the minimum epoch of the threads in Qore code that the last scan held by qore_dbg_hold_type_scan() read
 //! (0: no thread was in Qore code)
 DLLLOCAL uint64_t qore_dbg_type_scan_held_min_epoch();
+//! the outcome of the publication of a negative result of the cycle search in a phase of a scan (qore#8923)
+enum qore_dbg_neg_publication_e : int {
+    //! not attempted: a guard other than the extra-reference latch failed, or the phase did not run
+    QDNP_NONE = 0,
+    //! published
+    QDNP_PUBLISHED = 1,
+    //! vetoed: a retired declaration had an extra reference at its eligibility read in this phase
+    QDNP_VETOED = 2,
+    //! vetoed in phase 2: a retired declaration had an extra reference at its eligibility read in phase 1
+    QDNP_VETOED_PHASE1 = 3,
+};
+//! the outcome of a reference injected by qore_dbg_inject_owner_ref() (qore#8923)
+struct DLLLOCAL QoreDbgOwnerRefInjection {
+    //! the phase that the reference was injected in: 0 = not injected
+    int fired_phase = 0;
+    //! the reference count of the declaration before the reference was taken (-1: not injected)
+    int count_before = -1;
+    //! the reference count of the declaration while the reference was held (-1: not injected)
+    int count_during = -1;
+    //! the reference count of the declaration after the reference was released (-1: not injected)
+    int count_after = -1;
+    //! the outcome of the publications of the scan that injected it
+    qore_dbg_neg_publication_e phase1 = QDNP_NONE;
+    qore_dbg_neg_publication_e phase2 = QDNP_NONE;
+};
+//! the longest type name that qore_dbg_inject_owner_ref() accepts, in bytes
+#define QORE_DBG_INJECT_TYPE_NAME_MAX 255
+//! Makes the calling thread take a second reference to the retired declaration whose type is named \a type_name (that
+//! holds its retirement reference) in the eligibility pass of phase \a phase (1 or 2) of the cycle search of its next
+//! scan that examines it, before the pass reads its reference count, and release it after the pass is done with it and
+//! before anything is published; one shot; nothing waits (qore#8923); returns false (and arms nothing) if the name,
+//! of \a len bytes, is longer than QORE_DBG_INJECT_TYPE_NAME_MAX or contains a NUL character; the calling thread is
+//! then disarmed and its last outcome reset, as by qore_dbg_inject_owner_ref_reset()
+DLLLOCAL bool qore_dbg_inject_owner_ref(const char* type_name, size_t len, int phase);
+//! Disarms qore_dbg_inject_owner_ref() in the calling thread and resets its last outcome (qore#8923)
+DLLLOCAL void qore_dbg_inject_owner_ref_reset();
+//! Disarms qore_dbg_inject_owner_ref() in the calling thread
+DLLLOCAL void qore_dbg_inject_owner_ref_clear();
+//! Returns the outcome of the last reference injected by qore_dbg_inject_owner_ref() in the calling thread
+DLLLOCAL QoreDbgOwnerRefInjection qore_dbg_inject_owner_ref_result();
 //! Makes the \a n th allocation of the collection of the types that a type made immortal keeps fail with
 //! std::bad_alloc in the calling thread (0: off; the allocations of other threads are not counted); returns the
 //! previous countdown
@@ -801,8 +956,20 @@ enum qore_retirement_alloc_point_e : int {
     //! QoreGenericCacheRegistry::evict(): the collection of the caches to evict, which leaves the eviction
     //! incomplete (only when a cache has an entry)
     QRAP_CACHE_EVICT = 7,
+    //! qore_free_retired_cycles(): phase 1 cycle search / snapshot container allocation (qore#8923)
+    QRAP_CYCLE_PHASE1 = 8,
+    //! qore_free_retired_cycles(): phase 2 cycle search / dead-type container allocation (qore#8923)
+    QRAP_CYCLE_PHASE2 = 9,
+    //! type_owner_group_sweep(): the lists of the members kept and released, allocated before the group is changed
+    //! (qore#8923)
+    QRAP_GROUP_SWEEP = 10,
+    //! type_owner_collect_group(): the list of the holds released, allocated before the group is changed (qore#8923)
+    QRAP_GROUP_COLLECT = 11,
+    //! type_owner_release(): the append to the queue of the releases of the calling thread while it drains it
+    //! (qore#8923)
+    QRAP_RELEASE_QUEUE = 12,
     //! the number of the points plus one: a point is from 1 to QRAP_COUNT - 1
-    QRAP_COUNT = 8,
+    QRAP_COUNT = 13,
 };
 
 //! Makes the \a n th next pass of the calling thread through \a point fail with std::bad_alloc (\a n 0: off); one

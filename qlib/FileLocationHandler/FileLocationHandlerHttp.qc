@@ -67,7 +67,8 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
         option, which bounds every request of the manager), \c timeout (in milliseconds), and \c encoding_passthru
 
         @throw LOCATION-ERROR \a client is neither an \c HTTPClient nor a connection manager, or no URL was given
-        for a connection manager
+        for a connection manager; \c error_passthru, \c redirect_passthru or \c encoding_passthru is
+        not a boolean value (see @ref filelocationhandler_bool_options)
 
         @note When bound, the location is a URI path on the client's target rather than a URL, and the handler
         neither changes nor closes the client
@@ -104,19 +105,26 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                 client.className());
         }
         if (*hash<auto> unknown = opts - (keys BoundManagerOpts)) {
-            throw "LOCATION-ERROR", sprintf("unsupported request option(s) %y; supported options: %y", keys unknown,
-                keys BoundManagerOpts);
+            # the keys are written with location_error_text(): a key that is not valid in its encoding cannot be
+            # written (qore#9006)
+            throw "LOCATION-ERROR", sprintf("unsupported request option(s) %s; supported options: %y",
+                location_error_text(keys unknown), keys BoundManagerOpts);
         }
         bound_mgr = client;
         hash<UrlInfo> url_info = parse_url(url);
+        # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+        # the bool request options are read only as boolean values, as the options of a location (qore#8909)
         bound_info = HttpIoSupport::getRequestInfo(url, <HttpIoRequestInfo>{
             "headers": opts.headers ?? {},
-            "error_passthru": opts.error_passthru.toBool(),
-            "redirect_passthru": opts.redirect_passthru.toBool(),
-            "encoding_passthru": opts.encoding_passthru.toBool(),
+            "error_passthru": exists opts.error_passthru
+                && location_bool_option(url, "error_passthru", opts.error_passthru),
+            "redirect_passthru": exists opts.redirect_passthru
+                && location_bool_option(url, "redirect_passthru", opts.redirect_passthru),
+            "encoding_passthru": exists opts.encoding_passthru
+                && location_bool_option(url, "encoding_passthru", opts.encoding_passthru),
             "max_redirects": opts.max_redirects ?? HttpIoSupport::DefaultMaxRedirects,
             "timeout": opts.timeout ?? client.getRequestTimeout(),
-        }, url_info.username, url_info.password);
+        }, decode_url_userinfo(url_info.username), decode_url_userinfo(url_info.password, True));
     }
 
     #! Returns @ref True if this handler is bound to an already-configured client
@@ -746,17 +754,22 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                 throw "LOCATION-ERROR", sprintf("HTTP location %y missing URI path",
                     AbstractFileLocationHandler::removeUserInfo(url));
             }
+            # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+            # the bool options are read only as boolean values (qore#8909)
             info = HttpIoSupport::getRequestInfo(url, <HttpIoRequestInfo>{
                 "headers": {},
-                "error_passthru": opts.error_passthru.toBool(),
-                "redirect_passthru": opts.redirect_passthru.toBool(),
-                "encoding_passthru": opts.encoding_passthru.toBool(),
+                "error_passthru": exists opts.error_passthru
+                    && location_bool_option(url, "error_passthru", opts.error_passthru),
+                "redirect_passthru": exists opts.redirect_passthru
+                    && location_bool_option(url, "redirect_passthru", opts.redirect_passthru),
+                "encoding_passthru": exists opts.encoding_passthru
+                    && location_bool_option(url, "encoding_passthru", opts.encoding_passthru),
                 "max_redirects": HttpIoSupport::DefaultMaxRedirects,
                 "timeout": opts.timeout ?? HttpIoSupport::DefaultTimeout,
                 "mgr_opts": opts{"connect_timeout", "timeout", "http_version", "proxy", "ssl_verify_cert",
                     "ssl_pinned_cert", "ssl_cert_data", "ssl_cert_path", "ssl_key_data", "ssl_key_path",
                     "ssl_key_password", "max_response_body_size"},
-            }, url_info.username, url_info.password);
+            }, decode_url_userinfo(url_info.username), decode_url_userinfo(url_info.password, True));
             info.path = HttpIoSupport::encodeRequestTarget(info.path);
         }
         info.method = opts.method ? opts.method.upr() : default_method;
@@ -1018,10 +1031,13 @@ class HttpIoSupport {
     */
     static object createManager(*hash<auto> opts) {
         load_module(ModuleName);
-        *string protocol = ProtocolMap{opts.http_version ?? "auto"};
+        # a string that is not valid in its encoding is no version: it cannot be looked up (UTF-16) nor written
+        # (qore#9006)
+        *string protocol = (opts.http_version.typeCode() == NT_STRING && !opts.http_version.isEncodingValid())
+            ? NOTHING : ProtocolMap{opts.http_version ?? "auto"};
         if (!protocol) {
-            throw "LOCATION-ERROR", sprintf("invalid http_version %y; expecting one of: %y", opts.http_version,
-                keys ProtocolMap);
+            throw "LOCATION-ERROR", sprintf("invalid http_version %s; expecting one of: %y",
+                location_error_text(opts.http_version), keys ProtocolMap);
         }
         hash<auto> mgr_opts = {
             "protocol": protocol,
@@ -1232,6 +1248,46 @@ class HttpIoSupport {
         return resp.status_message ?? ReasonPhrases{resp.status_code} ?? "<no message>";
     }
 
+    #! Returns the response headers for an exception argument with their credentials masked (qore#8885)
+    /** The headers are masked with @ref HttpServer::http_mask_value() "http_mask_value()", which masks a URL with
+        credentials in a header such as \c Location and the values of credential headers such as \c Set-Cookie; the
+        module is loaded at run time, as it requires this module
+
+        @param hdr the response headers
+
+        @return the headers masked; if the masking function cannot be loaded, every value is \c "<masked>"
+    */
+    static hash<auto> maskResponseHeaders(*hash<auto> hdr) {
+        if (!hdr) {
+            return {};
+        }
+        try {
+            load_module("HttpServerUtil");
+            return call_function("HttpServer::http_mask_value", hdr);
+        } catch () {
+            # fails closed
+            return map {$1: "<masked>"}, keys hdr;
+        }
+    }
+
+    #! Returns the status message of a response with the user information of its URLs masked (qore#9392)
+    /** The message is masked with @ref HttpServer::http_mask_text_url_user_info() "http_mask_text_url_user_info()";
+        the module is loaded at run time, as it requires this module
+
+        @param msg the status message
+
+        @return the message masked; if the masking function cannot be loaded, \c "<masked>"
+    */
+    static string maskStatusMessage(string msg) {
+        try {
+            load_module("HttpServerUtil");
+            return call_function("HttpServer::http_mask_text_url_user_info", msg);
+        } catch () {
+            # fails closed
+            return "<masked>";
+        }
+    }
+
     #! Raises \c HTTP-CLIENT-RECEIVE-ERROR if the response has an error status, like @ref Qore::HTTPClient "HTTPClient"
     /** @param resp the response
 
@@ -1243,9 +1299,10 @@ class HttpIoSupport {
         if (code >= 100 && code < 300) {
             return;
         }
-        string msg = getStatusMessage(resp);
+        # the status message can hold a URL with credentials too (qore#9392)
+        string msg = maskStatusMessage(getStatusMessage(resp));
         throw "HTTP-CLIENT-RECEIVE-ERROR", sprintf("HTTP status code %d received: message: %s", code, msg),
-            resp.headers + {
+            HttpIoSupport::maskResponseHeaders(resp.headers) + {
                 "status_code": code,
                 "status_message": msg,
                 "body": resp.body,

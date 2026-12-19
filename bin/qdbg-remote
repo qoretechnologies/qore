@@ -4,7 +4,7 @@
 %modern
 
 %requires qore >= 2.0
-%requires WebSocketClient
+%requires WebSocketClient >= 2.6
 %requires yaml >= 0.5
 %requires json
 %requires DebugCmdLine
@@ -295,6 +295,13 @@ class DebugWrapper {
         };
         set_signal_handler(SIGINT, sig_handler);
         set_signal_handler(SIGTERM, sig_handler);
+        if (HAVE_SIGNAL_HANDLING) {
+            set_signal_handler(SIGUSR1, sub (int sig) {
+                stderr.printf("=== qdbg-remote SIGUSR1 thread call stacks (pid %d) ===\n%Y\n"
+                    "=== end qdbg-remote SIGUSR1 ===\n", getpid(), get_all_thread_call_stacks());
+                stderr.sync();
+            });
+        }
         try {
             dcl.connect();
             # unconditional connection message
@@ -344,6 +351,9 @@ class DebugWrapper {
         # shutdown when module programs may already be deleted
         remove_signal_handler(SIGINT);
         remove_signal_handler(SIGTERM);
+        if (HAVE_SIGNAL_HANDLING) {
+            remove_signal_handler(SIGUSR1);
+        }
     }
 
     private help(int exCode=1) {

@@ -27,7 +27,7 @@
 %requires qore >= 2.3
 %requires yaml
 %requires Mime >= 1.0
-%requires HttpServerUtil
+%requires HttpServerUtil >= 1.7
 %requires(reexport) DataProvider
 %requires HttpClientIo
 %requires AsyncSocketIo
@@ -35,13 +35,14 @@
 %requires json >= 1.12
 
 %requires protobuf
+%requires Logger >= 1.3
 
 %try-module grpc
 %define NoGrpc
 %endtry
 
 module Connect {
-    version = "1.3";
+    version = "1.5";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -433,6 +434,24 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_5 Connect Module Version 1.5
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+
+    @section connect_v1_4 Connect Module Version 1.4
+    - a method that restricted code registered with @ref Connect::ConnectHandler "ConnectHandler" sends no response
+      through the socket of its request while the server has a response filter
+      (@ref HttpServer::HttpServer::setResponseFilter() "HttpServer::setResponseFilter()"): a streaming or datagram
+      call of it is refused then with an error response, which the filter sees, and its sends are refused once a
+      filter is set; likewise a gRPC call of it (@ref Connect::GrpcProtocolAdapter::handleGrpcRequest()
+      "GrpcProtocolAdapter::handleGrpcRequest()"); restricted code that a method of trusted code calls bounds the
+      socket the same way once it uses @ref Connect::ConnectServerStream "ConnectServerStream" (reads, writes,
+      trailing metadata) or @ref Connect::ConnectServerDatagramStream "ConnectServerDatagramStream" (sends); data
+      that trusted code obtains from restricted code otherwise and returns or sends itself is trusted output; see
+      @ref Connect::ConnectHandler::restrictResponseSends() "ConnectHandler::restrictResponseSends()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9253">issue 9253</a>)
 
     @section connect_v1_3 Connect Module Version 1.3
     - initial release

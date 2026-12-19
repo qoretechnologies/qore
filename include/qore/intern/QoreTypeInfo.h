@@ -411,6 +411,19 @@ public:
         return ti && hasType(ti) ? ti->parseReturns(t) : QTI_WILDCARD;
     }
 
+    //! Returns true if the type returns no value (NOTHING), as parseReturnsInline(ti, NT_NOTHING) tells, ex: \c *T
+    /** Read at run time by the ranking of a container argument for each candidate parameter (qore#8993), so the
+        result, which depends only on the return types of the type, which never change, is computed once and cached
+        on the type; that of a type parameter type, which its bound decides, is not cached
+    */
+    DLLLOCAL QORE_INTERN_ALWAYS_INLINE static bool returnsNothing(const QoreTypeInfo* ti) {
+        if (!ti) {
+            return true;
+        }
+        signed char c = ti->returns_nothing_cache.load(std::memory_order_relaxed);
+        return c >= 0 ? static_cast<bool>(c) : ti->returnsNothingImpl();
+    }
+
     //! Returns true if the type returns only scalar values and strings (int, float, number, bool, string, date,
     //! binary, NOTHING, NULL), none of which is an object or a container that can hold one
     /** The check of such a value against the type does not depend on the class context it runs in; false for a type
@@ -589,6 +602,15 @@ public:
     //! Explicit-policy counterpart used by declaration- and invocation-bound argument filters.
     DLLLOCAL static qore_type_result_e runtimeAcceptsCallArg(const QoreTypeInfo* ti, const QoreValue& n,
             int& quality, bool& content_dependent, LexicalSemanticPolicy policy);
+
+    //! Parse-time call argument matching for overload resolution (qore#8993).
+    /** Computes the tie-break quality for typed container arguments (hashdecl, complex hash, complex list, complex
+        buffer) matching runtimeAcceptsCallArg(), without altering primary parseAccepts() scores. Sets \a container_rank
+        to true when the parameter is a container type ranked by container quality against \a arg.
+    */
+    DLLLOCAL static qore_type_result_e parseAcceptsCallArg(const QoreTypeInfo* param, const QoreTypeInfo* arg,
+            bool& may_not_match, bool& may_need_filter, qore_type_result_e& max_result, int& quality,
+            bool& container_rank, bool known_initial_assignment = false);
 
     DLLLOCAL static qore_type_result_e runtimeAcceptsValue(const QoreTypeInfo* ti, const QoreValue& n,
             LexicalSemanticPolicy policy, bool fold = false);
@@ -1774,12 +1796,17 @@ protected:
     mutable std::atomic<bool> immortal_derived{false};
     //! true once a base of the derived type was retired (issue #6419)
     mutable std::atomic<bool> retired_derived{false};
+    //! -1 if not known yet, otherwise 1 if the type returns no value (NOTHING), 0 if not (see returnsNothing())
+    mutable std::atomic<signed char> returns_nothing_cache{-1};
     //! for a union type, the base value types (bit n for type n < 64) that one of its members has exactly (qore#6407)
     uint64_t union_exact_mask = 0;
     //! for a union type, the base value types (as above) that a member of the plain scalar type has (ex: int)
     uint64_t union_scalar_mask = 0;
 
     DLLLOCAL bool unionAcceptsExactlyImpl(const QoreValue& n) const;
+
+    //! Computes the value of returnsNothing() and caches it if the type is not a type parameter type
+    DLLLOCAL bool returnsNothingImpl() const;
 
     //! Returns the shard of the current thread of a mortal derived type
     DLLLOCAL QoreTypeRefShard* refShard() const {
@@ -2428,6 +2455,49 @@ protected:
     }
 };
 
+//! Monotonic generation bumped when any binary-module hashdecl or enum publishes its located namespace path (qore#8847)
+DLLLOCAL extern std::atomic<uint64_t> qore_decl_location_generation;
+
+//! Generation-tracked dynamic path cache for derived container/wrapper types (qore#8847)
+/** Fast path is two lock-free atomic loads; slow path runs only when a binary-module hashdecl or enum publishes its
+    located namespace path. Retired strings are owned until destruction so prior const char* views remain valid.
+*/
+struct QoreDynamicPathCache {
+    mutable std::mutex lock;
+    mutable std::vector<std::unique_ptr<std::string>> retired;
+    mutable std::atomic<const std::string*> current{nullptr};
+    mutable std::atomic<uint64_t> generation;
+
+    DLLLOCAL explicit QoreDynamicPathCache(uint64_t init_gen) : generation(init_gen) {
+    }
+
+    template <typename MakePath>
+    DLLLOCAL const char* get(const char* initial_path, MakePath&& make_path) const {
+        uint64_t cur_gen = qore_decl_location_generation.load(std::memory_order_acquire);
+        if (generation.load(std::memory_order_acquire) != cur_gen) {
+            std::lock_guard<std::mutex> lck(lock);
+            cur_gen = qore_decl_location_generation.load(std::memory_order_acquire);
+            if (generation.load(std::memory_order_relaxed) != cur_gen) {
+                std::string next = make_path();
+                const std::string* prev = current.load(std::memory_order_relaxed);
+                const char* cur_cstr = prev ? prev->c_str() : initial_path;
+                if (next != cur_cstr) {
+                    auto np = std::make_unique<std::string>(std::move(next));
+                    const std::string* ptr = np.get();
+                    retired.push_back(std::move(np));
+                    current.store(ptr, std::memory_order_release);
+                }
+                generation.store(cur_gen, std::memory_order_release);
+            }
+        }
+        const std::string* loc = current.load(std::memory_order_acquire);
+        return loc ? loc->c_str() : initial_path;
+    }
+};
+
+//! Returns the dynamically refreshed type-info path for a parameterized hashdecl, or nullptr for non-parameterized ones (qore#8847)
+DLLLOCAL const char* qore_hashdecl_type_info_get_dynamic_path(const TypedHashDecl* hd, bool or_nothing);
+
 class QoreHashDeclTypeInfo : public QoreTypeInfo {
 public:
     //! Creates the type of a hashdecl
@@ -2448,8 +2518,32 @@ public:
         pname.append(">");
     }
 
+    DLLLOCAL virtual ~QoreHashDeclTypeInfo() {
+        delete location_pname.load(std::memory_order_relaxed);
+    }
+
+    //! Sets the located type path once when a binary module's namespace takes its location in a Program (qore#8847)
+    DLLLOCAL void setLocationPath(const std::string& decl_path, bool or_nothing) {
+        if (location_pname.load(std::memory_order_acquire)) {
+            return;
+        }
+        std::string full(or_nothing ? "*hash<" : "hash<");
+        full.append(decl_path);
+        full.append(">");
+        if (full == pname) {
+            return;
+        }
+        std::unique_ptr<std::string> np(new std::string(std::move(full)));
+        const std::string* expected = nullptr;
+        if (location_pname.compare_exchange_strong(expected, np.get(),
+                std::memory_order_release, std::memory_order_acquire)) {
+            np.release();
+        }
+    }
+
 protected:
     std::string pname;
+    std::atomic<const std::string*> location_pname{nullptr};
 
     DLLLOCAL QoreHashDeclTypeInfo(const q_accept_vec_t&& a_vec, const q_return_vec_t&& r_vec, const QoreString& tname)
         : QoreTypeInfo(std::move(a_vec), std::move(r_vec), tname) {
@@ -2471,7 +2565,12 @@ protected:
     DLLLOCAL virtual QoreValue getDefaultQoreValueImpl() const;
 
     DLLLOCAL const char* getPathImpl() const {
-        return pname.c_str();
+        if (const char* p = qore_hashdecl_type_info_get_dynamic_path(getFirstAcceptSpec().spec.getHashDecl(),
+                pname[0] == '*')) {
+            return p;
+        }
+        const std::string* loc = location_pname.load(std::memory_order_acquire);
+        return loc ? loc->c_str() : pname.c_str();
     }
 };
 
@@ -2531,8 +2630,32 @@ public:
         pname = path;
     }
 
+    DLLLOCAL virtual ~QoreEnumTypeInfo() {
+        delete location_pname.load(std::memory_order_relaxed);
+    }
+
+    //! Sets the located type path once when a binary module's namespace takes its location in a Program (qore#8847)
+    DLLLOCAL void setLocationPath(const std::string& decl_path, bool or_nothing) {
+        if (location_pname.load(std::memory_order_acquire)) {
+            return;
+        }
+        std::string full(or_nothing ? "*enum<" : "enum<");
+        full.append(decl_path);
+        full.append(">");
+        if (full == pname) {
+            return;
+        }
+        std::unique_ptr<std::string> np(new std::string(std::move(full)));
+        const std::string* expected = nullptr;
+        if (location_pname.compare_exchange_strong(expected, np.get(),
+                std::memory_order_release, std::memory_order_acquire)) {
+            np.release();
+        }
+    }
+
 protected:
     std::string pname;
+    std::atomic<const std::string*> location_pname{nullptr};
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
         concatName(str);
@@ -2551,7 +2674,12 @@ protected:
     DLLLOCAL virtual QoreValue getDefaultQoreValueImpl() const;
 
     DLLLOCAL const char* getPathImpl() const {
-        return pname.c_str();
+        if (const char* p = qore_hashdecl_type_info_get_dynamic_path(getFirstAcceptSpec().spec.getHashDecl(),
+                pname[0] == '*')) {
+            return p;
+        }
+        const std::string* loc = location_pname.load(std::memory_order_acquire);
+        return loc ? loc->c_str() : pname.c_str();
     }
 };
 
@@ -2596,6 +2724,7 @@ public:
 
 protected:
     QoreString pname;
+    QoreDynamicPathCache dynamic_path{qore_decl_location_generation.load(std::memory_order_acquire)};
 
     DLLLOCAL QoreComplexHashTypeInfo(const q_accept_vec_t&& a_vec, const q_return_vec_t&& r_vec,
             const QoreString& tname) : QoreTypeInfo(std::move(a_vec), std::move(r_vec), tname) {
@@ -2620,7 +2749,16 @@ protected:
 
     DLLLOCAL const char* getPathImpl() const {
         assert(!pname.empty());
-        return pname.c_str();
+        const QoreTypeInfo* vti = getFirstAcceptSpec().spec.getComplexHash();
+        if (!vti || vti == autoTypeInfo || vti == autoNoNarrowTypeInfo) {
+            return pname.c_str();
+        }
+        return dynamic_path.get(pname.c_str(), [this, vti]() {
+            std::string out(pname[0] == '*' ? "*hash<string, " : "hash<string, ");
+            out.append(QoreTypeInfo::getPath(vti));
+            out.push_back('>');
+            return out;
+        });
     }
 };
 
@@ -2699,6 +2837,7 @@ public:
 
 protected:
     QoreString pname;
+    QoreDynamicPathCache dynamic_path{qore_decl_location_generation.load(std::memory_order_acquire)};
 
     DLLLOCAL QoreComplexListTypeInfo(const q_accept_vec_t&& a_vec, const q_return_vec_t&& r_vec,
             const QoreString& tname) : QoreTypeInfo(std::move(a_vec), std::move(r_vec), tname) {
@@ -2723,7 +2862,17 @@ protected:
 
     DLLLOCAL const char* getPathImpl() const {
         assert(!pname.empty());
-        return pname.c_str();
+        const QoreTypeInfo* vti = return_vec.empty() ? nullptr : return_vec[0].spec.getComplexList();
+        if (!vti || vti == autoTypeInfo || vti == autoNoNarrowTypeInfo) {
+            return pname.c_str();
+        }
+        return dynamic_path.get(pname.c_str(), [this, vti]() {
+            const char* lt = strchr(pname.c_str(), '<');
+            std::string out(pname.c_str(), lt ? static_cast<size_t>(lt - pname.c_str() + 1) : 0);
+            out.append(QoreTypeInfo::getPath(vti));
+            out.push_back('>');
+            return out;
+        });
     }
 };
 
@@ -2949,6 +3098,7 @@ public:
 
 protected:
     QoreString pname;
+    QoreDynamicPathCache dynamic_path{qore_decl_location_generation.load(std::memory_order_acquire)};
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
         concatName(str);
@@ -2961,7 +3111,16 @@ protected:
 
     DLLLOCAL const char* getPathImpl() const {
         assert(!pname.empty());
-        return pname.c_str();
+        const QoreTypeInfo* vti = getFirstAcceptSpec().spec.getComplexReference();
+        if (!vti) {
+            return pname.c_str();
+        }
+        return dynamic_path.get(pname.c_str(), [vti]() {
+            std::string out("reference<");
+            out.append(QoreTypeInfo::getPath(vti));
+            out.push_back('>');
+            return out;
+        });
     }
 };
 
@@ -2984,6 +3143,7 @@ public:
 
 protected:
     QoreString pname;
+    QoreDynamicPathCache dynamic_path{qore_decl_location_generation.load(std::memory_order_acquire)};
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
         concatName(str);
@@ -2996,7 +3156,16 @@ protected:
 
     DLLLOCAL const char* getPathImpl() const {
         assert(!pname.empty());
-        return pname.c_str();
+        const QoreTypeInfo* vti = getFirstAcceptSpec().spec.getComplexReference();
+        if (!vti) {
+            return pname.c_str();
+        }
+        return dynamic_path.get(pname.c_str(), [vti]() {
+            std::string out("*reference<");
+            out.append(QoreTypeInfo::getPath(vti));
+            out.push_back('>');
+            return out;
+        });
     }
 };
 
@@ -3038,6 +3207,7 @@ public:
 
 protected:
     QoreString pname;
+    QoreDynamicPathCache dynamic_path{qore_decl_location_generation.load(std::memory_order_acquire)};
     mutable QoreThreadLock ref_lock;
     mutable const QoreTypeInfo* ref_type = nullptr;
 
@@ -3056,7 +3226,16 @@ protected:
 
     DLLLOCAL const char* getPathImpl() const {
         assert(!pname.empty());
-        return pname.c_str();
+        const QoreTypeInfo* vti = getFirstAcceptSpec().spec.getComplexReference();
+        if (!vti) {
+            return pname.c_str();
+        }
+        return dynamic_path.get(pname.c_str(), [this, vti]() {
+            std::string out(pname[0] == '*' ? "*reference<" : "reference<");
+            out.append(QoreTypeInfo::getPath(vti));
+            out.push_back('>');
+            return out;
+        });
     }
 
     DLLLOCAL virtual const QoreTypeInfo* getHardReferenceImpl() const {
@@ -5429,9 +5608,10 @@ public:
     /** @param path the name with the paths of the member types (getPathImpl(), qore#7331)
     */
     DLLLOCAL QoreUnionTypeInfo(const q_accept_vec_t&& a_vec, const q_return_vec_t&& r_vec,
-            const QoreString& name, const QoreString& path, type_vec_t members, bool or_nothing = false)
+            const QoreString& name, const QoreString& path, type_vec_t members, bool or_nothing = false,
+            uint64_t path_gen = qore_decl_location_generation.load(std::memory_order_acquire))
             : QoreTypeInfo(std::move(a_vec), std::move(r_vec), name), orNothing(or_nothing),
-            members(qore_orphanable_vec(members)), pname(path) {
+            members(qore_orphanable_vec(members)), pname(path), dynamic_path(path_gen) {
         union_type = true;
     }
 
@@ -5479,6 +5659,7 @@ protected:
     //! the name with the paths of the member types: the name has the names of the members, which are the same for
     //! classes of the same name in different namespaces (qore#7331)
     QoreString pname;
+    QoreDynamicPathCache dynamic_path;
 
     DLLLOCAL virtual void getThisTypeImpl(QoreString& str) const {
         concatName(str);
@@ -5486,7 +5667,17 @@ protected:
 
     DLLLOCAL const char* getPathImpl() const {
         assert(!pname.empty());
-        return pname.c_str();
+        return dynamic_path.get(pname.c_str(), [this]() {
+            std::string out(pname[0] == '*' ? "*union<" : "union<");
+            for (size_t i = 0; i < members.size(); ++i) {
+                if (i) {
+                    out.append(", ");
+                }
+                out.append(QoreTypeInfo::getPath(members[i]));
+            }
+            out.push_back('>');
+            return out;
+        });
     }
 
     // returns true if there is no type or if the type can be converted to a scalar value, false if otherwise

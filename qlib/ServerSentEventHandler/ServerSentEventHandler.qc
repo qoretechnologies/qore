@@ -108,7 +108,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         #! heartbeat interval in seconds
         int heartbeat = DefaultHeartbeatInterval;
 
-        #! heartbeat message returned by getHeartbeatMessage()
+        #! heartbeat message returned by the default implementation of getHeartbeatMessage()
         string heartbeat_msg = DefaultHeartbeatMsg;
 
         #! Optional default AsyncAPI validator assigned to new connections
@@ -157,7 +157,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     }
 
     #! Create the object optionally with the given optiond
-    constructor(hash<auto> opts) : HttpServer::AbstractHttpSocketHandler(auth) {
+    constructor(hash<auto> opts) : HttpServer::AbstractHttpSocketHandler() {
         constructorInit(opts);
     }
 
@@ -310,12 +310,25 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         try {
             conn.connectionClosed();
         } catch (hash<ExceptionInfo> ex) {
-            logError("Exception closing ServerSentEvent connection %y: %s", cid, get_exception_string(ex));
+            logError("Exception closing ServerSentEvent connection %y: %s", cid, log_get_masked_exception_string(ex));
         }
         try {
             deregisterConnectionImpl(conn);
         } catch (hash<ExceptionInfo> ex) {
-            logError("Exception deregistering ServerSentEvent connection %y: %s", cid, get_exception_string(ex));
+            logError("Exception deregistering ServerSentEvent connection %y: %s", cid,
+                log_get_masked_exception_string(ex));
+        }
+        # the heartbeat message callback of the stream refers to the connection, and the stream can still be held by
+        # the server (a multiplexed stream, until its client closes it): the callback is released here, so that the
+        # connection is not kept alive by the stream of a connection that is no longer registered
+        try {
+            *HttpServerAsyncIo::AbstractSseConnection sse = conn.getAsyncSseConnection();
+            if (sse) {
+                sse.setHeartbeatMessageCallback();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            logError("Exception releasing the heartbeat message callback of ServerSentEvent connection %y: %s", cid,
+                log_get_masked_exception_string(ex));
         }
     }
 
@@ -365,6 +378,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         # Create and register the connection
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncPollOp(poll_op);
+        poll_op.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
 
         registerAndInvokeHooks(conn, cid, hdr);
 
@@ -402,6 +416,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_conn);
+        sse_conn.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
 
         registerAndInvokeHooks(conn, cid, hdr);
     }
@@ -440,6 +455,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_stream);
+        sse_stream.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
 
         registerAndInvokeHooks(conn, cid, hdr);
 
@@ -481,6 +497,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_stream);
+        sse_stream.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
 
         registerAndInvokeHooks(conn, cid, hdr);
 
@@ -525,7 +542,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         try {
             conn.registered();
         } catch (hash<ExceptionInfo> ex) {
-            logError("Exception registering ServerSentEvent connection: %s", get_exception_string(ex));
+            logError("Exception registering ServerSentEvent connection: %s", log_get_masked_exception_string(ex));
             rwl.writeLock();
             on_exit rwl.writeUnlock();
             removeConnectionLocked(cid);
@@ -665,14 +682,15 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
                     rethrow;
                 }
                 logDebug("SSE connection %y dropped from a send to all connections: %s: %s", conn.cid, ex.err,
-                    ex.desc);
+                    log_get_masked_exception_desc(ex));
                 # a stream that nothing has ended yet (its state could not be read) is stopped, so that its client
                 # does not keep an open stream that gets no more events
                 if (ex.err != HttpServerAsyncIo::SseClientOverflowErr && ex.err != "SSE-CLOSED") {
                     try {
                         conn.stop();
                     } catch (hash<ExceptionInfo> ex1) {
-                        logError("error stopping SSE connection %y: %s", conn.cid, get_exception_string(ex1));
+                        logError("error stopping SSE connection %y: %s", conn.cid,
+                            log_get_masked_exception_string(ex1));
                     }
                 }
                 # deregistered by the end of its stream when the server reports it; a connection whose stream has no
@@ -713,7 +731,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
             # and runs the close hooks) so the slow client cannot continue to consume server memory
             conn.stop();
         } catch (hash<ExceptionInfo> ex) {
-            logError("error stopping overflowing SSE connection %y: %s", conn.cid, get_exception_string(ex));
+            logError("error stopping overflowing SSE connection %y: %s", conn.cid, log_get_masked_exception_string(ex));
         }
         # NOTE: must NOT be called while holding the connection lock (deregisterConnection() takes the write lock)
         deregisterConnection(conn.cid);
@@ -784,9 +802,45 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         logArgs(LoggerLevel::DEBUG, fmt, argv);
     }
 
-    #! Returns the heartbeat message to send
+    #! Returns the heartbeat message to send to the given connection
+    /** A subclass can override this method to generate the heartbeat messages of a connection, ex: a JSON-RPC
+        request in a \c data event, as the heartbeat of an MCP server.  It is called for each heartbeat of each
+        connection on every transport (HTTP/1.x, HTTP/2 and HTTP/3), when the heartbeat interval (see
+        @ref setHeartbeat()) has passed with no event sent, on the thread of the I/O controller that sends the
+        heartbeat, with no lock of the stream held; it can therefore use the connection.
+
+        The message is sent as it is returned, in UTF-8 (a message in another encoding is converted): it is any text
+        of an event stream, and is not required to be a comment as the \c heartbeat_msg option is, so that the
+        subclass is responsible for returning a complete event (a message that does not end with an empty line joins
+        the next event).  An empty string skips that heartbeat (nothing is sent, and no warning is logged), as in release
+        2.2.1.  If the method raises an exception or returns text that cannot be converted to UTF-8, the heartbeat
+        does not end the connection: a warning is logged and the message of the \c heartbeat_msg option (":hb\\n\\n"
+        by default) is sent instead.
+
+        @param conn the connection that the heartbeat is sent to
+        @return the heartbeat message to send; the default implementation returns the message of the \c heartbeat_msg
+        option
+
+        @note the \c heartbeat_msg option is checked when the handler is created; a message that this method returns
+        is not, as it was not in release 2.2.1, where this method was already the hook for the message
+    */
     private string getHeartbeatMessage(ServerSentEventConnection conn) {
         return heartbeat_msg;
+    }
+
+    #! Returns the callback of a stream that calls getHeartbeatMessage() for a heartbeat of the given connection
+    /** The callback holds the connection, which holds its stream, which holds the callback: a reference cycle that
+        Qore's garbage collection does not release while something outside it holds the stream, as the server does
+        with a multiplexed stream that has ended until its client closes it.  The cycle is broken, deterministically,
+        by the release of the callback when the stream ends (see
+        @ref HttpServerAsyncIo::AbstractSseConnection::setHeartbeatMessageCallback()) and when the connection is
+        deregistered (see @ref deregisterConnection()); the test SseHeartbeatMessageOverride.qtest checks that the
+        connection is destroyed after each way that a connection can end
+    */
+    private code<string()> getHeartbeatMessageCallback(ServerSentEventConnection conn) {
+        return string sub () {
+            return self.getHeartbeatMessage(conn);
+        };
     }
 
     #! Called while holding the write lock to register the new connection
@@ -811,8 +865,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
             switch (h.key) {
                 case "heartbeat": {
                     if (!h.value.intp()) {
-                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y value %y cannot be converted "
-                            "to an integer giving the number of seconds in the heartbeat interval", h.key, h.value);
+                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y value %s cannot be converted "
+                            "to an integer giving the number of seconds in the heartbeat interval", h.key,
+                                DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     setHeartbeat(h.value);
                     break;
@@ -867,8 +922,9 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
                 }
                 case "asyncapi": {
                     if (h.value.typeCode() != NT_STRING || !h.value.val()) {
-                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y has type %y and value %y; "
-                            "expecting a non-empty string URL or file path", h.key, h.value.fullType(), h.value);
+                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y has type %y and value %s; "
+                            "expecting a non-empty string URL or file path", h.key, h.value.fullType(),
+                                DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     asyncapi_url = h.value;
                     break;
@@ -883,33 +939,34 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
                 }
                 case "asyncapi_channel": {
                     if (h.value.typeCode() != NT_STRING || !h.value.val()) {
-                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y has type %y and value %y; "
-                            "expecting a non-empty string channel name", h.key, h.value.fullType(), h.value);
+                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y has type %y and value %s; "
+                            "expecting a non-empty string channel name", h.key, h.value.fullType(),
+                                DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     asyncapi_channel = h.value;
                     break;
                 }
                 case "max_queue_size": {
                     if (!h.value.intp() || h.value.toInt() < 0) {
-                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y value %y is not a "
+                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y value %s is not a "
                             "non-negative integer giving the maximum per-connection outbound event queue size "
-                            "(0 = unlimited)", h.key, h.value);
+                            "(0 = unlimited)", h.key, DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     max_queue_size = h.value.toInt();
                     break;
                 }
                 case "sse_max_buffer_size": {
                     if (!h.value.intp() || h.value.toInt() <= 0) {
-                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y value %y is not a positive "
+                        throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y value %s is not a positive "
                             "integer giving the bound in bytes of the data held for the client of each stream",
-                            h.key, h.value);
+                            h.key, DataProvider::AbstractDataProvider::getErrorValue(h.value));
                     }
                     sse_max_buffer_size = h.value.toInt();
                     break;
                 }
                 default:
-                    throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %y is unknown; known options: %y",
-                        h.key, Options);
+                    throw "SERVERSENTEVENTHANDLER-OPTION-ERROR", sprintf("option %s is unknown; known options: %y",
+                        DataProvider::AbstractDataProvider::getErrorName(h.key), Options);
             }
         }
         if (!asyncapi_validator && asyncapi_url) {

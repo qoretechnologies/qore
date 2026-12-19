@@ -178,6 +178,9 @@ class MistralLiveTest inherits QUnit::Test {
         try {
             call(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "TEST-SKIPPED-EXCEPTION") {
+                rethrow;
+            }
             error = ex;
         }
         assertTrue(exists error, action + " must no longer find the deleted resource");
@@ -243,6 +246,9 @@ class MistralLiveTest inherits QUnit::Test {
         try {
             result = call(action);
         } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "TEST-SKIPPED-EXCEPTION") {
+                rethrow;
+            }
             if (ex.arg.status_code == 403 || ex.arg.status_code == 404) {
                 testSkip(sprintf("%s unavailable to this account (HTTP %d)", action, ex.arg.status_code));
             }

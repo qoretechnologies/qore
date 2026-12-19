@@ -1352,8 +1352,13 @@ public:
     */
     DLLLOCAL void dbgHoldIoCommands(bool hold);
 
-    //! Debug-only: waits until the first I/O thread is held before its command queue; false if the wait timed out
-    DLLLOCAL bool dbgWaitIoCommandsHeld(int timeout_ms);
+    //! Debug-only: waits until the first I/O thread (or, with \a all, every running I/O thread) is held before its
+    //! command queue; false if the wait timed out
+    /** @param timeout_ms the time to wait for all of them together
+        @param all if true, every I/O thread that runs must be held (qore#8962); a thread that does not run is not
+        waited for
+    */
+    DLLLOCAL bool dbgWaitIoCommandsHeld(int timeout_ms, bool all = false);
 
     //! Debug-only: runs \a action on the first I/O thread while it is held before its command queue, before it
     //! processes the commands queued, and waits for it to complete
@@ -2818,6 +2823,13 @@ private:
         //! every thread's processed_seq to reach the snapshot of its submit_seq
         //! captured at call time.
         std::atomic<int> processed_seq{0};
+        //! True if the last start of the thread failed and no start is due: the work kept for it is then not
+        //! processed unless it is started again (see processingDone(), qore#8962); cleared when it starts, by a
+        //! submission for it (which starts it) and when stop() releases the submissions kept for it; guarded by m
+        bool start_failed = false;
+        //! True if the Quit command of the current run of the thread canceled work given to it: operations that it had
+        //! admitted, or submissions that followed the command (see ioThread(), qore#8962); I/O thread only
+        bool quit_abandoned = false;
         //! The submit_seq value of the last submission of each application to this thread, for waitForProcessing()
         //! called by sandboxed code (qore#6750); guarded by m, cleared with the counters
         std::unordered_map<qore_program_id_t, int> app_submit_seq;
@@ -3283,6 +3295,119 @@ private:
     bool ready_flag;
     std::atomic<int> submit_seq;          //!< Incremented on each submit() call (global; per-thread tracking lives on IoThreadContext)
     QoreCondition processed_cond;         //!< Signaled when any thread's processed_seq advances
+    //! The state of the work of one I/O thread that a waitForProcessing() call waits for (qore#8962)
+    enum class ProcessingState : unsigned char {
+        //! the thread has not processed it yet
+        Pending,
+        //! processed
+        Processed,
+        //! the run of the thread that had it ended without processing all of it
+        Abandoned,
+    };
+
+    //! The work of one I/O thread that a waitForProcessing() call waits for (qore#8962)
+    struct ProcessingTarget {
+        //! the thread; dereferenced only while the target is pending (see resolveProcessingTargets())
+        IoThreadContext* t;
+        //! the value of the thread's submit_seq (or of its application's entry) that its processed_seq must reach
+        int target;
+        //! the state of the work; guarded by m
+        ProcessingState state = ProcessingState::Pending;
+    };
+
+    //! The work that a waitForProcessing() call waits for, taken when it is called (qore#8962)
+    /** A snapshot is registered with the controller while its call waits (see ProcessingWaitRegistration), so that the
+        end of a run of an I/O thread, which resets the thread's counters, decides the targets that the run had first
+        (see resolveProcessingTargets())
+    */
+    struct ProcessingSnapshot {
+        std::vector<ProcessingTarget> targets;
+        //! the snapshots registered before and after this one; guarded by m
+        ProcessingSnapshot* prev = nullptr;
+        ProcessingSnapshot* next = nullptr;
+    };
+
+    //! The snapshots of the waitForProcessing() calls that wait (qore#8962); guarded by m
+    ProcessingSnapshot* processing_waiters = nullptr;
+
+    //! Registers a snapshot for the time that its waitForProcessing() call waits; the lock m is held throughout
+    class ProcessingWaitRegistration {
+    public:
+        DLLLOCAL ProcessingWaitRegistration(AsyncIoControllerPriv& ctrl, ProcessingSnapshot& snap)
+                : ctrl(ctrl), snap(snap) {
+            snap.prev = nullptr;
+            snap.next = ctrl.processing_waiters;
+            if (snap.next) {
+                snap.next->prev = &snap;
+            }
+            ctrl.processing_waiters = &snap;
+#ifdef DEBUG
+            // a test waits until a call waits (dbg_async_io_quit_held_after_processing_wait())
+            ctrl.processed_cond.broadcast();
+#endif
+        }
+
+        DLLLOCAL ~ProcessingWaitRegistration() {
+            if (snap.prev) {
+                snap.prev->next = snap.next;
+            } else {
+                assert(ctrl.processing_waiters == &snap);
+                ctrl.processing_waiters = snap.next;
+            }
+            if (snap.next) {
+                snap.next->prev = snap.prev;
+            }
+            snap.prev = snap.next = nullptr;
+        }
+
+        ProcessingWaitRegistration(const ProcessingWaitRegistration&) = delete;
+        ProcessingWaitRegistration& operator=(const ProcessingWaitRegistration&) = delete;
+
+    private:
+        AsyncIoControllerPriv& ctrl;
+        ProcessingSnapshot& snap;
+    };
+
+    //! Decides the pending targets of the waiting waitForProcessing() calls on \a t as a run of the thread ends; the
+    //! caller holds m (qore#8962)
+    /** Called before the counters of the thread are reset, when its run ends with work abandoned, and before its
+        context is replaced: the work of a target that the thread's processed_seq has reached was processed; the rest
+        was abandoned if \a abandoned, and was processed otherwise, as a run of a thread that abandons nothing ends with
+        its work processed (an idle thread stops only when it has none; the submissions that a stopping thread did not
+        process are kept for its next run, which processes them with the same counters and does not call this).
+        Wakes the waiting calls.
+
+        @param t the thread whose run ends
+        @param abandoned true if the run ends with work that it did not process: operations or timers that it canceled,
+        or submissions that are released without being processed
+    */
+    DLLLOCAL void resolveProcessingTargets(IoThreadContext& t, bool abandoned);
+
+    //! Notes that a start of the I/O threads failed: every thread that is not running is marked (see
+    //! IoThreadContext::start_failed); the caller holds m (qore#8962)
+    DLLLOCAL void noteIoThreadStartFailed();
+
+    //! Returns true if the work of the snapshot has been processed; the caller holds m (qore#8962)
+    /** A pending target of a running thread is processed once the thread's processed_seq reaches it; a thread that is
+        not running processes its pending work when it is started (a submission and the end of a run start it with m
+        released in between), so the work is not processed only if its start failed.  Targets that are found processed
+        are marked so.
+
+        @param snap the state that the call waits for
+        @param stopped set to true if the result cannot change: work of the snapshot was abandoned, or belongs to a
+        thread whose start failed
+
+        @return true if all the work of the snapshot has been processed
+    */
+    DLLLOCAL bool processingDone(ProcessingSnapshot& snap, bool& stopped) const;
+
+    //! Waits until the work of the snapshot has been processed, with m held by the caller (qore#8962)
+    /** @param snap the state to wait for, taken with m held since
+        @param timeout_ms the maximum time to wait in ms; 0 or less waits until the result cannot change
+
+        @return true if the work of the snapshot has been processed
+    */
+    DLLLOCAL bool waitForProcessingLocked(ProcessingSnapshot& snap, int timeout_ms);
 #ifdef DEBUG
     //! Debug-only: the lock of the parking of the I/O threads (see dbgParkIoThreads()); a leaf lock
     QoreThreadLock dbg_park_m;
@@ -3568,10 +3693,12 @@ public:
     */
     DLLLOCAL static void dbgFailNextTimerHold();
 
-    //! Debug-only: makes the next timer dispatch in QoreCallDispatcher::dispatchAsync() throw std::bad_alloc
+    //! Debug-only: makes the next off-I/O-thread timer dispatch in QoreCallDispatcher::dispatchAsync() throw
+    //! std::bad_alloc
     /** Called by the dbg_async_io_fail_next_timer_dispatch() test hook (qore#8925): with @a fail = true, arms a
-        one-shot throw inside dispatchAsync()'s try block so tests can verify the catch claims the dispatched timer;
-        with @a fail = false, disarms any pending injection.
+        one-shot throw inside dispatchAsync()'s try block when called off the I/O thread (!on_async_io_thread, i.e.,
+        via dbgReleaseHeldTimerCallbacks()) so tests can verify the catch claims the dispatched timer without aborting
+        an I/O thread that dispatches another timer; with @a fail = false, disarms any pending injection.
     */
     DLLLOCAL static void dbgFailNextTimerDispatch(bool fail = true);
 

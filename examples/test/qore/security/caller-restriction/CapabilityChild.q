@@ -10,6 +10,7 @@
 %requires CapProbe
 %requires CapInherit
 %requires CapRegistry
+%requires ../../../RefusedQuicPort.qm
 %requires ConnectionProvider
 %requires RestClient
 %requires SmtpClient
@@ -120,11 +121,10 @@ hash<string, list<auto>> lent_connections = {
         False),
 };
 # a lent HTTP connection to a port where nothing listens: its target and another origin (qore#7262)
+RefusedTcpPort closed_refused();
+on_exit closed_refused.close();
 {
-    Socket s();
-    s.bind("127.0.0.1:0");
-    int closed = s.getSocketInfo().port;
-    s.close();
+    int closed = closed_refused.port;
     string own = sprintf("http://127.0.0.1:%d/", closed);
     lent_connections.bound = (new ConnectionProvider::HttpConnection("b", "d", own, {"monitor": False}), True, own,
         sprintf("http://localhost:%d/", closed));

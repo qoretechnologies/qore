@@ -24,6 +24,7 @@
 
 # minimum qore version
 %requires qore >= 2.0
+%requires Logger >= 1.3
 
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
@@ -38,7 +39,7 @@
 module LinkedInDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "user module providing a data provider API for LinkedIn";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -432,6 +433,16 @@ module LinkedInDataProvider {
     - @ref LinkedInDataProvider::LinkedInDataProvider "LinkedInDataProvider": the main data provider
       class
 
+    @section linkedindataprovider_tls TLS Options of the Second Clients
+
+    The clients of the generic API call action and of media uploads take the TLS options of the provider's client for
+    their URL (see @ref RestClient::rest_tls_options_for_url() "rest_tls_options_for_url()") and share its connection
+    manager.  An upload server of another origin than the API's is verified with the trust options of the provider's
+    client: a certificate pinned with \c ssl_pinned_cert and a verification opt-out (\c ssl_verify_cert
+    @ref False "False", \c accept_all_certs @ref True "True" or a \c ssl_verify_mode without \c SSL_VERIFY_PEER)
+    apply only to the API's origin, and the client of such an upload server gets a copy of the connection manager
+    without them (see @ref HttpClientIo::HttpClientConnectionManager::copyWithTlsOptions() "copyWithTlsOptions()").
+
     @section linkedindataprovider_versioned The Versioned APIs, Not ugcPosts
 
     LinkedIn's original content API, \c "/v2/ugcPosts", is documented as
@@ -462,6 +473,11 @@ Delighted to be working with @[Qore Technologies](urn:li:organization:2414183) o
     %Qore date on the way out, so a consumer never has to know the unit.
 
     @section linkedindataproviderrelnotes Release Notes
+
+    @subsection linkedindataproviderv1_1 LinkedInDataProvider v1.1
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection linkedindataproviderv1_0 LinkedInDataProvider v1.0
     - initial release

@@ -153,12 +153,12 @@
 # examples/test/valgrind-repro/sasl2-gs2-plugin/ reproduces it with no Qore code and no libmongoc: run.sh runs
 # init_done.c, which makes only the calls sasl_client_init(NULL) and sasl_client_done(), with the same frames.
 # The plugin is unloaded when valgrind reports the leak, so its frames are named only with --keep-debuginfo=yes (which
-# run_tests.sh gives with the Oracle suppressions).  The second entry matches the Qore runs with or without it: the
-# plugin's frames are obj:* (anonymous in the default run), and the entry is bound to mongoc_init() instead (the frame
-# below sasl_client_init() is libmongoc's init function, which its symbol table does not name), so it covers only the
-# allocations of SASL plugins initialized by mongoc_init(), never Qore's code.  The first entry names the GS2 plugin's
-# frames and covers its leak through any caller with --keep-debuginfo=yes (the reproduction's second run).  Seen in
-# qore/security/network-clients-restricted.qtest (it loads the mongodb module).
+# run_tests.sh gives with the Oracle suppressions and on glibc 2.38 to 2.41).  The second entry matches the Qore runs
+# with or without it: the plugin's frames are obj:* (anonymous in the default run), and the entry is bound to
+# mongoc_init() instead (the frame below sasl_client_init() is libmongoc's init function, which its symbol table does
+# not name), so it covers only the allocations of SASL plugins initialized by mongoc_init(), never Qore's code.  The
+# first entry names the GS2 plugin's frames and covers its leak through any caller with --keep-debuginfo=yes (the
+# reproduction's second run).  Seen in qore/security/network-clients-restricted.qtest (it loads the mongodb module).
 {
    libsasl2-2.1.28-gs2-client-plugin-table
    Memcheck:Leak
@@ -183,4 +183,107 @@
    obj:*/libsasl2.so*
    fun:sasl_client_init
    obj:*/libmongoc*.so*
+}
+#
+# ICU (both system libicuuc/libicui18n used by modules/i18n and V8/libnode's bundled ICU copy used by Intl.PluralRules):
+# icu::PluralRules::createSharedInstance() (called by PluralRules::forLocale(), LongNameHandler::forCurrencyLongNames(),
+# and MeasureFormat::initMeasureFormat()) caches SharedPluralRules entries in ICU's process-wide UnifiedCache via
+# UnifiedCache::_get().  Each cached PluralRules stores parsed rule strings in icu::UnicodeString heap buffers allocated
+# by icu::UnicodeString::allocate() with a 4-byte reference-count header preceding the UChar payload, so UnifiedCache
+# retains only an interior pointer to each buffer.  Because ICU provides no public API to evict UnifiedCache entries
+# (unifiedcache.h is internal) and u_cleanup() is unsafe whenever another library or embedding host (such as Python,
+# JVM, or V8's bundled ICU) may still use ICU after qore_cleanup(), valgrind reports those cache entries as "possibly
+# lost" at process exit (7,920 bytes in 23 blocks for modules/i18n/test/i18n.qtest; 688 bytes in 2 blocks for a single
+# "en" locale lookup).  examples/test/valgrind-repro/icu-unified-cache/ reproduces the same report with no Qore code
+# (plural_rules.cpp makes one icu::PluralRules::forLocale("en") call and frees the returned PluralRules with
+# std::unique_ptr).  The entry below matches only "possible" leaks along the exact UnicodeString::allocate() ->
+# PluralRuleParser::parse() -> PluralRules::internalForLocale() -> LocaleCacheKey<SharedPluralRules>::createObject() ->
+# UnifiedCache::_get() -> PluralRules::createSharedInstance() call chain, covering both system ICU (e.g. icu_78, or
+# unversioned icu) and V8/libnode's bundled ICU (e.g. icu_77 with GCC .part.0 partial-inlining clones) with headroom
+# under valgrind's default --num-callers=12 while never hiding definite/indirect leaks or any report in Qore's code
+# (qore#9171).
+{
+   icu-unified-cache-plural-rules
+   Memcheck:Leak
+   match-leak-kinds: possible
+   fun:malloc
+   ...
+   fun:_ZN?icu*13UnicodeString8allocateEi*
+   ...
+   fun:_ZN?icu*16PluralRuleParser5parseERKNS_13UnicodeStringEPNS_11PluralRulesER10UErrorCode*
+   ...
+   fun:_ZN?icu*11PluralRules17internalForLocaleERKNS_6LocaleE11UPluralTypeR10UErrorCode*
+   ...
+   fun:_ZNK?icu*14LocaleCacheKeyINS_17SharedPluralRulesEE12createObjectEPKvR10UErrorCode*
+   ...
+   fun:_ZNK?icu*12UnifiedCache4_getERKNS_12CacheKeyBaseERPKNS_12SharedObjectEPKvR10UErrorCode*
+   ...
+   fun:_ZN?icu*11PluralRules20createSharedInstanceERKNS_6LocaleE11UPluralTypeR10UErrorCode*
+}
+#
+# ONNX Runtime 1.24.1 (the ml module's dependency) and libgomp 14 (the ocr module's, through tesseract), Ubuntu 24.04
+# aarch64, glibc 2.39, valgrind 3.22.0 (qore#8693): a process that loaded either module and has a gconv module loaded at
+# exit (after any conversion to or from an encoding that glibc implements in one, such as ISO-8859-1 or UTF-16) reports
+# the blocks that the libraries' ELF constructors keep in their static data as definitely lost.  valgrind calls glibc's
+# __libc_freeres() at exit, which in glibc 2.38 to 2.41 (seen with 2.39; earlier releases not checked) frees the
+# dependency lists (l_initfini) of the loaded objects before it dlclose()s the gconv modules; that dlclose() then
+# unloads every library that dlopen() loaded only as a dependency of a binary module.  glibc 2.42 frees the lists last
+# (glibc commit d12cb8e45232) and makes no such report; remove these entries once no valgrind host runs an older glibc.
+# The explanation, the evidence and why --run-libc-freeres=no is not used are in the qore#8693 section of qore.supp,
+# which has the same entries;
+# examples/test/valgrind-repro/libc-freeres-module-deps/run.sh reproduces it with no Qore code.
+# The libraries are unloaded when valgrind reports the leaks, so their frames are named only with --keep-debuginfo=yes,
+# and the entries, which name the libraries' objects, match only with it: run_tests.sh and
+# examples/test/run-with-gate-env.sh add it to VALGRIND_OPTS on glibc 2.38 to 2.41 (getconf GNU_LIBC_VERSION), and a
+# manual run that loads the ml or ocr module and converts an encoding must pass it there.  No anonymous ("obj:???")
+# entry is used: a binary module that fails to load is dlclose()d after dlopen() ran its static constructors (DLHelper
+# of include/qore/intern/ModuleInfo.h), so its frames are "???" too, and such an entry would hide a leak in Qore's own
+# code.  The remaining risk: the "..." between the library frames and _dl_init() also matches an allocation that ONNX
+# Runtime or libgomp makes for the static constructor of another module that calls into them; no Qore module has one.
+{
+   onnxruntime-1.24-ctor-pthread-once-calloc-unloaded-by-libc-freeres
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:calloc
+   obj:*/libonnxruntime.so.1*
+   fun:__pthread_once_slow
+   obj:*/libonnxruntime.so.1*
+   obj:*/libonnxruntime.so.1*
+   obj:*/libonnxruntime.so.1*
+   obj:*/libonnxruntime.so.1*
+   obj:*/libonnxruntime.so.1*
+   ...
+   fun:_dl_init
+}
+{
+   onnxruntime-1.24-ctor-new-unloaded-by-libc-freeres
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:_Znwm
+   obj:*/libonnxruntime.so.1*
+   obj:*/libonnxruntime.so.1*
+   ...
+   fun:_dl_init
+}
+{
+   libgomp-1-ctor-malloc-unloaded-by-libc-freeres
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:malloc
+   obj:*/libgomp.so.1*
+   obj:*/libgomp.so.1*
+   obj:*/libgomp.so.1*
+   ...
+   fun:_dl_init
+}
+{
+   libgomp-1-ctor-calloc-unloaded-by-libc-freeres
+   Memcheck:Leak
+   match-leak-kinds: definite,indirect
+   fun:calloc
+   obj:*/libgomp.so.1*
+   obj:*/libgomp.so.1*
+   obj:*/libgomp.so.1*
+   ...
+   fun:_dl_init
 }

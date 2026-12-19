@@ -1,0 +1,260 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with and without the verification of the server of the connections of RestClientIo to the targets of redirects
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClientIo
+%requires ../../RedirectTlsServers.qm
+%exec-class RestClientIoRedirectTlsOptOutTest
+
+#! The verification opt-out of a RestClientIo client applies to its own origin, not to the target of a redirect to
+#! another origin, in every request API (qore#9124)
+class RestClientIoRedirectTlsOptOutTest inherits QUnit::Test {
+    public {
+        const Protocols = ("h1", "h2", "auto");
+
+        #! The opt-outs of TLS verification of the client; the premise of each is checked by a request to origin A
+        const OptOuts = (
+            {"ssl_verify_cert": False},
+            {"accept_all_certs": True},
+            {"ssl_verify_mode": SSL_VERIFY_NONE},
+        );
+    }
+
+    private {
+        *RedirectTlsServers s;
+    }
+
+    constructor() : QUnit::Test("RestClientIoRedirectTlsOptOut", "1.0") {
+        addTestCase("the requests verify the target of a redirect to another origin", \requests());
+        addTestCase("the SSE requests verify the target of a redirect to another origin", \sse());
+        addTestCase("the pin and the client certificate apply only to the origin of the client", \originBound());
+        addTestCase("a redirect chain verifies every other origin, and is back on A with A's settings", \chains());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!RedirectTlsServers::unavailable()) {
+            s = new RedirectTlsServers();
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkServers() {
+        if (*string why = RedirectTlsServers::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    private RestClientIo newClient(string proto, hash<auto> opt_out, *hash<auto> opts) {
+        return new RestClientIo({"url": s.a_url, "data": "text", "protocol": proto, "max_request_retries": 0}
+            + opt_out + opts);
+    }
+
+    #! Checks that a call fails in the TLS handshake with the server of origin B (the verification of its certificate)
+    #! and that nothing was sent to B
+    private refused(code call, string what) {
+        int b_requests = s.b_requests.getCount();
+        # the failure is checked outside the try block, whose regular expression could match its message
+        bool reached = False;
+        try {
+            call();
+            reached = True;
+        } catch (hash<ExceptionInfo> ex) {
+            string msg = sprintf("%s: %s: %s", what, ex.err, ex.desc);
+            assertRegex("certificate verify failed", ex.desc, msg);
+            assertNeq("HTTP-CLIENT-REDIRECT-ERROR", ex.err, msg);
+        }
+        assertFalse(reached, what + ": the unverified server of the redirect target was accepted");
+        assertEq(b_requests, s.b_requests.getCount(), what + ": nothing was sent to B");
+    }
+
+    requests() {
+        checkServers();
+        foreach hash<auto> opt_out in (OptOuts) {
+            foreach string proto in (Protocols) {
+                string what = sprintf("%y %s", opt_out, proto);
+                RestClientIo rest = newClient(proto, opt_out);
+                on_exit rest.close();
+                # the opt-out applies to the origin of the client, also with a redirect to it
+                assertEq("A-OK", rest.restGet("same").body, what + ": same origin");
+                assertEq("A-OK", rest.restGetAsync("same").get(60s).body, what + ": same origin, async");
+                # and not to the target of a redirect to another origin
+                refused(sub () { rest.restGet("x"); }, what + ": restGet()");
+                refused(sub () { rest.restGetAsync("x").get(60s); }, what + ": restGetAsync()");
+
+                # with the CA of B, the target is verified
+                RestClientIo trusted = newClient(proto, opt_out, {"ssl_ca_file": s.pki_b.ca_file});
+                on_exit trusted.close();
+                assertEq("B-OK", trusted.restGet("x").body, what + ": restGet() with the CA");
+                assertEq("B-OK", trusted.restGetAsync("x").get(60s).body, what + ": restGetAsync() with the CA");
+            }
+        }
+        # a mode without SSL_VERIFY_PEER but not SSL_VERIFY_NONE is taken as an opt-out too (a connection verifies the
+        # server with any mode but SSL_VERIFY_NONE, so A is refused as well)
+        foreach string proto in (Protocols) {
+            RestClientIo rest = newClient(proto, {"ssl_verify_mode": SSL_VERIFY_FAIL_IF_NO_PEER_CERT},
+                {"ssl_ca_file": s.pki_a.ca_file});
+            on_exit rest.close();
+            assertEq("A-OK", rest.restGet("same").body, proto + ": SSL_VERIFY_FAIL_IF_NO_PEER_CERT: same origin");
+            refused(sub () { rest.restGet("x"); }, proto + ": SSL_VERIFY_FAIL_IF_NO_PEER_CERT: restGet()");
+            refused(sub () { rest.restGetAsync("x").get(60s); },
+                proto + ": SSL_VERIFY_FAIL_IF_NO_PEER_CERT: restGetAsync()");
+        }
+    }
+
+    #! the pinned certificate and the client certificate of the client apply only to its own origin: the target of a
+    #! redirect to another origin is verified with the trust options of the client, without the pin, and no client
+    #! certificate is presented to it (qore#9124)
+    originBound() {
+        checkServers();
+        hash<auto> client_cert = {"ssl_cert_data": s.pki_a.other_cert, "ssl_key_data": s.pki_a.other_key};
+        foreach string proto in (Protocols) {
+            {
+                RestClientIo rest = newClient(proto, {"ssl_pinned_cert": s.pki_a.localhost_cert},
+                    {"ssl_ca_file": s.pki_b.ca_file});
+                on_exit rest.close();
+                assertEq("A-OK", rest.restGet("same").body, proto + ": the pin applies to A");
+                assertEq("B-OK", rest.restGet("x").body, proto + ": the pin of A is not applied to B");
+                assertEq("B-OK", rest.restGetAsync("x").get(60s).body, proto + ": async");
+            }
+            {
+                RestClientIo rest = newClient(proto, {"ssl_pinned_cert": s.pki_a.localhost_cert});
+                on_exit rest.close();
+                refused(sub () { rest.restGet("x"); }, proto + ": the pin of A without trust");
+                refused(sub () { rest.restGetAsync("x").get(60s); }, proto + ": async: the pin of A without trust");
+            }
+            {
+                # premise: B sees the client certificate of a client of B
+                RestClientIo direct({"url": s.b_cert_url, "data": "text", "protocol": proto,
+                    "ssl_ca_file": s.pki_b.ca_file} + client_cert);
+                on_exit direct.close();
+                assertEq("B-CERT", direct.restGet("cert").body, proto + ": direct");
+                RestClientIo rest = newClient(proto, {"accept_all_certs": True},
+                    {"ssl_ca_file": s.pki_b.ca_file} + client_cert);
+                on_exit rest.close();
+                assertEq("B-NO-CERT", rest.restGet("cert").body, proto + ": redirect");
+                assertEq("B-NO-CERT", rest.restGetAsync("cert").get(60s).body, proto + ": async redirect");
+            }
+        }
+    }
+
+    sse() {
+        checkServers();
+        foreach hash<auto> opt_out in (OptOuts) {
+            foreach string proto in (Protocols) {
+                string what = sprintf("%y %s", opt_out, proto);
+                RestClientIo rest = newClient(proto, opt_out);
+                on_exit rest.close();
+                refused(sub () { rest.restSseReader("GET", "sse"); }, what + ": restSseReader()");
+                {
+                    hash<auto> ev = observe(rest);
+                    assertEq(HttpClientStreamingIo::EVENT_SSE_CLOSED, ev.event_id, what + ": restObserveSse(): " +
+                        sprintf("%y", ev));
+                    assertRegex("certificate verify failed", sprintf("%y", ev.data), what + ": restObserveSse()");
+                }
+
+                RestClientIo trusted = newClient(proto, opt_out, {"ssl_ca_file": s.pki_b.ca_file});
+                on_exit trusted.close();
+                HttpClientStreamingIo::SseStreamReader r = trusted.restSseReader("GET", "sse");
+                on_exit r.cancel();
+                {
+                    hash<auto> ev = observe(trusted);
+                    assertEq(HttpClientStreamingIo::EVENT_SSE_CONNECTED, ev.event_id, what
+                        + ": restObserveSse() with the CA: " + sprintf("%y", ev));
+                }
+            }
+        }
+    }
+
+    #! Returns the first event of an SSE observable of the redirect to origin B
+    private hash<auto> observe(RestClientIo rest) {
+        HttpClientStreamingIo::SseObservable obs = rest.restObserveSse("GET", "sse", NOTHING, NOTHING,
+            {"serialization": "none"});
+        FirstEventObserver observer();
+        obs.registerObserver(observer);
+        obs.observersReady();
+        on_exit obs.stopEvents();
+        *hash<auto> ev = observer.wait(60s);
+        if (!ev) {
+            throw "TEST-ERROR", "no event of the SSE observable";
+        }
+        return ev;
+    }
+
+    #! A -> B -> A: B is verified, and the request back on A has the opt-out of A; A -> B -> C: B and C are verified
+    chains() {
+        checkServers();
+        foreach hash<auto> opt_out in (OptOuts) {
+            foreach string proto in (Protocols) {
+                string what = sprintf("%y %s", opt_out, proto);
+                {
+                    RestClientIo rc = newClient(proto, opt_out);
+                    on_exit rc.close();
+                    int a_final = s.a_final_requests.getCount();
+                    refused(sub () { rc.restGet("/aba"); }, what + ": A -> B -> A without B's CA");
+                    assertEq(a_final, s.a_final_requests.getCount(), what + ": A -> B -> A: A was not reached again");
+                }
+                {
+                    RestClientIo rc = newClient(proto, opt_out, {"ssl_ca_file": s.pki_b.ca_file});
+                    on_exit rc.close();
+                    # B is verified with its CA, and A, whose CA is not trusted, is reached again with its opt-out
+                    int a_final = s.a_final_requests.getCount();
+                    assertEq("A-OK", rc.restGet("/aba").body, what + ": A -> B -> A");
+                    assertEq(a_final + 1, s.a_final_requests.getCount(), what + ": A -> B -> A: A was reached again");
+                    # C is not verified with the CA of B
+                    int c_requests = s.c_requests.getCount();
+                    bool reached = False;
+                    try {
+                        rc.restGet("/abc");
+                        reached = True;
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertRegex("certificate verify failed", ex.desc, what + ": A -> B -> C without C's CA");
+                    }
+                    assertFalse(reached, what + ": A -> B -> C: the unverified server C was accepted");
+                    assertEq(c_requests, s.c_requests.getCount(), what + ": nothing was sent to C");
+                }
+                RestClientIo rc = newClient(proto, opt_out, {"ssl_ca_file": s.bc_ca_file});
+                on_exit rc.close();
+                int c_requests = s.c_requests.getCount();
+                assertEq("C-OK", rc.restGet("/abc").body, what + ": A -> B -> C with the CAs of B and C");
+                assertEq(c_requests + 1, s.c_requests.getCount(), what + ": C was reached");
+            }
+        }
+    }
+}
+
+#! Keeps the first event of an observable
+class FirstEventObserver inherits DataProvider::Observer {
+    private {
+        Mutex m();
+        Condition cond();
+        *hash<auto> first;
+    }
+
+    update(string event_id, hash<auto> data) {
+        AutoLock al(m);
+        if (!first) {
+            first = {"event_id": event_id, "data": data};
+            cond.broadcast();
+        }
+    }
+
+    *hash<auto> wait(timeout t) {
+        AutoLock al(m);
+        int end = clock_get_monotonic_us() + t * 1000;
+        while (!first) {
+            int remaining = end - clock_get_monotonic_us();
+            if (remaining <= 0) {
+                break;
+            }
+            cond.wait(m, remaining / 1000);
+        }
+        return first;
+    }
+}

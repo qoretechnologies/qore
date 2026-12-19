@@ -82,6 +82,11 @@ string sub gate_store_closure(object probe) {
     return run(sub () { probe.dyn = auto sub () { return 'tenant'; }; });
 }
 
+#! the tenant sets a member of an object
+string sub set_member(object o, string m, auto v) {
+    return run(sub () { o{m} = v; });
+}
+
 #! the tenant registers an object
 string sub register(string key, object o) {
     return run(sub () { set_app_registry(key, o); });
@@ -149,6 +154,7 @@ string sub merge_registered(string key, hash<auto> h) {
         addModeCases("a governed store into a probe registered meanwhile", \governedMeanwhileTest());
         addModeCases("a governed slice removal of a class with a write gate", \gatedSliceRemovalTest());
         addModeCases("a governed removal of a member that accessors hold", \accessorRemovalTest());
+        addModeCases("a governed store into a probe whose contents are still to be read", \pendingProbeTest());
         set_return_value(main());
     }
 
@@ -300,6 +306,44 @@ string sub merge_registered(string key, hash<auto> h) {
 %endif
         assertEq(before[1], probe.counts()[1], "the gate stored nothing");
         assertNothing(probe.memberGate("dyn"));
+    }
+
+    #! a governed store through the gate of a probe whose contents are still to be read (a store of the host that
+    #! reached it failed) is judged by the rules of a registered object only: the probe is not read for it
+    #! (qore#8153)
+    pendingProbeTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the contents hook is only available in debug builds");
+        }
+%ifdef QoreDebug
+        Program p = tenant();
+        Qore::CppApiTest::MemberWriteProbe probe();
+        # an object of the host that the gate holds
+        HostBox below();
+        probe.dyn = below;
+        HostBox h();
+        set_app_registry(key("pending-probe"), h);
+        # the store marks the probe, and cannot read it
+        call_function("dbg_registration_contents_hook", bool sub (object o) { return o == probe; });
+        on_exit call_function("dbg_registration_contents_hook");
+        assertThrows("SANDBOX-REGISTRATION-ERROR", sub () { h.v = probe; });
+        call_function("dbg_registration_contents_hook");
+        assertTrue(SandboxManager::isRegisteredObject(probe), "marked");
+        assertTrue(call_function("dbg_registered_pending", probe), "pending");
+        assertFalse(SandboxManager::isRegisteredObject(below), "not reached");
+        # plain data in a member that the gate holds: stored; the probe is not read for it
+        assertEq("changed", p.callFunction("set_member", probe, "other", 1));
+        assertEq(1, probe.memberGate("other"));
+        assertTrue(call_function("dbg_registered_pending", probe), "still pending");
+        assertFalse(SandboxManager::isRegisteredObject(below), "still not reached");
+        # the object that the gate holds is not dropped
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("set_member", probe, "dyn", 1));
+        assertTrue(probe.memberGate("dyn") == below);
+        # the tenant's object is not stored
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", p.callFunction("gate_store", probe, "pending-probe-t"));
+        assertTrue(probe.memberGate("dyn") == below, "the tenant's object");
+        assertTrue(call_function("dbg_registered_pending", probe), "pending at the end");
+%endif
     }
 
     registeredMeanwhileTest() {

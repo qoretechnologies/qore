@@ -140,7 +140,9 @@ public class TestRun {
             # a string that cannot be parsed, without anything that can be a password
             id = TestRun::maskSecrets(connstr);
         }
-        return sprintf("%s/qore-test-%s-%s.lock", tmp_location(), kind, MD5(id));
+        # run_tests.sh gives each test its own TMPDIR. The host lock must outlive it and be shared by waiters.
+        string dir = ENV.QORE_TEST_LOCK_DIR ? ENV.QORE_TEST_LOCK_DIR : tmp_location();
+        return sprintf("%s/qore-test-%s-%s.lock", dir, kind, MD5(id));
     }
 
     #! Returns a text, such as an exception's description, with the passwords of the datasource strings in it masked

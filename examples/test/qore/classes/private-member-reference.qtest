@@ -1,0 +1,530 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class PrivateMemberReferenceTest
+
+our auto g_top_ref;
+
+class RefHolder {
+    public {
+        auto ref;
+    }
+}
+
+class Base {
+    private {
+        string secret = "s";
+        hash<string, auto> nested = {"k": "v", "l": ("l0", "l1")};
+        list<string> items = ("x", "y");
+    }
+
+    private:internal {
+        string internal_secret = "int_s";
+    }
+
+    string viaSelfRef() {
+        reference<string> r = \self.secret;
+        return r;
+    }
+
+    string viaOtherRef(Base b) {
+        reference<string> r = \b.secret;
+        return r;
+    }
+
+    string assignOtherRef(Base b, string v) {
+        reference<string> r = \b.secret;
+        r = v;
+        return b.secret;
+    }
+
+    string viaOtherDynamicKey(Base b, string key) {
+        reference<auto> r = \b{key};
+        return r;
+    }
+
+    string assignOtherNested(Base b, string v) {
+        reference<auto> r = \b.nested.k;
+        r = v;
+        return b.nested.k;
+    }
+
+    string viaOtherInList(list<Base> items) {
+        reference<string> r = \items[0].secret;
+        return r;
+    }
+
+    static string staticViaRef(Base b, string new_val) {
+        reference<string> r = \b.secret;
+        string old = r;
+        r = new_val;
+        return old + "->" + b.secret;
+    }
+
+    string direct(Base b) {
+        return b.secret;
+    }
+
+    string getInternal(Base b) {
+        reference<string> r = \b.internal_secret;
+        return r;
+    }
+
+    hash<string, auto> makeRefContainer(Base b) {
+        return {"r": \b.secret};
+    }
+
+    hash<string, auto> makeItemRefContainer(Base b) {
+        return {"r": \b.items[0]};
+    }
+
+    hash<string, auto> makeNestedListRefContainer(Base b) {
+        return {"r": \b.nested.l[1]};
+    }
+
+    string getItem(int idx) {
+        return items[idx];
+    }
+
+    string getNestedListItem(int idx) {
+        return nested.l[idx];
+    }
+
+    auto readPassedRef(reference<auto> r) {
+        return r;
+    }
+
+    assignPassedRef(reference<auto> r, string v) {
+        r = v;
+    }
+
+    assignContainerRef(hash<string, auto> h, string v) {
+        h.r = v;
+    }
+
+    assignHolderRef(RefHolder h, string v) {
+        h.ref = v;
+    }
+
+    assignGlobalRef(string v) {
+        g_top_ref = v;
+    }
+
+    auto callClosure(code c, auto arg) {
+        return c(arg);
+    }
+
+    code<auto(Base)> makeInsideClosure() {
+        return auto sub (Base b) {
+            reference<string> r = \b.secret;
+            string old = r;
+            r = "inside_cl_updated";
+            return old;
+        };
+    }
+
+    string deleteAndRemoveNested(Base b) {
+        hash<string, auto> orig = b.nested;
+        reference<auto> r = \b.nested.k;
+        auto removed = remove r;
+        b.nested = orig;
+        reference<auto> r2 = \b.nested.k;
+        delete r2;
+        return sprintf("%s:%y", removed, b.nested.hasKey("k"));
+    }
+
+    string foreachRef(Base b) {
+        foreach string elem in (\b.items) {
+            elem = elem + "!";
+        }
+        return b.items.join(",");
+    }
+
+    string passOutToHelper(Base b, code helper) {
+        reference<string> r = \b.secret;
+        return helper(\r);
+    }
+
+    string viaBackgroundRef(Base b) {
+        reference<string> r = \b.secret;
+        Counter c(1);
+        string out;
+        background sub () {
+            on_exit c.dec();
+            out = r;
+            r = "bg_updated";
+        }();
+        c.waitForZero();
+        return out + "->" + b.secret;
+    }
+}
+
+class Sub inherits Base {
+    string readParentOther(Base b) {
+        reference<string> r = \b.secret;
+        return r;
+    }
+
+    string assignParentOther(Base b, string v) {
+        reference<string> r = \b.secret;
+        r = v;
+        return b.secret;
+    }
+
+    auto readParentInternal(auto b) {
+        reference<auto> r = \b.internal_secret;
+        return r;
+    }
+
+    auto directParentInternal(auto b) {
+        return b.internal_secret;
+    }
+}
+
+class Unrelated {
+    string readBasePrivate(auto b) {
+        reference<auto> r = \b.secret;
+        return r;
+    }
+
+    assignBasePrivate(auto b, string v) {
+        reference<auto> r = \b.secret;
+        r = v;
+    }
+
+    static string staticReadBasePrivate(auto b) {
+        reference<auto> r = \b.secret;
+        return r;
+    }
+
+    static assignStaticBasePrivate(auto b, string v) {
+        reference<auto> r = \b.secret;
+        r = v;
+    }
+
+    hash<string, auto> makeContainer(auto b) {
+        return {"r": \b.secret};
+    }
+}
+
+# Free functions with NO class context at all (captured cls == nullptr)
+auto sub makeTopLevelRef(auto b) {
+    return \b.secret;
+}
+
+hash<string, auto> sub makeTopLevelContainer(auto b) {
+    return {"r": \b.secret};
+}
+
+RefHolder sub makeTopLevelHolder(auto b) {
+    RefHolder h();
+    h.ref = \b.secret;
+    return h;
+}
+
+nothing sub setTopLevelGlobalRef(auto b) {
+    g_top_ref = \b.secret;
+}
+
+hash<string, auto> sub makeTopLevelItemContainer(auto b) {
+    return {"r": \b.items[0]};
+}
+
+hash<string, auto> sub makeTopLevelNestedListContainer(auto b) {
+    return {"r": \b.nested.l[1]};
+}
+
+RefHolder sub makeTopLevelItemHolder(auto b) {
+    RefHolder h();
+    h.ref = \b.items[0];
+    return h;
+}
+
+RefHolder sub makeTopLevelNestedListHolder(auto b) {
+    RefHolder h();
+    h.ref = \b.nested.l[1];
+    return h;
+}
+
+nothing sub setTopLevelGlobalItemRef(auto b) {
+    g_top_ref = \b.items[0];
+}
+
+nothing sub setTopLevelGlobalNestedListRef(auto b) {
+    g_top_ref = \b.nested.l[1];
+}
+
+code<auto(auto)> sub makeOutsideClosure() {
+    return auto sub (auto b) {
+        reference<auto> r = \b.secret;
+        return r;
+    };
+}
+
+string sub externalReadAndAssign(reference<string> r) {
+    string old = r;
+    r = "ext_updated";
+    return old;
+}
+
+class PrivateMemberReferenceTest inherits QUnit::Test {
+    constructor() : Test("PrivateMemberReferenceTest", "1.0", \ARGV) {
+        addTestCase("reference to private member of another object of same class (read and assign)",
+            \testSameClassOtherObject());
+        addTestCase("reference to private member in static method", \testStaticMethod());
+        addTestCase("reference to private member with dynamic key, nested path, and list element",
+            \testDynamicAndNestedPaths());
+        addTestCase("subclass reference to parent private vs private:internal member",
+            \testSubclassAccess());
+        addTestCase("reference passed out to free function, container, closure, foreach, delete/remove, and background thread",
+            \testPassedOutAndContainer());
+        addTestCase("negative: free function (null class context), outside closure, and unrelated instance/static refused",
+            \testOutsideAndUnrelatedRefused());
+        addTestCase("negative: container reference made outside class Base cannot write Base private member inside Base (qore#8736)",
+            \testContainerMadeOutsideRefusedInsideClass());
+        addTestCase("negative: sandboxed subclass write through reference to trusted object refused",
+            \testSandboxedWriteRefused());
+        addTestCase("non-member stored references (local, global, list element) work without class context (qore#8736)",
+            \testNonMemberStoredRefPath());
+        set_return_value(main());
+    }
+
+    testSameClassOtherObject() {
+        Base b1();
+        Base b2();
+        assertEq("s", b1.viaSelfRef());
+        assertEq("s", b1.direct(b2));
+        assertEq("s", b1.viaOtherRef(b2));
+        assertEq("updated", b1.assignOtherRef(b2, "updated"));
+        assertEq("updated", b1.direct(b2));
+        assertEq("s", b1.viaSelfRef(), "assigning via b2 ref must not change b1");
+        assertEq("int_s", b1.getInternal(b2));
+    }
+
+    testStaticMethod() {
+        Base b();
+        assertEq("s->static_new", Base::staticViaRef(b, "static_new"));
+        assertEq("static_new", b.viaSelfRef());
+    }
+
+    testDynamicAndNestedPaths() {
+        Base b1();
+        Base b2();
+        assertEq("s", b1.viaOtherDynamicKey(b2, "sec" + "ret"));
+        assertEq("v2", b1.assignOtherNested(b2, "v2"));
+        assertEq("s", b1.viaOtherInList((b2,)));
+    }
+
+    testSubclassAccess() {
+        Sub s();
+        Base b();
+        assertEq("s", s.readParentOther(b));
+        assertEq("sub_new", s.assignParentOther(b, "sub_new"));
+        assertEq("sub_new", b.viaSelfRef());
+        assertNothing(s.directParentInternal(b), "subclass cannot read parent private:internal directly");
+        assertNothing(s.readParentInternal(b), "subclass cannot read parent private:internal via reference");
+        assertEq("int_s", b.getInternal(b), "Base itself still reads its private:internal member via reference");
+    }
+
+    testPassedOutAndContainer() {
+        Base b1();
+        Base b2();
+        assertEq("s", b1.passOutToHelper(b2, \externalReadAndAssign()));
+        assertEq("ext_updated", b2.viaSelfRef());
+
+        # reference stored in a hash container and assigned outside class Base
+        hash<string, auto> h = b1.makeRefContainer(b2);
+        h.r = "container_updated";
+        assertEq("container_updated", b2.viaSelfRef());
+
+        # reference used in a background thread (IntermediateParseReferenceNode)
+        assertEq("container_updated->bg_updated", b1.viaBackgroundRef(b2));
+
+        # closure created inside class Base and called outside
+        code<auto(Base)> cl = b1.makeInsideClosure();
+        assertEq("bg_updated", cl(b2));
+        assertEq("inside_cl_updated", b2.viaSelfRef());
+
+        # delete / remove / foreach via reference
+        assertEq("v:False", b1.deleteAndRemoveNested(b2));
+        assertEq("x!,y!", b1.foreachRef(b2));
+    }
+
+    testOutsideAndUnrelatedRefused() {
+        auto b = new Base();
+        Base b_host();
+
+        # 1. Reference taken in a free function (no class context at all: cls == nullptr)
+        #    Must be refused both outside Base AND when passed into a method of Base (in all 4 modes)
+        reference<auto> top_ref = makeTopLevelRef(b);
+        assertThrows("PRIVATE-MEMBER", sub () { auto x = top_ref; assertNothing(x); });
+        assertThrows("PRIVATE-MEMBER", sub () { top_ref = "nope"; });
+        assertThrows("PRIVATE-MEMBER", sub () { auto x = b_host.readPassedRef(\top_ref); assertNothing(x); });
+        assertThrows("PRIVATE-MEMBER", sub () { b_host.assignPassedRef(\top_ref, "pwned"); });
+        assertEq("s", b.viaSelfRef(), "top-level reference passed into Base must not modify secret");
+
+        # 2. Closure created outside class Base and called inside Base's method
+        code<auto(auto)> outside_cl = makeOutsideClosure();
+        assertThrows("PRIVATE-MEMBER", sub () { auto x = b_host.callClosure(outside_cl, b); assertNothing(x); });
+
+        # 3. Unrelated class instance and static methods
+        Unrelated u();
+        assertThrows("PRIVATE-MEMBER", \u.readBasePrivate(), (b,));
+        assertThrows("PRIVATE-MEMBER", \u.assignBasePrivate(), (b, "nope"));
+        assertThrows("PRIVATE-MEMBER", \Unrelated::staticReadBasePrivate(), (b,));
+        assertThrows("PRIVATE-MEMBER", \Unrelated::assignStaticBasePrivate(), (b, "nope"));
+        assertEq("s", b.viaSelfRef());
+    }
+
+    testContainerMadeOutsideRefusedInsideClass() {
+        # Base leak closed by LValueHelper::doLValue(const ReferenceNode*) (qore#8736):
+        # A reference stored in a container outside class Base (both top-level cls==nullptr and Unrelated class)
+        # must NOT be writable when assigned through the container inside a method of Base (kills M1 and M3 in all modes)
+        Base b1();
+        Base b2();
+        hash<string, auto> h_top = makeTopLevelContainer(b2);
+        assertThrows("PRIVATE-MEMBER", sub () { b1.assignContainerRef(h_top, "via-top-container"); });
+        assertEq("s", b2.viaSelfRef(), "top-level container ref must not write Base private member");
+
+        Unrelated u();
+        hash<string, auto> h_unrel = u.makeContainer(b2);
+        assertThrows("PRIVATE-MEMBER", sub () { b1.assignContainerRef(h_unrel, "via-unrel-container"); });
+        assertEq("s", b2.viaSelfRef(), "unrelated-class container ref must not write Base private member");
+
+        # Object member and global variable holding a top-level reference (hits LValueHelper::doLValue(ReferenceNode*)
+        # in ast, ir, jit, and tiered; exercises both direct member paths and compute_has_member_path()'s [] traversal)
+        RefHolder holder = makeTopLevelHolder(b2);
+        assertThrows("PRIVATE-MEMBER", sub () { b1.assignHolderRef(holder, "via-holder-member"); });
+        assertEq("s", b2.viaSelfRef(), "object member holding outside ref must not write Base private member");
+
+        setTopLevelGlobalRef(b2);
+        on_exit delete g_top_ref;
+        assertThrows("PRIVATE-MEMBER", sub () { b1.assignGlobalRef("via-global-ref"); });
+        assertEq("s", b2.viaSelfRef(), "global holding outside ref must not write Base private member");
+
+        # Member-below-[] paths (\b.items[0] and \b.nested.l[1]) stored in a container, object member, or global
+        # outside Base must also be refused inside Base (covers compute_has_member_path() [] traversal; kills M8)
+        assertEq("x", b2.getItem(0), "precondition: b2.items[0] starts at 'x'");
+        assertEq("l1", b2.getNestedListItem(1), "precondition: b2.nested.l[1] starts at 'l1'");
+
+        hash<string, auto> h_item = makeTopLevelItemContainer(b2);
+        assertThrows("PRIVATE-MEMBER", sub () { b1.assignContainerRef(h_item, "via-top-item-container"); });
+        assertEq("x", b2.getItem(0), "top-level container ref to b.items[0] must not write Base private member");
+
+        hash<string, auto> h_nested_l = makeTopLevelNestedListContainer(b2);
+        assertThrows("PRIVATE-MEMBER", sub () { b1.assignContainerRef(h_nested_l, "via-top-nested-l-container"); });
+        assertEq("l1", b2.getNestedListItem(1), "top-level container ref to b.nested.l[1] must not write Base private member");
+
+        RefHolder holder_item = makeTopLevelItemHolder(b2);
+        assertThrows("PRIVATE-MEMBER", sub () { b1.assignHolderRef(holder_item, "via-holder-item"); });
+        assertEq("x", b2.getItem(0), "object member holding outside ref to b.items[0] must not write Base private member");
+
+        RefHolder holder_nested_l = makeTopLevelNestedListHolder(b2);
+        assertThrows("PRIVATE-MEMBER", sub () { b1.assignHolderRef(holder_nested_l, "via-holder-nested-l"); });
+        assertEq("l1", b2.getNestedListItem(1), "object member holding outside ref to b.nested.l[1] must not write Base private member");
+
+        delete g_top_ref;
+        setTopLevelGlobalItemRef(b2);
+        assertThrows("PRIVATE-MEMBER", sub () { b1.assignGlobalRef("via-global-item"); });
+        assertEq("x", b2.getItem(0), "global holding outside ref to b.items[0] must not write Base private member");
+
+        delete g_top_ref;
+        setTopLevelGlobalNestedListRef(b2);
+        assertThrows("PRIVATE-MEMBER", sub () { b1.assignGlobalRef("via-global-nested-l"); });
+        assertEq("l1", b2.getNestedListItem(1), "global holding outside ref to b.nested.l[1] must not write Base private member");
+
+        # Positive control: member-below-[] references created inside Base can write b2's private members
+        hash<string, auto> h_ok_item = b1.makeItemRefContainer(b2);
+        b1.assignContainerRef(h_ok_item, "ok-item");
+        assertEq("ok-item", b2.getItem(0), "Base-created container ref to b.items[0] writes private member");
+
+        hash<string, auto> h_ok_nested_l = b1.makeNestedListRefContainer(b2);
+        b1.assignContainerRef(h_ok_nested_l, "ok-nested-l");
+        assertEq("ok-nested-l", b2.getNestedListItem(1), "Base-created container ref to b.nested.l[1] writes private member");
+    }
+
+    testSandboxedWriteRefused() {
+        Base trusted_obj();
+        # parse-time refusal when referencing trusted parent private member statically
+        {
+            Program p(PO_NEW_STYLE);
+            SandboxManager sm();
+            p.setSandboxManager(sm);
+            p.importClass("Base");
+            assertThrows("PARSE-EXCEPTION", "cannot use the private declarations", \p.parse(), ("
+class SandboxedSub inherits Base {
+    writeRef(Base b, string v) {
+        reference<string> r = \\b.secret;
+        r = v;
+    }
+}
+", "sandboxed-sub-static"));
+        }
+        # runtime refusal when referencing trusted parent private member dynamically via auto
+        {
+            Program p(PO_NEW_STYLE);
+            SandboxManager sm();
+            p.setSandboxManager(sm);
+            p.importClass("Base");
+            p.parse("
+class SandboxedSub inherits Base {
+    writeRef(auto b, string v) {
+        reference<auto> r = \\b.secret;
+        r = v;
+    }
+}
+sub do_write(auto b) {
+    SandboxedSub s();
+    s.writeRef(b, \"pwned\");
+}
+", "sandboxed-sub-dyn");
+            assertThrows("PRIVATE-MEMBER", \p.callFunction(), ("do_write", trusted_obj));
+            assertEq("s", trusted_obj.viaSelfRef(), "trusted object secret must remain unchanged");
+        }
+    }
+
+    testNonMemberStoredRefPath() {
+        # Stored references to non-member paths (local, global, list element) have has_member_path == false
+        # and skip the class-context switch in doLValue(const ReferenceNode*) and RuntimeReferenceHelperBase
+        Base b1();
+        Base b2();
+        string loc_v = "init";
+        list<string> arr = ("a0", "a1");
+        g_top_ref = "g0";
+        on_exit delete g_top_ref;
+
+        # 1. Stored in a hash container, assigned inside a class method
+        hash<string, auto> h_loc = {"r": \loc_v};
+        b1.assignContainerRef(h_loc, "loc_from_class");
+        assertEq("loc_from_class", loc_v, "container ref to local updated inside class");
+
+        hash<string, auto> h_arr = {"r": \arr[0]};
+        b1.assignContainerRef(h_arr, "arr_from_class");
+        assertEq("arr_from_class", arr[0], "container ref to list element updated inside class");
+
+        # 2. Stored in an object member, assigned inside a class method
+        RefHolder holder();
+        holder.ref = \loc_v;
+        b1.assignHolderRef(holder, "loc_via_holder");
+        assertEq("loc_via_holder", loc_v, "member ref to local updated inside class");
+
+        # 3. Stored in a global variable, assigned inside a class method
+        auto g_val = "g_init";
+        g_top_ref = \g_val;
+        b1.assignGlobalRef("g_via_global");
+        assertEq("g_via_global", g_val, "global ref to local updated inside class");
+
+        # 4. Non-member reference holding a Base object: assigning the variable works, but accessing .secret
+        #    outside Base is still refused (uses caller's context, not widened)
+        auto obj_var = b2;
+        reference<auto> obj_ref = \obj_var;
+        assertThrows("PRIVATE-MEMBER", sub () { auto x = obj_ref.secret; assertNothing(x); });
+        assertThrows("PRIVATE-MEMBER", sub () { obj_ref.secret = "nope"; });
+        assertEq("s", b2.viaSelfRef(), "non-member ref to object does not widen private member access");
+    }
+}

@@ -135,7 +135,7 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
     auto doGet(string path, *hash<auto> params) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doGet: GET %s with params: %y", path, params));
+        @debug(log(LoggerLevel::DEBUG, "doGet: GET %s with params: %y", path, http_mask_value(params)));
         string url = path;
         if (params) {
             url += "?" + buildQueryString(params);
@@ -172,7 +172,7 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
     hash<auto> doPost(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doPost: POST %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = rest.restPost(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPost: success, response keys: %y", keys response.body));
@@ -189,7 +189,7 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
     hash<auto> doPut(string path, *hash<auto> body) {
         @assert(path.val(), "API path cannot be empty");
         @assert(rest, "REST client must be initialized before making API calls");
-        @debug(log(LoggerLevel::DEBUG, "doPut: PUT %s with body: %y", path, body));
+        @debug(log(LoggerLevel::DEBUG, "doPut: PUT %s with body: %y", path, http_mask_value(body)));
         hash<auto> response = rest.restPut(path, body);
         checkResponse(response);
         @debug(log(LoggerLevel::DEBUG, "doPut: success, response keys: %y", keys response.body));
@@ -304,7 +304,8 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceCarrierAccounts: error fetching carrier accounts: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceCarrierAccounts: error fetching carrier accounts: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -335,7 +336,8 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceShipments: error fetching shipments: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceShipments: error fetching shipments: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -362,7 +364,8 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceTransactions: error fetching transactions: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceTransactions: error fetching transactions: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -389,7 +392,8 @@ public class ShippoDataProviderBase inherits DataProvider::AbstractDataProvider 
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceOrders: error fetching orders: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceOrders: error fetching orders: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }

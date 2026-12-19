@@ -388,6 +388,9 @@ public:
         q.priv->destructor(xsink);
     }
 
+    //! Makes the child copy of an output queue safe to release (qore#9418).
+    DLLLOCAL void fixupOutputAfterFork();
+
     DLLLOCAL static qore_queue_private* get(QoreQueue& q) {
         return q.priv;
     }

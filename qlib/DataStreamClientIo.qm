@@ -28,9 +28,9 @@
 %requires Util >= 3.0
 %requires DataStreamUtil >= 1.4
 %requires HttpUtil
-%requires RestClientIo >= 1.0
-%requires RestClient >= 1.4
-%requires ConnectionProvider
+%requires RestClientIo >= 1.3
+%requires RestClient >= 2.12
+%requires ConnectionProvider >= 3.9
 %requires yaml
 %requires json
 %requires Mime >= 1.7
@@ -38,7 +38,7 @@
 %modern
 
 module DataStreamClientIo {
-    version = "1.0";
+    version = "1.2";
     desc = "user module implementing client support for the DataStream protocol over multiplexed "
         "HTTP/1.1, HTTP/2, and HTTP/3 via RestClientIo";
     author = "David Nichols <david@qore.org>";
@@ -50,6 +50,28 @@ module DataStreamClientIo {
     };
     # the module registers process-wide functionality in its initialization (connection schemes, LLM provider factories)
     domains = "PROCESS_CONTROL";
+}
+
+#! Sets the masked chain of the exception being handled, or drops it if it cannot be set (qoretechnologies/qore#8755)
+/** A value that the masking rewrote can be invalid in an @ref Qore::ExceptionInfo "ExceptionInfo" hash; the masked
+    exception is then handed on with no chained exceptions, instead of with the error of the invalid chain, which
+    would replace it
+*/
+sub set_masked_chain(*hash<auto> next) {
+    bool chained;
+    try {
+        if (next) {
+            set_exception_chain(next);
+        } else {
+            set_exception_chain();
+        }
+        chained = True;
+    } catch () {
+        # the chain is unchanged: it is dropped below, as it may not be masked
+    }
+    if (!chained) {
+        set_exception_chain();
+    }
 }
 
 /** @mainpage DataStreamClientIo Module
@@ -80,6 +102,17 @@ ds.recvDataStream(
     @endcode
 
     @section datastreamclientiorelnotes Release Notes
+
+    @subsection datastreamclientiov1_2 DataStreamClientIo v1.2
+    - the argument of a \c DATASTREAM-CLIENT-RECEIVE-ERROR exception redacts the request headers declared with the
+      \c sensitive_headers and \c redacted_headers options as well, and the clients of a
+      @ref DataStreamConnectionIo redact the header options that its information redacts
+      (<a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
+
+    @subsection datastreamclientiov1_1 DataStreamClientIo v1.1
+    - the argument of a \c DATASTREAM-CLIENT-RECEIVE-ERROR exception has the response headers masked as by
+      @ref RestClient::RestDiagnostics "RestDiagnostics" and the request headers with their credentials redacted
+      (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
 
     @subsection datastreamclientiov1_0 DataStreamClientIo v1.0
     - initial release
@@ -313,6 +346,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -404,13 +439,15 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
             auto body = (ex.err == "REST-RESPONSE-ERROR") ? ex.arg.body : raw.body;
             hash<RestClient::RestResponseInfo> rv = <RestClient::RestResponseInfo>{
                 "status_code": raw.status_code,
-                "headers": raw.headers,
+                # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
+                "headers": RestClient::RestDiagnostics::redact(raw.headers),
                 "body": body,
                 "content_type": raw.headers."content-type",
                 "response_body_raw": raw.body,
                 "request_method": method,
                 "request_path": path,
-                "request_headers": hdr,
+                # the headers declared sensitive or redacted for this client are redacted too (qore#8748)
+                "request_headers": RestClient::RestDiagnostics::headers(hdr, getRequestHeaderSet()),
                 "request_body": prepared.serialized_body,
                 "protocol": raw.protocol,
             };
@@ -446,6 +483,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -510,6 +549,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -568,6 +609,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -628,6 +671,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -741,6 +786,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -935,6 +982,8 @@ public class DataStreamClientIo inherits RestClientIo::RestClientIo {
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -1970,7 +2019,14 @@ public class DataStreamConnectionIo inherits ConnectionProvider::AbstractConnect
         @return a @ref DataStreamClientIo object
     */
     private DataStreamClientIo getImpl(bool connect = True, *hash<auto> rtopts) {
-        return new DataStreamClientIo({"url": getHttpUrl()} + opts);
+        hash<auto> client_opts = {"url": getHttpUrl()} + opts;
+        # the client redacts in its diagnostics the header options that the information of the connection redacts
+        # (qore#8748)
+        *list<string> redacted_hdrs = getRedactedHeaderNames();
+        if (redacted_hdrs) {
+            client_opts.redacted_headers = redacted_hdrs;
+        }
+        return new DataStreamClientIo(client_opts);
     }
 
     #! Returns the ConnectionSchemeInfo hash for this object

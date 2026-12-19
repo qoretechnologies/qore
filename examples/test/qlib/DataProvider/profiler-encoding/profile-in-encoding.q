@@ -9,6 +9,7 @@
 %requires DataProvider
 
 printf("module: %s\n", get_module_hash().DataProvider.filename =~ /\.qmod$/ ? "qmod" : "source");
+printf("file: %s\n", get_module_hash().DataProvider.filename);
 # a Latin-1 letter, which the default encoding of the process represents
 string latin = binary_to_string(<67726fc39f65>, "UTF-8");
 # a yes/no column in Spanish ("sí" and "no"): the words are compared with the pairs of TabularProfiler::BoolPairs,

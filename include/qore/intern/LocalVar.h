@@ -68,6 +68,10 @@ public:
     so creates it.  A variable whose storage is not a LocalVarValue (the slot of an IR-only local in the IR
     interpreter, the cache of a local in native code) holding a reference reads it with this function.
 
+    An object that the referenced variable gives through a weak reference (borrowed, the weak-borrow mark) is held by
+    the statement with a weak reference of its own (QoreStatementTempScope::holdWeakRead()), after the reference has
+    been resolved: other code can assign the referenced variable during the statement (qore#8997).
+
     @param ref the reference held by the variable
     @param needs_deref set to false if the value returned is borrowed, as for LocalVarValue::eval()
     @param xsink for exceptions
@@ -309,7 +313,9 @@ public:
 
         if (val.getType() == NT_WEAKREF) {
             needs_deref = false;
-            return val.get<WeakReferenceNode>()->get();
+            QoreObject* obj = val.get<WeakReferenceNode>()->get();
+            qore_mark_weak_object_borrow(obj);
+            return obj;
         }
 
         if (val.getType() == NT_WEAKREF_HASH) {
@@ -481,16 +487,24 @@ public:
     /** @param weak set to true if the variable holds a weak reference to an object, in which case the value returned
         is the object, borrowed from the variable; otherwise the value returned is referenced for the caller, also the
         list or hash of a weak reference, which is never read without a reference of its own (qore#7198)
+        @param pin if true, an object borrowed from a weak reference is returned with a weak reference of its own
+        (QoreObject::tRef()), taken under the lock, so that another thread that assigns the variable cannot free it
+        before the caller pins it; the caller releases it with QoreObject::tDeref() (qore#9249)
 
         The type of the value is read under the lock, since other threads can change the variable.
     */
-    DLLLOCAL QoreValue evalWeakBorrowed(bool& weak, ExceptionSink* xsink) const {
+    DLLLOCAL QoreValue evalWeakBorrowed(bool& weak, ExceptionSink* xsink, bool pin = false) const {
         {
             QoreSafeVarRWReadLocker sl(rml, !frameExclusive());
             switch (val.getType()) {
-                case NT_WEAKREF:
+                case NT_WEAKREF: {
                     weak = true;
-                    return val.get<WeakReferenceNode>()->get();
+                    QoreObject* obj = val.get<WeakReferenceNode>()->get();
+                    if (pin && obj) {
+                        obj->tRef();
+                    }
+                    return obj;
+                }
                 default:
                     break;
             }
@@ -631,7 +645,9 @@ public:
 
         if (val.getType() == NT_WEAKREF) {
             needs_deref = false;
-            return val.get<WeakReferenceNode>()->get();
+            QoreObject* obj = val.get<WeakReferenceNode>()->get();
+            qore_mark_weak_object_borrow(obj);
+            return obj;
         }
 
         if (val.getType() == NT_WEAKREF_HASH) {

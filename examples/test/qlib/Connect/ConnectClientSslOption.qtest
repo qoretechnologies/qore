@@ -1,0 +1,189 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes with CA files and directories, trust stores, pinned certificates and client certificates of the HTTP/2 connections of the Connect client
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires Connect
+%requires ../../TlsClientOptionsFixture.qm
+%exec-class ConnectClientSslOptionTest
+
+class ConnectClientSslOptionTest inherits QUnit::Test {
+    private {
+        *TlsClientOptionsServer s;
+    }
+
+    constructor() : QUnit::Test("ConnectClient ssl option", "1.0") {
+        addTestCase("ssl option matrix", \matrix());
+        addTestCase("ssl option and the default of accept_all_certs", \acceptAllDefault());
+        addTestCase("client certificate objects", \clientObjects());
+        addTestCase("an explicit verification and an opt-out of the ssl option conflict", \conflict());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (!TlsClientOptionsServer::unavailable()) {
+            Connect::ConnectHandler handler();
+            handler.registerUnary("Test", "Echo", auto sub (auto request, hash<auto> metadata) {
+                return request;
+            });
+            s = new TlsClientOptionsServer(handler);
+        }
+    }
+
+    globalTearDown() {
+        delete s;
+    }
+
+    private checkPki() {
+        if (*string why = TlsClientOptionsServer::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    static echo(string url, *hash<auto> ssl, *bool accept_all_certs) {
+        hash<Connect::ConnectClientOptions> opts = <Connect::ConnectClientOptions>{"protocol": "h2"};
+        if (ssl) {
+            opts.ssl = ssl;
+        }
+        if (exists accept_all_certs) {
+            opts.accept_all_certs = accept_all_certs;
+        }
+        Connect::ConnectClient c(url, NOTHING, opts);
+        on_exit c.shutdown();
+        auto rv = c.call("Test", "Echo", {"x": 1});
+        if (rv.x != 1) {
+            throw "TEST-ERROR", sprintf("unexpected response: %y", rv);
+        }
+    }
+
+    #! the TLS client options given in the ssl option, with the default of accept_all_certs
+    matrix() {
+        checkPki();
+        TlsClientOptionsMatrix m(self, s, "ConnectClient", sub (string url, hash<auto> opts) {
+            echo(url, opts);
+        });
+        m.run();
+    }
+
+    #! the server is verified by default (accept_all_certs False, qore#9131); the explicit opt-out is honored
+    acceptAllDefault() {
+        checkPki();
+        # the default verifies the server, whose certificate is not trusted (the test CA is not in the process-wide
+        # trust), with and without the ssl option: refused
+        refused(s.url, NOTHING, "the default");
+        refused(s.url, {"ssl_cert_data": s.client_cert, "ssl_key_data": s.client_key}, "a client certificate only");
+        refused(s.url, {"ssl_verify_cert": True}, "ssl_verify_cert");
+        refused(s.url, {"ssl_verify_mode": SSL_VERIFY_PEER}, "ssl_verify_mode");
+        refused(s.url, {"ssl_verify_mode": SSL_VERIFY_PEER | SSL_VERIFY_FAIL_IF_NO_PEER_CERT},
+            "ssl_verify_mode with SSL_VERIFY_PEER and another flag");
+        # the explicit opt-out of the client: accepted
+        echo(s.url, NOTHING, True);
+        echo(s.url, {"ssl_verify_cert": True}, True);
+        # an ssl option that turns verification off itself: accepted
+        echo(s.url, {"ssl_verify_cert": False});
+        echo(s.url, {"ssl_verify_mode": SSL_VERIFY_NONE});
+        # a mode with another flag but without SSL_VERIFY_PEER leaves the verification to the process-wide mode
+        # (TlsVerifyMode::Strict by default): refused
+        refused(s.url, {"ssl_verify_mode": SSL_VERIFY_FAIL_IF_NO_PEER_CERT}, "ssl_verify_mode without SSL_VERIFY_PEER");
+        # a wrong pin: refused
+        refused(s.url, {"ssl_pinned_cert": s.pki.other_cert}, "wrong pin");
+        # trust: accepted
+        echo(s.url, {"ssl_pinned_cert": s.pki.localhost_cert});
+        echo(s.url, {"ssl_ca_file": s.pki.ca_file});
+        echo(s.url, {"ssl_trust_store": s.pki.trustStore()});
+        # an explicit accept_all_certs False is honored
+        echo(s.url, {"ssl_trust_store": s.pki.trustStore()}, False);
+        refused(s.url, NOTHING, "accept_all_certs False", False);
+        refused(s.url, {"ssl_verify_cert": True}, "ssl_verify_cert with accept_all_certs False", False);
+        # the accept_all_certs option of the ssl option decides the default; the client's own option wins over it
+        refused(s.url, {"accept_all_certs": False}, "ssl accept_all_certs False");
+        echo(s.url, {"accept_all_certs": True});
+        refused(s.url, {"accept_all_certs": True}, "ssl accept_all_certs True with accept_all_certs False", False);
+        echo(s.url, {"accept_all_certs": False}, True);
+        # the accept_all_certs option of the ssl option wins over a verification that the ssl option asks for, but
+        # not over a pin, which is checked however the server's certificate is verified
+        echo(s.url, {"accept_all_certs": True, "ssl_verify_cert": True});
+        refused(s.url, {"accept_all_certs": True, "ssl_pinned_cert": s.pki.other_cert}, "wrong pin with accept_all");
+        # a URL with an upper-case scheme or without a scheme, which the manager requests over https (qore#9007), is
+        # verified by default and takes the opt-out
+        foreach string url in (s.url.substr(8), "HTTPS://" + s.url.substr(8)) {
+            refused(url, NOTHING, url + ": the default");
+            echo(url, NOTHING, True);
+            echo(url, {"accept_all_certs": True});
+            echo(url, {"ssl_ca_file": s.pki.ca_file}, False);
+        }
+    }
+
+    #! the client certificate and key as objects, by the names of the connection manager
+    clientObjects() {
+        checkPki();
+        hash<auto> trust = {"ssl_ca_file": s.pki.ca_file};
+        refused(s.mtls_url, trust, "without a client certificate");
+        echo(s.mtls_url, trust + {"client_cert": new SSLCertificate(s.client_cert),
+            "client_pk": new SSLPrivateKey(s.client_key)});
+    }
+
+    private refused(string url, *hash<auto> ssl, string what, *bool accept_all_certs) {
+        bool reached = False;
+        try {
+            echo(url, ssl, accept_all_certs);
+            reached = True;
+        } catch (hash<ExceptionInfo> ex) {
+            # refused by the TLS handshake or the pin, not by a check of the options
+            assertNeq("HTTPCLIENT-OPTION-ERROR", ex.err, what);
+            assertRegex("(?i)certificate|verif|ssl|tls|handshake|alert|pinned", ex.err + ": " + ex.desc, what);
+        }
+        assertFalse(reached, what + ": accepted");
+    }
+
+    #! accept_all_certs False with an opt-out of the ssl option is refused, with the names of the options only; it
+    #! connected without verification (qore#9124)
+    conflict() {
+        checkPki();
+        foreach hash<auto> ssl in ({"ssl_verify_cert": False}, {"ssl_verify_cert": "no"},
+                {"ssl_verify_mode": SSL_VERIFY_NONE}, {"ssl_verify_mode": SSL_VERIFY_FAIL_IF_NO_PEER_CERT},
+                {"ssl_verify_cert": False, "ssl_ca_file": s.pki.ca_file}) {
+            # also for a URL with an upper-case scheme and one without a scheme, which the manager requests over https
+            # (qore#9007)
+            foreach string url in (s.url, s.url.substr(8), "HTTPS://" + s.url.substr(8)) {
+                string what = sprintf("%s: %y", url, ssl);
+                bool reached = False;
+                try {
+                    echo(url, ssl, False);
+                    reached = True;
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("CONNECT-ERROR", ex.err, what);
+                    assertRegex("accept_all_certs.*ssl", ex.desc, what + ": the options are named");
+                    assertFalse(ex.desc =~ /SSL_VERIFY_NONE|\bno\b|ca\.pem|\b0\b/, what + ": no value is shown");
+                }
+                assertFalse(reached, what + ": accepted");
+            }
+        }
+        # TLS does not apply to an http URL: the options are not refused there (the client connects nothing here)
+        Connect::ConnectClient plain("http://127.0.0.1:1", NOTHING, <Connect::ConnectClientOptions>{
+            "ssl": {"ssl_verify_cert": False}, "accept_all_certs": False});
+        plain.shutdown();
+        # a pinned certificate with the opt-out is refused too
+        {
+            bool reached = False;
+            try {
+                echo(s.url, {"ssl_verify_cert": False, "ssl_pinned_cert": s.pki.localhost_cert}, False);
+                reached = True;
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("CONNECT-ERROR", ex.err, "a pin with the opt-out");
+            }
+            assertFalse(reached, "a pin with the opt-out: accepted");
+        }
+        # without the explicit option, the opt-out of the ssl option applies; with True, the opt-out of the client
+        echo(s.url, {"ssl_verify_cert": False});
+        echo(s.url, {"ssl_verify_cert": False}, True);
+        # an ssl option that verifies does not conflict
+        echo(s.url, {"ssl_verify_cert": True, "ssl_ca_file": s.pki.ca_file}, False);
+    }
+}

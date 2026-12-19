@@ -26,9 +26,9 @@
 %requires qore >= 2.0
 %requires json
 %requires Mime
-%requires Util
-%requires HttpServerUtil
-%requires Logger
+%requires Util >= 3.1
+%requires HttpServerUtil >= 1.7
+%requires Logger >= 1.3
 %requires HttpClientIo
 %requires JsonLd
 %requires(reexport) OneRecordClient
@@ -39,7 +39,7 @@
 %modern
 
 module OneRecordServerHandler {
-    version = "1.0";
+    version = "1.1";
     desc = "OneRecordServerHandler module for use with the Qore HttpServer module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -208,6 +208,11 @@ module OneRecordServerHandler {
     well, and no code can opt in to the \c Authorization field for it, so its authorizer does not get the field.
 
     @section onerecordserverhandlerrelnotes OneRecordServerHandler Release Notes
+
+    @subsection onerecordserverhandlerv1_1 OneRecordServerHandler v1.1
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection onerecordserverhandlerv1_0 OneRecordServerHandler v1.0
     - initial release

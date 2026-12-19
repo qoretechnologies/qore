@@ -143,6 +143,8 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
             if (!copts.aws_region.val()) {
                 throw "CONSTRUCTOR-ERROR", "missing the 'aws_region' option required for Amazon S3 communication";
             }
+            # the region builds the host that the signed requests go to
+            AwsRestClient::AwsRestClientBase::checkRegionName(copts.aws_region);
             rest = new AwsRestClient::AwsRestClientIo((copts.restclient_options ?? {}) + {
                 "url": sprintf("https://s3.%s.amazonaws.com", copts.aws_region),
                 # NOTE: "data" must stay "bin".  S3 object content is raw bytes; with the client left on its
@@ -215,7 +217,7 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getBucketReferenceData(): %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getBucketReferenceData(): %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -355,7 +357,9 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
             *hash<auto> query) {
         string path = getRequestPath(bucket, key, query);
         checkAddressing(bucket);
-        debug("S3 poll %s %y", method, path);
+        if (isDebugEnabled()) {
+            debug("S3 poll %s %y", method, http_mask_url(path));
+        }
         return new AwsS3PollOperation(rest, method, path, bucket, key);
     }
 
@@ -381,7 +385,9 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
         int retries = 0;
         while (True) {
             try {
-                debug("S3 %s %y", method, path);
+                if (isDebugEnabled()) {
+                    debug("S3 %s %y", method, http_mask_url(path));
+                }
                 # NOTE: "restDoRequestAssumingXml()", not "restDoRequest()".  S3 answers
                 # CreateMultipartUpload and CompleteMultipartUpload with XML and no Content-Type header at
                 # all, which the REST client refuses to deserialize; S3 only ever returns XML in that
@@ -509,7 +515,7 @@ public class AwsS3DataProviderBase inherits DataProvider::AbstractDataProvider {
             } catch (hash<ExceptionInfo> ignored) {
                 LoggerWrapper::error(sprintf("could not abort the multipart upload %y of %s/%s after a "
                     "failure; its parts remain stored and billed until a lifecycle rule removes them: %s: %s",
-                    upload_id, bucket, key, ignored.err, ignored.desc));
+                    upload_id, bucket, key, ignored.err, log_get_masked_exception_desc(ignored)));
             }
             rethrow;
         }

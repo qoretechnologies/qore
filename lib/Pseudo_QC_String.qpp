@@ -481,6 +481,9 @@ string substr = str.substr(-10);
     @throw INVALID-ENCODING this exception could be thrown if a character offset calculation fails due to invalid encoding of multi-byte character data
 
     @note equivalent to @ref Qore::substr(softstring, softint)
+
+    @note a substring of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding is tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
  */
 string <string>::substr(softint start) [const;flags=RET_VALUE_ONLY,NAMED_ARGS] {
     QoreStringNode* rv = str->substr(start, xsink);
@@ -506,6 +509,9 @@ string substr = str.substr(10, -2);
     @throw INVALID-ENCODING this exception could be thrown if a character offset calculation fails due to invalid encoding of multi-byte character data
 
     @note equivalent to @ref Qore::substr(softstring, softint, softint)
+
+    @note a substring of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding is tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
 
     @since %Qore 0.8.5
  */
@@ -534,6 +540,9 @@ list<string> t = "a/b/".split("/", False, True); # returns ("a", "b", "")
     @throw ENCODING-CONVERSION-ERROR this exception could be thrown if the string arguments have different @ref character_encoding "character encodings" and an error occurs during encoding conversion
 
     @note equivalent to @ref Qore::split(string, string, bool, bool)
+
+    @note the elements of a string in the byte-order-neutral \c "UTF-16" or \c "UTF-32" encoding are tagged by the rule
+    of every part of such a string: see @ref generic_unicode_string_parts
 
     @since
     - %Qore 0.8.5
@@ -782,9 +791,9 @@ list<string> list = str.splitRegex("(?<!\\\\)\\:"); # returns ("some\\:text", "h
     @endcode
 
     @param separator_pattern the separator regular expression; if the separator regular expression is not matched in the
-    string to split, then a list with only one element containing the entire string argument is returned'; if this
-    string has a different @ref character_encoding "character encoding" than \a str, then it will be converted to
-    <em>str</em>'s @ref character_encoding "character encoding"
+    nonempty subject, the only piece is the entire subject. An empty subject yields no pieces, and a final
+    separator does not add a trailing empty piece. The pattern and subject are matched in UTF-8.
+    Each piece retains the subject's @ref character_encoding "character encoding".
     @param options regular expression options; see @ref regex_constants for possible values
     @param with_separator include the separator string in every element
     @param limit the maximum number of elements to return; \c -1 (the default) means no limit; when the limit is
@@ -820,9 +829,9 @@ list<string> list = str.splitRegex("(?<!\\\\)\\:"); # returns ("some\\:text", "h
     @endcode
 
     @param separator_pattern the separator regular expression; if the separator regular expression is not matched in the
-    string to split, then a list with only one element containing the entire string argument is returned'; if this
-    string has a different @ref character_encoding "character encoding" than \a str, then it will be converted to
-    <em>str</em>'s @ref character_encoding "character encoding"
+    nonempty subject, the only piece is the entire subject. An empty subject yields no pieces, and a final
+    separator does not add a trailing empty piece. The pattern and subject are matched in UTF-8.
+    Each piece retains the subject's @ref character_encoding "character encoding".
     @param with_separator include the separator string in every element
     @param limit the maximum number of elements to return; \c -1 (the default) means no limit; when the limit is
     reached, the last element will contain the remainder of the string
@@ -892,9 +901,9 @@ bool <string>::regex(string pattern, int options = 0) [const;flags=RET_VALUE_ONL
     @param options regular expression options; see @ref regex_constants for possible values
 
     @return a list of substrings in a string based on matching patterns defined by a regular expression or
-    @ref nothing if no match was made; a match whose sole capturing group is empty returns <tt>("",)</tt>, and with
-    @ref Qore::RE_Global "RE_Global" each subsequent match begins at the end of the whole match (advancing one code
-    point after a zero-length match)
+    @ref nothing if no match was made; with @ref Qore::RE_Global "RE_Global" the list has an element for every
+    capturing group of every match, with @ref nothing for a group that a match does not set (see
+    @ref qore_regex_global_matches)
 
     @par Example:
     @code{.py}
@@ -1724,7 +1733,6 @@ bool <string>::contains(string substring) [const;flags=RET_VALUE_ONLY,NAMED_ARGS
         rv->concat(start, avail);
         strsize = avail;
     }
-
     if (byte_count) {
         QoreTypeSafeReferenceHelper r(byte_count, xsink);
         if (!r)

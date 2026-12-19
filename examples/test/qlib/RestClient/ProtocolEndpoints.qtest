@@ -1,0 +1,83 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+%modern
+%requires QUnit
+%requires TallyRestClient
+%requires SegmentRestClient
+%requires ChargebeeRestClient
+%requires ConfluenceRestClient
+%requires GorgiasRestClient
+%requires TableauRestClient
+%exec-class ProtocolEndpoints
+
+class ProtocolEndpoints inherits QUnit::Test {
+    constructor() : QUnit::Test("ProtocolEndpoints", "1.0") {
+        addTestCase("fixed endpoint", \fixed());
+        addTestCase("regional endpoint", \regional());
+        addTestCase("option-derived endpoint", \derived());
+        addTestCase("placeholder and port", \placeholder());
+        addTestCase("DNS labels", \labels());
+        set_return_value(main());
+    }
+
+    private hash<auto> config(string scheme) {
+        return {"name": "demo", "desc": "demo", "url": scheme + "://gateway.invalid:8443/path",
+            "opts": {"apikey": "fixture"}};
+    }
+
+    private check(RestConnection c) {
+        hash<auto> changes = {};
+        c.setUpdateOptionsCode(sub (hash<auto> update) {
+            changes += update;
+        });
+        assertFalse(exists changes.url);
+        foreach string url in (c.getUrl(), c.getConnectionOptions().url) {
+            hash<auto> u = parse_url(url);
+            assertTrue(u.host == "gateway.invalid" && u.port == 8443);
+        }
+    }
+
+    private fixed() {
+        check(new TallyRestConnection(config("tally")));
+    }
+
+    private regional() {
+        hash<auto> conf = config("segment");
+        conf.opts.region = "eu";
+        check(new SegmentRestConnection(conf));
+        check(new SegmentRestConnection("demo", "demo", conf.url, {}, conf.opts));
+        assertTrue(parse_url(SegmentRestClientBase::getOptions({"url": "https://gateway.invalid:8443/path",
+            "region": "eu"}).url).port == 8443);
+    }
+
+    private derived() {
+        hash<auto> conf = config("chargebee");
+        conf.opts = {"site": "example", "api_key": "fixture"};
+        check(new ChargebeeRestConnection(conf));
+        check(new ChargebeeRestConnection("demo", "demo", conf.url, {}, conf.opts));
+        assertTrue(parse_url(ConfluenceRestClientBase::getOptions({
+            "url": "https://gateway.invalid:8443/path", "site": "example.atlassian.net",
+        }).url).port == 8443);
+    }
+
+    private placeholder() {
+        hash<auto> conf = config("segment");
+        conf.opts.region = "eu";
+        foreach string url in ("segment://x", SegmentRestConnection::DefaultConnectionUrl) {
+            conf.url = url;
+            SegmentRestConnection c(conf);
+            assertTrue(parse_url(c.getUrl()).host == parse_url(SegmentRestClientBase::getApiUrl("eu")).host);
+        }
+        conf.url = "segment://" + parse_url(SegmentRestConnection::DefaultConnectionUrl).host + ":8443";
+        SegmentRestConnection c(conf);
+        assertTrue(parse_url(c.getConnectionOptions().url).port == 8443);
+    }
+
+    private labels() {
+        foreach string bad in ("a.b", "a/b", "-a", "a@", "a\n", strmul("a", 64)) {
+            assertThrows("CONNECTION-URL-ERROR", \ChargebeeRestClientBase::getApiUrl(), bad);
+            assertThrows("CONNECTION-URL-ERROR", \GorgiasRestClientBase::getBaseUrl(), bad);
+            assertThrows("CONNECTION-URL-ERROR", \TableauRestClientBase::getApiUrl(), (bad, "3.0"));
+        }
+    }
+}

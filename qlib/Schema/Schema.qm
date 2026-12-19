@@ -24,9 +24,10 @@
 
 # minimum Qore version
 %requires qore >= 1.0
+%requires Logger >= 1.3
 
 # requires the SqlUtil module
-%requires SqlUtil >= 1.5
+%requires SqlUtil >= 3.12
 
 # requires the Util module
 %requires Util >= 1.1
@@ -42,7 +43,10 @@
 %requires json
 
 module Schema {
-    version = "1.9.0";
+    # EMBEDDED_LOGIC: the Program that the module creates to run the script of a migration step (MigrationExecutor);
+    # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
+    domains = "EMBEDDED_LOGIC,DATABASE";
+    version = "1.14.0";
     desc = "user module for working with SQL schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -162,14 +166,9 @@ module Schema {
 
     sequences:
       seq_users: {}
-
-    reference_data:
-      strict:
-        schema_info:
-          columns: [name, version, modified]
-          rows:
-            - [MyApp, "1.0.0", {exp: "now"}]
     @endcode
+    The schema stores its version in the table \c schema_version, which is added to it as it defines no version
+    table (see @ref schema_data_version).
 
     @par Example: An identity column
     A column with \c identity is created with each database's own mechanism for generating its values (an identity
@@ -399,6 +398,61 @@ module Schema {
       version_where:                 # WHERE clause to locate the version row
         name: MyApp
     @endcode
+
+    @section schema_data_version The Schema Version in the Database
+    A schema stores its version in the database, so that an upgrade knows the version that the database is at and runs
+    the migrations of each later version.  The version is in the column \c version_column (default \c version) of the
+    row of the table \c version_table (default \c schema_version) that \c version_where selects (default
+    <tt>{name: </tt><em>schema name</em><tt>}</tt>), all of them keys of \c schema.
+
+    Since Schema 1.11.0 (issue #9426), DataSchema adds a missing version table with a primary key made of
+    the columns in \c version_where. Its values must be strings or integers. A generated table can hold the
+    versions of several schemas. Its existence alone does not establish that a schema has been installed.
+    Dropping a schema removes its own row after a successful drop and leaves the generated table in place.
+    An explicitly defined version table remains part of the schema's ordinary drop set.
+
+    An alignment creates the generated version table when it does not exist in the database, and never aligns it when
+    it exists, as another schema can have created it with other columns, keys or sizes, or define it itself (since
+    Schema 1.13.0).  It checks the existing table instead, before it changes the database or reads the version: the
+    table must have each column of \c version_where and the version column, and its other \c NOT \c NULL columns
+    must have a default value (or be identity columns); the reference data of the schema for it must give only columns
+    of the table, and the table needs a primary key, unique constraint or unique index of columns of that reference
+    data.  Otherwise the alignment raises \c SCHEMA-VERSION-ERROR, naming the table and the column: define the version
+    table in the schema, or choose another \c version_table.  The reference data of the schema for the generated
+    table is applied to it as it is in the database.  The primary key of a generated table is named
+    <tt>pk_</tt><em>table</em>, shortened to 30 characters with a hash of the table name for a long name (the limit of
+    Oracle before 12.2); its string key columns have a size of 240 characters, so a \c version_where of several string
+    columns can exceed the index key limit of a database (ex: MySQL's 3072 bytes with \c utf8mb4 for four or more of
+    them): define the version table in the schema then.
+
+    A version table that the schema defines belongs to the schema, which aligns and drops it.  When the alignment
+    writes the version row into it, as no reference data gives the row, the table must have each column of
+    \c version_where and the version column, and its other \c NOT \c NULL columns must have a \c default_value, be
+    identity columns or be filled by the table's \c auto_triggers (with the driver-specific options of the database's
+    driver applied), as the row is written with the version where clause and the version only; DataSchema raises
+    \c SCHEMA-VERSION-ERROR otherwise when it is created.  Other schemas can share a version table that a schema
+    defines, but that schema's drop removes their version rows with the table, its \c strict reference data deletes
+    them, and its alignment drops a column of their \c version_where that it does not define; a schema that defines a
+    version table shared with other schemas should therefore not use the default name \c schema_version.
+
+    The version table is added, and the version row is checked, when the @ref Schema::DataSchema "DataSchema" is
+    created, before the constructor of a subclass runs: the table is added to the tables of the schema data, so a
+    subclass that reimplements \c getTablesImpl() without returning them is not supported when its version table is
+    added.
+
+    The version column cannot be part of \c version_where. In \c normal and \c strict reference data, each row
+    selected by \c version_where must supply the target schema version. DataSchema rejects violations with
+    \c SCHEMA-VERSION-ERROR before alignment.
+
+    Alignment writes a missing version row after migrations and reference data succeed. Rows seeded by
+    \c create_only or \c insert_only also have their version advanced then. On a generated version table,
+    \c strict data for the version row is upserted without deleting other owners. Strict data missing the
+    owner's row or reference columns outside the generated table raise \c SCHEMA-VERSION-ERROR.
+
+    Older installations may lack version history. When existing objects have no recorded version and the
+    definition includes migrations, alignment raises \c SCHEMA-VERSION-ERROR even with force. Verify the
+    installed version and restore its row, or align a verified historical definition without migrations to
+    establish that baseline before upgrading. A fresh installation starts at the target version.
 
     @section schema_shared_definitions Shared Column and Index Definitions
 
@@ -633,7 +687,9 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     @section schema_upgrade_sql Raw SQL Migrations
 
     For driver-specific operations not covered by data-driven actions, use the \c sql action.
-    This requires \c trusted or \c admin access level.
+    This requires \c trusted or \c admin access level from a caller without parse-option restrictions
+    (\c PO_NO_FILESYSTEM, \c PO_NO_DATABASE, \c PO_NO_EXTERNAL_PROCESS, or \c PO_NO_NETWORK); parse-option-restricted
+    callers are treated as \c untrusted.
 
     @code{.yaml}
     post_align:
@@ -663,7 +719,10 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     @section schema_upgrade_scripts Script-Based Migrations
 
     For complex migrations requiring procedural logic, use the \c script action to run a
-    Qore script file. This requires \c trusted or \c admin access level.
+    Qore script file. This requires \c trusted or \c admin access level from a caller without parse-option restrictions
+    (\c PO_NO_FILESYSTEM, \c PO_NO_DATABASE, \c PO_NO_EXTERNAL_PROCESS, \c PO_NO_NETWORK, or \c PO_NO_EMBEDDED_LOGIC);
+    parse-option-restricted callers are treated as \c untrusted.  Relative \c file paths are resolved against
+    the process current working directory, not the schema file's directory.
 
     @code{.yaml}
     post_align:
@@ -704,7 +763,7 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 
     |!Level|!Constant|!Allowed
     |\c untrusted|@ref Schema::AL_UNTRUSTED "AL_UNTRUSTED"|Data-driven definitions and actions only (update, insert, delete, DDL operations); no SQL text
-    |\c trusted|@ref Schema::AL_TRUSTED "AL_TRUSTED"|Everything: also SQL text, raw SQL (\c sql) and scripts (\c script)
+    |\c trusted|@ref Schema::AL_TRUSTED "AL_TRUSTED"|Everything for unrestricted callers: also SQL text, raw SQL (\c sql) and scripts (\c script); callers restricted by \c PO_NO_FILESYSTEM, \c PO_NO_DATABASE, \c PO_NO_EXTERNAL_PROCESS, or \c PO_NO_NETWORK are treated as \c untrusted, and \c PO_NO_EMBEDDED_LOGIC callers cannot run \c script steps
     |\c admin|@ref Schema::AL_ADMIN "AL_ADMIN"|The same as \c trusted
 
     Any other access level raises \c SCHEMA-ACCESS-ERROR.  A schema at the \c untrusted level is refused when it is
@@ -743,6 +802,17 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 
     Use \c untrusted for schemas from external sources where raw SQL execution would be a
     security risk. Use \c trusted (the default) for internal schemas.
+
+    Code whose sandbox refuses SQL text (@ref Qore::SandboxManager::setRawSqlAllowed()
+    "SandboxManager::setRawSqlAllowed()") gives a schema and migration steps as at the \c untrusted level, whatever
+    level it chooses: \c align(), \c alignWithInfo() and \c alignWithInfoInTransaction() of a schema,
+    @ref Schema::execute_migration_action() "execute_migration_action()" and the \c executeStep() and
+    \c executeMigrations() methods of @ref Schema::MigrationExecutor "MigrationExecutor" refuse the SQL text that
+    the \c untrusted level refuses with \c DB-SANDBOX-ERROR (qore#9135), and the structured actions still work; a
+    schema that is not a @ref Schema::DataSchema "DataSchema" gives no source of database objects (views, functions,
+    procedures, packages, types, materialized views) and no table keys with SQL source (see
+    @ref SqlUtil::sqlutil_description_sql_text() "sqlutil_description_sql_text()").  The code of a library module that
+    aligns a schema for such code decides itself.
 
     @section schema_upgrade_deps Step Dependencies
 
@@ -881,7 +951,7 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     $ qschema info schema.ysm
     Schema: MyApp
     Version: 2.0.0
-    Version table: schema_info.version
+    Version table: schema_version.version
 
     Tables (5)
       users                          4 columns, pk: pk_users
@@ -1025,7 +1095,59 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 /** @page schema_relnotes Schema Module Release History
 
 
+    @section schema_v1_14_0 Schema Module v1.14.0
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+
+    @section schema_v1_13_0 Schema Module v1.13.0
+    - @ref Schema::AbstractSchema::align() "AbstractSchema::align()" and
+      @ref Schema::AbstractSchema::drop() "AbstractSchema::drop()" print nothing at the default verbosity level
+      without progress messages (\c do_msgs @ref False "False"), and a drop with a negative verbosity level prints
+      nothing (<a href="https://github.com/qoretechnologies/qore/issues/9428">issue 9428</a>)
+    - the version table that a @ref Schema::DataSchema "DataSchema" adds, which other schemas share, is created when it
+      does not exist and never aligned when it exists, but checked before the alignment changes the database, so that
+      the alignment of one schema no longer drops the columns, keys and version rows that other schemas need in it;
+      its primary key name has at most 30 characters; and a version table that the schema defines, into which the
+      alignment writes the version row, is checked when the schema is created (see @ref schema_data_version;
+      <a href="https://github.com/qoretechnologies/qore/issues/9426">issue 9426</a>)
+
+    @section schema_v1_12_0 Schema Module v1.12.0
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database
+      access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a datasource, table or database object that the
+      host lent it through the classes of this module gets the same outcome whether or not a sandbox governs it
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
+
+    @section schema_v1_11_0 Schema Module v1.11.0
+    - a @ref Schema::DataSchema "DataSchema" that defines no version table or no version row has them added, so that
+      it records its version and its upgrades run their migrations; before, the next upgrade found no version and
+      skipped every migration (see @ref schema_data_version;
+      <a href="https://github.com/qoretechnologies/qore/issues/9426">issue 9426</a>)
+
+    @section schema_v1_10_0 Schema Module v1.10.0
+    - code whose sandbox refuses SQL text gives a schema and migration steps as at the \c untrusted access level: the
+      SQL source of database objects and raw SQL migration steps raise \c DB-SANDBOX-ERROR, and the structured actions
+      still work (see @ref schema_upgrade_access;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - code whose sandbox refuses SQL text creates no object of a subclass of
+      @ref Schema::AbstractSchema "AbstractSchema" or @ref Schema::MigrationExecutor "MigrationExecutor" that
+      sandboxed code declares (\c DB-SANDBOX-ERROR), as their methods run in the library's SQL paths
+      (see @ref sandbox_raw_sql;
+      <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
+    - @ref Schema::AbstractSchema::getDatasource() "AbstractSchema::getDatasource()" gives restricted code and code of a
+      tenant that did not create the schema object or its datasource no connection (\c PERMISSION-DENIED), and the
+      database object of the schema belongs to the schema object's owner (see @ref sqlutil_sandbox_table_names;
+      <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
+
     @section schema_v1_9_0 Schema Module v1.9.0
+    - declares the \c EMBEDDED_LOGIC @ref function_domains "functional domain" for the Programs that it creates
+      itself, so code restricted with @ref Qore::PO_NO_EMBEDDED_LOGIC "PO_NO_EMBEDDED_LOGIC" can use it (see
+      @ref sandbox_program_capability; <a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
+    - fixed @ref Schema::MigrationExecutor "MigrationExecutor" script migrations to commit parsed code via
+      \c Program::parse(), and treated parse-option-restricted callers (\c PO_NO_FILESYSTEM, \c PO_NO_DATABASE,
+      \c PO_NO_EXTERNAL_PROCESS, \c PO_NO_NETWORK) as @ref Schema::AL_UNTRUSTED "AL_UNTRUSTED" across the Schema
+      module (and \c PO_NO_EMBEDDED_LOGIC callers for \c script steps;
+      <a href="https://github.com/qoretechnologies/qore/issues/9216">issue 9216</a>)
     - a data schema column written with the \c type shorthand can be a
       @ref sqlutil_identity_columns "portable identity column" with \c identity, \c identity_start,
       \c identity_increment and \c identity_generation; invalid combinations are reported at the key's path

@@ -130,6 +130,38 @@ void qore_es_private::insert(QoreException *e) {
     pending = true;
 }
 
+QoreException* qore_es_private::replaceChain(QoreException* new_next) noexcept {
+    assert(head);
+    QoreException* old = head->next;
+    int old_count = 0;
+    for (QoreException* e = old; e; e = e->next) {
+        ++old_count;
+    }
+    int new_count = 0;
+    QoreException* last = head;
+    for (QoreException* e = new_next; e; e = e->next) {
+        ++new_count;
+        last = e;
+    }
+    head->next = new_next;
+    tail = last;
+    // an exception is counted on the thread only while a sink managed by Qore holds it (see assimilate())
+    if (!externally_managed) {
+        assert(count >= static_cast<unsigned>(old_count) + 1);
+        count = count - old_count + new_count;
+        // the thread's count is changed as by insert() and catchException(): one at a time up, at once down
+        int diff = new_count - old_count;
+        if (diff < 0) {
+            inc_active_exceptions(diff);
+        } else {
+            for (int i = 0; i < diff; ++i) {
+                inc_active_exceptions(1);
+            }
+        }
+    }
+    return old;
+}
+
 ExceptionSink::ExceptionSink() : priv(new qore_es_private) {
 }
 

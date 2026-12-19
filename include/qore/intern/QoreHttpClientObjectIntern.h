@@ -48,11 +48,11 @@
 /** @return the mode constant, or -1 on invalid input
 */
 static inline int parseHttp3ModeString(const char* str) {
-    if (!strcasecmp(str, "disabled") || !strcmp(str, "0")) {
+    if (!qore_ascii_strcasecmp(str, "disabled") || !strcmp(str, "0")) {
         return HTTP3_MODE_DISABLED;
-    } else if (!strcasecmp(str, "auto") || !strcmp(str, "1")) {
+    } else if (!qore_ascii_strcasecmp(str, "auto") || !strcmp(str, "1")) {
         return HTTP3_MODE_AUTO;
-    } else if (!strcasecmp(str, "required") || !strcmp(str, "2")) {
+    } else if (!qore_ascii_strcasecmp(str, "required") || !strcmp(str, "2")) {
         return HTTP3_MODE_REQUIRED;
     }
     return -1;
@@ -148,7 +148,13 @@ struct con_info {
         return true;
     }
 
-    DLLLOCAL int set_url(QoreURL& url, bool& port_set, ExceptionSink* xsink) {
+    //! Sets the connection from a URL
+    /** @param url the URL
+        @param port_set set to true if the URL gives the port
+        @param xsink for exceptions
+        @param enc the encoding of the text of the URL, in which its user information is decoded (qore#9200)
+    */
+    DLLLOCAL int set_url(QoreURL& url, bool& port_set, ExceptionSink* xsink, const QoreEncoding* enc = QCS_DEFAULT) {
         port = 0;
         is_unix = false;
         unix_urlencoded_path.clear();
@@ -191,18 +197,24 @@ struct con_info {
         // part of the request target (qore#8827)
         const QoreString* tmp = url.getPath();
         path = tmp ? std::string(tmp->c_str(), strcspn(tmp->c_str(), "#")) : "";
-        // the credentials are written to the header of a Digest or Basic authorization: a line break, NUL or NEL
-        // character in them would add header lines to the request (qore#9093); the password is not shown
-        if ((url.getUserName() && q_check_http_string(*url.getUserName(), "URL user name", "URL user names",
-                "HTTP-CLIENT-URL-ERROR", false, xsink))
-            || (url.getPassword() && q_check_http_string(*url.getPassword(), "URL password", "URL passwords",
-                "HTTP-CLIENT-URL-ERROR", true, xsink))) {
+        // the user information is percent-encoded (RFC 3986 section 3.2.1): the user name and the password are
+        // decoded here, the one point where the credentials of every URL of the client are read (its URL and its
+        // proxy URL; the origin of a redirect and a TLS credential origin are set here too, but a redirect origin
+        // never has user information), before they are sent (qore#9200)
+        std::string new_username, new_password;
+        if (q_decode_url_userinfo(url.getUserName(), enc, new_username, false, "HTTP-CLIENT-URL-ERROR", xsink)
+            || q_decode_url_userinfo(url.getPassword(), enc, new_password, true, "HTTP-CLIENT-URL-ERROR", xsink)) {
             return -1;
         }
-        tmp = url.getUserName();
-        username = tmp ? tmp->c_str() : "";
-        tmp = url.getPassword();
-        password = tmp ? tmp->c_str() : "";
+        // a ':' ends the user-id of a Basic authorization (RFC 7617 section 2), which the client sends without a
+        // challenge: a user name with one would send other credentials
+        if (new_username.find(':') != std::string::npos) {
+            xsink->raiseException("HTTP-CLIENT-URL-ERROR", "invalid URL user name: it has a ':' character after "
+                "percent-decoding, which HTTP basic authentication cannot send (RFC 7617)");
+            return -1;
+        }
+        username = std::move(new_username);
+        password = std::move(new_password);
 
         if (username.empty() && !password.empty()) {
             xsink->raiseException("HTTP-CLIENT-URL-ERROR", "invalid authorization credentials: password set without "
@@ -241,7 +253,7 @@ struct con_info {
         if (opts & (UC_USERNAME | UC_PASSWORD)) {
             bool has_username_or_password = false;
             if (!username.empty() && (opts & UC_USERNAME)) {
-                pstr->concat(username);
+                q_concat_url_userinfo(*pstr, username, false);
                 has_username_or_password = true;
             }
             if (!password.empty() && (opts & UC_PASSWORD)) {
@@ -249,7 +261,7 @@ struct con_info {
                 if (opts & UC_MASK_PASSWORD) {
                     pstr->concat("<masked>");
                 } else {
-                    pstr->concat(password);
+                    q_concat_url_userinfo(*pstr, password, true);
                 }
                 if (!has_username_or_password) {
                     has_username_or_password = true;
@@ -279,14 +291,14 @@ struct con_info {
                     pstr->concat(tmp_path.c_str());
                 }
             }
-        } else if (host.find(':') != std::string::npos && host[0] != '[') {
-            // issue #7236: an IPv6 address is given in brackets (RFC 3986 section 3.2.2), or the URL is ambiguous: a
-            // host "::1:8080" with the default port would be read as host "::1" with port 8080
-            pstr->concat('[');
-            pstr->concat(host.c_str());
-            pstr->concat(']');
         } else {
-            pstr->concat(host.c_str());
+            // issue #7236: an IPv6 address is given in brackets (RFC 3986 section 3.2.2), or the URL is ambiguous: a
+            // host "::1:8080" with the default port would be read as host "::1" with port 8080; its zone follows the
+            // RFC 6874 delimiter "%25", as the URL parser reads it, also for an IPv6 host in brackets, such as a
+            // "socket=" host in brackets, whose zone the parser gives decoded (qore#8789)
+            std::string url_host;
+            q_url_append_host_value(url_host, host.c_str(), host.size());
+            pstr->concat(url_host.c_str(), url_host.size());
         }
         if (port && ((!ssl && port != 80) || (ssl && port != 443))) {
             pstr->sprintf(":%d", port);

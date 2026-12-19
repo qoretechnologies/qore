@@ -1,0 +1,74 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+%modern
+%requires QUnit
+%requires SmtpClient
+%requires Pop3Client
+%requires ImapClient
+%requires RedisDataProvider
+%exec-class ProtocolUrlUserInfo
+
+class ProtocolUrlUserInfo inherits QUnit::Test {
+    private {
+        const Authority = "a%40b:%3A%2F%2520+@127.0.0.1";
+    }
+
+    constructor() : QUnit::Test("ProtocolUrlUserInfo", "1.0") {
+        addTestCase("FTP round trip", \ftp());
+        addTestCase("SMTP", \smtp());
+        addTestCase("POP3", \pop());
+        addTestCase("IMAP", \imap());
+        addTestCase("Redis", \redis());
+        set_return_value(main());
+    }
+
+    private check(hash<auto> info) {
+        assertTrue(info.user === "a@b");
+        assertTrue(info.pass === ":/%20+");
+    }
+
+    ftp() {
+        FtpClient f("ftp://" + Authority);
+        assertTrue(f.getUserName() === "a@b");
+        assertTrue(f.getPassword() === ":/%20+");
+        FtpClient other(f.getURL());
+        assertTrue(other.getUserName() === f.getUserName());
+        assertTrue(other.getPassword() === f.getPassword());
+        foreach string bad in ("%00", "%0A", "%FF") {
+            assertThrows("FTP-URL-ERROR", \f.setURL(), ("ftp://a:" + bad + "@127.0.0.1",));
+            assertTrue(f.getPassword() === ":/%20+");
+        }
+    }
+
+    smtp() {
+        SmtpClient c("smtp://" + Authority);
+        check(c.getInfo());
+        assertThrows("SMTPCLIENT-INVALID-AUTHENTICATION", sub () {
+            new SmtpClient("smtp://fixture:%FF@example.invalid");
+        });
+    }
+
+    pop() {
+        Pop3Client c("pop3://" + Authority);
+        check(c.getInfo());
+        assertThrows("POP3-URL-ERROR", sub () {
+            new Pop3Client("pop3://fixture:%FF@example.invalid");
+        });
+    }
+
+    imap() {
+        ImapClient c("imap://" + Authority);
+        check(c.getInfo());
+        assertThrows("IMAP-URL-ERROR", sub () {
+            new ImapClient("imap://fixture:%FF@example.invalid");
+        });
+    }
+
+    redis() {
+        RedisClient c("redis://" + Authority, False);
+        assertTrue(parse_url(c.getSafeURL()).username === "a%40b");
+        assertThrows("REDIS-URL-ERROR", sub () {
+            RedisClient bad("redis://a:%FF@127.0.0.1", False);
+        });
+    }
+}

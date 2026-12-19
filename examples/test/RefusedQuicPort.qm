@@ -1,5 +1,5 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
-#! @file RefusedQuicPort.qm holds UDP ports where an HTTP/3 connection fails, for the tests of failed connections
+#! @file RefusedQuicPort.qm holds TCP and UDP ports where connections fail, for tests of failed connections
 
 /*  RefusedQuicPort.qm Copyright (C) 2026 Qore Technologies, s.r.o.
 
@@ -26,21 +26,31 @@
 
 module RefusedQuicPort {
     version = "1.0";
-    desc    = "holds UDP ports where an HTTP/3 connection fails, for the tests of failed connections";
+    desc    = "holds TCP and UDP ports where connections fail, for tests of failed connections";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
     license = "MIT";
 }
 
-/** A test of a failed HTTP/3 connection needs a port where the connection fails.  A port found free and released
-    (@ref Util::get_free_port() "get_free_port()") can be taken by another test of a parallel run before the
+/** A test of a failed TCP or UDP/QUIC connection needs a port where the connection fails.  A port found free and
+    released (@ref Util::get_free_port() "get_free_port()") can be taken by another test of a parallel run before the
     connection is made, whose server then answers (issue #6461), so these classes hold the port while the test runs.
 
     - @ref RefusedQuicPort::RefusedUdpPort "RefusedUdpPort": the system refuses the datagrams (ICMP port
       unreachable), as for a port where nothing is bound, for the tests of that failure
+    - @ref RefusedQuicPort::RefusedTcpPort "RefusedTcpPort": a TCP port held without a listener so connections
+      are refused promptly on Linux and macOS
+    - @ref RefusedQuicPort::RefusedTcpQuicPort "RefusedTcpQuicPort": holds both a @ref RefusedTcpPort and a UDP
+      socket on the same port number on 127.0.0.1, so the OS does not assign the port to ephemeral TCP or UDP/QUIC
+      sockets of parallel tests (an explicit \c SO_REUSEADDR or \c SO_REUSEPORT bind on that port number can still
+      share it on macOS); optionally answers QUIC Initial packets with a Version Negotiation packet for immediate
+      refusal
     - @ref RefusedQuicPort::QuicVersionRefuser "QuicVersionRefuser": every QUIC connection attempt is answered with a
       Version Negotiation packet that offers no version the client supports, which ends it at once (RFC 9000 section
       6.2), on the same port number in IPv4 and IPv6, for the tests of a host name that resolves to both families
+
+    @note The module keeps its original name \c RefusedQuicPort even though it also provides TCP helpers, so existing
+    test callers do not need to change their \c %%requires paths.
 
     @par Example:
     @code{.py}
@@ -100,6 +110,163 @@ public class RefusedUdpPort {
     }
 }
 
+#! A TCP port where every connection attempt is refused promptly (RST), held while the object exists
+/** On Linux a bound, non-listening socket with address reuse disabled reserves the port for the test
+    (issue #9369).  An established connection only reserves its full tuple for outgoing connections.  Linux
+    can then choose the guard's port as the source of a connection to that same port, connecting the client
+    to itself instead of refusing the connection.
+
+    On macOS a bound, non-listening socket drops SYN packets until timeout.  Keep an established loopback
+    pair there and on other systems, closing the temporary listener after accept().  This prevents ephemeral
+    binds from taking the guard's port, though an explicit \c SO_REUSEADDR bind can still share it on macOS.
+*/
+public class RefusedTcpPort {
+    public {
+        #! the held port number, on the address given to the constructor
+        int port;
+    }
+
+    private {
+        #! the socket holding the refused port
+        Socket guard();
+
+        #! the accepted peer of guard, kept open so guard stays ESTABLISHED
+        *Socket peer;
+    }
+
+    #! holds a refused TCP port on the given address
+    /** @param address the address, \c "127.0.0.1" or \c "::1"
+        @param family the address family of the address
+    */
+    constructor(string address = "127.0.0.1", int family = AF_INET) {
+        if (PlatformOS == "Linux") {
+            guard.bindINET(address, "0", False, family, SOCK_STREAM);
+            port = guard.getSocketInfo().port;
+            return;
+        }
+
+        Socket listener();
+        listener.bindINET(address, "0", False, family, SOCK_STREAM);
+        listener.listen();
+        on_exit listener.close();
+        guard.connectINET(address, listener.getSocketInfo().port, 20s, family, SOCK_STREAM);
+        peer = listener.accept(20s);
+        if (!peer) {
+            throw "SOCKET-ACCEPT-ERROR", sprintf("RefusedTcpPort: failed to accept loopback connection on %s", address);
+        }
+        port = guard.getSocketInfo().port;
+    }
+
+    destructor() {
+        close();
+    }
+
+    #! releases the port
+    close() {
+        if (peer) {
+            peer.close();
+            remove peer;
+        }
+        guard.close();
+    }
+}
+
+#! A port held on both TCP and UDP (127.0.0.1) so the OS does not assign it to ephemeral TCP or UDP/QUIC sockets
+/** TCP connections receive an immediate RST via @ref RefusedTcpPort (on both Linux and macOS); an explicit
+    \c SO_REUSEADDR or \c SO_REUSEPORT bind on that exact port number can still share it on macOS.  On UDP:
+    - when \a answer_vn is @ref True (the default), a responder answers each QUIC long-header packet with a Version
+      Negotiation packet offering only a reserved version, ending the HTTP/3 candidate immediately without waiting
+      for \c connect_timeout;
+    - when \a answer_vn is @ref False, the bound UDP socket absorbs datagrams silently so the HTTP/3 candidate waits
+      for its \c connect_timeout.
+*/
+public class RefusedTcpQuicPort {
+    public {
+        #! the port number held on both TCP and UDP on 127.0.0.1
+        int port;
+
+        #! the number of tries to find a port number free on both TCP and UDP
+        const MaxAttempts = 20;
+
+        #! bounded wait (milliseconds) for stopping the VN responder thread
+        const StopTimeout = 10000;
+    }
+
+    private {
+        #! holds the TCP port so connects get immediate RST and ephemeral binds avoid it
+        *RefusedTcpPort tcp;
+
+        #! holds the UDP port on the same port number
+        *Socket udp;
+
+        #! decremented when the VN responder thread ends (only used when answer_vn is True)
+        Counter running();
+    }
+
+    #! holds a port number on both TCP and UDP on 127.0.0.1
+    /** @param answer_vn if @ref True (default), answer QUIC Initial packets with Version Negotiation so QUIC fails
+        immediately; if @ref False, leave the UDP socket silent so QUIC fails on \c connect_timeout
+    */
+    constructor(bool answer_vn = True) {
+        for (int attempt = 1; ; ++attempt) {
+            RefusedTcpPort t("127.0.0.1", AF_INET);
+            Socket u();
+            try {
+                u.bindINET("127.0.0.1", string(t.port), False, AF_INET, SOCK_DGRAM);
+            } catch (hash<ExceptionInfo> ex) {
+                t.close();
+                u.close();
+                if (ex.err != "SOCKET-BIND-ERROR" || attempt == MaxAttempts) {
+                    rethrow;
+                }
+                continue;
+            }
+            tcp = t;
+            udp = u;
+            port = t.port;
+            break;
+        }
+        if (answer_vn) {
+            running.inc();
+            Socket sock = udp;
+            background RefusedQuicPort::respond_quic_vn(sock, running);
+        }
+    }
+
+    destructor() {
+        close();
+    }
+
+    #! stops the responder (if running) and releases both the UDP and TCP sockets
+    /**
+        @throw REFUSED-PORT-STOP-ERROR if the responder does not stop within StopTimeout
+        @throw REFUSED-PORT-TIMEOUT if the stop datagram cannot be sent within StopTimeout
+    */
+    close() {
+        on_exit {
+            if (udp) {
+                udp.close();
+                remove udp;
+            }
+            if (tcp) {
+                tcp.close();
+                remove tcp;
+            }
+        }
+        if (udp && running.getCount()) {
+            Socket s();
+            on_exit s.close();
+            s.bindINET("127.0.0.1", "0", False, AF_INET, SOCK_DGRAM);
+            RefusedQuicPort::drive_poll_op(s.startPollSendTo("127.0.0.1", port, <00>), StopTimeout);
+            if (running.waitForZero(StopTimeout)) {
+                throw "REFUSED-PORT-STOP-ERROR",
+                    sprintf("RefusedTcpQuicPort: VN responder on 127.0.0.1:%d did not stop within %d ms", port,
+                        StopTimeout);
+            }
+        }
+    }
+}
+
 #! A UDP port where every QUIC connection attempt is answered with a Version Negotiation packet, held while the
 #! object exists
 /** The port number is held on 127.0.0.1 and, if the system has IPv6 on its loopback interface, on ::1 too, by
@@ -114,6 +281,9 @@ public class QuicVersionRefuser {
 
         #! the number of tries to find a port number that is free on both addresses
         const MaxAttempts = 20;
+
+        #! bounded wait (milliseconds) for stopping the VN responder threads
+        const StopTimeout = 10000;
     }
 
     private {
@@ -169,9 +339,16 @@ public class QuicVersionRefuser {
 
     #! stops the responders and releases the port number
     /** A datagram of one byte, which no QUIC packet is, ends each responder
+
+        @throw REFUSED-PORT-STOP-ERROR if the responder does not stop within StopTimeout
+        @throw REFUSED-PORT-TIMEOUT if the stop datagram cannot be sent within StopTimeout
     */
     stop() {
-        if (!running.getCount()) {
+        on_exit {
+            map $1.close(), socks.iterator();
+            socks = {};
+        }
+        if (!socks || !running.getCount()) {
             return;
         }
         foreach hash<auto> i in (socks.pairIterator()) {
@@ -179,53 +356,75 @@ public class QuicVersionRefuser {
             on_exit s.close();
             int family = i.key == "::1" ? AF_INET6 : AF_INET;
             s.bindINET(i.key, "0", False, family, SOCK_DGRAM);
-            drive(s.startPollSendTo(i.key, port, <00>));
+            drive(s.startPollSendTo(i.key, port, <00>), StopTimeout);
         }
-        running.waitForZero();
-        map $1.close(), socks.iterator();
+        if (running.waitForZero(StopTimeout)) {
+            throw "REFUSED-PORT-STOP-ERROR",
+                sprintf("QuicVersionRefuser: VN responder on port %d did not stop within %d ms", port, StopTimeout);
+        }
     }
 
     #! completes a poll operation
-    private static drive(AbstractPollOperation op) {
-        while (!op.goalReached()) {
-            *hash<SocketPollInfo> pi = op.continuePoll();
-            if (pi) {
-                Socket::poll((pi,), -1);
-            }
-        }
+    private static drive(AbstractPollOperation op, *int max_wait) {
+        RefusedQuicPort::drive_poll_op(op, max_wait);
     }
 
     #! answers the QUIC long header packets received on a socket until it receives a datagram of one byte
     private respond(Socket sock) {
-        on_exit running.dec();
-        while (True) {
-            AbstractPollOperation op = sock.startPollRecvFrom();
-            drive(op);
-            hash<auto> dgram = op.getOutput();
-            binary data = dgram.data;
-            if (data.size() < 7) {
-                return;
+        RefusedQuicPort::respond_quic_vn(sock, running);
+    }
+}
+
+#! completes a poll operation (module-internal helper)
+sub drive_poll_op(AbstractPollOperation op, *int max_wait) {
+    *int deadline_us = (exists max_wait && max_wait > 0) ? (clock_get_monotonic_us() + max_wait * 1000) : NOTHING;
+    while (!op.goalReached()) {
+        *hash<SocketPollInfo> pi = op.continuePoll();
+        if (pi) {
+            int poll_ms = -1;
+            if (exists deadline_us) {
+                int remaining_us = deadline_us - clock_get_monotonic_us();
+                if (remaining_us <= 0) {
+                    throw "REFUSED-PORT-TIMEOUT",
+                        sprintf("RefusedQuicPort: poll operation did not complete within %d ms", max_wait);
+                }
+                poll_ms = (remaining_us + 999) / 1000;
             }
-            # a long header packet with a version, which is not itself a Version Negotiation packet
-            string hex = data.toHex();
-            if (!(data[0] & 0x80) || hex.substr(2, 8) == "00000000") {
-                continue;
-            }
-            int dcil = data[5];
-            if (data.size() < 7 + dcil) {
-                continue;
-            }
-            int scil = data[6 + dcil];
-            if (data.size() < 7 + dcil + scil) {
-                continue;
-            }
-            string dcid = hex.substr(12, dcil * 2);
-            string scid = hex.substr(14 + dcil * 2, scil * 2);
-            # the client's source connection ID as the destination, its destination connection ID as the source, and
-            # a reserved version (of the form 0x?a?a?a?a) only
-            binary vn = parse_hex_string(sprintf("c000000000%02x%s%02x%s0a0a0a0a", scil, scid, dcil, dcid));
-            drive(sock.startPollSendTo(dgram.address, dgram.port, vn));
+            Socket::poll((pi,), poll_ms);
         }
+    }
+}
+
+#! answers QUIC long-header packets with a Version Negotiation packet until a 1-byte stop datagram arrives
+sub respond_quic_vn(Socket sock, Counter done) {
+    on_exit done.dec();
+    while (True) {
+        AbstractPollOperation op = sock.startPollRecvFrom();
+        drive_poll_op(op);
+        hash<auto> dgram = op.getOutput();
+        binary data = dgram.data;
+        if (data.size() < 7) {
+            return;
+        }
+        # a long header packet with a version, which is not itself a Version Negotiation packet
+        string hex = data.toHex();
+        if (!(data[0] & 0x80) || hex.substr(2, 8) == "00000000") {
+            continue;
+        }
+        int dcil = data[5];
+        if (data.size() < 7 + dcil) {
+            continue;
+        }
+        int scil = data[6 + dcil];
+        if (data.size() < 7 + dcil + scil) {
+            continue;
+        }
+        string dcid = hex.substr(12, dcil * 2);
+        string scid = hex.substr(14 + dcil * 2, scil * 2);
+        # the client's source connection ID as the destination, its destination connection ID as the source, and
+        # a reserved version (of the form 0x?a?a?a?a) only
+        binary vn = parse_hex_string(sprintf("c000000000%02x%s%02x%s0a0a0a0a", scil, scid, dcil, dcid));
+        drive_poll_op(sock.startPollSendTo(dgram.address, dgram.port, vn));
     }
 }
 }
