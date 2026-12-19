@@ -1,0 +1,309 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - an HTTP/3 client poll operation aborted by another thread while its I/O thread sends its datagrams
+
+/*  HttpClientH3AbortDuringSend.qtest Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    qoretechnologies/qore#9552: Http3ClientPollOperationBase::abort() can be called by any thread, and it aborts the
+    operation's inner QUIC client poll operation on that thread.  That abort sent the datagrams that the application
+    had submitted with the operation's packet batch, without the lock that the I/O thread holds while it continues the
+    operation and sends the same batch: when the abort sent and emptied the batch after the I/O thread had sent
+    datagrams of it and before the I/O thread removed them from it, the I/O thread removed them from an empty batch
+    (an assertion of QuicPacketBatch::removeFront() in a debug build, memory corruption in a release build).  The abort
+    now takes the operation's poll lock, which continuePoll() holds, so it runs before or after a pass of the I/O
+    thread, not during it.
+
+    The order is fixed without sleeps: the I/O thread is held with the "quic-client-sent" hold point after it sent
+    datagrams of the batch and before it removes them from the batch, with the operation's poll lock and the socket's
+    lock held.  Another thread then aborts the operation; the I/O thread is released once the abort reports, with the
+    "quic-client-abort-lock" point, that it is about to take the lock that serializes it with the I/O thread.  Without
+    the fix, the abort had already sent and emptied the batch when it reached that lock (the socket's lock), and the
+    I/O thread aborted the process when it was released.
+
+    The I/O thread also takes the completed responses of the operation (getOutput()) after continuePoll() released
+    the poll lock, and read the operation's session there without a lock, while an abort on another thread released
+    it.  It now reads it with the session's lock and keeps it with its reference: the "quic-client-output" hold point
+    holds the I/O thread after it took the session and before it reads it, while another thread aborts the operation.
+*/
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class HttpClientH3AbortDuringSendTest
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        return makeResponse(200, "ok");
+    }
+}
+
+class HttpClientH3AbortDuringSendTest inherits QUnit::Test {
+    private {
+        *ServiceTlsPki pki;
+        *TmpDir tmp;
+    }
+
+    constructor() : QUnit::Test("HttpClientH3AbortDuringSend", "1.0") {
+        # first: it arms points without a target while no QUIC operation of the process exists to reach them
+        addTestCase("hold point targets", \holdPointTargets());
+        addTestCase("abort while the I/O thread sends", \abortDuringSend());
+        addTestCase("abort while the I/O thread takes a response", \abortDuringOutput());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (Option::HAVE_LIBRARY_DEBUGGING && !ServiceTlsPki::unavailable()) {
+            tmp = new TmpDir("h3-abort-during-send-");
+            pki = new ServiceTlsPki(tmp.path);
+        }
+    }
+
+    globalTearDown() {
+        delete pki;
+        delete tmp;
+    }
+
+    static release(Counter c) {
+        if (c.getCount()) {
+            c.dec();
+        }
+    }
+
+    private check() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hold points and the test hooks need a debug build of the library");
+        }
+        if (*string why = ServiceTlsPki::unavailable()) {
+            testSkip(why);
+        }
+    }
+
+    private HttpServer startServer(reference<int> port) {
+        HttpServer server(<HttpServerOptionInfo>{
+            "logger": new Logger("h3-abort-during-send", LoggerLevel::getLevelError()),
+        });
+        server.setDefaultHandler("ok", new OkHandler());
+        hash<HttpListenerOptionInfo> lo = <HttpListenerOptionInfo>{
+            "node": "127.0.0.1", "service": 0, "cert": new SSLCertificate(pki.localhost_cert),
+            "key": new SSLPrivateKey(pki.localhost_key),
+        };
+        port = server.addListener(lo).port;
+        return server;
+    }
+
+    private HttpClientConnectionManager getManager() {
+        return new HttpClientConnectionManager(<HttpClientConnectionManagerOptions>{
+            "protocol": "h3",
+            "ssl_verify_mode": SSL_VERIFY_PEER,
+            "ssl_ca_file": pki.ca_file,
+            "logger": new Logger("h3-abort-during-send-client", LoggerLevel::getLevelError()),
+            "max_request_retries": 0,
+        });
+    }
+
+    #! The operation of the pooled connection is aborted by another thread while its I/O thread has sent datagrams of
+    #! its batch and has not removed them from it yet
+    abortDuringSend() {
+        check();
+        int port;
+        HttpServer server = startServer(\port);
+        on_exit server.stop();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        # the first request makes the connection, which the second one takes from the pool
+        hash<auto> resp = mgr.request(url, "GET", "/first", NOTHING, NOTHING, 20s);
+        assertEq(200, resp.status_code, "the first request was answered");
+
+        Counter sent_reached(1);
+        Counter sent_release(1);
+        Counter abort_lock_reached(1);
+        on_exit release(sent_release);
+        on_exit call_function("dbg_http_hold_clear");
+
+        # the I/O thread is held at its next send of datagrams of the operation of the pooled connection: the
+        # request's, or an acknowledgement that it sends first
+        *Http3ClientPollOperation op;
+        call_static_method("HttpClientIo::Http3ClientPollOperation", "dbgSetBeforeQuicSubmitHook",
+            sub (Http3ClientPollOperation hop) {
+                if (!op) {
+                    op = hop;
+                    call_function("dbg_http_hold_at", "quic-client-sent", sent_reached, sent_release, hop);
+                }
+            });
+        on_exit call_static_method("HttpClientIo::Http3ClientPollOperation", "dbgSetBeforeQuicSubmitHook");
+
+        Queue request_result();
+        background sub () {
+            try {
+                hash<auto> r = mgr.request(url, "GET", "/second", NOTHING, NOTHING, 20s);
+                request_result.push({"status_code": r.status_code});
+            } catch (hash<ExceptionInfo> ex) {
+                request_result.push({"ex": ex});
+            }
+        }();
+
+        assertEq(0, sent_reached.waitForZero(30s), "the I/O thread sent datagrams of the operation and is held before "
+            "it removes them from the batch");
+        assertTrue(exists op, "the request took the operation of the pooled connection");
+
+        # the I/O thread is released once the abort is about to take the lock that serializes it with the I/O thread,
+        # which the held I/O thread holds
+        call_function("dbg_http_hold_at", "quic-client-abort-lock", abort_lock_reached, new Counter(0), op);
+        Counter aborted(1);
+        *hash<ExceptionInfo> abort_ex;
+        background sub () {
+            on_exit aborted.dec();
+            try {
+                op.abort();
+            } catch (hash<ExceptionInfo> ex) {
+                abort_ex = ex;
+            }
+        }();
+        assertEq(0, abort_lock_reached.waitForZero(30s), "the abort reached the lock that serializes it with the I/O "
+            "thread");
+        release(sent_release);
+
+        assertEq(0, aborted.waitForZero(30s), "the abort completed after the I/O thread's pass");
+        assertEq(NOTHING, abort_ex, "the abort raised no exception");
+        assertFalse(op.isQuicSessionOpen(), "the abort ended the QUIC session of the operation");
+        assertEq("HTTP3-ABORT", op.getError().err, "the operation records the abort");
+
+        # the request ends: on a new connection, or with the abort of its connection
+        hash<auto> result = request_result.get(30s);
+        if (result.ex) {
+            assertRegex("HTTP3-ABORT|aborted", result.ex.err + ": " + result.ex.desc,
+                sprintf("the request failed with the abort: %s: %s", result.ex.err, result.ex.desc));
+        } else {
+            assertEq(200, result.status_code, "the request was answered on a new connection");
+        }
+
+        # the connection manager makes a new connection for the next request
+        resp = mgr.request(url, "GET", "/third", NOTHING, NOTHING, 20s);
+        assertEq(200, resp.status_code, "a request after the abort was answered");
+    }
+
+    #! The operation of the pooled connection is aborted by another thread while its I/O thread takes the response of a
+    #! request, after it took the operation's session and before it reads it
+    abortDuringOutput() {
+        check();
+        int port;
+        HttpServer server = startServer(\port);
+        on_exit server.stop();
+        HttpClientConnectionManager mgr = getManager();
+        on_exit mgr.closeAll();
+        string url = sprintf("https://127.0.0.1:%d", port);
+
+        hash<auto> resp = mgr.request(url, "GET", "/first", NOTHING, NOTHING, 20s);
+        assertEq(200, resp.status_code, "the first request was answered");
+
+        Counter output_reached(1);
+        Counter output_release(1);
+        on_exit release(output_release);
+        on_exit call_function("dbg_http_hold_clear");
+
+        # the I/O thread is held when it takes the response of the request, the next response of the operation
+        *Http3ClientPollOperation op;
+        call_static_method("HttpClientIo::Http3ClientPollOperation", "dbgSetBeforeQuicSubmitHook",
+            sub (Http3ClientPollOperation hop) {
+                if (!op) {
+                    op = hop;
+                    call_function("dbg_http_hold_at", "quic-client-output", output_reached, output_release, hop);
+                }
+            });
+        on_exit call_static_method("HttpClientIo::Http3ClientPollOperation", "dbgSetBeforeQuicSubmitHook");
+
+        Queue request_result();
+        background sub () {
+            try {
+                hash<auto> r = mgr.request(url, "GET", "/second", NOTHING, NOTHING, 20s);
+                request_result.push({"status_code": r.status_code});
+            } catch (hash<ExceptionInfo> ex) {
+                request_result.push({"ex": ex});
+            }
+        }();
+
+        assertEq(0, output_reached.waitForZero(30s), "the I/O thread took the session for the response and is held");
+        assertTrue(exists op, "the request took the operation of the pooled connection");
+
+        # the abort holds no lock that the held I/O thread needs: it completes while the I/O thread is held, and
+        # releases the operation's session
+        Counter aborted(1);
+        *hash<ExceptionInfo> abort_ex;
+        background sub () {
+            on_exit aborted.dec();
+            try {
+                op.abort();
+            } catch (hash<ExceptionInfo> ex) {
+                abort_ex = ex;
+            }
+        }();
+        assertEq(0, aborted.waitForZero(30s), "the abort completed while the I/O thread was held");
+        assertEq(NOTHING, abort_ex, "the abort raised no exception");
+        assertFalse(op.isQuicSessionOpen(), "the abort ended the QUIC session of the operation");
+        release(output_release);
+
+        # the request ends: with its response, or with the abort of its connection
+        hash<auto> result = request_result.get(30s);
+        if (result.ex) {
+            assertRegex("HTTP3-ABORT|aborted", result.ex.err + ": " + result.ex.desc,
+                sprintf("the request failed with the abort: %s: %s", result.ex.err, result.ex.desc));
+        } else {
+            assertEq(200, result.status_code, "the request was answered");
+        }
+
+        resp = mgr.request(url, "GET", "/third", NOTHING, NOTHING, 20s);
+        assertEq(200, resp.status_code, "a request after the abort was answered");
+    }
+
+    #! The QUIC client hold points are armed for an HTTP/3 client poll operation only; it runs first, while no QUIC
+    #! operation of the process exists to reach the points that it arms without a target
+    holdPointTargets() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hold points need a debug build of the library");
+        }
+        on_exit call_function("dbg_http_hold_clear");
+        foreach string point in ("quic-client-sent", "quic-client-abort-lock", "quic-client-output") {
+            assertThrows("DBG-ARGUMENT-ERROR", "must be an Http3ClientPollOperationBase",
+                sub () { call_function("dbg_http_hold_at", point, new Counter(1), new Counter(1), new Counter(1)); });
+            # a point refused for its target is not armed
+            Counter reached(1);
+            call_function("dbg_http_hold_at", point, reached, new Counter(0));
+            assertThrows("DBG-ARGUMENT-ERROR", "already armed",
+                sub () { call_function("dbg_http_hold_at", point, new Counter(1), new Counter(0)); });
+            call_function("dbg_http_hold_clear");
+            assertEq(1, reached.getCount(), sprintf("the %s point was not reached", point));
+        }
+    }
+}

@@ -2373,6 +2373,7 @@ public:
 
     DLLLOCAL virtual const char* getStateImpl() const override;
     DLLLOCAL virtual QoreValue getOutput() const override;
+    //! Continues the operation with its poll lock held (see @ref poll_mtx_)
     DLLLOCAL virtual QoreHashNode* continuePoll(ExceptionSink* xsink) override;
 
     //! Flush pending writes and return a SocketPollInfo hash with accurate events
@@ -2387,98 +2388,16 @@ public:
     */
     DLLLOCAL QoreHashNode* flushAndReturnPollInfo(ExceptionSink* xsink, bool do_flush = true);
 
-    // Client QUIC: clean up session and close the dedicated UDP socket.
-    // Unlike SocketQuicServerPollOperation (shared socket, many sessions),
-    // client connections own their UDP socket — it must be closed to prevent
-    // fd leaks.
-    DLLLOCAL virtual void abort(ExceptionSink* xsink) override {
-        // Drain any pending stream data BEFORE sending CONNECTION_CLOSE.
-        // submitQuicRequestNoWake() queues stream data without producing UDP
-        // datagrams; the corresponding WakeSocket command may still be
-        // pending in this thread's cmdq when a fast
-        // closeAll() → cancelByOwner() arrives in the same batch.  Without
-        // this final sendPendingPackets() the data that was successfully
-        // submitted by the application is dropped: the cache entry is gone,
-        // Phase 1 cannot dispatch a Phase 2 send, and the CONNECTION_CLOSE
-        // emitted below discards the still-buffered stream data.  Running
-        // it here (on the I/O thread, with no concurrent continuePoll —
-        // the controller defers abort via pending_aborts when one is in
-        // flight) is safe and matches the locking expectations of normal
-        // sendPendingPackets() callers in continuePoll().
-        // the connection attempts of an address family race that has no winner yet are given up
-        releaseAttempts();
-        if (quic_session) {
-            ngtcp2_tstamp next_expiry = 0;
-            (void)sendPendingPackets(next_expiry, xsink);
-            if (*xsink) {
-                // Best-effort during shutdown: a send error here is fine
-                // because we are about to tear the session down anyway.
-                xsink->clear();
-            }
-        }
-        std::shared_ptr<QuicSession> session_to_cleanup;
-        int64_t session_id_to_remove = 0;
-        {
-            // Hold socket lock for session cleanup (lock ordering: priv->m →
-            // quic_sessions_lock). Released before closeIo() which also takes
-            // priv->m.
-            AutoLocker al(sock->priv->m);
-            // Send CONNECTION_CLOSE (RFC 9000 §10.2) so the peer sees an
-            // immediate error instead of falling back to its 30s idle
-            // timeout.  Without this, a graceful client disconnect leaves
-            // the server's handler blocked on readQuicStreamDataBlock()
-            // until its own max_idle_timeout fires — observed as
-            // testH3DispatchStreamRaceOnClientClose body_read never
-            // setting and testH3MultiStreamServerCrash cleanup exceeding
-            // the 15s bound.  Best-effort: a send failure is fine because
-            // the peer may already be gone; we still do the normal
-            // teardown below.  Matches the pattern used on the server
-            // side (SocketQuicServerPollOperation::abort).
-            if (quic_session) {
-                int fd = qore_socket_ops(sock->priv->socket).getDescriptor();
-                if (fd >= 0) {
-                    uint8_t close_buf[1280];
-                    ssize_t close_len = quic_session->writeConnectionClose(
-                        close_buf, sizeof(close_buf));
-                    if (close_len > 0) {
-                        // Client UDP socket is connect()-ed, so send()
-                        // works without specifying the peer.  MSG_DONTWAIT
-                        // keeps this non-blocking.
-                        (void)::send(fd, close_buf,
-                            static_cast<size_t>(close_len), MSG_DONTWAIT);
-                    }
-                }
-            }
-            // Wake handler threads waiting for QUIC stream data/drain
-            // BEFORE removing the session from the socket map; keep the
-            // session registered until cleanupStreamInputStreams() finishes
-            // below so a concurrent close() waits for TID release on
-            // QuicSession::mtx_ instead of observing an empty map (qore#9115).
-            if (quic_session) {
-                session_to_cleanup = quic_session;
-                session_id_to_remove = quic_session->getSessionId();
-                quic_session->markClosed();
-                resetSession();
-            }
-            qore_socket_poll_claim::releaseLocked(this);
-        }
-        // Release any half-read body InputStream thread assignments outside
-        // sock->priv->m before removing the session from the socket map and
-        // dropping our reference so callers can reclaim them immediately even
-        // if another thread still holds a transient shared_ptr or races with
-        // Socket::close() (qore#9115).
-        if (session_to_cleanup) {
-            session_to_cleanup->cleanupStreamInputStreams();
-            sock->priv->socket->priv->removeQuicSession(session_id_to_remove);
-            session_to_cleanup.reset();
-        }
-        // Close the dedicated client UDP socket to prevent fd leak.
-        // Must be called outside the socket lock — closeIo() acquires it.
-        sock->closeIo(xsink);
-    }
+    //! Aborts the operation: sends what the application submitted and a CONNECTION_CLOSE, ends the session and
+    //! closes the operation's UDP socket
+    /** Can be called from any thread, as HTTP/3 client poll operations do (Http3ClientPollOperationPriv::abort()):
+        it takes the operation's poll lock (see @ref poll_mtx_), so it waits for a pass of the thread that drives the
+        operation to end
+    */
+    DLLLOCAL virtual void abort(ExceptionSink* xsink) override;
 
     //! Get the QuicSession
-    /** Can be called from any thread: the session is replaced and released by the I/O thread
+    /** Can be called from any thread: the session is replaced and released with the operation's poll lock held
     */
     DLLLOCAL std::shared_ptr<QuicSession> getSession() const {
         std::lock_guard<std::mutex> lck(session_mtx_);
@@ -2513,7 +2432,8 @@ public:
 
     //! Migrate the QUIC connection to a new socket (client-side active migration)
     /** Creates a new connected UDP socket, calls QuicSession::initiateMigration(),
-        and swaps the fd on the underlying socket object.
+        and swaps the fd on the underlying socket object.  Takes the operation's poll lock (see @ref poll_mtx_): it
+        can be called by an application thread, and must not be called by a thread that holds it.
 
         @param xsink exception sink
         @param conn_id_blocked if not null, set to true instead of raising an exception when the peer has provided
@@ -2563,6 +2483,9 @@ private:
             qore_owned_descriptor_release(owned);
         }
     };
+
+    //! continuePoll() with @ref poll_mtx_ held
+    DLLLOCAL QoreHashNode* continuePollLocked(ExceptionSink* xsink);
 
     DLLLOCAL QoreHashNode* continueResolve(ExceptionSink* xsink);
     DLLLOCAL QoreHashNode* getResolverPollInfo(ExceptionSink* xsink) const;
@@ -2618,8 +2541,9 @@ private:
     SimpleRefHolder<QoreSSLPrivateKey> client_pk;
     std::string host;
     std::string service;
-    //! the session is set and released by the I/O thread (setSession(), resetSession()) and read by any thread
-    //! (getSession(), isOpen()); the I/O thread reads it without the lock, as it is the only thread that changes it
+    //! the session is set and released with @ref poll_mtx_ held (setSession(), resetSession()) and read by any thread
+    //! (getSession(), isOpen()); a thread that holds poll_mtx_ reads it without session_mtx_, as only such a thread
+    //! changes it
     std::shared_ptr<QuicSession> quic_session;
     mutable std::mutex session_mtx_;
     DLLLOCAL void setSession(std::shared_ptr<QuicSession> session) {
@@ -2644,8 +2568,17 @@ private:
     //! calls on a single operation — no concurrent mutation occurs.
     mutable std::unique_ptr<QuicStreamInfo> cached_stream;
     uint8_t recv_buf_[QUIC_RECV_BUF_SIZE]{};
-    //! Reusable packet batch (avoids per-call heap allocations)
+    //! Reusable packet batch (avoids per-call heap allocations); used with @ref poll_mtx_ held
     QuicPacketBatch pkt_batch_;
+    //! the operation's poll lock: serializes continuePoll(), abort() and migrateConnection() (qore#9552)
+    /** abort() can be called by any thread (Http3ClientPollOperationPriv::abort()) and migrateConnection() by an
+        application thread (SocketPollOperation::migrateQuicConnection()), while the I/O thread continues the
+        operation; all of them use @ref pkt_batch_, the connection attempts and the session.  A send keeps the
+        datagrams that it did not send in the batch and removes those it sent after the send system call, so a send
+        of another thread in between removed datagrams from a batch that no longer held them.  Taken before the
+        socket's lock (sock->priv->m); never taken by a thread that holds that lock
+    */
+    std::mutex poll_mtx_;
     //! Absolute deadline (ngtcp2 timestamp, ns) for completing the QUIC+TLS
     //! handshake; 0 means disabled. Checked in continuePoll() while in
     //! HANDSHAKE_SEND/HANDSHAKE_RECV; exceeding it raises QUIC-HANDSHAKE-TIMEOUT
