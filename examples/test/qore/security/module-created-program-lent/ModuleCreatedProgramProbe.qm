@@ -24,6 +24,7 @@ public namespace ModuleCreatedProgramProbe {
         "class Inner {\n"
         "    string read() { return Inner::probe(); }\n"
         "    string fail() { throw \"INNER-ERROR\", \"the method fails\"; }\n"
+        "    string who() { return SandboxManager::callerTempDir() ?? \"none\"; }\n"
         "    static string probe() {\n"
         "        try { getuid(); return \"ALLOWED\"; } catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
         "    }\n"
@@ -33,6 +34,7 @@ public namespace ModuleCreatedProgramProbe {
         "code sub mkc() { return string sub() { return Inner::probe(); }; }\n"
         "string sub lastDtor() { return last_dtor ?? \"none\"; }\n"
         "sub resetDtor() { last_dtor = NOTHING; }\n"
+        "string sub relay(code c) { string inner = c(); return inner + \"|\" + (SandboxManager::callerTempDir() ?? \"none\"); }\n"
         "object sub mkn(ExecMode mode, string src) {\n"
         "    np = new Program(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);\n"
         "    np.setExecMode(mode);\n"
@@ -72,6 +74,14 @@ public namespace ModuleCreatedProgramProbe {
         "sub setDtor(string kind, string target) { dtor_kind = kind; dtor_target = target; last_dtor = NOTHING; }\n"
         "sub clearDtor() { dtor_kind = \"\"; dtor_target = \"\"; }\n";
 
+    #! the code of a long-lived Program of the module that the module reparses (qore#8703): top-level code that it adds
+    #! while a restricted caller is on the stack probes a function of the external information domain
+    const CommitSource = "%modern\n"
+        "string sub probe() { try { getuid(); return \"ALLOWED\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }\n"
+        "our string run_result = \"unset\";\n";
+
+    our *Program g_re;
+    our *ExecMode g_mode;
     our *Program g_pprog;
     our *object g_pobj;
     our *code g_pclo;
@@ -91,6 +101,11 @@ public namespace ModuleCreatedProgramProbe {
             if (g_prog) {
                 return;
             }
+            g_mode = mode;
+            Program re(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION | PO_ALLOW_REPARSE);
+            re.setExecMode(mode);
+            re.parse(CommitSource, "reparse");
+            g_re = re;
             Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
             p.setExecMode(mode);
             p.parse(InnerSource, "inner");
@@ -186,6 +201,25 @@ public namespace ModuleCreatedProgramProbe {
             return g_nested.read();
         }
 
+        #! the owner of the object's temporary directory that the method of the module's Program sees as its caller
+        static string who() {
+            return g_obj.who();
+        }
+
+        #! a call of a function of the module's Program that calls the closure \a c, which calls back into the module
+        #! (an event bus that runs the callback of another tenant): the closure's call of who() is made for the code
+        #! that the closure belongs to, and the result of the call of the Program for the caller that made it follows
+        static string relay(code c) {
+            return cast<string>(g_prog.callFunction("relay", c));
+        }
+
+        #! adds top-level code to the module's long-lived Program, runs it, and returns what it probed
+        static string runProbe() {
+            g_re.parse("run_result = probe();\n", "run");
+            g_re.run();
+            return cast<string>(g_re.getGlobalVariable("run_result"));
+        }
+
         static code returnClosure() {
             return g_clo;
         }
@@ -219,6 +253,7 @@ public namespace ModuleCreatedProgramProbe {
 
         #! releases the objects and the closure before the Program that owns their code
         static cleanup() {
+            remove g_re;
             remove g_ctl_obj;
             remove g_ctl_prog;
             remove g_nested;

@@ -65,6 +65,13 @@ class ModuleCreatedProgramPolicyTest inherits QUnit::Test {
                 lines += (("restricted-other-" + fn + "-" + kind + "=ALLOWED"), );
             }
         }
+        # a sandboxed caller with a trusting manager of its own: its policy governs the code that it calls as well
+        foreach string fn in ("t_direct", "t_method", "t_closure", "t_dtor") {
+            lines += (("trusting-" + fn + "-file=FILESYSTEM-ACCESS-DENIED"), );
+        }
+        foreach string fn in ("t_direct", "t_method", "t_closure", "t_dtor") {
+            lines += (("trusting-" + fn + "-net=NETWORK-ACCESS-DENIED"), );
+        }
         lines += ("after-method-file=ALLOWED", "after-method-net=ALLOWED");
         return (map $1 + "\n", lines).join("");
     }

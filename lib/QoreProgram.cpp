@@ -2958,7 +2958,7 @@ void qore_program_private_base::setCreatorChain(const QoreProgram& creator) {
     creator_ids.insert(creator_ids.end(), creator.priv->creator_ids.begin(), creator.priv->creator_ids.end());
     // a Program that the code of a user module creates, or that a Program of such code creates, is kept by the module
     // for all of its callers (qore#8703)
-    module_created = qore_program_created_by_module_code(creator.priv);
+    module_created.store(qore_program_created_by_module_code(creator.priv), std::memory_order_relaxed);
 }
 
 void qore_program_private_base::addCreatorChain(const QoreProgram& creator) {
@@ -2966,8 +2966,8 @@ void qore_program_private_base::addCreatorChain(const QoreProgram& creator) {
     assert(!creator_ids.empty());
     // a child of a Program that module code made with ProgramControl::createEvalProgram() is kept by the module as well
     // (the parent, whose chain was set, is not the module's)
-    if (!module_created && qore_program_created_by_module_code(creator.priv)) {
-        module_created = true;
+    if (!module_created.load(std::memory_order_relaxed) && qore_program_created_by_module_code(creator.priv)) {
+        module_created.store(true, std::memory_order_relaxed);
     }
     qore_program_id_t creator_id = creator.priv->getProgramId();
     if (!isCreatedBy(creator_id)) {

@@ -3253,22 +3253,36 @@ pgm.setTempDir(tmp);
     of the external-information domain that it uses itself are not refused.  A call made where no %Program of the
     borrower is on the stack (from a thread of module code that runs for it) gives no %Program's information.  The
     rule also applies in nested calls into other lent %Programs; every other check of the %Program's code (its file
-    system and network access, for example) and the host's own calls into the %Program are unchanged.
+    system and network access, for example) and the host's own calls into the %Program are unchanged, except for a
+    %Program that module code created, whose own sandbox adds to the caller's (see below).
 
     A %Program that module code creates (with <tt>new Program</tt> or a child %Program, also one that such a %Program
     creates) is lent to every caller of the module in the same way, without a call of the %Program object's methods:
     the methods, closures and destructors of its objects, and its call references, answer for the code that uses them
     when that code is restricted from external information, also when the module keeps and hands them out.  The module's
     own privileges do not follow such a %Program (it does not inherit \c PO_IN_MODULE), and a sandbox of its own (a
-    @ref Qore::SandboxManager "SandboxManager") adds to the sandbox of a restricted caller instead of replacing it: the
-    file system and network access of its code stay within what the caller's own sandbox allows.  A %Program that C++
-    code of a module creates with no %Program on the stack is not recognized.
+    @ref Qore::SandboxManager "SandboxManager") adds to the sandbox of the caller instead of replacing it, whatever the
+    caller is (a caller without a sandbox changes nothing): the file system and network access of its code stay within
+    what the caller's own sandbox allows.  When code of a caller that is restricted from external information calls the
+    module again from inside such a call, as an event dispatcher that runs the callback of another tenant does, the
+    call answers for the caller that makes it, not for the one that started the first call.  The global variable
+    initializers and the top-level code of such a %Program answer for the %Program itself, as the host's code does, but
+    restricted code cannot make them run: a %Program that module code creates while it serves restricted code takes its
+    restrictions, and module code that adds code to its %Program for such a caller is refused
+    (\c SANDBOX-ACCESS-ERROR).
+    A %Program that C++ code of a binary module creates with the constructors of the
+    <tt>QoreProgram</tt> class (<tt>QoreProgram()</tt>, <tt>QoreProgram(int64)</tt>) has no creator and is not
+    recognized, whichever code calls it; one that module code creates through the %Program class is.  While such a call
+    runs for a sandboxed caller whose sandbox governs the call alone, the threads that
+    \c cancel_thread() called by the %Program's code may cancel are those of the caller's scope, not those of the
+    %Program.
 
     Only the calls made through the %Program object's methods listed above answer as the borrower, as for a lent
     object (see @ref sandbox_program_capability): a value that the %Program's code hands out (a closure, a call
     reference, an object of a class of the %Program, a function imported from the %Program) answers for the host when
     the borrower calls it later, outside such a call; a host that lends a %Program is responsible for what its code
-    returns.  A value that the borrower fetches by name from a global variable of the %Program
+    returns.  A %Program that module code created (above) is the exception: all calls of its objects, closures and call
+    references answer for the code that makes them.  A value that the borrower fetches by name from a global variable of the %Program
     (@ref Qore::Program::getGlobalVariable() "Program::getGlobalVariable()",
     @ref Qore::Program::getGlobalVars() "Program::getGlobalVars()" and the same methods of
     @ref Qore::ProgramControl "ProgramControl", and
