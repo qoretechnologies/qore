@@ -276,9 +276,10 @@ hash<ExceptionInfo> sub catch_async(code c) {
 }
 
 #! the error of code that parallel_map() runs, raised again in the borrower's thread
-hash<ExceptionInfo> sub catch_parallel_map(code c) {
+hash<ExceptionInfo> sub catch_parallel_map(code c, int threads = 1) {
     try {
-        parallel_map(c, (1,));
+        # one item runs in the calling thread; more run in threads of their own, whose error is raised again
+        parallel_map(c, threads == 1 ? (1,) : (1, 2), threads);
     } catch (hash<ExceptionInfo> ex) {
         return ex;
     }
@@ -286,9 +287,10 @@ hash<ExceptionInfo> sub catch_parallel_map(code c) {
 }
 
 #! the error of code that parallel_foreach() runs, raised again in the borrower's thread
-hash<ExceptionInfo> sub catch_parallel_foreach(code c) {
+hash<ExceptionInfo> sub catch_parallel_foreach(code c, int threads = 1) {
     try {
-        parallel_foreach(c, (1,));
+        # one item runs in the calling thread; more run in threads of their own, whose error is raised again
+        parallel_foreach(c, threads == 1 ? (1,) : (1, 2), threads);
     } catch (hash<ExceptionInfo> ex) {
         return ex;
     }
@@ -706,9 +708,15 @@ sub escape(string path) {
                 ex = p.callFunction("catch_parallel_map", item_calls{c.key});
                 assertEq("cannot read secret.dat: denied", ex.desc, label + " parallel_map");
                 assertEq({"path": "secret.dat"}, ex.arg, label + " parallel_map");
+                ex = p.callFunction("catch_parallel_map", item_calls{c.key}, 2);
+                assertEq("cannot read secret.dat: denied", ex.desc, label + " parallel_map in threads");
+                assertEq({"path": "secret.dat"}, ex.arg, label + " parallel_map in threads");
                 ex = p.callFunction("catch_parallel_foreach", item_calls{c.key});
                 assertEq("cannot read secret.dat: denied", ex.desc, label + " parallel_foreach");
                 assertEq({"path": "secret.dat"}, ex.arg, label + " parallel_foreach");
+                ex = p.callFunction("catch_parallel_foreach", item_calls{c.key}, 2);
+                assertEq("cannot read secret.dat: denied", ex.desc, label + " parallel_foreach in threads");
+                assertEq({"path": "secret.dat"}, ex.arg, label + " parallel_foreach in threads");
             }
             hash<ExceptionInfo> ex = p.callFunction("catch_future", HostPathRaiser::rejected_future(host_file));
             assertEq("HOST-PROMISE-ERROR", ex.err, m.key);
