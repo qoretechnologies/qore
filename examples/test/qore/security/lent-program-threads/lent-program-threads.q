@@ -367,7 +367,9 @@ printf("borrower evaluates an expression that fills its own container: %s\n", bo
 printf("borrower parses code into the host: %s\n", borrower.callFunction("parse_into", host));
 printf("borrower parses code into a Program of its own: %s\n", borrower.callFunction("parse_own"));
 printf("borrower deserializes an object of a host class: %s\n", borrower.callFunction("deser", host, "g_sc_data"));
-printf("host deserialization code in the borrower's call: %s\n", host.getGlobalVariable("g_deser_info"));
+# the object of the host's class is refused when it is made in the lent call (qore#8690), so its deserialization code
+# does not run
+printf("host deserialization code in the borrower's call: %s\n", host.getGlobalVariable("g_deser_info") ?? "not run");
 printf("borrower deserializes data: %s\n", borrower.callFunction("deser", host, "g_plain_data"));
 printf("borrower deserializes an object of a restricted host's class: %s\n", borrower.callFunction("deser", rhost,
     "g_rs_data"));

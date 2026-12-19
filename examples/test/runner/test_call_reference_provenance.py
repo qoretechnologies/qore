@@ -12,7 +12,9 @@ for the implementations named in EXEMPT, each with its reason.  An implementatio
 its class (a wrapper that sends some references to a path of their own, as the references that a Program object
 lends, qore#7678) is covered when each of those methods is: every return of its code that runs code returns a call of
 a method of its class whose name starts with the invocation method's name (dispatchValueImpl(), dispatchValueLent()),
-and every such method constructs the helper or is covered in turn.
+with plain arguments, and every such method constructs the helper or is covered in turn.  A return of the record of a
+lent Program call around the call (qore_call_reference_lent_dispatch(), qore#8690), with the helper's own arguments
+and a lambda whose body is only such a return, delegates to that method.
 
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
@@ -56,6 +58,15 @@ DIRECT_PATHS = (
 )
 
 HELPER = "QoreSandboxProvenanceHelper"
+
+#! a delegated call: a method whose name starts with an invocation method's name, with plain arguments (no call in
+#! them, nothing after the call)
+TARGET = r"(?:%s)\w*\([^;()]*\)" % "|".join(METHODS)
+
+#! the return of the record of a lent Program call around the call (qore#8690), with the helper's own arguments, whose
+#! lambda only returns a delegated call
+LENT_DISPATCH = re.compile(r"\breturn\s+qore_call_reference_lent_dispatch\(\s*carried_lent,\s*lent_program,\s*pgm,"
+    r"\s*xsink,\s*\[[\w\s,&*]*\]\(\)\s*\{\s*return\s+(%s)\s*;\s*\}\s*\)\s*;" % TARGET)
 
 
 def body_at(text, open_brace):
@@ -112,6 +123,9 @@ def find_implementations(path, suffixed=False):
 def delegates(cls, body):
     """Returns the methods of the class that the body delegates to, if every return of the body that runs code returns
     a call of a method whose name starts with an invocation method's name; otherwise None"""
+    # the record of a lent Program call around the call (qore#8690): the call that its lambda returns is the
+    # delegation; any other use of the helper stays a return that runs code itself
+    body = LENT_DISPATCH.sub(r"return \1;", body)
     returns = re.findall(r"\breturn\b([^;]*);", body)
     targets = []
     for r in returns:
@@ -119,10 +133,9 @@ def delegates(cls, body):
         # an error return: the code of the reference does not run
         if r in ("QoreValue()", ""):
             continue
-        m = re.fullmatch(r"((?:%s)\w*)\([^;]*\)" % "|".join(METHODS), r, re.S)
-        if not m:
+        if not re.fullmatch(TARGET, r, re.S):
             return None
-        targets.append("%s::%s" % (cls, m.group(1)))
+        targets.append("%s::%s" % (cls, r[:r.index("(")]))
     return targets or None
 
 
@@ -190,6 +203,58 @@ class CallReferenceProvenanceTest(unittest.TestCase):
         self.assertFalse(covered("F::dispatchValue", impls))
         # a delegation that comes back to itself
         self.assertFalse(covered("G::dispatchValue", impls))
+        # a delegated call with code after it
+        impls["H::dispatchValue"] = "{ return dispatchValueImpl(args, xsink) + pgm->run(args); }"
+        impls["H::dispatchValueImpl"] = helper
+        self.assertFalse(covered("H::dispatchValue", impls))
+
+    def test_lent_dispatch_delegation(self):
+        """The lambda of the record of a lent Program call delegates only when it returns a covered call alone and the
+        helper gets its own arguments"""
+        helper = "{ QoreSandboxProvenanceHelper provenance(this); return run(); }"
+
+        def lent(lambda_body, args="carried_lent, lent_program, pgm, xsink", captures="this, args, xsink"):
+            return "{ return qore_call_reference_lent_dispatch(%s, [%s]() {\n        %s\n    });\n}" \
+                % (args, captures, lambda_body)
+
+        impls = {
+            # as in lib/CallReferenceNode.cpp
+            "C::dispatchValueLent": lent("return dispatchValueImpl(args, xsink);"),
+            "C::dispatchValueImpl": helper,
+            "C::dispatchNamedLent": "{ return qore_call_reference_lent_dispatch(carried_lent, lent_program, pgm, "
+                "xsink,\n            [this, args, &arg_names, &policy, xsink]() {\n        return "
+                "dispatchNamedImpl(args, arg_names, policy, xsink);\n    });\n}",
+            "C::dispatchNamedImpl": helper,
+            # the target that the lambda delegates to runs code without the helper
+            "D::dispatchValueLent": lent("return dispatchValueImpl(args, xsink);"),
+            "D::dispatchValueImpl": "{ return pgm->run(args); }",
+            # a statement before the return in the lambda
+            "E::dispatchValueLent": lent("pgm->run(args); return dispatchValueImpl(args, xsink);"),
+            "E::dispatchValueImpl": helper,
+            # code after the delegated call in the lambda
+            "F::dispatchValueLent": lent("return dispatchValueImpl(args, xsink) + pgm->run(args);"),
+            "F::dispatchValueImpl": helper,
+            # code in the helper's arguments
+            "G::dispatchValueLent": lent("return dispatchValueImpl(args, xsink);",
+                "carried_lent, lent_program, pgm->run(args), xsink"),
+            "G::dispatchValueImpl": helper,
+            "H::dispatchValueLent": lent("return dispatchValueImpl(args, xsink);",
+                "carried_lent, lent_program, pgm, xsink, pgm->run(args)"),
+            "H::dispatchValueImpl": helper,
+            # a lambda that runs code itself
+            "I::dispatchValueLent": lent("return pgm->run(args);"),
+            # an init-capture that runs code
+            "J::dispatchValueLent": lent("return dispatchValueImpl(args, xsink);",
+                captures="this, x = pgm->run(args), args, xsink"),
+            "J::dispatchValueImpl": helper,
+        }
+        self.assertEqual(["C::dispatchValueImpl"], delegates("C", impls["C::dispatchValueLent"]))
+        self.assertTrue(covered("C::dispatchValueLent", impls))
+        self.assertTrue(covered("C::dispatchNamedLent", impls))
+        self.assertFalse(covered("D::dispatchValueLent", impls))
+        for name in ("E", "F", "G", "H", "I", "J"):
+            self.assertIsNone(delegates(name, impls[name + "::dispatchValueLent"]), name)
+            self.assertFalse(covered(name + "::dispatchValueLent", impls), name)
 
     def test_direct_closure_paths_apply_provenance(self):
         for path, func in DIRECT_PATHS:

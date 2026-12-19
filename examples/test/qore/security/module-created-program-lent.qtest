@@ -1,7 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-exec-mode: children - all checks run in workers with explicit execution modes
+# test-exec-mode: children - all checks run in worker processes, each in the default or an explicit execution mode
 # test-platform: macos - the sandbox policy and lent Program records that follow the thread across Program switches
 
 %modern
@@ -22,6 +22,25 @@
     code of the %Program answers as the caller would.  The controls are the host's own calls, which are not restricted,
     the module's own code, and the calls after the restricted ones.  The checks are in
     module-created-program-lent/module-created-program-lent-worker.q, which is run in each execution mode.
+
+    The code of such a %Program that the restricted caller enters through a method of its object or its closure is in a
+    lent call, so it is refused what a lent call refuses (qore#8782): a builtin of the DEBUGGER domain (the %Program
+    allows the debugger, the caller does not; a caller that allows the debugger is allowed it), a ProgramControl and a
+    DebugProgram operation that the module code that it calls makes on another %Program, a child of its own %Program
+    (an independent %Program is made), an import of a function of its own %Program into another, create_object() of a
+    class of its own %Program and the deserialization of an object of such a class; each refusal is matched by its
+    error and a fragment of its description.  A reference that it makes by name with get_call_reference() carries the
+    record of the call, so it answers for the restricted caller also when the host calls it after the call.  The host
+    makes each of them in the same code.
+
+    With a library that has debugging, module-created-program-lent/module-created-program-fail-closed.q makes the
+    record that a call reference carries fail while trusted code calls it, and the code that the reference runs then
+    enters the code of the module's %Program and calls another %Program: each entry decides a record of its own while
+    no record of the borrower is known, and must fail closed.  The code also gets a reference to a function of another
+    %Program with Program::getCallReference(), which trusted code calls after the call: the reference carries the
+    record decided then, so it is refused as well; this pins the decision by its output, not only by the debug assertion
+    that the fast path for trusted code would fail (for the restricted caller without a sandbox, whose call reached that
+    path); the failure of the record can be made only with a library that has debugging.
 */
 class ModuleCreatedProgramLentTest inherits QUnit::Test {
     private {
@@ -29,13 +48,21 @@ class ModuleCreatedProgramLentTest inherits QUnit::Test {
         string libdir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         string worker = get_script_dir() + DirSep + "module-created-program-lent" + DirSep
             + "module-created-program-lent-worker.q";
+        string fail_closed_worker = get_script_dir() + DirSep + "module-created-program-lent" + DirSep
+            + "module-created-program-fail-closed.q";
         string prefix;
+
+        #! the operations of the code of the module's Program that a lent Program call refuses, in the order the
+        #! worker checks them (qore#8782)
+        const Ops = ("debugger", "control", "debug_program", "child", "independent", "import", "create_object",
+            "deserialize", "callref");
     }
 
     constructor() : QUnit::Test("ModuleCreatedProgramLentTest", "1.0", \ARGV) {
         prefix = "LD_LIBRARY_PATH=" + quote(libdir) + " DYLD_LIBRARY_PATH=" + quote(libdir)
             + " QORE_LIBDIR=" + quote(libdir) + " ";
         addTestCase("each execution mode", \testModes());
+        addTestCase("fail closed without the record of a carried reference", \testFailClosed());
         set_return_value(main());
     }
 
@@ -43,16 +70,28 @@ class ModuleCreatedProgramLentTest inherits QUnit::Test {
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
+    #! the cases of the operations for the prefix and the ways into the code given
+    private static list<string> opsCases(string prefix, list<string> entries) {
+        list<string> rv;
+        foreach string entry in (entries) {
+            rv += (map prefix + "-ops-" + entry + "-" + $1, Ops);
+            push rv, prefix + "-ops-" + entry + "-callref-later";
+        }
+        return rv;
+    }
+
     #! the cases of the worker, in the order it runs them
     private static list<string> cases() {
         return (
             "unrestricted-method", "unrestricted-closure", "unrestricted-nested", "unrestricted-returned-closure",
             "unrestricted-returned-object", "unrestricted-drop", "unrestricted-direct", "unrestricted-control",
+        ) + opsCases("unrestricted", ("method", "closure")) + (
             "restricted-direct-control", "restricted-method", "restricted-closure", "restricted-nested",
             "restricted-returned-closure", "restricted-returned-object", "restricted-returned-nested",
             "restricted-drop", "restricted-control", "restricted-throwing",
+        ) + opsCases("restricted", ("method", "closure")) + opsCases("debugging", ("method", "closure")) + (
             "after-method", "after-closure", "after-nested", "after-drop",
-        );
+        ) + opsCases("after", ("method",));
     }
 
     #! the expected output of the worker
@@ -68,5 +107,49 @@ class ModuleCreatedProgramLentTest inherits QUnit::Test {
         }
         assertEq(expected(), ExecModeHarness::run_ir_tier(prefix + quote(qore_bin)
             + " -b --enable-debug --exec-mode=tiered " + quote(worker) + " tiered"), ExecModeHarness::IRTierName);
+    }
+
+    #! the expected output of the fail-closed worker: the reference answers for its borrower with the record, and,
+    #! without it, for a borrower that is not known, in the code that it runs and in each Program that this code
+    #! enters, whose records are decided without the borrower, and in a reference that this code gets from another
+    #! Program, which carries such a record when trusted code calls it later (without the decision of qore#8782, the
+    #! fast path for trusted code would decide no record for the restricted caller, which has no sandbox, so the
+    #! reference would answer ALLOWED where no assertion stops it; for the sandboxed caller the provenance of its sandbox
+    #! takes the slow path); the host's own calls are not restricted
+    private static string failClosedExpected() {
+        return "host's own call of the module's Program: ALLOWED ALLOWED\n"
+            "module's Program, with the record: INVALID-FUNCTION-ACCESS INVALID-FUNCTION-ACCESS\n"
+            "module's Program, without the record: INVALID-FUNCTION-ACCESS INVALID-FUNCTION-ACCESS\n"
+            "module's Program, with the record again: INVALID-FUNCTION-ACCESS INVALID-FUNCTION-ACCESS\n"
+            "host's own call of another Program: ALLOWED ALLOWED\n"
+            "another Program, with the record: INVALID-FUNCTION-ACCESS INVALID-FUNCTION-ACCESS\n"
+            "another Program, without the record: INVALID-FUNCTION-ACCESS INVALID-FUNCTION-ACCESS\n"
+            "another Program, with the record again: INVALID-FUNCTION-ACCESS INVALID-FUNCTION-ACCESS\n"
+            "host's own reference to another Program: ALLOWED\n"
+            "reference to another Program, with the record: INVALID-FUNCTION-ACCESS\n"
+            "reference to another Program, without the record: INVALID-FUNCTION-ACCESS\n"
+            "reference to another Program, with the record again: INVALID-FUNCTION-ACCESS\n"
+            "host's own call of the module's Program after: ALLOWED ALLOWED\n";
+    }
+
+    testFailClosed() {
+        # the worker fails the record with a debugging function of the library
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+        foreach string kind in (("sandboxed", "restricted")) {
+            foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+                # the default mode runs the worker in the default execution mode and its Programs in the AST mode
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(prefix + quote(qore_bin)
+                    + " -b --enable-debug " + (mode == "default" ? "" : "--exec-mode=" + mode + " ")
+                    + quote(fail_closed_worker) + " " + kind + " " + mode);
+                string desc = sprintf("fail-closed, %s, %s", kind, mode);
+                # a debug library that decides a record on the fast path while one could not be pushed aborts in an
+                # assertion
+                assertEq(0, r.rc, sprintf("%s: exit status (stderr: %s)", desc, r.stderr));
+                assertEq(failClosedExpected(), r.stdout, sprintf("%s (stderr: %s)", desc, r.stderr));
+                assertEq("", r.stderr, desc + ": stderr");
+            }
+        }
     }
 }

@@ -51,6 +51,17 @@ class FunctionEntry;
 //! call into the Program as the Program object's methods that run its code do (QoreLentProgramInfoHelper,
 //! qore#7678); does nothing for any other value
 DLLLOCAL void qore_call_reference_set_lent_program(QoreValue v);
+
+// QoreCarriedLentCall, which the references below hold, is defined in qore/intern/qore_thread_intern.h, which
+// qore/intern/QoreLibIntern.h includes before this header
+class QoreCarriedLentCall;
+
+//! makes a call reference that a builtin made by name carry the record of a lent Program call (qore#8690)
+/** @return 0 if the reference carries the record, or -1 with an exception raised if it cannot carry one (a
+    reference to a method of an object): the caller must then not give the reference (fails closed)
+*/
+DLLLOCAL int qore_call_reference_carry_lent_call(QoreValue v, const QoreCarriedLentCall& rec,
+        ExceptionSink* xsink);
 class RuntimeConfig;
 class ThreadData;
 class AbstractQoreFunctionVariant;
@@ -164,11 +175,21 @@ public:
     //! creatorContextIsCurrent() with the current thread's data (qore_get_thread_data())
     DLLLOCAL bool creatorContextIsCurrent(ThreadData* td, const QoreProgram* pgm) const;
 
+    //! creatorContextIsCurrent() for a caller that applies the record of a lent Program call that the reference
+    //! carries itself (see carriesLentCall()), or will apply it before the call (qore#8690)
+    DLLLOCAL bool creatorContextIsCurrentCarriedApplied(ThreadData* td, const QoreProgram* pgm) const;
+
     //! refuses the call of a reference that code that may not control threads created, if the expression of the
     //! background operator makes it itself, as the call of a function reference does (qore#7087)
     /** @return -1 with an exception raised in \a xsink if the call is refused, otherwise 0
     */
     DLLLOCAL int checkBackgroundCreator(ExceptionSink* xsink) const;
+
+    //! returns true if the reference carries the record of a lent Program call, which each of its calls is made as
+    //! part of (QoreCarriedLentCall, qore#8690): no call path may skip that
+    DLLLOCAL bool carriesLentCall() const {
+        return context_check == CCC_CARRIED;
+    }
 
     //! returns true if the reference was created on a thread whose chain origin was not clean (qore#8257)
     /** Set when the reference is created and never changed; see qore_capture_call_reference_origin()
@@ -181,7 +202,24 @@ protected:
     //! records the effective parse options of the context creating the reference value
     DLLLOCAL void captureCreatorParseOptions();
 
+    //! marks the reference as one that carries the record of a lent Program call (see carriesLentCall())
+    DLLLOCAL void setCarriesLentCall() {
+        context_check = CCC_CARRIED;
+    }
+
 private:
+    //! the values of \c context_check
+    enum : unsigned char {
+        //! the code of a module's Program created the reference (see \c creator_non_module)
+        CCC_MODULE_CREATOR = 0,
+        //! the code of a Program that is not a module's created the reference (see \c creator_non_module)
+        CCC_NON_MODULE_CREATOR = 1,
+        //! the reference records no creator context and carries no record of a lent Program call
+        CCC_NONE = 2,
+        //! the reference carries the record of a lent Program call (see carriesLentCall()), whatever its creator
+        CCC_CARRIED = 3,
+    };
+
     QoreCallRefCreatorOptions creator;
     bool has_creator_po = false;
     //! true if the code that created the reference is the code of a Program that is not a module's, whose options
@@ -192,6 +230,23 @@ private:
     //! true if the reference was created on a thread whose chain origin was not clean (qore#8257); see
     //! qore_capture_call_reference_origin()
     bool attest_unclean_origin = false;
+
+    //! what creatorContextIsCurrent() checks, one of the CCC_* values: the kind of the creator's Program, whose value
+    //! is that of \c creator_non_module, so that the common call tests one byte (qore#8690)
+    unsigned char context_check = CCC_NONE;
+
+    //! the part of creatorContextIsCurrent() for a reference that carries the record of a lent Program call
+    /** @param applied true if the caller applies the record itself
+    */
+    DLLLOCAL bool creatorContextIsCurrentCarried(ThreadData* td, const QoreProgram* pgm, bool applied) const;
+
+    //! the part of creatorContextIsCurrent() after the kind of the creator's Program matched that of \a pgm: the
+    //! library code relation (qore#9172), the creator's options and the decision on its code (qore#9013)
+    DLLLOCAL bool creatorOptionsAreCurrent(ThreadData* td, const QoreProgram* pgm) const;
+
+    //! creatorContextIsCurrent() after the provenance check
+    template <bool carried_applied>
+    DLLLOCAL bool creatorContextIsCurrentIntern(ThreadData* td, const QoreProgram* pgm) const;
 };
 
 class AbstractUnresolvedCallReferenceNode : public AbstractCallReferenceNodeIntern {
@@ -364,11 +419,30 @@ public:
 
     DLLLOCAL void setLentProgram() {
         lent_program = true;
+        lent_dispatch = true;
+    }
+
+    //! makes each call of the reference a part of the lent Program call whose record \a rec is (qore#8690)
+    DLLLOCAL void carryLentCall(const QoreCarriedLentCall& rec) {
+        assert(rec);
+        carried_lent.assign(rec);
+        setCarriesLentCall();
+        lent_dispatch = true;
+    }
+
+    //! returns the record of the lent Program call that the reference carries, if any (see carryLentCall())
+    DLLLOCAL const QoreCarriedLentCall& getCarriedLentCall() const {
+        return carried_lent;
     }
 
 private:
     //! true if a Program object gave the reference (Program::getCallReference(), qore#7678)
     bool lent_program = false;
+    //! true if the reference's dispatch records a lent Program call: \c lent_program, or a carried record (one test in
+    //! the dispatch of the other references)
+    bool lent_dispatch = false;
+    //! the record of the lent Program call that the reference carries, if any (see carryLentCall())
+    QoreCarriedLentCall carried_lent;
 
     //! the bodies of the dispatchers and their variants for a reference that a Program object gave (qore#7678)
     DLLLOCAL QoreValue dispatchValueImpl(const QoreListNode* args, ExceptionSink* xsink) const;
@@ -692,12 +766,31 @@ public:
 
     DLLLOCAL void setLentProgram() {
         lent_program = true;
+        lent_dispatch = true;
+    }
+
+    //! makes each call of the reference a part of the lent Program call whose record \a rec is (qore#8690)
+    DLLLOCAL void carryLentCall(const QoreCarriedLentCall& rec) {
+        assert(rec);
+        carried_lent.assign(rec);
+        setCarriesLentCall();
+        lent_dispatch = true;
+    }
+
+    //! returns the record of the lent Program call that the reference carries, if any (see carryLentCall())
+    DLLLOCAL const QoreCarriedLentCall& getCarriedLentCall() const {
+        return carried_lent;
     }
 
 protected:
     QoreProgram* pgm;
     //! true if a Program object gave the reference (see setLentProgram())
     bool lent_program = false;
+    //! true if the reference's dispatch records a lent Program call: \c lent_program, or a carried record (one test in
+    //! the dispatch of the other references)
+    bool lent_dispatch = false;
+    //! the record of the lent Program call that the reference carries, if any (see carryLentCall())
+    QoreCarriedLentCall carried_lent;
 
     //! the bodies of the dispatchers and their variants for a reference that a Program object gave (qore#7678)
     DLLLOCAL QoreValue dispatchValueImpl(const QoreListNode* args, ExceptionSink* xsink) const;

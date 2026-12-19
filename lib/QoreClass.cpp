@@ -14150,8 +14150,23 @@ static int qore_check_constructor_deleted_owner(const QoreClass& cls, ExceptionS
     return ctor ? qore_check_method_deleted_owner(*ctor, xsink) : 0;
 }
 
+QoreObject* qore_class_exec_own_constructor(const QoreClass& cls, const QoreListNode* args,
+        ExceptionSink* xsink) {
+    if (qore_check_constructor_deleted_owner(cls, xsink)) {
+        return nullptr;
+    }
+    RuntimeConfig& rc = rc_get_current_ref();
+    return qore_class_private::get(cls)->execConstructor(xsink, rc, nullptr, args);
+}
+
 QoreObject* QoreClass::execConstructor(const QoreListNode* args, ExceptionSink* xsink) const {
     if (qore_check_constructor_deleted_owner(*this, xsink)) {
+        return nullptr;
+    }
+    // an object of a class of a Program that answers for the host, made by C++ code (a builtin, a binary module such
+    // as the reflection API's constructors) in a lent Program call, cannot carry the record of the call: its methods
+    // would run outside of it (fails closed; qore#8690)
+    if (qore_lent_call_check_object_by_name(*this, xsink)) {
         return nullptr;
     }
     RuntimeConfig& rc = rc_get_current_ref();
@@ -14163,6 +14178,12 @@ QoreObject* QoreClass::execConstructor(const QoreListNode* args, const QoreTypeI
     if (qore_check_constructor_deleted_owner(*this, xsink)) {
         return nullptr;
     }
+    // an object of a class of a Program that answers for the host, made by C++ code (a builtin, a binary module such
+    // as the reflection API's constructors) in a lent Program call, cannot carry the record of the call: its methods
+    // would run outside of it (fails closed; qore#8690)
+    if (qore_lent_call_check_object_by_name(*this, xsink)) {
+        return nullptr;
+    }
     RuntimeConfig& rc = rc_get_current_ref();
     return priv->execConstructor(xsink, rc, nullptr, args, nullptr, false, object_type_info);
 }
@@ -14170,6 +14191,12 @@ QoreObject* QoreClass::execConstructor(const QoreListNode* args, const QoreTypeI
 QoreObject* QoreClass::execConstructor(const QoreClass& obj_cls, const QoreListNode* args, bool allow_abstract,
         ExceptionSink* xsink) const {
     if (qore_check_constructor_deleted_owner(*this, xsink)) {
+        return nullptr;
+    }
+    // an object of a class of a Program that answers for the host, made by C++ code (a builtin, a binary module such
+    // as the reflection API's constructors) in a lent Program call, cannot carry the record of the call: its methods
+    // would run outside of it (fails closed; qore#8690)
+    if (qore_lent_call_check_object_by_name(obj_cls, xsink)) {
         return nullptr;
     }
     RuntimeConfig& rc = rc_get_current_ref();
@@ -14185,6 +14212,12 @@ QoreObject* QoreClass::execConstructorVariant(const QoreExternalMethodVariant* m
                 reinterpret_cast<const QoreFunction*>(mv->getMethod()->getFunction()), *mv->getClass(),
                 reinterpret_cast<const AbstractQoreFunctionVariant*>(mv), xsink)
             : qore_check_constructor_deleted_owner(*this, xsink)) {
+        return nullptr;
+    }
+    // an object of a class of a Program that answers for the host, made by C++ code (a builtin, a binary module such
+    // as the reflection API's constructors) in a lent Program call, cannot carry the record of the call: its methods
+    // would run outside of it (fails closed; qore#8690)
+    if (qore_lent_call_check_object_by_name(*this, xsink)) {
         return nullptr;
     }
     RuntimeConfig& rc = rc_get_current_ref();
@@ -19033,8 +19066,9 @@ const BuiltinConstructorValueVariant* BuiltinConstructorValueVariant::getDirectB
     // arguments, other than the functional domains, cannot refuse the variant
     if (signature.numParams() || signature.declaresTypeParameters() || signature.needsTypeParameterSubstitution()
             || (getFlags() & (QCF_NOOP | QCF_RUNTIME_NOOP | QCF_NO_DOMAIN_THROW))
-            // (the external-information domain, which a call for a borrower restricted from it refuses, qore#7678)
-            || (getFunctionality() & (QDOM_UNCONTROLLED_API | QDOM_EXTERNAL_INFO))
+            // (the domains that the call decides: the external-information and the debugger domains, which a call of
+            // a Program for a borrower refuses, qore#7678, qore#8782)
+            || (getFunctionality() & QORE_CALL_DECIDED_DOMAINS)
             || getAccess() != Public) {
         return nullptr;
     }
@@ -19977,10 +20011,10 @@ static bool qore_eval_direct_user_constructor(const ConstructorMethodFunction* f
       CodeEvaluationHelper, which raises the error
     - the variant: a function with one variant only and no inherited variants, and the variant resolved at parse time,
       if any, is that one; the search could select no other
-    - the parameters, the flags that the search tests (QCF_NOOP, QCF_RUNTIME_NOOP), the uncontrolled API domain
-      (check_sandbox_uncontrolled_api()), the type parameters and the access of the variant: see
-      BuiltinConstructorValueVariant::getDirectBuiltinConstructor(); a variant without parameters has no argument
-      to convert or to default (CodeEvaluationHelper::prepareCallArgumentsImpl(), processDefaultArgs())
+    - the parameters, the flags that the search tests (QCF_NOOP, QCF_RUNTIME_NOOP), the domains that the call decides
+      (QORE_CALL_DECIDED_DOMAINS, check_sandbox_uncontrolled_api()), the type parameters and the access of the
+      variant: see BuiltinConstructorValueVariant::getDirectBuiltinConstructor(); a variant without parameters has no
+      argument to convert or to default (CodeEvaluationHelper::prepareCallArgumentsImpl(), processDefaultArgs())
     - the functional domains of a variant resolved at run time (runtimeFindVariantImpl()): checked here with the same
       function and the same runtime parse options; a variant that they refuse is called through CodeEvaluationHelper,
       which raises the error (keep this in sync with runtimeFindVariantImpl() in lib/Function.cpp)
@@ -20790,6 +20824,12 @@ QoreObject* qore_lexical_reflection_construct(LexicalSemanticPolicy policy, cons
     QORE_DBG_RUNTIME_CHOSEN_VARIANT();
     if (qore_check_chosen_variant_args(reinterpret_cast<const AbstractQoreFunctionVariant*>(variant), args,
             cls.getName(), "constructor", xsink)) {
+        return nullptr;
+    }
+    // an object of a class of a Program that answers for the host, made by C++ code (a builtin, a binary module such
+    // as the reflection API's constructors) in a lent Program call, cannot carry the record of the call: its methods
+    // would run outside of it (fails closed; qore#8690)
+    if (qore_lent_call_check_object_by_name(cls, xsink)) {
         return nullptr;
     }
     return qore_class_private::get(cls)->execConstructor(policy, xsink, rc_get_current_ref(),

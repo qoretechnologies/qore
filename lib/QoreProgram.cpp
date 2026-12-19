@@ -7960,7 +7960,8 @@ void QoreProgram::runClass(const char* classname, ExceptionSink* xsink) {
         // deadlocks or use-after-free.  The instance is discarded in
         // waitForTerminationAndClear() after all threads have terminated.
         priv->exec_class_inst.discard(xsink);
-        priv->exec_class_inst = qc->execConstructor((QoreListNode*)0, xsink);
+        // the Program's own instance of its exec class, also in a lent Program call (qore#8690)
+        priv->exec_class_inst = qore_class_exec_own_constructor(*qc, nullptr, xsink);
         // the debugger's exit event of the exec class gets the value that Program::run() returns (the return value
         // that the class set), which it can replace (#3401)
         priv->dbgRunExit(priv->exec_class_rv, xsink);
@@ -8196,6 +8197,59 @@ static FetchedObject qore_fetched_object_kind(const QoreObject* obj, const QoreP
     return rv;
 }
 
+//! returns the first class of the hierarchy of \a cls whose methods answer for the host in a lent Program call of the
+//! borrower \a borrower (nullptr if none is known), nullptr if none does
+/** Every class of the hierarchy: the methods of a parent class run as code of its Program (see
+    qore_fetched_object_kind()); a module's or a builtin class is library code, which acts for its caller
+*/
+static const QoreClass* qore_lent_call_host_class_for(const QoreClass& cls, const QoreProgram* borrower) {
+    std::vector<const QoreClass*> todo = {&cls};
+    std::set<const QoreClass*> seen;
+    while (!todo.empty()) {
+        const QoreClass* c = todo.back();
+        todo.pop_back();
+        if (!seen.insert(c).second) {
+            continue;
+        }
+        if (!c->isSystem()) {
+            const QoreProgram* cpgm = c->getProgram();
+            if (cpgm && !qore_program_is_module_inline(cpgm)
+                    && qore_fetched_code_program_answers_for_host(cpgm, borrower)) {
+                return c;
+            }
+        }
+        QoreParentClassIterator i(*c);
+        while (i.next()) {
+            todo.push_back(&i.getParentClass());
+        }
+    }
+    return nullptr;
+}
+
+const QoreClass* qore_lent_call_host_class(const QoreClass& cls, const QoreCarriedLentCall& rec) {
+    // a record that could not be made answers as for a borrower that is not known (fails closed): every class
+    if (!rec.getTarget()) {
+        return &cls;
+    }
+    return qore_lent_call_host_class_for(cls, rec.getBorrower());
+}
+
+int qore_lent_call_check_object_by_name(const QoreClass& cls, ExceptionSink* xsink) {
+    const QoreProgram* borrower = nullptr;
+    if (!qore_lent_program_call_borrower(borrower)) {
+        return 0;
+    }
+    const QoreClass* c = qore_lent_call_host_class_for(cls, borrower);
+    if (c) {
+        xsink->raiseException("CREATE-OBJECT-ERROR", "an object of class '%s' cannot be created by name, "
+            "from data or by C++ code (such as the reflection API) in a call of a Program for code restricted "
+            "from external information (see Program::callFunction()): the methods of class '%s' would run as "
+            "the code of that Program outside of the call", cls.getName(), c->getName());
+        return -1;
+    }
+    return 0;
+}
+
 //! returns true if the value holds code that would answer for the host: a closure or a call reference, or an object
 //! (whose methods are code, see qore_fetched_object_kind()), also in a hash, a list, the members of an object or a
 //! Queue, or through a weak reference (qore#7693)
@@ -8291,14 +8345,16 @@ static bool qore_value_holds_host_code(const QoreValue& val, const QoreProgram* 
         switch (v.getType()) {
             case NT_FUNCREF: {
                 const AbstractQoreNode* n = v.getInternalNode();
-                // a reference that a Program object gave is called as a lent call, which answers as the borrower
+                // a reference that a Program object gave is called as a lent call, which answers as the code that
+                // calls it (qore#7678); one that carries the record of a lent call answers as the borrower of that
+                // call, so it is given only to that borrower (qore#8690)
                 if (const FunctionCallReferenceNode* f = dynamic_cast<const FunctionCallReferenceNode*>(n)) {
-                    if (f->isLentProgram()) {
+                    if (f->isLentProgram() || f->getCarriedLentCall().isForBorrower(caller_pgm)) {
                         break;
                     }
                 } else if (const StaticMethodCallReferenceNode* m
                         = dynamic_cast<const StaticMethodCallReferenceNode*>(n)) {
-                    if (m->isLentProgram()) {
+                    if (m->isLentProgram() || m->getCarriedLentCall().isForBorrower(caller_pgm)) {
                         break;
                     }
                 }

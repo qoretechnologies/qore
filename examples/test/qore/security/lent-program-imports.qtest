@@ -1,0 +1,178 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes whose caller Programs set their own execution modes
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires FsUtil
+%requires ../../TestInterpreter.qm
+%requires ../../ExecModeHarness.qm
+
+%exec-class LentProgramImportsTest
+
+#! A function and a class that a host Program imported from another Program are host grants in a lent Program call:
+#! they answer for the Program that compiled them (qore#8782)
+/** Code restricted from external information (with or without a sandbox) calls a host Program through the methods of
+    its Program object, a lent Program call, in which the host Program's own code answers the requests of information
+    of the host as the borrower would (qore#7678).  A function that the host Program imported from a trusted Program
+    (Program::importFunction()) and the methods of a class that it imported from it (Program::importClass()) run in
+    the Program that compiled them, so they answer for that Program, called directly by the borrower, called by the
+    host Program's own code in the call, or through a reference that Program::getCallReference(), or
+    get_call_reference() by name in the call, gave the borrower: the host that lends a Program is responsible for what
+    it imported into it.  A function or a class imported from a module's Program (LentImportsModule.qm) is module code,
+    which acts for its caller, so it answers as module code that the borrower calls does.  In the same call, the host
+    Program's own code answers as the borrower before and after the imported function, so the test fails if the rule
+    breaks in either direction.
+
+    The borrower cannot make the host Program grant its own code or data in the call: an import from it
+    (importFunction(), importClass(), importGlobalVariable(), importHashDecl()) by a builtin that a method of its
+    Program object runs in it or by its own code, and a child Program of it, which would inherit its public code
+    (also with PO_NO_USER_API, as a child still inherits the typedefs and enums of its parent's root namespace) or,
+    through ProgramControl::createEvalProgram() of a host that allows the debugger, all of its code, are refused, also
+    in a nested lent call of another host Program; an independent Program and the import of module code from its
+    module's Program are allowed.
+
+    The worker (\c lent-program-imports/cases.q) prints each case for a sandboxed and for a restricted caller; every
+    execution mode of the Programs, the IR tier and qcc executables must print \c lent-program-imports/expected.txt.
+    With a library that has debugging, \c lent-program-imports/fail-closed.q makes the record that a call reference
+    carries fail and must print \c lent-program-imports/fail-closed-expected.txt: without the record, no import and no
+    such child is made, also not by module code.
+
+    For a sandboxed caller, the module code whose immediate caller is the borrower (a static method of an imported
+    module class that \c Program::callStaticMethod() calls, which does not make the host Program current) or a
+    Program that the borrower made, takes the borrower's restrictions, so its call of \c gethostname() is refused
+    (qore#9153; see expectedFor())
+*/
+class LentProgramImportsTest inherits QUnit::Test {
+    private {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string dir = get_script_dir() + "/lent-program-imports";
+        string worker = dir + "/cases.q";
+
+        const Kinds = ("sandboxed", "restricted");
+
+        #! the lines of the expected output whose module code a sandboxed caller calls directly: its call of an
+        #! external-information builtin is refused (qore#9153)
+        const SandboxedRefusedLines = (
+            "borrower, a static method of a class imported from a module, called directly: ",
+            "borrower, importFunction() by module code from its own Program in the call: ",
+            "module code's import from its own Program, with the record: ",
+            "module code's import from its own Program, with the record again: ",
+        );
+    }
+
+    constructor() : QUnit::Test("LentProgramImportsTest", "1.0", \ARGV) {
+        addTestCase("every execution mode prints the expected output", \testModes());
+        addTestCase("the IR tier prints the expected output", \testIrTier());
+        addTestCase("qcc executables print the expected output", \testCompiled());
+        addTestCase("no import and no child without the record of the call", \testFailClosed());
+        set_return_value(main());
+    }
+
+    #! the environment of the workers: the directory of their modules is in the process-wide module path, so that
+    #! LentInitModule, which the debug host's code loads by name in a lent call, is library code, whose initialization
+    #! is not a call by the code that loads it
+    private string env() {
+        return "QORE_MODULE_DIR=" + quote(get_script_dir() + "/../../../../qlib") + ":" + quote(dir) +
+            ":${QORE_MODULE_DIR} ";
+    }
+
+    static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    private string expected(string kind) {
+        return expectedFor(kind, ReadOnlyFile::readTextFile(dir + "/expected.txt"));
+    }
+
+    #! the output that the worker must print for a caller of the given kind
+    private string expectedFor(string kind, string text) {
+        if (kind != "sandboxed") {
+            return text;
+        }
+        int found = 0;
+        list<string> lines = text.split("\n", True);
+        for (int i = 0; i < lines.size(); ++i) {
+            foreach string prefix in (SandboxedRefusedLines) {
+                if (lines[i].equalPartial(prefix)) {
+                    assertEq(prefix + "module False string\n", lines[i], "expected line");
+                    lines[i] = prefix + "module False INVALID-FUNCTION-ACCESS\n";
+                    ++found;
+                }
+            }
+        }
+        # each output has two of the lines
+        assertEq(2, found, "lines of a sandboxed caller");
+        return lines.join("");
+    }
+
+    testModes() {
+        foreach string kind in (Kinds) {
+            foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s -b --enable-debug "
+                    "%s %s %s %s", env(), quote(qore_bin), mode == "default" ? "" : "--exec-mode=" + mode,
+                    quote(worker), kind, mode));
+                string desc = sprintf("%s, %s", kind, mode);
+                assertEq(0, r.rc, sprintf("%s: exit status (stderr: %s)", desc, r.stderr));
+                assertEq(expected(kind), r.stdout, sprintf("%s (stderr: %s)", desc, r.stderr));
+                assertEq("", r.stderr, desc + ": stderr");
+            }
+        }
+    }
+
+    testFailClosed() {
+        # the worker fails the record with a debugging function of the library
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the library has no debugging functions");
+        }
+        string text = ReadOnlyFile::readTextFile(dir + "/fail-closed-expected.txt");
+        foreach string kind in (Kinds) {
+            string expected = expectedFor(kind, text);
+            foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s -b --enable-debug "
+                    "%s %s %s %s", env(), quote(qore_bin), mode == "default" ? "" : "--exec-mode=" + mode,
+                    quote(dir + "/fail-closed.q"), kind, mode));
+                string desc = sprintf("fail-closed, %s, %s", kind, mode);
+                assertEq(0, r.rc, sprintf("%s: exit status (stderr: %s)", desc, r.stderr));
+                assertEq(expected, r.stdout, sprintf("%s (stderr: %s)", desc, r.stderr));
+                assertEq("", r.stderr, desc + ": stderr");
+            }
+        }
+    }
+
+    testIrTier() {
+        foreach string kind in (Kinds) {
+            assertEq(expected(kind), ExecModeHarness::run_ir_tier(sprintf("%s%s -b --enable-debug "
+                "--exec-mode=tiered %s %s tiered", env(), quote(qore_bin), quote(worker), kind)), kind);
+        }
+    }
+
+    testCompiled() {
+        string qcc_bin = TestInterpreter::require_qcc_compiler();
+        TmpDir tmp("lentpgmimports");
+        foreach string opt in (("0", "3")) {
+            string exe = sprintf("%s/cases-O%s", tmp.path, opt);
+            int rc;
+            string out = backquote(sprintf("%s%s -O%s -o %s %s 2>&1", env(), quote(qcc_bin), opt, quote(exe),
+                quote(worker)), \rc);
+            assertEq(0, rc, sprintf("-O%s: qcc compiles the worker: %s", opt, out));
+            if (rc || !is_file(exe)) {
+                continue;
+            }
+            foreach string kind in (Kinds) {
+                # -b must be the first argument of a compiled program; its output apart from the warnings of the module
+                # loader, which are about the environment (qore#7805)
+                hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s -b %s jit", env(),
+                    quote(exe), kind));
+                string desc = sprintf("-O%s, %s", opt, kind);
+                assertEq(0, r.rc, sprintf("%s: exit status (stderr: %s)", desc, r.stderr));
+                assertEq(expected(kind), r.stdout, desc);
+                assertEq("", r.stderr, desc + ": stderr");
+            }
+        }
+    }
+}

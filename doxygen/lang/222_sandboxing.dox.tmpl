@@ -3275,14 +3275,140 @@ pgm.setTempDir(tmp);
     when that code is restricted from external information, also when the module keeps and hands them out.  The module's
     own privileges do not follow such a %Program (it does not inherit \c PO_IN_MODULE), and a sandbox of its own (a
     @ref Qore::SandboxManager "SandboxManager") adds to the sandbox of a restricted caller instead of replacing it: the
-    file system and network access of its code stay within what the caller's own sandbox allows.  A %Program that C++
-    code of a module creates with no %Program on the stack is not recognized.
+    file system and network access of its code stay within what the caller's own sandbox allows.  The code of such a
+    %Program that runs for a caller restricted from external information is refused what the code of a lent %Program
+    is refused in a call (described below): the functions and classes of the \c DEBUGGER domain unless the caller
+    allows the debugger, the methods that give the code, the data or the control of a %Program, a child %Program of
+    its own %Program, an import from its own %Program, and an object of a class of its own %Program made by name or
+    from serialized data, while a call reference that its code makes by name answers for that caller also when other
+    code calls it later.  A %Program that C++ code of a module creates with no %Program on the stack is not recognized.
 
     Only the calls made through the %Program object's methods listed above answer as the borrower, as for a lent
     object (see @ref sandbox_program_capability): a value that the %Program's code hands out (a closure, a call
     reference, an object of a class of the %Program, a function imported from the %Program) answers for the host when
     the borrower calls it later, outside such a call; a host that lends a %Program is responsible for what its code
-    returns.  A value that the borrower fetches by name from a global variable of the %Program
+    returns.
+
+    A function or a class that the %Program imported from another %Program that is not a module's
+    (@ref Qore::Program::importFunction() "Program::importFunction()",
+    @ref Qore::Program::importClass() "Program::importClass()") is a host grant: its code runs in the %Program that
+    compiled it (see @ref sandbox_program_capability) and answers for that %Program also in such a call, whether the
+    borrower calls it through the %Program object (or through a call reference to it, also one that carries the record
+    of the call, described below) or the lent %Program's own code calls it during the call; the lent %Program's own
+    code still answers as the borrower before and after it.  A host that lends a %Program is responsible for what it
+    imported into it, as for what its code returns (qore#8782).
+
+    Module code acts for its caller, also when the %Program imported it from a module's %Program: in such a call it
+    answers as any module code that the %Program's code calls (see above:
+    @ref Qore::SandboxManager::callerMayReadExternalInfo() "SandboxManager::callerMayReadExternalInfo()" returns
+    @ref False "False" there, while the functions of the external-information domain that it uses itself are not
+    refused).  When the record of the call cannot be made (out of memory), all code that runs in the call, imported
+    functions and classes included, answers as the borrower (fails closed).
+
+    An import is the act of the %Program that it is made from, so it cannot be made in such a call: an import from the
+    lent %Program into another %Program (@ref Qore::Program::importFunction() "Program::importFunction()",
+    @ref Qore::Program::importClass() "Program::importClass()",
+    @ref Qore::Program::importGlobalVariable() "Program::importGlobalVariable()",
+    @ref Qore::Program::importHashDecl() "Program::importHashDecl()"), made by a builtin that a method of its
+    %Program object runs in it (<tt>hp.callFunction("call_object_method", x, "importFunction", ...)</tt>, also
+    through @ref call_function_args() or a call reference) or by its own code during the call, raises the error of
+    the import (\c FUNCTION-IMPORT-ERROR, \c CLASS-IMPORT-ERROR, \c PROGRAM-IMPORTGLOBALVARIABLE-EXCEPTION,
+    \c HASHDECL-IMPORT-ERROR): the borrower would otherwise get the lent %Program's own code or data in a %Program of
+    its own, where it would answer for the host outside of the call.  For the same reason, a child %Program of the
+    lent %Program cannot be created in the call (<tt>hp.callFunction("create_object", "Program")</tt>, or
+    <tt>new Program()</tt> in its own code): a child inherits the public functions, classes, global variables,
+    constants and hashdecls of its parent, and, also with @ref PO_NO_USER_API, the typedefs and enums of its root
+    namespace, which can name a class that is not public, so the constructor raises \c PROGRAM-ERROR unless the new
+    %Program is independent.  The imports and the children of the borrower's own code, and the imports and the
+    children of module code from its module's %Program, are not affected; while the record of a call cannot be made,
+    however, no import and no such child is made in any code of the thread, as the %Program that the call was lent
+    from is not known (fails closed).
+
+    The debugger of a lent %Program that allows it (@ref PO_ALLOW_DEBUGGER) is decided for the borrower in such a call:
+    a function or a class of the \c DEBUGGER domain (such as @ref Qore::get_thread_vars() "get_thread_vars()",
+    @ref Qore::ProgramControl "ProgramControl", @ref Qore::Breakpoint "Breakpoint" and
+    @ref Qore::DebugProgram "DebugProgram") that the lent %Program's own code uses in the call raises
+    \c INVALID-FUNCTION-ACCESS unless the borrower (and the borrower of each such call that the call was made in)
+    allows the debugger too, as it would otherwise give the borrower the control of any %Program of the process; no
+    object of such a class, also of a subclass that a module declares (such as \c LineCoverage::Recorder), is created
+    in the call then, also by module code (also in a thread that it starts in the call), as the object would give the
+    borrower the debugger after the call.  The callbacks of a debugger that a call of a %Program that it debugs
+    triggers are not a part of the call: they act for the debugger.  A
+    closure or a call reference that the lent %Program's own code makes and gives to the borrower is the %Program's own
+    grant, which uses its debugger also after the call: a %Program that allows the debugger must not give such code to
+    code that may not use it.  And no method or function that gives the code, the data or the control of a %Program
+    (@ref Qore::ProgramControl::createEvalProgram() "ProgramControl::createEvalProgram()",
+    @ref Qore::ProgramControl::getGlobalVariable() "getGlobalVariable()",
+    @ref Qore::ProgramControl::getGlobalVars() "getGlobalVars()",
+    @ref Qore::ProgramControl::setGlobalVarValue() "setGlobalVarValue()",
+    @ref Qore::ProgramControl::getTopLevelLocalVars() "getTopLevelLocalVars()",
+    @ref Qore::ProgramControl::cancelThread() "cancelThread()",
+    @ref Qore::ProgramControl::assignBreakpoint() "assignBreakpoint()",
+    @ref Qore::ProgramControl::deleteAllBreakpoints() "deleteAllBreakpoints()",
+    @ref Qore::ProgramControl::getBreakpoints() "getBreakpoints()",
+    @ref Qore::ProgramControl::getStatementIdInfo() "getStatementIdInfo()" with breakpoints,
+    @ref Qore::Breakpoint::assignProgram() "Breakpoint::assignProgram()", the methods of a
+    @ref Qore::DebugProgram "DebugProgram" that act on a %Program given to them
+    (@ref Qore::DebugProgram::addProgram() "addProgram()", @ref Qore::DebugProgram::removeProgram() "removeProgram()",
+    its data breakpoints, @ref Qore::DebugProgram::attachThread() "attachThread()",
+    @ref Qore::DebugProgram::jumpThread() "jumpThread()", @ref Qore::DebugProgram::getJumpTargets() "getJumpTargets()",
+    @ref Qore::DebugProgram::breakProgram() "breakProgram()",
+    @ref Qore::DebugProgram::breakProgramThread() "breakProgramThread()" and
+    @ref Qore::DebugProgram::setProgramTerminating() "setProgramTerminating()") and
+    @ref Qore::DebugProgram::waitForTerminationAndClear() "waitForTerminationAndClear()", and the functions and
+    methods that read or write the local and thread-local variables of a %Program: @ref Qore::get_local_vars() "get_local_vars()",
+    @ref Qore::set_local_var_value() "set_local_var_value()", @ref Qore::get_thread_vars() "get_thread_vars()",
+    @ref Qore::set_thread_var_value() "set_thread_var_value()",
+    @ref Qore::Program::getThreadVars() "Program::getThreadVars()" and
+    @ref Qore::Program::setThreadVarValue() "Program::setThreadVarValue()") can be called in such a call, on any
+    %Program, also for a borrower that allows the debugger and also by module code: it raises \c PROGRAM-ERROR
+    (qore#8782).
+
+    @anchor sandbox_lent_program_callables
+    A callable that a builtin makes from a name in such a call is part of the call, not a hand-out: a call reference
+    that @ref Qore::get_call_reference() "get_call_reference()" or <tt><object>::getCallReference()</tt> makes in the
+    call (called by the %Program's code, or by a method of the %Program object directly, ex:
+    <tt>hp.callFunction("get_call_reference", "f")</tt>), and a call reference that
+    @ref Qore::Program::getCallReference() "Program::getCallReference()" gives to code restricted from external
+    information, carry the record of the call: each of their calls answers as the borrower (except a call of an
+    imported function or class that is a host grant, as above), wherever, whenever and by whatever code it is made (on
+    another thread, after the call returned, or by trusted code that the borrower gave the reference to).  What cannot
+    carry the record is refused when a builtin makes it by name in such a call (fails closed): a call reference to a
+    method of an object (\c CALL-REFERENCE-ERROR), and an object of a class of a
+    %Program that answers for the host, made with @ref Qore::create_object() "create_object()" or
+    @ref Qore::create_object_args() "create_object_args()", with the constructors of the reflection API (such as
+    <tt>Class::newObject()</tt>), from a class name in the data of
+    @ref Qore::Serializable::deserialize() "Serializable::deserialize()" or
+    @ref Qore::Program::deserialize() "Program::deserialize()", or by the C++ code of a binary module that makes it
+    with the library's constructor API (<tt>QoreClass::execConstructor()</tt>), as the foreign-language bridges (the
+    \c jni, \c python and \c v8 modules) do (\c CREATE-OBJECT-ERROR), whose methods would run outside of the call.
+    An object of a builtin class, of a module's class or of a class of the borrower's own %Program is made, as its
+    methods act for their caller; of the references to a method of an object, only one to a method written in %Qore
+    whose class and parent classes are all defined by the borrower's own %Program, on an object without a class of
+    the host, is made, as it runs as the borrower's code (a builtin method would run as the host's code, a builtin
+    variant in the %Program of the object, and the methods of a class of another %Program as its code).
+    The borrower of a carried record is the one of the call in which the reference was made: a reference that another
+    borrower fetches is refused (see below).  What the %Program's own code makes without a name is a hand-out: a
+    closure, a call reference made with the <tt>\\</tt> operator or an object made with the @ref new "new" operator
+    answers for the host when the borrower calls it later:
+    @code{.py}
+# in the host Program hp, which is not restricted from external information
+string sub user_name() { return getusername(); }
+code sub make_closure() { return string sub () { return getusername(); }; }
+
+# in the borrower's Program, restricted with PO_NO_EXTERNAL_INFO
+code r = hp.callFunction("get_call_reference", "user_name");
+r();               # INVALID-FUNCTION-ACCESS: a builtin made the reference by name in the lent call
+code c = hp.callFunction("make_closure");
+c();               # the host's user name: a closure that the host's code handed out
+    @endcode
+    @ref Qore::Program::callStaticMethod() "Program::callStaticMethod()" runs a static method of a builtin class
+    (ex: @ref Qore::AsyncIoController::addTimer() "AsyncIoController::addTimer()") as the caller's own call, as does a
+    builtin that the borrower's own code calls in a callback that the %Program's code calls: they take no record of
+    the %Program.  Code that is registered during the call for later events (see above) is not part of the call; a
+    call reference registered there carries its own record, if any.
+
+    A value that the borrower fetches by name from a global variable of the %Program
     (@ref Qore::Program::getGlobalVariable() "Program::getGlobalVariable()",
     @ref Qore::Program::getGlobalVars() "Program::getGlobalVars()" and the same methods of
     @ref Qore::ProgramControl "ProgramControl", and
@@ -3301,7 +3427,10 @@ pgm.setTempDir(tmp);
     @ref Qore::Serializable "Serializable", of @ref Qore::Program "Program" and of
     @ref Qore::Expression "Expression" (whose calls are lent calls) are not, nor are objects of a builtin class that
     keeps no private data for them (such as an abstract iterator class).  The values of the borrower's own %Program
-    are not refused: it reaches them without these calls.
+    are not refused: it reaches them without these calls.  Neither are call references that a %Program object gave
+    (which answer as the code that calls them) and call references that carry the record of a lent call of the
+    borrower itself (@ref sandbox_lent_program_callables); one that carries the record of a lent call of another
+    borrower is refused.
     Such code cannot compile code into the %Program either (@ref Qore::Expression "Expression",
     @ref Qore::Program::getExpression() "Program::getExpression()", @ref Qore::Program::parse() "Program::parse()",
     @ref Qore::Program::parsePending() "Program::parsePending()", and the module loads of the %Program, such as

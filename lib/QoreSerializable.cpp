@@ -1459,6 +1459,12 @@ QoreValue QoreSerializable::deserializeIntern(ExceptionSink* xsink, const QoreHa
                     }
                     return QoreValue();
                 }
+                // an object of a class of a Program that answers for the host in a lent Program call, made from a
+                // class name in the data, cannot carry the record of the call: its methods would run outside of it,
+                // as with create_object() (qore#8690)
+                if (qore_lent_call_check_object_by_name(*cls, xsink)) {
+                    return QoreValue();
+                }
                 // the value of an enum member cannot run user code (qore#9207): a user class has deserialization hooks
                 // and a destructor
                 if (!cls->isSystem() && qore_enum_member_eval_refuses_user_code(xsink, "the deserialization of an "

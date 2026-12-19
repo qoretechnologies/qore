@@ -28,8 +28,8 @@ borrower evaluates an expression giving data: SANDBOX-ACCESS-ERROR
 borrower evaluates an expression that fills its own container: SANDBOX-ACCESS-ERROR
 borrower parses code into the host: SANDBOX-ACCESS-ERROR
 borrower parses code into a Program of its own: f() = 7
-borrower deserializes an object of a host class: SANDBOX-ACCESS-ERROR
-host deserialization code in the borrower's call: pid=INVALID-FUNCTION-ACCESS tmp=not host dir domain=INVALID-FUNCTION-ACCESS restricted=True modhash-file=False modlist-file=False
+borrower deserializes an object of a host class: CREATE-OBJECT-ERROR
+host deserialization code in the borrower's call: not run
 borrower deserializes data: hash
 borrower deserializes an object of a restricted host's class: object
 borrower fetches a serializable module object with data: object
