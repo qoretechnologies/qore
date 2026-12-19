@@ -119,6 +119,10 @@ def delegates(cls, body):
         # an error return: the code of the reference does not run
         if r in ("QoreValue()", ""):
             continue
+        # the record of a lent Program call around the call (qore#8690): the lambda that it runs delegates
+        lent = re.fullmatch(r"qore_call_reference_lent_dispatch\([^;]*\[[^\]]*\]\(\)\s*\{\s*return\s+(.*)", r, re.S)
+        if lent:
+            r = lent.group(1).strip()
         m = re.fullmatch(r"((?:%s)\w*)\([^;]*\)" % "|".join(METHODS), r, re.S)
         if not m:
             return None
