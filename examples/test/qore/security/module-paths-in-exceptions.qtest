@@ -331,26 +331,29 @@ sub run_t() {
             # every string anywhere in what the code was given
             checkNoHostPath(result, label);
 
-            # the locations name the files of the modules
-            assertEq(mods.bad + ".qm", result.bad.file, label + ": parse error file");
-            assertEq(mods.bad + ".qm", result.bad.next.file, label + ": chained parse error file");
+            # the descriptions name the files of the modules
             assertContains("from path \"" + mods.bad + ".qm\"", result.bad.desc, label + ": parse error desc");
-            assertEq(mods.ext + ".qm", result.dep.file, label + ": dependency error file");
             assertContains("from path \"" + mods.ext + ".qm\") (while loading user module \"" + mods.dep
                 + "\" from path \"" + mods.dep + ".qm\")", result.dep.desc, label + ": dependency error desc");
-            assertEq(mods.bad3 + ".qm", result.dep2.file, label + ": dependency parse error file");
             assertContains("from path \"" + mods.dep2 + ".qm\"", result.dep2.desc, label
                 + ": dependency parse error desc");
-            foreach string k in (("func", "method", "closure", "chained", "rethrown", "bg", "bg_module",
-                    "caught_in_module")) {
-                assertEq(mods.throw + ".qm", result{k}.file, label + ": " + k + " file");
+            # the locations in the code of the modules, of the host, and of top-level code that the host runs are in
+            # code of Programs that the restricted code does not see: they are redacted, and every frame is kept
+            # (qore#9255; see thread-call-stack-redaction-sandbox.qtest for the locations that it sees)
+            foreach string k in (("bad", "dep", "dep2", "func", "method", "closure", "chained", "rethrown", "bg",
+                    "bg_module", "caught_in_module")) {
+                assertEq("<builtin>", result{k}.file, label + ": " + k + " file");
+                assertEq(-1, result{k}.line, label + ": " + k + " line");
             }
-            assertEq(mods.throw + ".qm", result.chained.next.file, label + ": chained file");
-            assertEq(mods.throw + ".qm", result.cs[0].file, label + ": call stack file");
-            assertEq(mods.throw + ".qm", result.pcl.file, label + ": caller location file");
-            assertEq("top-level", result.own_cs[0].file, label + ": own call stack file");
-            assertEq("top-level", result.own_pcl.file, label + ": own caller location file");
-            assertTrue((map $1.file, result.own_cs).contains("QUnit.qm"), label + ": the host's frames by file name");
+            assertEq("<builtin>", result.bad.next.file, label + ": chained parse error file");
+            assertEq("<builtin>", result.chained.next.file, label + ": chained file");
+            assertEq("<builtin>", result.cs[0].file, label + ": call stack file");
+            assertEq("<builtin>", result.pcl.file, label + ": caller location file");
+            assertEq("<builtin>", result.own_pcl.file, label + ": own caller location file");
+            assertEq((), (select result.own_cs, $1.file != "<builtin>"), label + ": the host's frames are redacted");
+            assertEq((), (select result.cs, $1.file != "<builtin>"), label + ": module frames are redacted");
+            # the frames are kept: the host's frames of the call of the test are in the restricted call stack
+            assertTrue((map $1.function, result.own_cs).contains("Program::run"), label + ": the host's frames kept");
 
             # a child module that failed for the restricted loader: its error, built for it, is given
             hash<auto> child = result.mh{mods.try_r}."child-modules"{mods.child_r};

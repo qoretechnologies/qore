@@ -230,14 +230,16 @@ QoreExceptionBase::QoreExceptionBase(const char* n_err, QoreValue n_desc, QoreVa
 QoreExceptionBase::QoreExceptionBase(const QoreExceptionBase& old) : type(old.type), err(old.err.refSelf()),
         desc(old.desc.refSelf()), arg(old.arg.refSelf()), debug_id(old.debug_id),
         diagnostic_pgm_id(old.diagnostic_pgm_id), diagnostic_index(old.diagnostic_index),
-        diagnostic_gen(old.diagnostic_gen), sandboxed_pgm_id(old.sandboxed_pgm_id), sandboxed(old.sandboxed) {
+        diagnostic_gen(old.diagnostic_gen), sandboxed_pgm_id(old.sandboxed_pgm_id), sandboxed(old.sandboxed),
+        loc_pids(old.loc_pids) {
 #ifdef DEBUG
     QoreDbgExceptionConstructionScope dbg_scope;
 #endif
     // the call stack is copied after the references to the values are taken, which no destructor releases if the
-    // copy fails (qore#8452)
+    // copy fails (qore#8452); and so are the Programs of its entries (qore#9255)
     try {
         callStack = old.callStack->copy();
+        frame_pids = old.frame_pids;
     } catch (...) {
         releaseValues();
         throw;
@@ -258,12 +260,15 @@ void QoreExceptionBase::init(const char* n_err) {
         }
 #endif
         callStack = new QoreListNode(autoTypeInfo);
-        // populate call stack
+        // populate call stack, with the Programs that decide which code sees the location of each entry (qore#9255)
         const QoreStackLocation* w = get_runtime_stack_location();
         while (w) {
+            frame_pids.push_back(qore_get_call_stack_frame_pids(w));
             callStack->push(QoreThreadList::getCallStackHash(*w), nullptr);
             w = w->getNext();
         }
+        // the location of the exception is in the code running now
+        loc_pids = qore_get_runtime_location_pids();
     } catch (...) {
         // releases the call stack made so far and the values given, as no destructor releases them when the
         // constructor fails (a failed allocation, qore#7466, qore#8452)
@@ -447,6 +452,10 @@ QoreException* QoreException::rethrow() {
         fn = "<unknown>";
     }
 
+    // the rethrow entry is in the code running now; it has no programid, so a redacted one has none either
+    // (qore#9255); the Programs are inserted first, so that the entries stay aligned if the insertion of the hash
+    // fails (the exception is then deleted)
+    e->frame_pids.insert(e->frame_pids.begin(), qore_get_runtime_location_pids());
     const QoreProgramLocation* loc = get_runtime_location();
     if (loc) {
         l->insert(QoreThreadList::getCallStackHash(CT_RETHROW, fn, *loc), nullptr);
@@ -581,6 +590,10 @@ QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char*
     // never changed, and any other hash, such as the untyped hash that a function that rewrites the values of any hash
     // returns, is checked and made a CallStackInfo hash, so that typed code can read the chain
     ReferenceHolder<QoreListNode> call_stack(new QoreListNode(hashdeclCallStackInfo->getTypeInfo()), xsink);
+    // the locations of the hash are those that the code that gives it has: they are seen by the code that sees the
+    // locations of that code (qore#9255)
+    QoreCallStackFramePids giver_pids = qore_get_runtime_location_pids();
+    std::vector<QoreCallStackFramePids> frame_pids;
     {
         QoreValue v = info.getKeyValue("callstack");
         if (!v.isNothing()) {
@@ -616,6 +629,7 @@ QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char*
                 if (no_external_info) {
                     qore_restrict_location_paths(**h);
                 }
+                frame_pids.push_back(giver_pids);
                 // the list owns the hash whatever the outcome of the push (also when memory cannot be allocated)
                 call_stack->push(h.release(), xsink);
             }
@@ -625,7 +639,7 @@ QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char*
     // the allocation is made before the arguments are evaluated (C++17), and the constructor cannot fail: the values
     // are referenced only once the exception exists to own them
     return new QoreException(FromInfo, type, err.refSelf(), info.getKeyValue("desc").refSelf(),
-        info.getKeyValue("arg").refSelf(), call_stack.release(), loc);
+        info.getKeyValue("arg").refSelf(), call_stack.release(), std::move(frame_pids), giver_pids, loc);
 }
 
 namespace {
@@ -797,18 +811,101 @@ void qore_restrict_call_stack_paths_in_place(QoreListNode& stack) {
 }
 
 QoreHashNode* QoreException::makeExceptionObject(int level) const {
-    // the code running on the thread is the code that receives the exception (a catch block, for example)
-    return runtime_no_external_info() ? makeExceptionObjectImpl<true>(level) : makeExceptionObjectImpl<false>(level);
+    // the code running on the thread is the code that receives the exception (a catch block, for example): code with
+    // a restricted view of the process sees the locations of the code that it sees only (qore#9255)
+    QoreCallStackLocationView view;
+    QoreCallStackLocationView* vp = view.isRestricted() ? &view : nullptr;
+    return runtime_no_external_info() ? makeExceptionObjectImpl<true>(level, vp)
+        : makeExceptionObjectImpl<false>(level, vp);
 }
 
 QoreHashNode* QoreException::makeExceptionObjectFor(bool no_external_info, int level) const {
-    return no_external_info ? makeExceptionObjectImpl<true>(level) : makeExceptionObjectImpl<false>(level);
+    return no_external_info ? makeExceptionObjectImpl<true>(level, nullptr)
+        : makeExceptionObjectImpl<false>(level, nullptr);
+}
+
+//! Gives the location of the exception \a e (as QoreException::getLocation() does) for code with the restricted
+//! view \a view, or \c <builtin>:-1 if the view does not see it (qore#9255)
+/** The location of an exception raised without one (at \c <builtin>:-1) is that of the first entry of its call stack
+    that has one, which the view must see as it sees the location of that entry; any other location is in the code
+    that raised the exception (QoreExceptionBase::loc_pids)
+*/
+static void qore_exception_location_for_view(const QoreException& e, QoreExceptionLocation& loc,
+        QoreCallStackLocationView& view) {
+    assert(view.isRestricted());
+    bool visible = false;
+    if (e.isBuiltin() && e.callStack) {
+        bool known = e.frame_pids.size() == e.callStack->size();
+        ConstListIterator i(e.callStack);
+        while (i.next()) {
+            QoreValue v = i.getValue();
+            if (v.getType() != NT_HASH) {
+                continue;
+            }
+            QoreValue kv = v.get<const QoreHashNode>()->getKeyValue("file");
+            if (kv.getType() != NT_STRING) {
+                continue;
+            }
+            QoreStringValueHelper str(kv);
+            if (strcmp(str->c_str(), "<builtin>")) {
+                // the entry whose location QoreException::getLocation() takes
+                visible = known && view.keepLocation(e.frame_pids[i.index()]);
+                break;
+            }
+        }
+    } else {
+        visible = view.keepLocation(e.loc_pids);
+    }
+    if (visible) {
+        e.getLocation(loc);
+        return;
+    }
+    QoreExceptionLocation redacted(loc_builtin);
+    loc.take(redacted);
+}
+
+//! Returns the call stack of an exception for code with the restricted view \a view (qore#9255)
+/** Every entry is kept, as in get_thread_call_stack(); the location of an entry is redacted unless the view sees it
+    (QoreCallStackLocationView::keepLocation()); an entry whose Programs are not known (\a frame_pids does not match
+    the call stack) is redacted (fails closed)
+*/
+template <bool no_external_info>
+static QoreListNode* qore_call_stack_for_view(const QoreListNode& stack,
+        const std::vector<QoreCallStackFramePids>& frame_pids, QoreCallStackLocationView& view) {
+    assert(view.isRestricted());
+    bool known = frame_pids.size() == stack.size();
+    // the Programs of a frame whose Programs were not recorded: unknown, so its location is redacted (fails closed)
+    const QoreCallStackFramePids unknown;
+    ReferenceHolder<QoreListNode> rv(new QoreListNode(stack.getValueTypeInfo()), nullptr);
+    ConstListIterator i(&stack);
+    while (i.next()) {
+        QoreValue v = i.getValue();
+        if (v.getType() != NT_HASH) {
+            rv->push(v.refSelf(), nullptr);
+            continue;
+        }
+        const QoreHashNode* h = v.get<const QoreHashNode>();
+        const QoreCallStackFramePids& pids = known ? frame_pids[i.index()] : unknown;
+        if (!view.keepLocation(pids)) {
+            // the list owns the hash whatever the outcome of the push
+            rv->push(QoreCallStackLocationView::getRedactedHash(*h, view.redactedProgramId(pids)), nullptr);
+            continue;
+        }
+        if constexpr (no_external_info) {
+            ReferenceHolder<QoreHashNode> c(h->copy(), nullptr);
+            qore_restrict_location_paths(**c);
+            rv->push(c.release(), nullptr);
+        } else {
+            rv->push(h->refSelf(), nullptr);
+        }
+    }
+    return rv.release();
 }
 
 // instantiated separately for code restricted from external information, so that the unrestricted case is the code it
 // was before (qore#7507)
 template <bool no_external_info>
-QoreHashNode* QoreException::makeExceptionObjectImpl(int level) const {
+QoreHashNode* QoreException::makeExceptionObjectImpl(int level, QoreCallStackLocationView* view) const {
     QORE_TRACE("makeExceptionObject()");
 
     // ExceptionInfo initializes no member (debug builds check it in qore_exception_strings::init()), so the hash is
@@ -822,7 +919,13 @@ QoreHashNode* QoreException::makeExceptionObjectImpl(int level) const {
     };
 
     QoreExceptionLocation loc;
-    getLocation(loc);
+    // the location of the exception in code whose locations a restricted view does not see is redacted, as the
+    // location of a call stack frame is (qore#9255)
+    if (view) {
+        qore_exception_location_for_view(*this, loc, *view);
+    } else {
+        getLocation(loc);
+    }
 
     // the type and language strings are shared (see qore_exception_strings)
     add("type", qore_exception_strings::getExceptionType(type == CT_USER));
@@ -841,8 +944,11 @@ QoreHashNode* QoreException::makeExceptionObjectImpl(int level) const {
     add("offset", loc.offset);
     add("lang", qore_exception_strings::getLanguage(loc.lang.c_str()));
     // the call stack is shared with the exception, except for code restricted from external information, which is
-    // given a copy with the file names of the sources only
-    if constexpr (no_external_info) {
+    // given a copy with the file names of the sources only, and for code with a restricted view, which is given a
+    // copy with the locations that it does not see redacted (qore#9255)
+    if (view) {
+        add("callstack", qore_call_stack_for_view<no_external_info>(*callStack, frame_pids, *view));
+    } else if constexpr (no_external_info) {
         add("callstack", qore_restrict_call_stack_paths(*callStack));
     } else {
         add("callstack", callStack->refSelf());
@@ -860,7 +966,7 @@ QoreHashNode* QoreException::makeExceptionObjectImpl(int level) const {
     // add chained exceptions with this "chain reaction" call
     if (next) {
          if (level < QORE_MAX_EXCEPTIONS) {
-             add("next", next->makeExceptionObjectImpl<no_external_info>(level + 1));
+             add("next", next->makeExceptionObjectImpl<no_external_info>(level + 1, view));
          }
     }
 
@@ -882,6 +988,13 @@ QoreHashNode *QoreException::makeExceptionObjectAndDelete(ExceptionSink *xsink) 
 
 void QoreException::addStackInfo(QoreHashNode* n) {
     //printd(5, "QoreException::addStackInfo() this: %p callStack: %p (r: %d) n: %p (nr: %d)\n", this, callStack, callStack->reference_count(), n, n->reference_count());
+    // an entry that a module adds (the frame of code of another language) is in code of no known Program: code with a
+    // restricted view does not see its location (fails closed; qore#9255); if the Programs cannot be inserted, the
+    // sizes differ, and then no entry's location is seen by such code
+    try {
+        frame_pids.insert(frame_pids.begin(), QoreCallStackFramePids());
+    } catch (std::bad_alloc&) {
+    }
     callStack->insert(n, nullptr);
 }
 

@@ -153,12 +153,52 @@ thread's `ThreadData` in place. `QoreThreadList::deleteData()` and its variants 
 list under `lck` before deleting its data; they used to delete it first, which left `getAllCallStacks()` a window in
 which it read freed memory.
 
+## What restricted code sees of call stacks
+
+Code with a restricted view of the process gets the locations in code that it does not see redacted, with every frame
+kept, in all of its routes to call-site locations: `get_all_thread_call_stacks()` for its own thread (qore#9219),
+`get_thread_call_stack()`, `get_parent_caller_location()` and the `ExceptionInfo` hashes that it receives, with their
+chained exceptions (qore#9255).  The rule is `QoreCallStackLocationView` (`include/qore/intern/QoreThreadList.h`,
+`lib/thread.cpp`), which all of them share.
+
+- **Who is restricted**: the predicate of the thread APIs (`qore_get_thread_visibility_intern()`: sandboxed code, code
+  acting for a tenant, code restricted with `PO_NO_THREAD_INFO` and the library code acting for it), extended to code
+  restricted with `PO_NO_EXTERNAL_INFO` (`qore_extend_call_stack_visibility()`), whose scope is the borrower of a lent
+  Program or the nearest non-module Program.  A view is computed per call of the API or per exception hash made.
+- **What it sees**: its scope Program and the Programs of its sandbox tenant.  Module Programs and the host are not
+  seen.
+- **A frame's location is kept** only if both the Program recorded for the call site (`getProgram()`) and the
+  Program of the code that has the call site (the compiled code owner of the next outer frame) are seen; otherwise it
+  is `<builtin>:-1` (`file`, `line`, `endline`, `offset`; no `source`, no `statementid`), keeping the function name and
+  call type, with `programid` only if the Program of the frame's own code is seen.  The second Program is what
+  redacts the call sites in host code that calls back into the restricted Program (`Program::callFunction()`, a call
+  reference); its cost is that a call site in top-level code that the host runs (`Program::run()`) is redacted too, as
+  top-level code has no frame of its own.
+
+Exceptions record the Programs at their creation, as the stack is gone when they are caught: `QoreExceptionBase`
+keeps a `QoreCallStackFramePids` per call stack entry (`frame_pids`) and one for its own location (`loc_pids`), set
+where the entries are made (`init()`, `rethrow()`, `addStackInfo()`, which adds foreign-language frames without
+Programs, and `makeFromInfo()` for `set_exception_chain()`, which attributes every location of the chain given to the
+code that gives it).  The receiving code's view is applied when the hash is made
+(`QoreException::makeExceptionObject()`, the one place that every execution mode, the thread pool and
+`ExceptionSink::getExceptionInfo()` use), so the host catching an exception of restricted code gets every location.
+An entry count that does not match the call stack fails closed (every entry redacted).  The location of an exception
+raised in builtin code is that of the builtin frame's call site, as `qore_get_runtime_location_pids()` gives it.  The
+debugger (`makeExceptionObjectFor()`) sees everything.
+
+`get_caller_program_id()` is not changed: it gives the Program IDs that its callers check for ownership, and no
+location.
+
 ## Regression coverage
 
 - `examples/test/qore/stack/concurrent-call-stacks.qtest` - a parked thread's stack read from another thread, all
   stacks read while threads call functions and while threads are created and exit, and stacks read while a calling
   thread is parked in a frame that it has just published (`dbg_read_stacks_at_frame()`).
 - `examples/test/qore/stack/get-call-stack.qtest` - a thread's own stack.
+- `examples/test/qore/security/thread-call-stack-redaction-sandbox.qtest` - what sandboxed, tenant and
+  `PO_NO_EXTERNAL_INFO` code sees of its own stack and of the exceptions that it catches, in every execution mode.
+- `examples/test/qore/security/get-all-thread-call-stacks-sandbox.qtest` - `get_all_thread_call_stacks()` for
+  restricted callers.
 
 The protocol was validated with ThreadSanitizer (a `-fsanitize=thread` build of the `libqore` and `qore` targets,
 run on a module-free script doing the same as `concurrent-call-stacks.qtest`) in both barrier modes. The fallback
