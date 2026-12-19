@@ -65,6 +65,15 @@ hash<GuardrailResult> output_result = engine.evaluateOutput("ai response...");
     @endcode
 */
 public class GuardrailEngine {
+    public {
+        #! The global options of the engine, with the type code of each one's value
+        const GlobalOptions = {
+            "evaluate_all": NT_BOOLEAN,
+            "fail_closed": NT_BOOLEAN,
+            "llm_config": NT_HASH,
+        };
+    }
+
     private {
         #! Ordered list of rules to evaluate
         list<AbstractGuardrailRule> rules;
@@ -81,12 +90,25 @@ public class GuardrailEngine {
               (can be overridden per-rule)
             - \c llm_config (hash): LlmBackendConfig for LLM-based rules
 
-        @throw GUARDRAIL-CONFIG-ERROR if a rule type, severity or direction is unknown, or a rule parameter or a value
-        of a parameter with allowed values (ex: the \c mode of a \c toxicity rule, the \c types of a \c pii rule) is
-        unknown
+        @throw GUARDRAIL-CONFIG-ERROR if a global option is unknown or has a value of another type, a rule type,
+        severity or direction is unknown, a rule parameter or a value of a parameter with allowed values (ex: the
+        \c mode of a \c toxicity rule, the \c types of a \c pii rule) is unknown, a numeric rule parameter is out of
+        its range (see @ref RuleTypeInfo::param_ranges), or a rule's regular expression does not compile
     */
     constructor(list<hash<GuardrailRuleConfig>> rule_configs,
             *hash<auto> global_options) {
+        # an unknown global option would be ignored (ex: a misspelled fail_closed would leave every rule fail-open)
+        foreach string key in (keys global_options) {
+            if (!GlobalOptions{key}) {
+                throw "GUARDRAIL-CONFIG-ERROR", sprintf("unknown global option %y; expected: %s", key,
+                    (keys GlobalOptions).join(", "));
+            }
+            if (exists global_options{key} && global_options{key}.typeCode() != GlobalOptions{key}) {
+                # the value is not shown, as it can hold a credential (ex: an API key given as llm_config)
+                throw "GUARDRAIL-CONFIG-ERROR", sprintf("global option %y must be a %s; got a value of type %s", key,
+                    GlobalOptions{key} == NT_BOOLEAN ? "bool" : "hash", global_options{key}.type());
+            }
+        }
         evaluate_all = global_options.evaluate_all ?? False;
         rules = ();
 
@@ -196,6 +218,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
                     "can control the input.",
                 "default_direction": GD_INPUT,
                 "config_schema": PromptInjectionDetector::getConfigSchema(),
+                "param_ranges": PromptInjectionDetector::getParamRanges(),
             },
             "topic_restriction": <RuleTypeInfo>{
                 "type": "topic_restriction",
@@ -227,20 +250,22 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
                     "is violated.",
                 "default_direction": GD_OUTPUT,
                 "config_schema": OutputFormatEnforcer::getConfigSchema(),
+                "param_ranges": OutputFormatEnforcer::getParamRanges(),
             },
             "toxicity": <RuleTypeInfo>{
                 "type": "toxicity",
                 "display_name": "Toxicity detection",
                 "short_desc": "Detects toxic, harmful, or abusive language "
                     "in user messages or LLM responses",
-                "desc": "Classifies text toxicity using a local ONNX model, "
-                    "an LLM classifier, or both.  Useful for moderation "
+                "desc": "Classifies text toxicity with an LLM classifier.  "
+                    "Useful for moderation "
                     "on both the input side (reject abusive user "
                     "messages before they reach the LLM) and the output "
                     "side (catch the rare case where the LLM itself "
                     "produces inappropriate content).",
                 "default_direction": GD_BOTH,
                 "config_schema": ToxicityDetector::getConfigSchema(),
+                "param_ranges": ToxicityDetector::getParamRanges(),
             },
             "hallucination": <RuleTypeInfo>{
                 "type": "hallucination",
@@ -256,6 +281,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
                     "evaluation context under the configured key.",
                 "default_direction": GD_OUTPUT,
                 "config_schema": HallucinationDetector::getConfigSchema(),
+                "param_ranges": HallucinationDetector::getParamRanges(),
             },
             "action_intent": <RuleTypeInfo>{
                 "type": "action_intent",
@@ -293,6 +319,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
                     "sees the input.",
                 "default_direction": GD_INPUT,
                 "config_schema": TaskPolicyRule::getConfigSchema(),
+                "param_ranges": TaskPolicyRule::getParamRanges(),
             },
             "grounding": <RuleTypeInfo>{
                 "type": "grounding",
@@ -307,6 +334,7 @@ foreach hash<RuleTypeInfo> info in (registry.iterator()) {
                     "about unsupported claims and citation coverage.",
                 "default_direction": GD_OUTPUT,
                 "config_schema": GroundingRule::getConfigSchema(),
+                "param_ranges": GroundingRule::getParamRanges(),
             },
         };
     }

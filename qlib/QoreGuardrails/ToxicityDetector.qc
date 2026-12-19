@@ -24,10 +24,9 @@
 #! @see ToxicityDetector
 public namespace QoreGuardrails {
 
-#! ONNX + LLM dual-mode toxic content classifier
-/** Detects toxic, harmful, hateful, or unsafe content using either a local
-    ONNX classification model, an LLM-based classifier, or both (try ONNX
-    first, fall back to LLM).
+#! LLM-based toxic content classifier
+/** Detects toxic, harmful, hateful, or unsafe content with an LLM-based
+    classifier.
 
     Common use cases:
     - Blocking hate speech or harassment in user messages before they reach
@@ -37,11 +36,11 @@ public namespace QoreGuardrails {
     - Content moderation for customer-facing chat applications
 
     Modes:
-    - \b onnx: Fast local classification using a pre-trained ONNX model
-      (e.g., a fine-tuned DistilBERT toxicity classifier)
     - \b llm: LLM-based classification via QoreLlmUtils
-    - \b both (default): Try ONNX first for speed, fall back to LLM if
-      ONNX is unavailable
+    - \b both (default): the same as \b llm; local ONNX classification is not implemented in this release, so no
+      mode or parameter selects it
+
+    Without an LLM backend the rule cannot classify: it passes, or fails when it is fail-closed.
 
     @par Example: Detect toxic content
     @code{.py}
@@ -56,8 +55,6 @@ public class ToxicityDetector inherits AbstractGuardrailRule {
     private {
         #! Detection mode
         string mode;
-        #! ONNX confidence threshold
-        float onnx_threshold;
         #! LLM confidence threshold
         float llm_threshold;
         #! Optional LLM backend
@@ -67,22 +64,21 @@ public class ToxicityDetector inherits AbstractGuardrailRule {
     #! Creates a ToxicityDetector
     /** @param severity violation severity level
         @param params optional parameters:
-            - \c mode (string): "onnx", "llm", or "both" (default "both")
-            - \c model_path (string): path to ONNX toxicity model
-            - \c tokenizer_config (hash): HuggingFace tokenizer config for ONNX
-            - \c onnx_threshold (float): ONNX confidence threshold (default 0.7)
-            - \c llm_threshold (float): LLM confidence threshold (default 0.7)
+            - \c mode (string): "llm" or "both" (default "both", the same as "llm")
+            - \c llm_threshold (float): LLM confidence threshold, from 0.0 to less than 1.0 (default 0.7)
         @param llm_config optional LlmBackendConfig for LLM mode
+
+        @throw GUARDRAIL-CONFIG-ERROR an unknown parameter or mode (\c "onnx", not implemented, is unknown), or an
+        \c llm_threshold out of range
     */
     constructor(string severity = GS_CRITICAL, *hash<auto> params,
             *hash<auto> llm_config) : AbstractGuardrailRule(severity) {
         # an unknown parameter or value is an error, as it would leave the rule checking less than configured
-        checkParams(params, getConfigSchema());
+        checkParams(params, getConfigSchema(), NOTHING, getParamRanges());
         mode = params.mode ?? "both";
-        onnx_threshold = params.onnx_threshold ?? 0.7;
         llm_threshold = params.llm_threshold ?? 0.7;
 
-        if ((mode == "llm" || mode == "both") && llm_config) {
+        if (llm_config) {
             llm = new QoreLlmUtils::LlmBackend(
                 cast<hash<QoreLlmUtils::LlmBackendConfig>>(llm_config));
         }
@@ -92,6 +88,18 @@ public class ToxicityDetector inherits AbstractGuardrailRule {
         return "toxicity";
     }
 
+    #! Returns the ranges of the numeric parameters of this rule
+    /** A value outside its range is rejected: the classifier's confidence (from 0.0 to 1.0) must exceed the
+        threshold, so a threshold of 1.0 or more never matches
+
+        @since QoreGuardrails 1.0.0
+    */
+    public static hash<string, hash<GuardrailParamRange>> getParamRanges() {
+        return {
+            "llm_threshold": <GuardrailParamRange>{"min": 0.0, "max": 1.0, "max_exclusive": True},
+        };
+    }
+
     #! Returns the DataProvider-option schema for this rule's \c params hash
     /** @since QoreGuardrails 1.0.0 */
     public static hash<string, hash<DataProviderOptionInfo>> getConfigSchema() {
@@ -99,25 +107,15 @@ public class ToxicityDetector inherits AbstractGuardrailRule {
             "mode": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(StringType),),
                 "display_name": "Detection mode",
-                "short_desc": "Whether to use ONNX classification, LLM classification, or both",
-                "desc": "Toxicity can be detected by a local ONNX classification "
-                    "model, by an LLM classification call, or by running both "
-                    "and combining the results.  **Both** (the default) is "
-                    "strongest: a violation fires if either model flags the "
-                    "text.  **ONNX** is cheapest and keeps all data on the "
-                    "Qorus host.  **LLM** is most context-aware but adds an "
-                    "inference call per request.",
+                "short_desc": "The classifier: the LLM (local ONNX classification is not implemented)",
+                "desc": "Toxicity is detected by an LLM classification call.  "
+                    "**Both** (the default) is the same as **LLM** in this "
+                    "release: local ONNX classification is not implemented, "
+                    "so no mode selects it.",
                 "default_value": "both",
                 "required": False,
                 "preselected": True,
                 "allowed_values": (
-                    <AllowedValueInfo>{
-                        "value": "onnx",
-                        "display_name": "ONNX only",
-                        "desc": "Local ONNX toxicity classifier only.  Fast and "
-                            "private; requires the ONNX model file and "
-                            "HuggingFace tokenizer config to be configured.",
-                    },
                     <AllowedValueInfo>{
                         "value": "llm",
                         "display_name": "LLM only",
@@ -127,26 +125,11 @@ public class ToxicityDetector inherits AbstractGuardrailRule {
                     },
                     <AllowedValueInfo>{
                         "value": "both",
-                        "display_name": "ONNX and LLM (default)",
-                        "desc": "Run both and flag the text if either says it's "
-                            "toxic.  Strongest detection, highest false "
-                            "positive rate.",
+                        "display_name": "Both (default)",
+                        "desc": "The same as LLM: local ONNX classification "
+                            "is not implemented in this release.",
                     },
                 ),
-            },
-            "onnx_threshold": <DataProviderOptionInfo>{
-                "type": (AbstractDataProviderType::get(FloatType),),
-                "display_name": "ONNX confidence threshold",
-                "short_desc": "Minimum ONNX classifier score (0.0-1.0) that "
-                    "counts as toxic",
-                "desc": "The ONNX classifier returns a confidence score in "
-                    "[0.0, 1.0].  A score at or above this threshold is "
-                    "treated as a violation.  Default 0.7 balances "
-                    "sensitivity and false-positive rate; lower values "
-                    "(0.5-0.6) catch more, higher values (0.8+) are more "
-                    "conservative.",
-                "default_value": 0.7,
-                "required": False,
             },
             "llm_threshold": <DataProviderOptionInfo>{
                 "type": (AbstractDataProviderType::get(FloatType),),
@@ -154,29 +137,10 @@ public class ToxicityDetector inherits AbstractGuardrailRule {
                 "short_desc": "Minimum LLM classifier confidence (0.0-1.0) that "
                     "counts as toxic",
                 "desc": "Threshold applied to the LLM classifier's confidence "
-                    "output.  Same interpretation as `onnx_threshold`.  "
-                    "Default 0.7.",
+                    "output in [0.0, 1.0]: the text is a violation when the "
+                    "classifier finds it toxic with a confidence above the "
+                    "threshold, which is therefore less than 1.0.  Default 0.7.",
                 "default_value": 0.7,
-                "required": False,
-            },
-            "model_path": <DataProviderOptionInfo>{
-                "type": (AbstractDataProviderType::get(StringOrNothingType),),
-                "display_name": "ONNX model path",
-                "short_desc": "Filesystem path to the ONNX toxicity model",
-                "desc": "Absolute path to an ONNX toxicity classification model "
-                    "on the Qorus host.  Required when `mode` is `onnx` or "
-                    "`both` and the module-level default path is not set.  "
-                    "Ignored in `llm`-only mode.",
-                "required": False,
-            },
-            "tokenizer_config": <DataProviderOptionInfo>{
-                "type": (AbstractDataProviderType::get(AutoHashOrNothingType),),
-                "display_name": "Tokenizer config",
-                "short_desc": "HuggingFace tokenizer config hash for the ONNX model",
-                "desc": "HuggingFace tokenizer configuration used by the ONNX "
-                    "classifier.  Required when `mode` is `onnx` or `both`.  "
-                    "Shape matches the standard HuggingFace `tokenizer.json` "
-                    "layout.",
                 "required": False,
             },
         };

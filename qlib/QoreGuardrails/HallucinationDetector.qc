@@ -68,11 +68,13 @@ public class HallucinationDetector inherits AbstractGuardrailRule {
             - \c min_grounding_score (float): minimum grounding score to pass
               (default 0.5)
         @param llm_config optional LlmBackendConfig for the grounding LLM
+
+        @throw GUARDRAIL-CONFIG-ERROR an unknown parameter, or a \c min_grounding_score out of its range (0.0 to 1.0)
     */
     constructor(string severity = GS_HIGH, *hash<auto> params,
             *hash<auto> llm_config) : AbstractGuardrailRule(severity) {
         # an unknown parameter or value is an error, as it would leave the rule checking less than configured
-        checkParams(params, getConfigSchema());
+        checkParams(params, getConfigSchema(), NOTHING, getParamRanges());
         sources_ctx_key = params.sources_ctx_key ?? "sources";
         min_grounding_score = params.min_grounding_score ?? 0.5;
 
@@ -89,6 +91,17 @@ public class HallucinationDetector inherits AbstractGuardrailRule {
     #! Hallucination detection is an output-side concern by default
     string getDirection() {
         return direction_override ?? GD_OUTPUT;
+    }
+
+    #! Returns the ranges of the numeric parameters of this rule
+    /** A value outside its range is rejected: a grounding score is from 0.0 to 1.0
+
+        @since QoreGuardrails 1.0.0
+    */
+    public static hash<string, hash<GuardrailParamRange>> getParamRanges() {
+        return {
+            "min_grounding_score": <GuardrailParamRange>{"min": 0.0, "max": 1.0},
+        };
     }
 
     #! Returns the DataProvider-option schema for this rule's \c params hash

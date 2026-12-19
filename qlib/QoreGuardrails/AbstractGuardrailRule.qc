@@ -113,6 +113,24 @@ public hashdecl RuleTypeInfo {
         accepts no configuration parameters.
     */
     hash<string, hash<DataProvider::DataProviderOptionInfo>> config_schema;
+
+    #! The ranges of the numeric parameters of the rule type, if any
+    /** A value outside its range is rejected with a \c GUARDRAIL-CONFIG-ERROR exception */
+    *hash<string, hash<GuardrailParamRange>> param_ranges;
+}
+
+#! The range of the values of a numeric rule parameter
+/** @since QoreGuardrails 1.0.0
+*/
+public hashdecl GuardrailParamRange {
+    #! The lowest value allowed
+    float min;
+
+    #! The highest value allowed; no limit if not set
+    *float max;
+
+    #! If True, \c max itself is not allowed (ex: a threshold that a score in [0.0, 1.0] must exceed)
+    bool max_exclusive = False;
 }
 
 #! Configuration for a single guardrail rule
@@ -130,9 +148,8 @@ public hashdecl GuardrailRuleConfig {
     #! When to evaluate: one of @ref GuardrailDirections (@ref GD_INPUT, @ref GD_OUTPUT, @ref GD_BOTH); if not
     #! set, uses the rule's default (e.g., prompt_injection defaults to @ref GD_INPUT)
     *string direction;
-    #! If True, LLM/ONNX errors cause the rule to FAIL instead of pass;
-    #! use this for high-security deployments where silent pass-through is
-    #! not acceptable
+    #! If True, a classifier that is not available or fails (ex: no LLM backend, an LLM error) causes the rule to
+    #! FAIL instead of pass; use this for high-security deployments where silent pass-through is not acceptable
     *bool fail_closed;
 }
 
@@ -191,7 +208,7 @@ public class AbstractGuardrailRule {
     /** A rule that redacts gives the text without what it found as the \c modified_text of its result, and gives
         the same text from @ref redactText().  This implementation returns False.
 
-        @since QoreGuardrails 1.1
+        @since QoreGuardrails 1.0
     */
     bool redacts() {
         return False;
@@ -209,7 +226,7 @@ public class AbstractGuardrailRule {
 
         @return the text without what this rule redacts; this implementation returns the text unchanged
 
-        @since QoreGuardrails 1.1
+        @since QoreGuardrails 1.0
     */
     string redactText(string text, *string source) {
         return text;
@@ -280,23 +297,34 @@ public class AbstractGuardrailRule {
         return {};
     }
 
+    #! Returns the ranges of the numeric parameters of this rule
+    /** A rule with numeric parameters overrides it; the base implementation returns an empty hash
+
+        @since QoreGuardrails 1.0.0
+    */
+    public static hash<string, hash<GuardrailParamRange>> getParamRanges() {
+        return {};
+    }
+
     #! Checks the parameters of a rule against its schema
-    /** A rule calls it in its constructor, as a parameter that it does not know, or a value that it does not know,
-        would otherwise be ignored and leave the rule checking less than its configuration says
+    /** A rule calls it in its constructor, as a parameter that it does not know, or a value that it does not know or
+        that is out of range, would otherwise be ignored or leave the rule checking less than its configuration says
 
         @param params the parameters of the rule
         @param schema the schema of the parameters (the rule's \c getConfigSchema())
         @param other_keys the parameters that the rule also accepts outside its schema (ex: an alias)
+        @param ranges the ranges of the numeric parameters (the rule's \c getParamRanges())
 
         A parameter with allowed values in the schema must have one of them, unless the schema lets a value be added
         (\c allowed_values_creatable; for a list, \c element_allowed_values_creatable); for a list, each element must
-        have one of them; values are compared exactly (case-sensitively)
+        have one of them; values are compared exactly (case-sensitively).  A numeric value of a parameter with a range
+        must be in it (a value of another type is rejected when the rule assigns it)
 
-        @throw GUARDRAIL-CONFIG-ERROR a parameter is not in the schema or in \a other_keys, or it has a value that is not
-        one of its allowed values
+        @throw GUARDRAIL-CONFIG-ERROR a parameter is not in the schema or in \a other_keys, it has a value that is not
+        one of its allowed values, or a value outside its range
     */
     private checkParams(*hash<auto> params, hash<string, hash<DataProviderOptionInfo>> schema,
-            *softlist<string> other_keys) {
+            *softlist<string> other_keys, *hash<string, hash<GuardrailParamRange>> ranges) {
         foreach hash<auto> i in (params.pairIterator()) {
             *hash<DataProviderOptionInfo> info = schema{i.key};
             if (!info) {
@@ -305,6 +333,9 @@ public class AbstractGuardrailRule {
                 }
                 throw "GUARDRAIL-CONFIG-ERROR", sprintf("%s rule: unknown parameter %y; expected: %s", getRuleName(),
                     i.key, (keys schema + (other_keys ?? ())).join(", "));
+            }
+            if (ranges{i.key} && inlist(i.value.typeCode(), (NT_INT, NT_FLOAT, NT_NUMBER))) {
+                checkRange(i.key, i.value, ranges{i.key});
             }
             if (!info.allowed_values || !exists i.value) {
                 continue;
@@ -319,6 +350,46 @@ public class AbstractGuardrailRule {
                     throw "GUARDRAIL-CONFIG-ERROR", sprintf("%s rule: parameter %y has unknown value %y; expected: %s",
                         getRuleName(), i.key, value, allowed.join(", "));
                 }
+            }
+        }
+    }
+
+    #! Checks a numeric parameter against its range
+    /** @throw GUARDRAIL-CONFIG-ERROR the value is outside the range
+    */
+    private checkRange(string param, auto value, hash<GuardrailParamRange> range) {
+        float v = value;
+        if (v < range.min || (exists range.max && (range.max_exclusive ? v >= range.max : v > range.max))) {
+            string expected = exists range.max
+                ? sprintf("from %s to %s%s", range.min, range.max, range.max_exclusive ? " (exclusive)" : "")
+                : sprintf("at least %s", range.min);
+            throw "GUARDRAIL-CONFIG-ERROR", sprintf("%s rule: parameter %y has value %y out of range; expected %s",
+                getRuleName(), param, value, expected);
+        }
+    }
+
+    #! Checks that each regular expression of a parameter is a string that compiles
+    /** A pattern that does not compile would otherwise be accepted and fail at every evaluation
+
+        @param param the name of the parameter (for the error message)
+        @param patterns the patterns
+        @param prefix text that the rule puts before each pattern when it uses it
+        @param suffix text that the rule puts after each pattern when it uses it
+
+        @throw GUARDRAIL-CONFIG-ERROR a pattern is not a string or does not compile
+    */
+    private checkPatterns(string param, *softlist<auto> patterns, string prefix = "", string suffix = "") {
+        foreach auto pattern in (patterns) {
+            if (pattern.typeCode() != NT_STRING) {
+                throw "GUARDRAIL-CONFIG-ERROR", sprintf("%s rule: parameter %y has a pattern that is not a string: %y",
+                    getRuleName(), param, pattern);
+            }
+            try {
+                Regex compiled(prefix + pattern + suffix);
+                remove compiled;
+            } catch (hash<ExceptionInfo> ex) {
+                throw "GUARDRAIL-CONFIG-ERROR", sprintf("%s rule: parameter %y has an invalid regular expression %y: "
+                    "%s", getRuleName(), param, pattern, ex.desc);
             }
         }
     }

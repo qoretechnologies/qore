@@ -35,7 +35,7 @@
 %requires tokenizer
 %requires QoreTokenizerUtils
 %requires QoreStructuredExtraction
-%requires QoreGuardrails >= 1.1
+%requires QoreGuardrails
 %requires QoreOcrUtils
 %requires QoreVisionExtraction
 %requires FileLocationHandler

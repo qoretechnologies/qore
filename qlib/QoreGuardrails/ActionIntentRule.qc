@@ -95,6 +95,8 @@ public class ActionIntentRule inherits AbstractGuardrailRule {
         @param llm_config required LlmBackendConfig for the classifier
             LLM call; if absent, the rule fails closed on every
             evaluation (no classifier → no safe default)
+
+        @throw GUARDRAIL-CONFIG-ERROR an unknown parameter or intent, or an empty \c block_intents
     */
     constructor(string severity = QoreGuardrails::GS_HIGH, *hash<auto> params,
             *hash<auto> llm_config) : AbstractGuardrailRule(severity) {
@@ -102,6 +104,11 @@ public class ActionIntentRule inherits AbstractGuardrailRule {
         checkParams(params, getConfigSchema());
         string cr = QoreLlmUtils::ActionIntentClassifier::IntentConfirmationRequired;
         block_intents = params.block_intents ?? (cr,);
+        if (!block_intents) {
+            # an empty list would block no intent
+            throw "GUARDRAIL-CONFIG-ERROR", "action_intent rule: parameter \"block_intents\" is empty, so the rule "
+                "would block nothing; give at least one intent";
+        }
         if (llm_config) {
             llm = new QoreLlmUtils::LlmBackend(
                 cast<hash<QoreLlmUtils::LlmBackendConfig>>(llm_config));

@@ -56,11 +56,13 @@ public class TaskPolicyRule inherits AbstractGuardrailRule {
             - \c min_confidence (float, default 0.65)
             - \c fail_uncertain (bool, default true)
         @param llm_config LlmBackendConfig for classification
+
+        @throw GUARDRAIL-CONFIG-ERROR an unknown parameter, or a \c min_confidence out of its range (0.0 to 1.0)
     */
     constructor(string severity = GS_HIGH, *hash<auto> params,
             *hash<auto> llm_config) : AbstractGuardrailRule(severity) {
         # an unknown parameter or value is an error, as it would leave the rule checking less than configured
-        checkParams(params, getConfigSchema(), ("examples", "allow_smalltalk", "description"));
+        checkParams(params, getConfigSchema(), ("examples", "allow_smalltalk", "description"), getParamRanges());
         hash<auto> p = params ?? {};
         min_confidence = p.min_confidence ?? 0.65;
         fail_uncertain = p.fail_uncertain ?? True;
@@ -94,6 +96,17 @@ public class TaskPolicyRule inherits AbstractGuardrailRule {
     #! Task policy is an input-side concern by default
     string getDirection() {
         return direction_override ?? GD_INPUT;
+    }
+
+    #! Returns the ranges of the numeric parameters of this rule
+    /** A value outside its range is rejected: a classification confidence is from 0.0 to 1.0
+
+        @since QoreGuardrails 1.0.0
+    */
+    public static hash<string, hash<GuardrailParamRange>> getParamRanges() {
+        return {
+            "min_confidence": <GuardrailParamRange>{"min": 0.0, "max": 1.0},
+        };
     }
 
     #! Returns the DataProvider-option schema for this rule's \c params hash

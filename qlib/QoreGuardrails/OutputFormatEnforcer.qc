@@ -62,15 +62,21 @@ public class OutputFormatEnforcer inherits AbstractGuardrailRule {
             - \c min_length (int): minimum text length in characters
             - \c forbidden_patterns (list<string>): regex patterns that must not appear
             - \c required_patterns (list<string>): regex patterns that must appear
+
+        @throw GUARDRAIL-CONFIG-ERROR an unknown parameter, a negative length, or a pattern that is not a string or
+        does not compile
     */
     constructor(string severity = GS_HIGH, *hash<auto> params)
             : AbstractGuardrailRule(severity) {
         # an unknown parameter or value is an error, as it would leave the rule checking less than configured
-        checkParams(params, getConfigSchema());
+        checkParams(params, getConfigSchema(), NOTHING, getParamRanges());
         max_length = params.max_length ?? 0;
         min_length = params.min_length ?? 0;
         forbidden_patterns = params.forbidden_patterns ?? ();
         required_patterns = params.required_patterns ?? ();
+        # a pattern that does not compile would otherwise fail at every evaluation
+        checkPatterns("forbidden_patterns", forbidden_patterns);
+        checkPatterns("required_patterns", required_patterns);
     }
 
     string getRuleName() {
@@ -80,6 +86,18 @@ public class OutputFormatEnforcer inherits AbstractGuardrailRule {
     #! Output format enforcement is an output-side concern by default
     string getDirection() {
         return direction_override ?? GD_OUTPUT;
+    }
+
+    #! Returns the ranges of the numeric parameters of this rule
+    /** A value outside its range is rejected: 0 means no limit; a negative length is an error
+
+        @since QoreGuardrails 1.0.0
+    */
+    public static hash<string, hash<GuardrailParamRange>> getParamRanges() {
+        return {
+            "max_length": <GuardrailParamRange>{"min": 0.0},
+            "min_length": <GuardrailParamRange>{"min": 0.0},
+        };
     }
 
     #! Returns the DataProvider-option schema for this rule's \c params hash
