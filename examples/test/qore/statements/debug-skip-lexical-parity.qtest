@@ -20,6 +20,11 @@
     that changes how the code after it, or another Program parsed on the same thread, is parsed.
 */
 class DebugSkipLexicalParityTest inherits QUnit::Test {
+    public {
+        #! the error of a global variable declaration in a @debug or @assert statement (qore#9359)
+        const GlobalDeclMsg = "cannot be declared in a @debug or @assert statement";
+    }
+
     constructor() : QUnit::Test("DebugSkipLexicalParityTest", "1.0", \ARGV) {
         addTestCase("mode premise: release and debug Programs differ in PO_ENABLE_DEBUG (S1)", \modePremiseTest());
         addTestCase("regex delimiters in @debug/@assert/@debug-block do not end skip early", \regexDelimitersTest());
@@ -612,20 +617,11 @@ multi' != '');
     }
 
     discardedDeclarationsTest() {
-        # a global variable declared in a discarded block is not declared; in debug mode it is
+        # a global variable declaration in a @debug or @assert statement is an error in both modes, with the same
+        # errors (qore#9359); debug mode declared and set the variable, which release mode did not declare
         string src = "%modern\n@debug { our int gx = 1; }\nint sub get() { return gx; }";
-        {
-            Program p(PO_NEW_STYLE | PO_ENABLE_DEBUG);
-            p.parse(src, "debug");
-            p.run();
-            assertEq(1, p.callFunction("get"), "debug mode declares and sets the variable");
-        }
-        {
-            Program p(PO_NEW_STYLE);
-            assertThrows("PARSE-EXCEPTION", "gx", \p.parse(), (src, "release"),
-                "release mode declares nothing");
-        }
-        # the declaration forms of thread_local and global variables: declared in debug mode, not in release mode
+        assertSameParseError(src, "our int gx in a block", GlobalDeclMsg);
+        # the declaration forms of thread_local and global variables
         foreach hash<auto> c in ((
                 {"decl": "thread_local int tl = 1;", "get": "tl", "val": 1},
                 {"decl": "our (int ga, string gb) = (1, \"x\");", "get": "gb", "val": "x"},
@@ -637,12 +633,7 @@ multi' != '');
                 {"decl": "our (auto! gj, hash<auto> gk) = (7, {});", "get": "gj", "val": 7},
             )) {
             string csrc = "%modern\n@debug { " + c.decl + " }\nauto sub get() { return " + c.get + "; }";
-            Program dp(PO_NEW_STYLE | PO_ENABLE_DEBUG);
-            dp.parse(csrc, "debug");
-            dp.run();
-            assertEq(c.val, dp.callFunction("get"), "debug mode declares and sets: " + c.decl);
-            Program rp(PO_NEW_STYLE);
-            assertThrows("PARSE-EXCEPTION", c.get, \rp.parse(), (csrc, "release"), "release mode: " + c.decl);
+            assertSameParseError(csrc, c.decl, GlobalDeclMsg);
         }
 
         # after a syntax error in a discarded statement, the declarations that follow it are made: the only error
@@ -679,47 +670,32 @@ multi' != '');
             }
         }
         # an element with a scope of its own in a local variable declaration list gives the same errors in both
-        # modes: with %require-types, only the error of the type of the local list
+        # modes: the thread_local declaration is an error in the statement (qore#9359)
         assertSameParseError("%new-style\n%require-types\nsub f() {\n    @debug { my (thread_local int x, int y); }"
-            "\n}\n", "my (thread_local x, y)", "without type information");
+            "\n}\n", "my (thread_local x, y)", GlobalDeclMsg);
 
-        # a declaration with a constructor call: with a type, it is accepted in both modes; without one, it is the
-        # same error in both modes
-        foreach bool enable_debug in ((False, True)) {
-            Program p(PO_NEW_STYLE | (enable_debug ? PO_ENABLE_DEBUG : 0));
-            p.parse("class Foo9184 { constructor(int i) {} }\nint sub f() {\n    @debug { our Foo9184 gf(1); }\n"
-                "    @debug { thread_local Foo9184 tf(2); }\n    @debug { our (int a, Foo9184 gm); }\n    return 1;\n}\n",
-                "new-call");
-            assertEq(1, p.callFunction("f"), sprintf("typed constructor call declarations in %s mode",
-                enable_debug ? "debug" : "release"));
+        # a declaration with a constructor call, with a type, in a list and as a catch parameter, is the same error in
+        # both modes (qore#9359); debug mode declared the variables before, and no INVALID-CATCH warning is raised
+        assertSameParseError("class Foo9184 { constructor(int i) {} }\nint sub f() {\n    @debug { our Foo9184 gf(1); }\n"
+            "    @debug { thread_local Foo9184 tf(2); }\n    @debug { our (int a, Foo9184 gm); }\n    return 1;\n}\n",
+            "new-call", GlobalDeclMsg);
+        hash<ExceptionInfo> ex = assertSameParseError("%require-types\nclass Foo9184 { constructor(int i) {} }\n"
+            "int sub f() {\n    @debug { our Foo9184 x3(1), our Foo9184 x4(2); }\n"
+            "    @debug { try { } catch (our hash<ExceptionInfo> e(1)) { } }\n    return 1;\n}\n", "new-call-list",
+            GlobalDeclMsg);
+        list<string> errs = map $1.err, getErrorChain(ex);
+        assertEq(False, inlist("INVALID-CATCH", errs), sprintf("no INVALID-CATCH: %y", errs));
+        # without a type, the call is an error too, after that of the declaration
+        foreach string decl in ("our gu(1);", "thread_local tu(1);") {
+            ex = assertSameParseError("%new-style\nsub f() {\n    @debug { " + decl + " }\n}\n", decl, GlobalDeclMsg);
+            errs = map $1.err, getErrorChain(ex);
+            assertEq(True, inlist("INVALID-CODE-REFERENCE-CALL", errs), sprintf("%s: %y", decl, errs));
         }
-        # a list of them and a catch parameter are declarations with an effect in both modes: no parse error (parse()
-        # would throw) and no INVALID-CATCH warning
-        foreach bool enable_debug in ((False, True)) {
-            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | (enable_debug ? PO_ENABLE_DEBUG : 0));
-            *hash<ExceptionInfo> warn = p.parse("class Foo9184 { constructor(int i) {} }\nint sub f() {\n"
-                "    @debug { our Foo9184 x3(1), our Foo9184 x4(2); }\n"
-                "    @debug { try { } catch (our hash<ExceptionInfo> e(1)) { } }\n    return 1;\n}\n", "new-call-list",
-                WARN_ALL);
-            string mode = enable_debug ? "debug" : "release";
-            # only the warnings of the code that is resolved (debug mode) differ, such as UNREFERENCED-VARIABLE
-            list<string> errs = warn ? (map $1.err, getErrorChain(warn)) : ();
-            assertEq(False, inlist("INVALID-CATCH", errs), sprintf("no INVALID-CATCH in %s mode: %y", mode, errs));
-            assertEq(1, p.callFunction("f"), "a list of constructor call declarations in " + mode + " mode");
-        }
-        assertSameParseError("%new-style\nsub f() {\n    @debug { our gu(1); }\n}\n", "our gu(1)",
-            "INVALID-CODE-REFERENCE-CALL");
-        assertSameParseError("%new-style\nsub f() {\n    @debug { thread_local tu(1); }\n}\n", "thread_local tu(1)",
-            "INVALID-CODE-REFERENCE-CALL");
 
-        # without the restriction, the same sources are accepted in both modes
-        foreach bool enable_debug in ((False, True)) {
-            Program p(PO_NEW_STYLE | (enable_debug ? PO_ENABLE_DEBUG : 0));
-            p.parse("int sub f() { @debug { our int gx = 1; thread_local int tl = 1; our gy = 1; "
-                "our (thread_local int ta, int tb); thread_local (thread_local int tc, int td); } return 1; }",
-                "accepted");
-            assertEq(1, p.callFunction("f"), sprintf("accepted in %s mode", enable_debug ? "debug" : "release"));
-        }
+        # without the restriction, the same sources are rejected in both modes with the same errors (qore#9359)
+        assertSameParseError("int sub f() { @debug { our int gx = 1; thread_local int tl = 1; our gy = 1; "
+            "our (thread_local int ta, int tb); thread_local (thread_local int tc, int td); } return 1; }",
+            "without restrictions", GlobalDeclMsg);
     }
 
     #! the stored path of a class, as the reflection Class serializer writes it

@@ -257,6 +257,8 @@ static void check_broken_op(YYLTYPE* yylloc, const char* got, const char* expect
 // with the same lexical and grammar rules, and discarded by the parser (qore#9184)
 static int scanner_debug_token(QoreParseState* state, YYSTYPE* yylval, int tok) {
     yylval->b = (getProgram()->getParseOptions() & PO_ENABLE_DEBUG) ? true : false;
+    // every statement is counted, so that the grammar can reject the declarations in it in both modes (qore#9359)
+    ++state->debug_depth;
     if (!yylval->b) {
         ++state->debug_discard_depth;
     }
