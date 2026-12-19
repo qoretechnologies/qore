@@ -141,6 +141,8 @@
 #include "qore/intern/QoreIRToLLVM.h"
 #include "qore/intern/QoreAOT.h"
 #include "qore/intern/QoreAOTBatchMemory.h"
+#include "qore/intern/QoreMinusOperatorNode.h"
+#include "qore/intern/QorePlusOperatorNode.h"
 #include "qore/intern/FileStreamIo.h"
 #include "qore/intern/qore_enum_decl_private.h"
 #include "qore/intern/QoreSandboxProvenance.h"
@@ -43962,11 +43964,81 @@ static QoreValue f_dbg_get_closure_flags(const QoreListNode* params, RuntimeConf
     return h.release();
 }
 
+//! returns the timeout flags of a plus or minus operator node (qore_aot_timeout_flags()), or -1 for another value
+static int ut_aot_node_timeout_flags(const QoreValue& v) {
+    if (const QorePlusOperatorNode* op = dynamic_cast<const QorePlusOperatorNode*>(v.getInternalNode())) {
+        return qore_aot_timeout_flags(*op);
+    }
+    if (const QoreMinusOperatorNode* op = dynamic_cast<const QoreMinusOperatorNode*>(v.getInternalNode())) {
+        return qore_aot_timeout_flags(*op);
+    }
+    return -1;
+}
+
+//! the readers of the timeout flags of the plus and minus operators (qore#9000): the inline expression reader
+//! (readOneExpr()) and the expression tree reader (deserializeExprTreeFromBlob()) keep each known flag on the node
+//! they rebuild and refuse an unknown bit; crafted records, as no current writer emits an expression tree
+static void ut_aot_timeout_flag_readers(UnitTestCounters& c) {
+    AotCraft a;
+    if (!a.finish()) {
+        UT_ASSERT(c, false, ("AOT timeout flags: image: " + a.error).c_str());
+        return;
+    }
+    const uint8_t flag_sets[] = {0, QORE_AOT_TIMEOUT_DATE_FLAG, QORE_AOT_DATE_TIMEOUT_FLAG,
+        QORE_AOT_TIMEOUT_DATE_FLAG | QORE_AOT_DATE_TIMEOUT_FLAG, 0x04, 0x80};
+    for (bool minus : {false, true}) {
+        const char* op = minus ? "MINUS" : "PLUS";
+        for (uint8_t flags : flag_sets) {
+            bool known = !(flags & ~QORE_AOT_TIMEOUT_FLAGS_KNOWN);
+            std::string label = std::string("AOT timeout flags: ") + op + " flags " + std::to_string(flags);
+            // the inline expression: kind, flags, two inline operands
+            {
+                Bytes e;
+                e.u8(static_cast<uint8_t>(minus ? AOTExprKind::MINUS : AOTExprKind::PLUS)).u8(flags);
+                e.u8(static_cast<uint8_t>(AOTExprKind::CONST_VALUE)).intv(1);
+                e.u8(static_cast<uint8_t>(AOTExprKind::CONST_VALUE)).intv(2);
+                std::unique_ptr<uint8_t[]> buf(new uint8_t[e.b.size()]);
+                memcpy(buf.get(), e.b.data(), e.b.size());
+                const uint8_t* p = buf.get();
+                std::string err;
+                QoreValue v = readOneExpr(a.r, p, buf.get() + e.b.size(), err, getProgram(), nullptr, 0, nullptr, 0);
+                if (known) {
+                    UT_ASSERT(c, err.empty(), (label + ": the inline expression is read: " + err).c_str());
+                    UT_ASSERT_EQ(c, static_cast<int>(flags), ut_aot_node_timeout_flags(v),
+                        (label + ": the inline expression keeps the flags").c_str());
+                } else {
+                    UT_ASSERT(c, err.find("unknown timeout flags") != std::string::npos,
+                        (label + ": the inline expression is refused: " + err).c_str());
+                }
+                v.discard(nullptr);
+            }
+            // the expression tree node: kind, flags, two children (EN_INT: i64 value and u16)
+            {
+                Bytes e;
+                e.u8(static_cast<uint8_t>(minus ? AOTExprNodeKind::EN_MINUS : AOTExprNodeKind::EN_PLUS)).u8(flags)
+                    .u16(2);
+                e.u8(static_cast<uint8_t>(AOTExprNodeKind::EN_INT)).i64(1).u16(0);
+                e.u8(static_cast<uint8_t>(AOTExprNodeKind::EN_INT)).i64(2).u16(0);
+                QoreValue v = deserializeExprTreeFromBlob(e.b.data(), static_cast<uint32_t>(e.b.size()), getProgram(),
+                    nullptr, 0);
+                if (known) {
+                    UT_ASSERT_EQ(c, static_cast<int>(flags), ut_aot_node_timeout_flags(v),
+                        (label + ": the expression tree node keeps the flags").c_str());
+                } else {
+                    UT_ASSERT(c, v.isNothing(), (label + ": the expression tree node is refused").c_str());
+                }
+                v.discard(nullptr);
+            }
+        }
+    }
+}
+
 //! Debug-only: runs the unit tests of the AOT value reader with crafted payloads (qore#5848)
 static QoreValue f_dbg_run_aot_value_reader_tests(const QoreListNode* params, RuntimeConfig& rc,
         ExceptionSink* xsink) {
     UnitTestCounters c;
     ut_aot_value_reader_bounds(c);
+    ut_aot_timeout_flag_readers(c);
     return make_unit_test_result(c, xsink);
 }
 
