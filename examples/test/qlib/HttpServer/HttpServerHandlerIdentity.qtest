@@ -1,0 +1,293 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Verifies that the HTTP server keys its tables by the engine's identity of a handler (qore#9099): a handler of a class
+# that declares uniqueHash(), className() or hasCallableMethod() (a method of the class wins over the pseudo-method of
+# the same name) cannot change which handler a request reaches, cannot make another handler's registration go away,
+# cannot hide a method that the server calls, and none of its methods is called by the server's bookkeeping.  Also
+# checks the new builtin functions get_object_unique_hash() and has_callable_method().
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServerAsyncIo
+%requires HttpServer
+
+%exec-class HttpServerHandlerIdentityTest
+
+#! counts the calls of the overriding methods that the server made (a request handler's own code does not call them)
+class IdentityCalls {
+    private {
+        Mutex m();
+        int count = 0;
+        list<string> names;
+    }
+
+    note(string name) {
+        AutoLock al(m);
+        ++count;
+        names += name;
+    }
+
+    int getCount() {
+        AutoLock al(m);
+        return count;
+    }
+
+    list<string> getNames() {
+        AutoLock al(m);
+        return names;
+    }
+
+    reset() {
+        AutoLock al(m);
+        count = 0;
+        names = ();
+    }
+}
+
+#! a handler whose class declares the three methods with answers that would collide with every other handler's
+class HostileHandler inherits AbstractHttpRequestHandler {
+    private {
+        IdentityCalls calls;
+        string body;
+        bool do_throw;
+    }
+
+    constructor(IdentityCalls calls, string body, bool do_throw = False) {
+        self.calls = calls;
+        self.body = body;
+        self.do_throw = do_throw;
+    }
+
+    string uniqueHash() {
+        calls.note("uniqueHash");
+        if (do_throw) {
+            throw "HOSTILE-ERROR", "uniqueHash() called by the server";
+        }
+        return "the-same-for-every-handler";
+    }
+
+    string className() {
+        calls.note("className");
+        if (do_throw) {
+            throw "HOSTILE-ERROR", "className() called by the server";
+        }
+        return "NotTheRealClass";
+    }
+
+    bool hasCallableMethod(string name) {
+        calls.note("hasCallableMethod");
+        if (do_throw) {
+            throw "HOSTILE-ERROR", "hasCallableMethod() called by the server";
+        }
+        return False;
+    }
+
+    # a handler that declares the thread-local data methods gets its frames from the server, which keeps the saved
+    # data of each handler in a table
+    *hash<auto> saveThreadLocalData() {
+        save_thread_data({"identity_test": body});
+        return {"v": body};
+    }
+
+    restoreThreadLocalData(*hash<auto> data) {
+        remove_thread_data("identity_test");
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data request_body) {
+        if (hdr.path =~ /start$/) {
+            setPersistent(True);
+        }
+        return <HttpResponseInfo>{"code": 200, "body": body + (isPersistent() ? ":persistent" : "")};
+    }
+
+    bool isPersistentSessionEndRequest(hash<auto> hdr) {
+        return hdr.path =~ /end$/;
+    }
+}
+
+#! a plain handler
+class PlainHandler inherits AbstractHttpRequestHandler {
+    private {
+        string body;
+    }
+
+    constructor(string body) {
+        self.body = body;
+    }
+
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data request_body) {
+        return <HttpResponseInfo>{"code": 200, "body": body};
+    }
+}
+
+#! a class with the overriding methods, for the builtin functions
+class Overriding {
+    string uniqueHash() {
+        return "override";
+    }
+
+    string className() {
+        return "override";
+    }
+
+    bool hasCallableMethod(string name) {
+        return True;
+    }
+
+    private nothing hidden() {
+    }
+
+    nothing visible() {
+    }
+
+    static nothing stat() {
+    }
+}
+
+class HttpServerHandlerIdentityTest inherits QUnit::Test {
+    private {
+        IdentityCalls calls();
+        HttpServer server;
+        int port;
+    }
+
+    constructor() : Test("HttpServerHandlerIdentityTest", "1.0") {
+        addTestCase("builtin functions ignore the overriding methods", \builtinTest());
+        addTestCase("handlers of colliding classes are served by their own paths", \collisionTest());
+        addTestCase("removing a handler leaves the others registered", \removalTest());
+        addTestCase("a throwing override is not called by the server", \throwingTest());
+        addTestCase("persistent sessions of colliding handlers", \persistentTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        Logger logger("identity-test", LoggerLevel::getLevelInfo());
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": logger});
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    private string get(string path) {
+        HTTPClient c({"url": sprintf("http://127.0.0.1:%d", port), "timeout": 10s});
+        on_exit c.disconnect();
+        hash<auto> info;
+        auto rv = c.get(path, {}, \info);
+        assertEq(200, info."response-headers".status_code, path);
+        return rv.toString();
+    }
+
+    builtinTest() {
+        Overriding o();
+        PlainHandler p("x");
+        # the pseudo-methods are shadowed by the class's methods, the functions are not
+        assertEq("override", o.uniqueHash());
+        assertEq("override", o.className());
+        assertTrue(o.hasCallableMethod("nothing-of-the-kind"));
+        assertEq("Overriding", get_class_name(o));
+        assertNeq("override", get_object_unique_hash(o));
+        assertEq(get_object_unique_hash(o), get_object_unique_hash(o));
+        assertNeq(get_object_unique_hash(o), get_object_unique_hash(new Overriding()));
+        # the same string that the pseudo-method of an object of a class without the override gives
+        assertEq(p.uniqueHash(), get_object_unique_hash(p));
+        # callable from this context: public non-static and static; not private, not missing
+        assertTrue(has_callable_method(o, "visible"));
+        assertTrue(has_callable_method(o, "stat"));
+        assertFalse(has_callable_method(o, "hidden"));
+        assertFalse(has_callable_method(o, "nothing-of-the-kind"));
+        assertFalse(has_callable_method(o, "visible\0x"));
+        assertFalse(has_callable_method(o, ""));
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \get_object_unique_hash(), 1);
+        assertThrows("RUNTIME-OVERLOAD-ERROR", \has_callable_method(), (o, 1));
+    }
+
+    collisionTest() {
+        calls.reset();
+        HostileHandler a(calls, "alpha");
+        HostileHandler b(calls, "beta");
+        server.setHandler("id-a", "/id/a", NOTHING, a, NOTHING, False);
+        server.setHandler("id-b", "/id/b", NOTHING, b, NOTHING, False);
+        on_exit {
+            server.removeHandler("id-a");
+            server.removeHandler("id-b");
+        }
+        assertEq("alpha", get("/id/a"));
+        assertEq("beta", get("/id/b"));
+        assertEq("alpha", get("/id/a"));
+        assertEq(0, calls.getNames().size());
+        assertEq(0, calls.getCount());
+    }
+
+    removalTest() {
+        calls.reset();
+        HostileHandler a(calls, "alpha");
+        HostileHandler b(calls, "beta");
+        server.setHandler("rm-a", "/rm/a", NOTHING, a, NOTHING, False);
+        server.setHandler("rm-b", "/rm/b", NOTHING, b, NOTHING, False);
+        on_exit {
+            try {
+                server.removeHandler("rm-b");
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+        server.removeHandler("rm-a");
+        assertEq("beta", get("/rm/b"));
+        assertThrows("INVALID-HANDLER-ERROR", sub () { server.removeHandler(a); });
+        assertEq(0, calls.getCount());
+        server.removeHandler(b);
+        assertThrows("INVALID-HANDLER-ERROR", sub () { server.removeHandler(b); });
+    }
+
+    persistentTest() {
+        calls.reset();
+        HostileHandler a(calls, "alpha");
+        HostileHandler b(calls, "beta");
+        server.setHandler("ps-a", "/ps/a", NOTHING, a, NOTHING, False);
+        server.setHandler("ps-b", "/ps/b", NOTHING, b, NOTHING, False);
+        on_exit {
+            server.removeHandler("ps-a");
+            server.removeHandler("ps-b");
+        }
+        # both handlers start a persistent session on connections of their own; the sessions end independently
+        HTTPClient ca({"url": sprintf("http://127.0.0.1:%d", port), "timeout": 10s});
+        HTTPClient cb({"url": sprintf("http://127.0.0.1:%d", port), "timeout": 10s});
+        on_exit {
+            ca.disconnect();
+            cb.disconnect();
+        }
+        assertEq("alpha:persistent", ca.get("/ps/a/start").toString());
+        assertEq("beta:persistent", cb.get("/ps/b/start").toString());
+        assertEq("alpha:persistent", ca.get("/ps/a/mid").toString());
+        assertEq("beta:persistent", cb.get("/ps/b/mid").toString());
+        assertEq("OK", ca.get("/ps/a/end").toString());
+        assertEq("OK", cb.get("/ps/b/end").toString());
+        assertEq(0, calls.getNames().size());
+        assertEq(0, calls.getCount());
+    }
+
+    throwingTest() {
+        calls.reset();
+        HostileHandler t(calls, "thrown", True);
+        PlainHandler p("plain");
+        server.setHandler("th-t", "/th/t", NOTHING, t, NOTHING, False);
+        server.setHandler("th-p", "/th/p", NOTHING, p, NOTHING, False);
+        on_exit {
+            server.removeHandler("th-t");
+            server.removeHandler("th-p");
+        }
+        assertEq("thrown", get("/th/t"));
+        assertEq("plain", get("/th/p"));
+        assertEq(0, calls.getCount());
+    }
+}

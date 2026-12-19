@@ -96,6 +96,12 @@
     @ref ConnectionProvider::AbstractConnection::setPostProcessing() "AbstractConnection::setPostProcessing()" (see
     @ref connectionprovider_3_6 "ConnectionProvider 3.6"; <a href="https://github.com/qoretechnologies/qore/issues/9491">issue 9491</a>).
 
+    @par HTTP Server Tables Ignore the uniqueHash(), className() and hasCallableMethod() Methods of a Handler
+    The server modules no longer call these methods of a handler (an override of one cannot change which handler a
+    request reaches or what the error text says): use @ref Qore::get_object_unique_hash() "get_object_unique_hash()",
+    @ref Qore::get_class_name() "get_class_name()" and @ref Qore::has_callable_method() "has_callable_method()"
+    (<a href="https://github.com/qoretechnologies/qore/issues/9099">issue 9099</a>).
+
     @par HTTP Request Handlers Read and Change Their Authenticator Through Methods
     The member \c AbstractHttpRequestHandler::auth is private: use the new final \c getAuthenticator() and
     @ref HttpServer::AbstractHttpRequestHandler::setAuthenticator() "setAuthenticator()", which restricted code cannot
@@ -2156,6 +2162,11 @@
 
     @subsection qore_3_0_0_new_features New Features in Qore
 
+    @par Identity Functions That Call No Method of the Object
+    @ref Qore::get_object_unique_hash() "get_object_unique_hash()" and @ref Qore::has_callable_method()
+    "has_callable_method()" answer for an object without calling a method of its class, also one that declares a method
+    of the same name (<a href="https://github.com/qoretechnologies/qore/issues/9099">issue 9099</a>).
+
     @par Per-Program Output
     @ref Qore::Program::setOutput() "Program::setOutput()" lets an embedding application receive standard output
     and error from a Program and its background threads on a queue.
@@ -3753,9 +3764,11 @@
         restoreThreadLocalData() with a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can
         verify (see @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue
         9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
-      - see @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
+      - see @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
+      - the server modules no longer call the \c uniqueHash(), \c className() or \c hasCallableMethod() method of a
+        handler (see @ref httputil1_11 "HttpServerUtil 1.11")
       - the trailer fields of a chunked request body are not merged into the request's header fields
         (<a href="https://github.com/qoretechnologies/qore/issues/6753">issue 6753</a>)
       - HTTP server logs use @ref HttpServer::http_mask_url() "http_mask_url()" to mask credentials in the
@@ -3773,7 +3786,7 @@
       - an authenticator can tell whether the server's own dispatch is authenticating the request with
         @ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating() "AbstractHttpRequestHandler::serverAuthenticating()"
         (<a href="https://github.com/qoretechnologies/qore/issues/8965">issue 8965</a>)
-      - see @ref httputil1_10, @ref httputil1_9, @ref httputil1_8, @ref httputil1_7 and @ref
+      - see @ref httputil1_11, @ref httputil1_10, @ref httputil1_9, @ref httputil1_8, @ref httputil1_7 and @ref
         httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
@@ -4226,7 +4239,7 @@
         once on the monotonic clock, so that a step of the system clock does not change it; new
         @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosedFor() "waitForConnectionsClosedFor()" and
         waitForConnectionsClosedMonotonic() (<a href="https://github.com/qoretechnologies/qore/issues/9262">issue 9262</a>)
-      - see @ref websockethandler_v2_9 and @ref websockethandler_v2_8 for all changes
+      - see @ref websockethandler_v2_10, @ref websockethandler_v2_9 and @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
       - a pluggable WebSocket extension framework

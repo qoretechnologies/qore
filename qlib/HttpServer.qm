@@ -26,7 +26,7 @@
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
-%requires(reexport) HttpServerUtil >= 1.9
+%requires(reexport) HttpServerUtil >= 1.11
 %requires FileLocationHandler
 %requires Logger
 %requires AsyncSocketIo
@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.9";
+    version = "1.10";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -530,6 +530,13 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
+
+    @section http1_10 HttpServer 1.10
+    - the server's tables of handlers and its error text use @ref Qore::get_object_unique_hash()
+      "get_object_unique_hash()", @ref Qore::get_class_name() "get_class_name()" and
+      @ref Qore::has_callable_method() "has_callable_method()", so a handler class that declares \c uniqueHash(),
+      \c className() or \c hasCallableMethod() cannot change which handler a request reaches or which registration
+      a removal ends (<a href="https://github.com/qoretechnologies/qore/issues/9099">issue 9099</a>)
 
     @section http1_9 HttpServer 1.9
     - the server's dispatch marks a request as being authenticated by the server while the authentication of
@@ -2102,7 +2109,7 @@ public class HttpServer inherits HttpServer::AbstractLogger {
 
     #! Returns the owner ID for this server (used to tag async I/O operations)
     string getOwnerId() {
-        return self.uniqueHash();
+        return get_object_unique_hash(self);
     }
 
     #! Signals all active streaming handlers (SSE, WebSocket) to stop their polling loops
@@ -4128,7 +4135,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # will only unblock once their operations are cancelled and the onComplete
         # callback decrements the counter.
         AsyncSocketIo::AsyncSocketIoController ctrl = AsyncSocketIo::getGlobalAsyncIoController();
-        string ownerId = self.uniqueHash();
+        string ownerId = get_object_unique_hash(self);
         @debug {
             logIntern("stop: calling cancelByOwner(%s)", ownerId);
         }
@@ -6274,7 +6281,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
         AutoLock al(controller_logger_lck);
         controller_loggers += <Priv::ControllerLoggerInfo>{
-            "owner": self.uniqueHash(),
+            "owner": get_object_unique_hash(self),
             "logger": logger,
             "prev": Qore::AsyncIoController::getLogger(),
         };
@@ -6285,7 +6292,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     /** Does nothing if the server did not set its logger on the controller or has already restored it.
     */
     private:internal restoreControllerLogger() {
-        string owner = self.uniqueHash();
+        string owner = get_object_unique_hash(self);
         # holds the entry removed until after the lock has been released, so that a logger released here is
         # destroyed without the lock held: its destructor can run code that creates or stops a server
         *hash<Priv::ControllerLoggerInfo> info;
@@ -9007,7 +9014,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             } else if (!(handler instanceof HttpServer::AbstractHttpSocketHandlerInterface)) {
                 logErrorToListener(listener, "cid %d: %s extended CONNECT returned from handler %y, but the handler "
                     "does not inherit AbstractHttpSocketHandlerInterface (class: %y)", cx.id, proto_label,
-                    cx.handler_name, handler.className());
+                    cx.handler_name, (handler ? get_class_name(handler) : "NOTHING"));
                 request_helper.noteUpgradeAbandoned("the handler is not a socket handler");
                 self.sendHttpError(listener, cx, s, 501,
                     "extended CONNECT handler must inherit AbstractHttpSocketHandlerInterface",
@@ -9035,7 +9042,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         # handler of a trusted class
                         if (request_helper.restricted_handler && cx."header-info".is_websocket_connect
                                 && cx."header-info".set_websocket_message_limit
-                                && handler.hasCallableMethod("getMaxMessageSize")) {
+                                && has_callable_method(handler, "getMaxMessageSize")) {
                             auto size = call_object_method(handler, "getMaxMessageSize");
                             if (size.intp() && size > 0) {
                                 cx."header-info".set_websocket_message_limit(size.toInt());
@@ -9173,7 +9180,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 string err = sprintf("101 Switching Protocols returned from handler %y, but the handler "
                     "does not inherit AbstractHttpSocketHandlerInterface (class: %y) — protocol upgrade "
                     "requires a handler that implements AbstractHttpSocketHandlerInterface",
-                    cx.handler_name, handler.className());
+                    cx.handler_name, (handler ? get_class_name(handler) : "NOTHING"));
                 logErrorToListener(listener, "cid %d: %s", cx.id, err);
                 logViaHandlerIfPossible(handler, cx.id, err);
                 throw "WEBSOCKET-HANDLER-ERROR", err;
@@ -9186,11 +9193,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 # (qore#7476)
                 bool socket_view = exists request_helper.handler_sock && !cx."header-info".http2
                     && !cx."header-info".http3;
-                if (socket_view && (!asyncIo || !handler.hasCallableMethod("startAsyncWebSocketForRequest"))) {
+                if (socket_view && (!asyncIo || !has_callable_method(handler, "startAsyncWebSocketForRequest"))) {
                     string err = sprintf("101 Switching Protocols returned from handler %y (class %y), which gets the "
                         "socket of its request, but the WebSocket connection cannot be set up without the connection's "
                         "socket: this needs the server's asynchronous I/O and a handler that implements "
-                        "startAsyncWebSocketForRequest() (WebSocketHandler)", cx.handler_name, handler.className());
+                        "startAsyncWebSocketForRequest() (WebSocketHandler)", cx.handler_name, (handler ? get_class_name(handler) : "NOTHING"));
                     logErrorToListener(listener, "cid %d: %s", cx.id, err);
                     logViaHandlerIfPossible(handler, cx.id, err);
                     throw "WEBSOCKET-HANDLER-ERROR", err;
@@ -9714,7 +9721,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             string err = sprintf("SSE response (Content-Type: %s) returned from handler %y, but the "
                 "handler does not inherit AbstractHttpSocketHandlerInterface (class: %y) — SSE "
                 "requires a handler that implements setupAsyncSseConnection{,Http2,Http3}()",
-                MimeTypeSse, cx.handler_name, handler.className());
+                MimeTypeSse, cx.handler_name, (handler ? get_class_name(handler) : "NOTHING"));
             logViaHandlerIfPossible(handler, cx.id, err);
             throw "SSE-HANDLER-ERROR", err;
         } else if (sse_is_http2 || sse_is_http3) {
@@ -9729,7 +9736,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             bool sock_handler = handler instanceof HttpServer::AbstractHttpSocketHandlerInterface;
             if (sock_handler) {
                 string setup_method = sse_is_http3 ? "setupAsyncSseConnectionHttp3" : "setupAsyncSseConnectionHttp2";
-                if (!handler.hasCallableMethod(setup_method)) {
+                if (!has_callable_method(handler, setup_method)) {
                     string err = sprintf("SSE response (Content-Type: %s) returned from handler %y, but the "
                         "handler does not implement %s()", MimeTypeSse, cx.handler_name, setup_method);
                     logViaHandlerIfPossible(handler, cx.id, err);
@@ -9919,10 +9926,10 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         cx, listener, s, True);
                     return;
                 }
-                if (sock_handler && !handler.hasCallableMethod("setupAsyncSseConnectionForRequest")) {
+                if (sock_handler && !has_callable_method(handler, "setupAsyncSseConnectionForRequest")) {
                     string err = sprintf("handler %y (class %y) gets the socket of its request but does not "
                         "implement setupAsyncSseConnectionForRequest(), which sets up an HTTP/1.x event stream "
-                        "without the connection's socket", cx.handler_name, handler.className());
+                        "without the connection's socket", cx.handler_name, (handler ? get_class_name(handler) : "NOTHING"));
                     logViaHandlerIfPossible(handler, cx.id, err);
                     deregisterSseConnection(listener, handler, cx, cid);
                     throw "SSE-HANDLER-ERROR", err;
@@ -10066,7 +10073,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     private:internal Priv::SseEventSourceRun takeSseSource(hash<auto> rv, HttpListener listener, hash<auto> cx, bool use) {
         if (!(rv.sse_source instanceof HttpServerAsyncIo::AbstractSseEventSource)) {
             string err = sprintf("handler %y returned an sse_source of class %y; expecting "
-                "HttpServerAsyncIo::AbstractSseEventSource", cx.handler_name, rv.sse_source.className());
+                "HttpServerAsyncIo::AbstractSseEventSource", cx.handler_name, (type(rv.sse_source) == "object" ? get_class_name(rv.sse_source) : type(rv.sse_source)));
             throw "SSE-HANDLER-ERROR", err;
         }
         Priv::SseEventSourceRun run(rv.sse_source, listener, cx.id, cx.handler_name, getHandlerPoolSubmitter(), use);
@@ -10200,7 +10207,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             "sock": s,
             "spop": wrapped_op,
             "to": 30s,
-            "owner": self.uniqueHash(),
+            "owner": get_object_unique_hash(self),
         });
         done.waitForZero();
         if (op_ex) {
@@ -10460,10 +10467,10 @@ class HttpHandlerThreadContexts {
             # the values on the thread are those of the current handler, or of no handler
             hash<auto> values = remove_thread_data(Keys);
             if (current) {
-                saved{current.uniqueHash()} = values;
+                saved{get_object_unique_hash(current)} = values;
             }
             current = handler;
-            *hash<auto> mine = remove saved{handler.uniqueHash()};
+            *hash<auto> mine = remove saved{get_object_unique_hash(handler)};
             # only the keys with a value are restored
             mine = map {$1.key: $1.value}, mine.pairIterator(), exists $1.value;
             if (mine) {
@@ -11131,7 +11138,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 "request_hold": serv,
             };
         } catch (hash<ExceptionInfo> ex) {
-            string err = sprintf("inline handler %s: %s: %s", handler.className(), ex.err, ex.desc);
+            string err = sprintf("inline handler %s: %s: %s", (handler ? get_class_name(handler) : "NOTHING"), ex.err, ex.desc);
             logErrorIntern("%s", err);
             return <HttpServerAsyncIo::HttpRequestResultInfo>{
                 "code": 500,
@@ -11956,7 +11963,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             # raises no exception before the stop's end is set up below
             deleted_stop = {
                 "id": id,
-                "hash": self.uniqueHash(),
+                "hash": get_object_unique_hash(self),
                 "address": socket,
                 "name": name,
                 "wg": server_stop_wg,
@@ -12098,7 +12105,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
                 *AbstractHttpSocketHandlerInterface h = v;
                 if (h) {
                     try {
-                        handlers{h.uniqueHash()} = h;
+                        handlers{get_object_unique_hash(h)} = h;
                     } catch (hash<ExceptionInfo> ex) {
                     }
                 }
@@ -12584,7 +12591,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         if (log_send_headers)
             logIntern("cid %d: SEND HDR: HTTP code %d: %y", cx.id, code, http_mask_value(hdr));
         if (log_send_body)
-            logIntern("cid %d: SENT CHUNKED BODY (%s)", cx.id, body.className());
+            logIntern("cid %d: SENT CHUNKED BODY (%s)", cx.id, type(body) == "object" ? get_class_name(body) : type(body));
     }
 
     logResponse(hash<auto> cx, hash<auto> rv) {
@@ -12776,7 +12783,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         Mutex m_pin = m;
         AutoLock al(m_pin);
         foreach AbstractHttpSocketHandlerInterface h in (shh.iterator()) {
-            rv{h.uniqueHash()} = h;
+            rv{get_object_unique_hash(h)} = h;
         }
         return rv;
     }
