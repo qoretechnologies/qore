@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof before handling client connections
 
 %modern
 # required for Program::loadApplyToUserModule(), used to inject QORE_CONNECTION_PROVIDERS into ConnectionProvider
@@ -13,6 +14,7 @@
 # the modules are required by name: the connection provider module loaded by ConnectionProvider requires them by
 # name, and a module loaded by path would be a second instance whose classes the provider's objects do not match;
 # the module path above ensures that the local versions are used
+%requires ../../TestConnectionCount.qm
 %requires FileLocationHandler
 %requires DataProvider
 %requires FileLocationTestConnectionProvider
@@ -119,6 +121,9 @@ class CaptureListener {
             if (stopping) {
                 break;
             }
+            if (TestConnectionCount::rejectForeign(s)) {
+                continue;
+            }
             {
                 m.lock();
                 on_exit m.unlock();
@@ -172,6 +177,9 @@ class ProxyRecorder {
             Socket s = listener.accept();
             if (stopping) {
                 break;
+            }
+            if (TestConnectionCount::rejectForeign(s)) {
+                continue;
             }
             try {
                 hash<auto> hdr = s.readHTTPHeader(10s);

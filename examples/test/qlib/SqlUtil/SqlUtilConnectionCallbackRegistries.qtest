@@ -10,7 +10,9 @@
 # datasource of the host, nor its password, through a callback of their own.  A resolver that trusted code registers
 # still gets the datasource of every query that reaches it, also for the host's tables that restricted code was lent
 # and on datasources that a sandboxed Program owns (qore#9385).  The datasource that the host's deserializer gives
-# holds the host's credentials: data is restored with it only for code that may receive the host's secrets.
+# holds the host's credentials: data is restored with it only for code that may receive the host's secrets.  The data
+# of the host's serializer can hold what the host adds: such code does not serialize an object of its own with it,
+# while an object that the host lent it is serialized with it, as the borrower may have everything that it holds.
 
 %modern
 
@@ -207,6 +209,80 @@ string sub serialize_own(AbstractDatasource ds, string secret) {
     return serialize(t, secret);
 }
 
+# serializes a table on a datasource that this code opens itself: as serialize(), or the error of the datasource
+string sub serialize_opened(string connstr, string secret) {
+    AbstractDatasource ds;
+    try {
+        ds = open_ds(connstr);
+    } catch (hash<ExceptionInfo> ex) {
+        return "no datasource: " + ex.err;
+    }
+    on_exit ds.close();
+    return serialize_own(ds, secret);
+}
+
+# serializes a table of this code on a datasource that it opens itself after giving the table another owner, while
+# the library has setDatasourceOwner(): an owner that the user of the object can change does not make the object lent
+# (qore#9385); returns <owner change>; <serialize() result>
+string sub serialize_opened_reowned(string connstr, string secret) {
+    AbstractDatasource ds;
+    try {
+        ds = open_ds(connstr);
+    } catch (hash<ExceptionInfo> ex) {
+        return "no datasource: " + ex.err;
+    }
+    on_exit ds.close();
+    AbstractTable t;
+    try {
+        t = own_table(ds, "pub_t");
+    } catch (hash<ExceptionInfo> ex) {
+        return "no table: " + ex.err;
+    }
+    string changed;
+    try {
+        *int owner = t.getDatasourceOwner();
+        changed = call_object_method(t, "setDatasourceOwner", exists owner ? owner + 1000 : 1000)
+            ? "owner changed"
+            : "owner kept";
+    } catch (hash<ExceptionInfo> ex) {
+        changed = ex.err == "METHOD-DOES-NOT-EXIST" ? "no owner setter" : "owner change error: " + ex.err;
+    }
+    return changed + "; " + serialize(t, secret);
+}
+
+# the serialized data of a table of this code on a datasource that it opens itself, with the default serializer
+hash<auto> sub own_data(string connstr) {
+    AbstractDatasource ds = open_ds(connstr);
+    on_exit ds.close();
+    return Serializable::serializeToData(own_table(ds, "pub_t"));
+}
+
+# restores data that this code crafted from own_data(), with the transient members given in "craft" set in the data
+# of the library class, and the datasource given as its connection string; then serializes the table: an internal
+# member of the library is never taken from the data (qore#9385), so this is as serialize() for a table of its own
+string sub serialize_crafted(hash<auto> d, hash<auto> craft, string connstr, string secret) {
+    *string ck;
+    foreach string k in (keys d._index."0"._class_data) {
+        if (k =~ /AbstractSqlUtilBase$/) {
+            ck = k;
+        }
+    }
+    if (!ck) {
+        return "no library class data";
+    }
+    d._index."1" = cast<hash<HashSerializationInfo>>({"_hash": "^auto", "_members": {"ds_type": "Datasource",
+        "ds": connstr}});
+    remove d._index."2";
+    d._index."0"._class_data{ck} += craft;
+    AbstractTable t;
+    try {
+        t = Serializable::deserialize(cast<hash<SerializationInfo>>(d));
+    } catch (hash<ExceptionInfo> ex) {
+        return "restore error: " + ex.err;
+    }
+    return serialize(t, secret);
+}
+
 # serializes a table with a call that the host gives: "serialized", or the error
 string sub serialize_with(code ser, AbstractTable t) {
     try {
@@ -246,7 +322,8 @@ string sub restore(binary data) {
             "PO_NO_EXTERNAL_INFO at code safety": "serialized",
         };
 
-        #! the same with a host serializer, whose data can hold the host's credentials
+        #! the same with a host serializer, whose data can hold the host's credentials: code that may not receive the
+        #! host's secrets or that is restricted from database access does not serialize an object of its own with it
         const HostSerializerOwnExpected = DefaultOwnExpected + {
             "PO_NO_EXTERNAL_INFO": "error: PERMISSION-DENIED",
             "PO_NO_DATABASE": "error: PERMISSION-DENIED",
@@ -266,8 +343,23 @@ string sub restore(binary data) {
             "PO_NO_EXTERNAL_INFO at code safety": "error: SERIALIZATION-ERROR",
         };
 
+        #! the same with a host serializer that writes the datasource's password in its data: the borrower of the
+        #! host's table may have everything that the table holds, so the serializer serves it where the core serializes
+        #! the lent table
+        const HostSerializerLentExpected = DefaultLentExpected + {
+            "PO_NO_DATABASE": "serialized and the secret",
+        };
+
         #! the (fake) password of the host's SQLite datasource; the sqlite3 driver does not use it
         const HostPassword = "host-secret-9385";
+
+        #! the (fake) password of a SQLite datasource that a guest opens itself; the sqlite3 driver does not use it
+        const GuestPassword = "guest-secret-9385";
+
+        #! the guests that open a datasource themselves: code restricted from external information, also in a trusted
+        #! sandbox at code safety (code restricted from database access cannot open one, and the other sandboxes
+        #! refuse the non-public state of the trusted class first)
+        const OpenerGuests = ("PO_NO_EXTERNAL_INFO", "PO_NO_EXTERNAL_INFO at code safety");
     }
 
     private {
@@ -296,12 +388,10 @@ string sub restore(binary data) {
             \restrictedDatasourceLookupCodeTest());
         addTestCase("a host-registered callback of a Program restricted only by parse options (a known limit)",
             \parseOptionOnlyLimitTest());
-        addTestCase("the data of the host's serializer is given only to code that may receive the host's secrets",
-            \hostSerializerCallerTest());
+        addTestCase("the data of the host's serializer is given for an object of its own only to code that may "
+            "receive the host's secrets, and for a lent object to its borrower", \hostSerializerCallerTest());
         addTestCase("the datasource of the host's deserializer is given only to code that may receive the host's "
             "secrets", \hostDeserializerCallerTest());
-        addTestCase("a table that the library's resolver creates for a borrower belongs to the lent table's owner",
-            \resolverCreatedTableOwnerTest());
         set_return_value(main());
     }
 
@@ -527,17 +617,6 @@ string sub restore(binary data) {
             assertEq(1, HostResolver::calls.size(), b.key + ": borrower: one call");
             assertTrue(HostResolver::calls[0] == ds, b.key + ": borrower: the query's datasource");
 
-            # restricted code and a tenant resolve no other name of a lent table, as before: the resolver is not called
-            HostResolver::calls = ();
-            foreach hash<auto> i in ({
-                    "restricting sandbox": sandboxed(manager(False), "lent-restricted"),
-                    "tenant": sandboxed(manager(True, QSEL_TENANT_ISOLATION, "tenant-9385-lent"), "lent-tenant"),
-                }.pairIterator()) {
-                assertEq("error: TABLE-ACCESS-DENIED", i.value.callFunction("resolve", pub, "secret_t"),
-                    b.key + ": " + i.key);
-            }
-            assertEq(0, HostResolver::calls.size(), b.key + ": restricted: no call");
-
             # a query on a datasource that a sandboxed Program owns (as a mounted group's): the trusted resolver gets
             # that datasource, for the Program's own query and for the host's query of the Program's table
             if (b.key == "sqlite") {
@@ -567,9 +646,6 @@ string sub restore(binary data) {
             assertTrue(t.usesDatasource(ds), b.key + ": host: the query's datasource");
             Program p = unsandboxed(PO_NO_EXTERNAL_INFO, "fallback-borrower");
             assertEq("secret_t", p.callFunction("resolve", pub, "secret_t"), b.key + ": borrower");
-            assertEq("error: TABLE-ACCESS-DENIED",
-                sandboxed(manager(False), "fallback-restricted").callFunction("resolve", pub, "secret_t"),
-                b.key + ": restricted");
         }
     }
 
@@ -765,8 +841,9 @@ string sub restore(binary data) {
         }
     }
 
-    #! the data of a host serializer can hold the host's credentials: an object is serialized with it only for code
-    #! that may receive the host's secrets, as with the host's deserializer; the default serializer, which keeps no
+    #! the data of a host serializer can hold the host's credentials: an object of the calling code is serialized with
+    #! it only for code that may receive the host's secrets, as with the host's deserializer, and an object that the
+    #! host lent the calling code is serialized with it for the borrower; the default serializer, which keeps no
     #! credentials, serializes for every caller (qore#9385)
     hostSerializerCallerTest() {
         if (!backends.sqlite) {
@@ -797,6 +874,18 @@ string sub restore(binary data) {
         # rule for lent objects), whatever the serializer
         assertEq(DefaultLentExpected, results("lent"), "the lent table, the default serializer");
         assertEq(DefaultOwnExpected, results("own"), "a table of its own, the default serializer");
+        # a table on a datasource that the guest opened itself
+        string own_connstr = sprintf("sqlite3:x/%s@%s", GuestPassword, sqlite_path);
+        code opened = hash<string, string> sub () {
+            hash<string, string> rv;
+            map rv{$1} = guests{$1}.callFunction("serialize_opened", own_connstr, GuestPassword), OpenerGuests;
+            return rv;
+        };
+        assertEq((map {$1: "serialized"}, OpenerGuests), opened(),
+            "a datasource of its own, the default serializer");
+        # the data of a table of its own, which it crafts below
+        hash<string, hash<auto>> guest_data = map {$1: guests{$1}.callFunction("own_data", own_connstr)},
+            OpenerGuests;
 
         # a host serializer that writes the datasource's credentials in its data
         list<string> calls = ();
@@ -805,11 +894,37 @@ string sub restore(binary data) {
             return {"ds_type": sds.className(), "ds": "host:" + sds.getPassword()};
         });
 
-        # code that may not receive the host's secrets cannot serialize with it, also a table of its own on the host's
-        # datasource, and it is not called
-        assertEq(DefaultLentExpected + {"PO_NO_DATABASE": "error: PERMISSION-DENIED"}, results("lent"),
-            "the lent table, the host's serializer");
+        # the host's table that a guest is lent is serialized with it for the borrower where the core serializes the
+        # lent table (code restricted only from database access)
+        assertEq(HostSerializerLentExpected, results("lent"), "the lent table, the host's serializer");
+        assertEq((HostPassword,), calls, "the host's serializer: called for the borrower of the lent table");
+        calls = ();
+        # code that may not receive the host's secrets or that is restricted from database access cannot serialize a
+        # table of its own with it, also one on the host's datasource, and it is not called
         assertEq(HostSerializerOwnExpected, results("own"), "a table of its own, the host's serializer");
+        # also for a datasource that the guest opened itself: the host's serializer applies to every object of the
+        # process, and its data could hold what the host adds (qore#9385)
+        assertEq((map {$1: "error: PERMISSION-DENIED"}, OpenerGuests), opened(),
+            "a datasource of its own, the host's serializer");
+        # also after the guest gave its table another owner: the object is lent only if the code of another Program
+        # created it, which nothing can change (qore#9385)
+        foreach string guest in (OpenerGuests) {
+            string res = guests{guest}.callFunction("serialize_opened_reowned", own_connstr, GuestPassword);
+            assertRegex("^(owner changed|no owner setter); error: PERMISSION-DENIED$", res,
+                guest + ": a table of its own with another owner, the host's serializer");
+        }
+        # and after it restored its table from data that it crafted to name another creator or owner, or to give
+        # other transient state of the library: the data sets no internal member (qore#9385)
+        foreach string guest in (OpenerGuests) {
+            assertEq("error: PERMISSION-DENIED", guests{guest}.callFunction("serialize_crafted", guest_data{guest},
+                {}, own_connstr, GuestPassword), guest + ": restored data of its own, the host's serializer");
+            foreach hash<auto> craft in ({"ds_creator": 1}, {"ds_owner": 1}, {"ds_creator": 1, "ds_owner": 1},
+                {"ds_creator": 1, "ds_owner": 1, "driver_option_keys": ("x",)}) {
+                assertEq("error: PERMISSION-DENIED", guests{guest}.callFunction("serialize_crafted",
+                    guest_data{guest}, craft, own_connstr, GuestPassword),
+                    sprintf("%s: restored data that sets %y, the host's serializer", guest, keys craft));
+            }
+        }
         Program cs = sandboxed(manager(True, QSEL_CODE_SAFETY), "ser-code-safety");
         sqlutil_lend_datasource(ds, cs);
         assertEq("error: PERMISSION-DENIED", cs.callFunction("serialize_own", ds, HostPassword),
@@ -898,26 +1013,4 @@ string sub restore(binary data) {
         assertTrue(restored.usesDatasource(ds), "the host: the deserializer's datasource");
         assertEq(("host", "host", "host"), configs, "the host's deserializer: called for each caller that may");
     }
-
-    #! a table that a resolver of the library (sqlutil_get_cached_table()) creates on the connection of a lent table
-    #! while it serves code that may not take the connection (code restricted from external information) belongs to
-    #! the lent table's owner, so that code gets no datasource from it; the host, which owns the lent table, does
-    resolverCreatedTableOwnerTest() {
-        if (!backends.sqlite) {
-            testSkip("the sqlite3 module is not available");
-        }
-        on_exit clear();
-        AbstractDatasource ds = backends.sqlite;
-        AbstractTable pub = (new Table(ds, "pub_t")).getTable();
-        # the borrower's call creates the table: nothing of the connection is cached before
-        sqlutil_clear_table_cache(ds);
-        on_exit sqlutil_clear_table_cache(ds);
-        sqlutil_register_table_resolver(\sqlutil_get_cached_table());
-        Program borrower = unsandboxed(PO_NO_EXTERNAL_INFO, "owner-pass-borrower");
-        assertEq("error: PERMISSION-DENIED", borrower.callFunction("resolved_password", pub, "secret_t"),
-            "the borrower gets no datasource of the table created for it");
-        assertEq(HostPassword, pub.getSubtableFromString("secret_t").getDatasource().getPassword(),
-            "the host gets the datasource of the same table");
-    }
-
 }

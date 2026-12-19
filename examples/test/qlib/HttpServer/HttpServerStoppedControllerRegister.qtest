@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP listener registration after restarting the async I/O controller
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -41,8 +42,12 @@
 %requires Logger
 %requires Mime
 %requires HttpServerUtil
+%requires AsyncSocketIo
+%requires ../../TestConnectionCount.qm
 %requires HttpServerAsyncIo
 %requires HttpServer
+
+%include PeerCountController.qc
 
 %exec-class HttpServerStoppedControllerRegisterTest
 
@@ -138,6 +143,9 @@ class TestServer inherits HttpServer {
     }
 
     constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+        asyncIo.stop();
+        asyncIo = new PeerCountController(opts.logger);
+        asyncIo.start();
         lt = new ListenerTarget(asyncTarget);
         asyncTarget = lt;
     }
@@ -274,6 +282,7 @@ class HttpServerStoppedControllerRegisterTest inherits QUnit::Test {
         assertNeq("close", resp.connection, "the connection is kept");
         assertEq("ok", sock2.recv(resp."content-length".toInt(), HangTimeout), "the response is complete");
         assertEq(0, l2.getDispatchCounter().waitForZero(HangTimeout), "the count of the request ends");
-        assertEq(1, ctl.getListenerConnectionCount(l2), "the running controller keeps the connection");
+        assertEq(1, cast<PeerCountController>(ctl).countClient(l2, sock2),
+            "the running controller keeps the connection");
     }
 }

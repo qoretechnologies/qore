@@ -7,6 +7,7 @@
 
 %modern
 
+%requires ../../TestConnectionCount.qm
 %requires ../../TestCertificates.qm
 
 module AsyncRaceTestServer {
@@ -236,6 +237,9 @@ public class GatedHttp1Server {
                     try { client.close(); } catch () {}
                     break;
                 }
+            }
+            if (TestConnectionCount::rejectForeign(client)) {
+                continue;
             }
             {
                 AutoLock al(m);

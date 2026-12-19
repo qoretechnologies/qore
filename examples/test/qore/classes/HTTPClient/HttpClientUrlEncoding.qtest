@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof before handling client connections
 #
 # Copyright 2026 Qore Technologies, s.r.o.
 #
@@ -11,6 +12,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires Util
 %requires ../../../EncodingCapability.qm
@@ -50,7 +52,7 @@ class RawHttpServer {
         on_exit done.dec();
         Socket ns;
         try {
-            ns = listener.accept(30s);
+            ns = TestConnectionCount::acceptOwn(listener, 30s);
         } catch (hash<ExceptionInfo> ex) {
             # no client connected
             return;

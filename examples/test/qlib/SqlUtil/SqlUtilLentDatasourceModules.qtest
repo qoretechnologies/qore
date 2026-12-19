@@ -3,7 +3,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 #
 # Code restricted from database access (PO_NO_DATABASE) that uses a datasource, a table or a schema object that the
-# host lent it through the classes of Schema, SchemaReverse, TableMapper and QoreModelRegistry gets the same outcome
+# host lent it through the classes of Schema, SchemaReverse, TableMapper, QoreModelRegistry and QoreRagUtils gets the same outcome
 # whether or not a sandbox governs it: those modules call the methods of the datasource themselves, which the
 # functional domain DATABASE of the module allows them to do for the code that called them (qore#8774).
 #
@@ -78,6 +78,16 @@ auto sub delete_tenant(AbstractDatasource ds) {
 }
 ";
 
+const RagSource = "%modern
+%requires SqlUtil
+%requires QoreRagUtils
+auto sub delete_ids(AbstractDatasource ds) {
+    PgVectorRagProvider p(<VectorStoreConfig>{\"collection\": \"docs\", \"options\": {\"datasource\": ds}});
+    p.deleteByIds((\"a\",));
+    return \"ok\";
+}
+";
+
 class SqlUtilLentDatasourceModulesTest inherits QUnit::Test {
     private {
         string dir;
@@ -89,6 +99,7 @@ class SqlUtilLentDatasourceModulesTest inherits QUnit::Test {
         addTestCase("Schema: the same outcome with and without a sandbox", \schemaTest());
         addTestCase("TableMapper: the same outcome with and without a sandbox", \mapperTest());
         addTestCase("QoreModelRegistry: the same outcome with and without a sandbox", \registryTest());
+        addTestCase("QoreRagUtils: the same outcome with and without a sandbox", \ragTest());
         set_return_value(main());
     }
 
@@ -163,6 +174,23 @@ class SqlUtilLentDatasourceModulesTest inherits QUnit::Test {
             ds.commit();
             assertEq(sprintf("value: %y", "ok"), outcome(prog.program, "delete_tenant", ds),
                 sprintf("%s: delete_tenant", prog.label));
+            assertEq(0, ds.selectRow("select count(*) c from ml_models where tenant_id = 't1'").c,
+                sprintf("%s: the tenant's model was deleted", prog.label));
+        }
+    }
+
+    ragTest() {
+%ifdef NoSqlite
+        testSkip("the sqlite3 module is not available");
+%endif
+        Datasource ds(sprintf("sqlite3:x/x@%s", dir + DirSep + "rag.db"));
+        on_exit ds.close();
+        # the store's SQL is PostgreSQL's, which sqlite refuses when it runs it: the call gets as far as the
+        # datasource's exec(), which a Program governed by a sandbox may reach only through the domain of the module;
+        # without it the sandbox refuses it before (INVALID-FUNCTION-ACCESS) and the outcome differs
+        foreach hash<auto> prog in (programs(RagSource, True)) {
+            string o = outcome(prog.program, "delete_ids", ds);
+            assertEq("exception: SQLITE3-EXEC", o.substr(0, 23), sprintf("%s: delete_ids: %s", prog.label, o));
         }
     }
 

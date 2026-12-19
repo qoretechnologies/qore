@@ -37,7 +37,7 @@
 
 module HttpServerAsyncIo {
     # NOTE: this module has never been released; version starts at 1.0
-    version = "1.0";
+    version = "1.1";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -131,6 +131,13 @@ module HttpServerAsyncIo {
       text or bytes and declares \c charset=utf-8 itself (as \c A2aServerHandler does)
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_1 Version 1.1
+    - the failures of connections that a listener accepted (a failed TLS handshake or connection setup) are no longer
+      errors of the listener and no longer delay its accepts; the TLS handshake of an HTTPS connection runs with the
+      \c io_operation_timeout deadline of its own instead of in the listener's accept operation, so a peer that does
+      not complete it holds no accept operation
+      (<a href="https://github.com/qoretechnologies/qore/issues/9470">issue 9470</a>)
 
     @subsection httpserverasyncio_v1_0 Version 1.0
     - initial release
