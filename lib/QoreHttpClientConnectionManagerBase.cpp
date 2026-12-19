@@ -246,6 +246,11 @@ HttpClientConnectionManagerBase::HttpClientConnectionManagerBase(const Options& 
             xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL has no host");
             return;
         }
+        // refuse raw '\' or ASCII control characters in the proxy host, matching parse_url() (qore#9545)
+        if (q_url_has_invalid_authority_char(proxy_host.data(), proxy_host.size())) {
+            xsink->raiseException("HTTPCLIENT-OPTION-ERROR", "the proxy URL %s", q_url_invalid_host_text);
+            return;
+        }
         if (has_port) {
             // the whole port is a decimal number from 1 to 65535: std::stoi() took a number at the start of the text
             // and ignored the rest ("3128abc", "[::1]:31:28" gave 31), and took a sign, leading white space and a

@@ -54,7 +54,7 @@
 %requires json
 
 module RestClient {
-    version = "2.11";
+    version = "2.12";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -340,6 +340,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+
+    @section restclientv2_12 RestClient v2.12
+    - @ref RestClient::RestClient::setServerGivenURL() "setServerGivenURL()" now refuses server-supplied URLs that
+      contain user information, raising \c REST-URL-ERROR without exposing URL text
+      (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>)
 
     @section restclientv2_11 RestClient v2.11
     - the \c oauth2_token_args connection option is declared sensitive, as the arguments of a token request can carry
@@ -6449,6 +6454,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
 
         @param url the URL that a server gave the client
 
+        @throw REST-URL-ERROR the server-supplied URL contains user information
         @throw REST-ORIGIN-TLS-ERROR the URL is on another origin and the client has a client certificate (given with
         \c ssl_cert_path or \c ssl_cert_data, or set with @ref Qore::Socket::setCertificate() "setCertificate()"; not
         part of the TLS credentials of a connection, which are bound to their origins), which a client cannot remove
@@ -6458,6 +6464,12 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         @since %RestClient 2.7
     */
     private setServerGivenURL(string url) {
+        # refuse server-supplied URLs carrying userinfo or authority differentials before retargeting (qore#9545)
+        hash<UrlInfo> url_info = parse_url(url);
+        if (exists url_info.username || exists url_info.password) {
+            throw "REST-URL-ERROR", sprintf("%s: the server-supplied URL must not contain user information",
+                self.className());
+        }
         # serialized with the other changes of the TLS settings that follow the origin (qore#9124)
         bool lck = !origin_tls_lock.lockOwner();
         if (lck) {

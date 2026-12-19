@@ -1,0 +1,451 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+%requires HttpClientIo
+%requires RestClient
+%requires SalesforceRestClient
+%requires JsonLd
+%requires Logger
+%requires json
+
+%exec-class ParseUrlAuthorityDifferentialTest
+
+#! Probe HTTP server for server-supplied URL end-to-end tests (Salesforce OAuth2 instance_url + JSON-LD @context/@import)
+class ServerSuppliedUrlProbeHandler inherits AbstractHttpRequestHandler {
+    public {
+        string next_instance_url = "";
+        string next_context_url = "";
+        string next_import_url = "";
+        string next_link_url = "";
+        list<hash<auto>> recorded = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        string path = cx.raw_path ?? ("/" + (hdr.path ?? ""));
+        push recorded, {
+            "path": path,
+            "authorization": hdr.authorization,
+        };
+        if (path =~ /^\/oauth2\/token/) {
+            return makeResponse(200, make_json({
+                "access_token": "tok-test-123",
+                "token_type": "Bearer",
+                "instance_url": next_instance_url,
+                "id": "https://login.example.com/id/00D/005",
+            }), {"Content-Type": "application/json"});
+        }
+        if (path == "/services/data" || path == "/services/data/") {
+            return makeResponse(200, make_json(({
+                "label": "Test",
+                "url": "/services/data/v60.0",
+                "version": "60.0",
+            },)), {"Content-Type": "application/json"});
+        }
+        if (path == "/doc-with-context.jsonld") {
+            return makeResponse(200, make_json({
+                "@context": next_context_url,
+                "name": "Alice",
+            }), {"Content-Type": "application/ld+json"});
+        }
+        if (path == "/doc-with-import.jsonld") {
+            return makeResponse(200, make_json({
+                "@context": {
+                    "@version": 1.1,
+                    "@import": next_import_url,
+                },
+                "name": "Alice",
+            }), {"Content-Type": "application/ld+json"});
+        }
+        if (path == "/doc-with-link.json") {
+            return makeResponse(200, make_json({
+                "name": "Alice",
+            }), {
+                "Content-Type": "application/json",
+                "Link": sprintf("<%s>; rel=\"http://www.w3.org/ns/json-ld#context\"", next_link_url),
+            });
+        }
+        if (path == "/ctx.jsonld") {
+            return makeResponse(200, make_json({
+                "@context": {
+                    "name": "http://schema.org/name",
+                },
+            }), {"Content-Type": "application/ld+json"});
+        }
+        if (path == "/caller-auth.json") {
+            return makeResponse(200, make_json({
+                "auth": hdr.authorization,
+            }), {"Content-Type": "application/json"});
+        }
+        return makeResponse(200, make_json({"ok": True}), {"Content-Type": "application/json"});
+    }
+}
+
+#! Tests that parse_url()/QoreURL, HttpClientConnectionManager proxy URLs, and server-supplied URL callers refuse
+#! backslash/control-character authority differentials and server-supplied userinfo credentials (qore#9545)
+class ServerGivenUrlRestClient inherits RestClient {
+    constructor(hash<auto> opts) : RestClient(opts, True) {
+    }
+
+    setServerUrl(string url) {
+        setServerGivenURL(url);
+    }
+}
+
+class ParseUrlAuthorityDifferentialTest inherits QUnit::Test {
+    public {
+        const Timeout = 30s;
+
+        #! Userinfo cases with raw backslash or C0/DEL control characters (WHATWG vs RFC 3986 differential)
+        const RefusedUserinfoUrls = (
+            "https://u:p\\@good.example/",
+            "https://evil.example\\@good.example/path",
+            "https://a:80\\@b/",
+            "https://a\\:80@b/",
+            "https://[::1]\\@b/",
+            "HTTP://a\\@b/",
+            "https://u@a.example\\@b.example/x",
+            "u:p\\@good.example/path",
+            "c:\\dir\\a@b.example",
+            "https://u:p\t@good.example/",
+            "https://u\t:p@good.example/",
+            "https://u:p\r@good.example/",
+            "https://u:p\n@good.example/",
+            "https://u:p\x01@good.example/",
+            "https://u:p\x1f@good.example/",
+            "https://u:p\x7f@good.example/",
+            "https://u\x7f@good.example/",
+        );
+
+        #! Host cases with raw backslash or C0/DEL control characters (non-file scheme, userinfo, or port)
+        const RefusedHostUrls = (
+            "https://evil.example\\good.example/",
+            "https://evil.example\\good.example:80/",
+            "http://evil.example\\path",
+            "https://evil.example\t.good.example/",
+            "https://evil.example\r.good.example/",
+            "https://evil.example\n.good.example/",
+            "https://evil.example\x01.good.example/",
+            "https://evil.example\x7f.good.example/",
+            "user@evil.example\\good.example",
+            "evil.example\\good.example:8080",
+        );
+    }
+
+    private {
+        HttpServer server;
+        ServerSuppliedUrlProbeHandler handler();
+        int port;
+    }
+
+    constructor() : Test("ParseUrlAuthorityDifferentialTest", "1.0", \ARGV) {
+        addTestCase("parse_url/parseURL/get_safe_url refuse backslash and control chars in userinfo",
+            \refusedUserinfoTest());
+        addTestCase("parse_url/parseURL refuse backslash and control chars in host",
+            \refusedHostTest());
+        addTestCase("refused URLs never leak secrets in errors or get_masked_url",
+            \secretMaskingTest());
+        addTestCase("HTTPClient, FtpClient and HttpClientConnectionManager refuse authority differentials",
+            \clientUrlRefusalTest());
+        addTestCase("positive controls: percent-encoded userinfo, Windows paths, socket=, IPv6",
+            \positiveControlsTest());
+        addTestCase("SalesforceRestClient and RestClient::setServerGivenURL refuse server-supplied userinfo",
+            \salesforceServerUrlTest());
+        addTestCase("JsonLd refuses backslash/control differentials and userinfo in remote contexts",
+            \jsonLdServerUrlTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("url-diff", LoggerLevel::getLevelInfo()),
+        });
+        server.setDefaultHandler("probe", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    refusedUserinfoTest() {
+        foreach string url in (RefusedUserinfoUrls) {
+            *hash<ExceptionInfo> ex = getException(\parse_url(), (url,));
+            assertEq("PARSE-URL-ERROR", ex.err, "parse_url(url) refused: " + url);
+            *hash<ExceptionInfo> ex2 = getException(\parse_url(), (url, QURL_DECODE));
+            assertEq("PARSE-URL-ERROR", ex2.err, "parse_url(url, QURL_DECODE) refused: " + url);
+            assertNothing(parseURL(url), "parseURL() returns NOTHING: " + url);
+            *hash<ExceptionInfo> ex3 = getException(\get_safe_url(), (url,));
+            assertEq("PARSE-URL-ERROR", ex3.err, "get_safe_url() refused: " + url);
+        }
+    }
+
+    refusedHostTest() {
+        foreach string url in (RefusedHostUrls) {
+            *hash<ExceptionInfo> ex = getException(\parse_url(), (url,));
+            assertEq("PARSE-URL-ERROR", ex.err, "parse_url(url) refused: " + url);
+            *hash<ExceptionInfo> ex2 = getException(\parse_url(), (url, QURL_DECODE));
+            assertEq("PARSE-URL-ERROR", ex2.err, "parse_url(url, QURL_DECODE) refused: " + url);
+            assertNothing(parseURL(url), "parseURL() returns NOTHING: " + url);
+        }
+    }
+
+    secretMaskingTest() {
+        string secret = "s3kr1t-" + get_random_string(10);
+        list<string> urls = (
+            "https://u:" + secret + "\\@good.example/p",
+            "https://" + secret + "\\@good.example/p",
+            "https://u:" + secret + "\t@good.example/p",
+            "https://u:" + secret + "\x7f@good.example/p",
+            "https://u@" + secret + "\\@good.example/p",
+            "https://evil." + secret + "\\good.example/p",
+        );
+        foreach string url in (urls) {
+            *hash<ExceptionInfo> ex = getException(\parse_url(), (url,));
+            assertEq("PARSE-URL-ERROR", ex.err, url);
+            assertEq(-1, ex.desc.find(secret), "parse_url error must not leak secret: " + ex.desc);
+            assertEq(-1, get_masked_url(url).find(secret), "get_masked_url must not leak secret");
+            assertEq("<masked>", get_masked_url(url), "get_masked_url masks unparseable URL");
+
+            HTTPClient hc({"timeout": Timeout});
+            *hash<ExceptionInfo> hex = getException(\hc.setURL(), (url,));
+            assertEq("HTTP-CLIENT-URL-ERROR", hex.err, "HTTPClient::setURL refused: " + url);
+            assertEq(-1, hex.desc.find(secret), "HTTPClient::setURL error must not leak secret");
+        }
+    }
+
+    clientUrlRefusalTest() {
+        HTTPClient hc({"timeout": Timeout});
+        foreach string url in ("https://u:p\\@good.example/", "https://u:p\t@good.example/",
+                "https://evil.example\\good.example/") {
+            *hash<ExceptionInfo> ex = getException(\hc.setURL(), (url,));
+            assertEq("HTTP-CLIENT-URL-ERROR", ex.err, "HTTPClient::setURL: " + url);
+            *hash<ExceptionInfo> pex = getException(\hc.setProxyURL(), (url,));
+            assertEq("HTTP-CLIENT-URL-ERROR", pex.err, "HTTPClient::setProxyURL: " + url);
+        }
+
+        FtpClient fc();
+        *hash<ExceptionInfo> fex = getException(\fc.setURL(), ("ftp://u:p\\@good.example/",));
+        assertEq("FTP-URL-ERROR", fex.err, "FtpClient::setURL refused backslash userinfo");
+
+        # Sibling C++ proxy URL parser in HttpClientConnectionManagerBase
+        foreach string purl in ("http://evil.example\\good.example:3128",
+                "http://evil.example\t:3128", "http://evil.example\x7f:3128",
+                "http://u:p\\@good.example:3128") {
+            *hash<ExceptionInfo> mex = getException(sub () {
+                HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"proxy_url": purl});
+                mgr.closeAll();
+            }, ());
+            assertEq("HTTPCLIENT-OPTION-ERROR", mex.err, "HttpClientConnectionManager proxy_url: " + purl);
+        }
+    }
+
+    positiveControlsTest() {
+        # Percent-encoded backslash and tab in userinfo remain valid
+        hash<UrlInfo> h1 = parse_url("https://u:p%5Cw@good.example/path", QURL_DECODE);
+        assertEq("good.example", h1.host);
+        assertEq("u", h1.username);
+        assertEq("p\\w", h1.password);
+
+        hash<UrlInfo> h2 = parse_url("https://u:a%09b@good.example/path", QURL_DECODE);
+        assertEq("good.example", h2.host);
+        assertEq("a\tb", h2.password);
+
+        # Windows paths and bare scheme-less backslash hostname preserved
+        assertEq({"protocol": "file", "path": "c:\\dir1\\dir2"}, parse_url("file:///c:\\dir1\\dir2"));
+        assertEq({"protocol": "file", "path": "c:\\tmp"}, parse_url("file://c:\\tmp"));
+        assertEq({"protocol": "file", "path": "\\\\share\\dir"}, parse_url("file://\\\\share\\dir"));
+        assertEq({"host": "\\hostname"}, parse_url("\\hostname"));
+        assertEq({"path": "\\\\hostname"}, parse_url("\\\\hostname"));
+        assertEq(<UrlInfo>{"path": "c:\\C#\\f"}, parse_url("c:\\C#\\f"));
+
+        # UNIX socket host preserved
+        assertEq({"protocol": "http", "host": "/tmp/foo.sock", "path": "/path"},
+            parse_url("http://socket=%2Ftmp%2Ffoo.sock/path"));
+
+        # IPv6 with userinfo and zone preserved
+        assertEq({"protocol": "http", "username": "u", "password": "p", "host": "::1", "port": 8080, "path": "/x"},
+            parse_url("http://u:p@[::1]:8080/x"));
+        assertEq({"protocol": "http", "host": "fe80::1%eth0", "port": 8080, "path": "/"},
+            parse_url("http://[fe80::1%25eth0]:8080/"));
+
+        # Non-ASCII UTF-8 bytes in userinfo and host are preserved (unsigned char check)
+        assertEq({"protocol": "https", "username": "üser", "password": "päss", "host": "münchen.example", "path": "/p"},
+            parse_url("https://üser:päss@münchen.example/p"));
+    }
+
+    salesforceServerUrlTest() {
+        string base_url = sprintf("http://127.0.0.1:%d", port);
+        hash<auto> oauth_base = {
+            "url": base_url,
+            "oauth2_grant_type": "client_credentials",
+            "oauth2_token_url": base_url + "/oauth2/token",
+            "oauth2_client_id": "cid",
+            "oauth2_client_secret": "csec",
+            "timeout": Timeout,
+        };
+
+        # 0. Direct RestClient::setServerGivenURL() refuses backslash-userinfo and plain userinfo
+        {
+            ServerGivenUrlRestClient sg({"url": base_url});
+            assertThrows("PARSE-URL-ERROR", \sg.setServerUrl(), (sprintf("http://u:p\\@127.0.0.1:%d/x", port),));
+            assertThrows("REST-URL-ERROR", \sg.setServerUrl(), (sprintf("http://attacker:pw@127.0.0.1:%d/x", port),));
+            sg.setServerUrl(base_url + "/ok");
+            assertEq(base_url + "/ok", sg.getURL());
+        }
+
+        # 1a. Sync SalesforceRestClient: backslash-userinfo instance_url refused at parse_url/setURL
+        handler.recorded = ();
+        handler.next_instance_url = sprintf("http://u:p\\@127.0.0.1:%d", port);
+        *hash<ExceptionInfo> ex1 = getException(sub () {
+            SalesforceRestClient rc(oauth_base);
+            rc.get("/ping");
+        }, ());
+        assertTrue(exists ex1, "sync SalesforceRestClient refused backslash-userinfo instance_url");
+        assertTrue(ex1.err == "PARSE-URL-ERROR" || ex1.err == "HTTP-CLIENT-URL-ERROR",
+            "expected URL parse error, got: " + ex1.err);
+        assertEq((), (select handler.recorded, $1.path =~ /^\/services\/data/ && $1.authorization =~ /^Basic /),
+            "no Basic auth sent to instance");
+
+        # 1b. Sync SalesforceRestClient: plain userinfo in server-supplied instance_url refused
+        handler.recorded = ();
+        handler.next_instance_url = sprintf("http://attacker:pw@127.0.0.1:%d", port);
+        *hash<ExceptionInfo> ex2 = getException(sub () {
+            SalesforceRestClient rc(oauth_base);
+            rc.get("/ping");
+        }, ());
+        assertTrue(exists ex2, "sync SalesforceRestClient refused plain-userinfo instance_url");
+        assertEq("SALESFORCE-INSTANCE-ERROR", ex2.err);
+        assertEq((), (select handler.recorded, $1.path =~ /^\/services\/data/ && $1.authorization =~ /^Basic /),
+            "no Basic auth sent to instance");
+
+        # 1c. Sync SalesforceRestClient positive control: clean instance_url succeeds
+        handler.recorded = ();
+        handler.next_instance_url = base_url;
+        SalesforceRestClient rc_ok(oauth_base);
+        assertEq(True, rc_ok.get("/ping").body.ok);
+
+        # 2a. Async SalesforceRestClientIo: backslash-userinfo instance_url refused
+        handler.recorded = ();
+        handler.next_instance_url = sprintf("http://u:p\\@127.0.0.1:%d", port);
+        *hash<ExceptionInfo> ex3 = getException(sub () {
+            SalesforceRestClientIo io(oauth_base);
+            on_exit io.close();
+            io.getApiClient();
+        }, ());
+        assertTrue(exists ex3, "async SalesforceRestClientIo refused backslash-userinfo instance_url");
+        assertEq("PARSE-URL-ERROR", ex3.err);
+
+        # 2b. Async SalesforceRestClientIo: plain userinfo instance_url refused
+        handler.recorded = ();
+        handler.next_instance_url = sprintf("http://attacker:pw@127.0.0.1:%d", port);
+        *hash<ExceptionInfo> ex4 = getException(sub () {
+            SalesforceRestClientIo io(oauth_base);
+            on_exit io.close();
+            io.getApiClient();
+        }, ());
+        assertTrue(exists ex4, "async SalesforceRestClientIo refused plain-userinfo instance_url");
+        assertEq("SALESFORCE-INSTANCE-ERROR", ex4.err);
+
+        # 2c. Async SalesforceRestClientIo positive control: clean instance_url succeeds
+        handler.recorded = ();
+        handler.next_instance_url = base_url;
+        {
+            SalesforceRestClientIo io_ok(oauth_base);
+            on_exit io_ok.close();
+            SalesforceRestClientIo api = io_ok.getApiClient();
+            assertEq(True, api.restGet("/ping").body.ok);
+        }
+    }
+
+    jsonLdServerUrlTest() {
+        string base_url = sprintf("http://127.0.0.1:%d", port);
+        HttpJsonLdDocumentLoader loader();
+        JsonLdProcessor proc(NOTHING, loader);
+
+        # 1a. Remote @context with backslash-userinfo refused
+        handler.recorded = ();
+        handler.next_context_url = sprintf("http://u:p\\@127.0.0.1:%d/ctx.jsonld", port);
+        *hash<ExceptionInfo> ex1 = getException(\proc.expand(), (base_url + "/doc-with-context.jsonld",));
+        assertEq("JSON-LD-ERROR", ex1.err, "remote @context with backslash-userinfo refused");
+        assertEq((), (select handler.recorded, $1.path == "/ctx.jsonld"),
+            "no request sent to /ctx.jsonld");
+
+        # 1b. Remote @context with plain userinfo refused (no Basic auth from server-supplied URL)
+        handler.recorded = ();
+        handler.next_context_url = sprintf("http://attacker:pw@127.0.0.1:%d/ctx.jsonld", port);
+        *hash<ExceptionInfo> ex2 = getException(\proc.expand(), (base_url + "/doc-with-context.jsonld",));
+        assertEq("JSON-LD-ERROR", ex2.err, "remote @context with plain userinfo refused");
+        assertEq((), (select handler.recorded, $1.path == "/ctx.jsonld"),
+            "no request with Basic auth sent to /ctx.jsonld");
+
+        # 1c. Remote @context with scheme-relative userinfo refused
+        handler.recorded = ();
+        handler.next_context_url = sprintf("//attacker:pw@127.0.0.1:%d/ctx.jsonld", port);
+        *hash<ExceptionInfo> ex2b = getException(\proc.expand(), (base_url + "/doc-with-context.jsonld",));
+        assertEq("JSON-LD-ERROR", ex2b.err, "remote @context with scheme-relative userinfo refused");
+        assertEq((), (select handler.recorded, $1.path == "/ctx.jsonld"),
+            "no request sent to /ctx.jsonld for scheme-relative userinfo");
+
+        # 2a. Remote @import with backslash-userinfo refused
+        handler.recorded = ();
+        handler.next_import_url = sprintf("http://u:p\\@127.0.0.1:%d/ctx.jsonld", port);
+        *hash<ExceptionInfo> ex3 = getException(\proc.expand(), (base_url + "/doc-with-import.jsonld",));
+        assertEq("JSON-LD-ERROR", ex3.err, "remote @import with backslash-userinfo refused");
+        assertEq((), (select handler.recorded, $1.path == "/ctx.jsonld"),
+            "no request sent to /ctx.jsonld");
+
+        # 2b. Remote @import with plain userinfo refused
+        handler.recorded = ();
+        handler.next_import_url = sprintf("http://attacker:pw@127.0.0.1:%d/ctx.jsonld", port);
+        *hash<ExceptionInfo> ex4 = getException(\proc.expand(), (base_url + "/doc-with-import.jsonld",));
+        assertEq("JSON-LD-ERROR", ex4.err, "remote @import with plain userinfo refused");
+        assertEq((), (select handler.recorded, $1.path == "/ctx.jsonld"),
+            "no request with Basic auth sent to /ctx.jsonld");
+
+        # 3. Link header contextUrl with backslash-userinfo or plain userinfo refused
+        handler.next_link_url = sprintf("http://u:p\\@127.0.0.1:%d/ctx.jsonld", port);
+        *hash<ExceptionInfo> ex5 = getException(\loader.loadDocument(), (base_url + "/doc-with-link.json",));
+        assertEq("JSON-LD-ERROR", ex5.err, "Link header contextUrl with backslash-userinfo refused");
+
+        handler.next_link_url = sprintf("http://attacker:pw@127.0.0.1:%d/ctx.jsonld", port);
+        *hash<ExceptionInfo> ex6 = getException(\loader.loadDocument(), (base_url + "/doc-with-link.json",));
+        assertEq("JSON-LD-ERROR", ex6.err, "Link header contextUrl with plain userinfo refused");
+
+        handler.next_link_url = sprintf("//attacker:pw@127.0.0.1:%d/ctx.jsonld", port);
+        *hash<ExceptionInfo> ex6b = getException(\loader.loadDocument(), (base_url + "/doc-with-link.json",));
+        assertEq("JSON-LD-ERROR", ex6b.err, "Link header contextUrl with scheme-relative userinfo refused");
+
+        # 4. Positive controls: clean remote @context loads AND direct caller-supplied URL with %5C userinfo still works
+        handler.recorded = ();
+        handler.next_context_url = base_url + "/ctx.jsonld";
+        list<hash<auto>> expanded = proc.expand(base_url + "/doc-with-context.jsonld");
+        assertEq("Alice", expanded[0]."http://schema.org/name"[0]."@value");
+
+        hash<JsonLdRemoteDocument> auth_doc = loader.loadDocument(
+            sprintf("http://user:p%%5Cw@127.0.0.1:%d/caller-auth.json", port));
+        assertEq("Basic " + make_base64_string("user:p\\w"), auth_doc.document.auth,
+            "direct caller-supplied URL with percent-encoded backslash still sends Basic auth");
+    }
+
+    private *hash<ExceptionInfo> getException(code c, list<auto> args) {
+        try {
+            call_function_args(c, args);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex;
+        }
+    }
+
+    private static string get_random_string(int len) {
+        string rv;
+        for (int i = 0; i < len; ++i) {
+            rv += chr(ord("a") + rand() % 26);
+        }
+        return rv;
+    }
+}

@@ -4615,6 +4615,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::parse_url() "parse_url()" and @ref Qore::HTTPClient "HTTPClient" /
+      @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" now refuse raw backslashes and
+      ASCII control characters in URL user information and non-\c file hosts to prevent authority differentials with
+      other URL parsers (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>)
+
     - HTTP redirect handling in @ref Qore::HTTPClient "HTTPClient" and @ref HttpUtil::HttpRedirectFollower
       "HttpRedirectFollower" now refuses redirect targets whose authority contains invalid user-information characters
       that other URL parsers can interpret differently

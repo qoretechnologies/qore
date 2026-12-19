@@ -32376,6 +32376,34 @@ static void ut_manager_proxy_url_parse(UnitTestCounters& c) {
         xsink.clear();
     }
 
+    // a raw '\' or ASCII control character in the proxy host is refused with a fixed message giving no text of the URL
+    // (qore#9545)
+    {
+        const char* bad_host_cases[] = {
+            "http://evil\\proxy.example.com:3128",
+            "http://evil\tproxy.example.com:3128",
+            "http://evil\nproxy.example.com:3128",
+            "http://evil\x7fproxy.example.com:3128",
+        };
+        for (const char* url : bad_host_cases) {
+            HttpClientConnectionManagerBase::Options opts;
+            opts.proxy_url = url;
+            ReferenceHolder<UtProxyInfoManager> mgr(new UtProxyInfoManager(opts, &xsink), &xsink);
+            UT_ASSERT(c, xsink.isException(), "a proxy URL with a raw backslash or control char in host is refused");
+            if (xsink) {
+                QoreStringValueHelper err(xsink.getExceptionErr());
+                UT_ASSERT(c, !strcmp(err->c_str(), "HTTPCLIENT-OPTION-ERROR"),
+                    "invalid proxy host raises HTTPCLIENT-OPTION-ERROR");
+                QoreStringValueHelper desc(xsink.getExceptionDesc());
+                UT_ASSERT(c, std::string("the proxy URL ") + q_url_invalid_host_text == desc->c_str(),
+                    "invalid proxy host message is the fixed host error text");
+                UT_ASSERT(c, !strstr(desc->c_str(), "evil"),
+                    "invalid proxy host error does not give text of the URL");
+            }
+            xsink.clear();
+        }
+    }
+
     // a missing "//" after the scheme gives an error that does not claim an IPv6 address (qore#8674)
     {
         HttpClientConnectionManagerBase::Options opts;
