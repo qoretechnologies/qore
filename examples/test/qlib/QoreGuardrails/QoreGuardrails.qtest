@@ -82,6 +82,8 @@ public class QoreGuardrailsTest inherits QUnit::Test {
         addTestCase("GuardrailEngine - redact propagation", \engineRedactTest());
         addTestCase("GuardrailEngine - disabled rules skipped", \engineDisabledTest());
         addTestCase("GuardrailEngine - unknown rule type", \engineUnknownRuleTest());
+        addTestCase("GuardrailEngine - unknown severity or direction", \engineUnknownSeverityDirectionTest());
+        addTestCase("GuardrailEngine - every severity and direction", \engineValidSeverityDirectionTest());
         addTestCase("GuardrailEngine - all pass", \engineAllPassTest());
 
         # Rule-type registry (1.1)
@@ -909,6 +911,87 @@ public class QoreGuardrailsTest inherits QUnit::Test {
                 ));
             }
         );
+    }
+
+    #! a misspelled severity or direction is an error: a direction that matches no phase would turn the rule off
+    #! without a message (qore#9529)
+    engineUnknownSeverityDirectionTest() {
+        assertThrows("GUARDRAIL-CONFIG-ERROR", "unknown direction \"inptu\"",
+            sub () {
+                new GuardrailEngine((
+                    <GuardrailRuleConfig>{"type": "pii", "direction": "inptu"},
+                ));
+            }
+        );
+        assertThrows("GUARDRAIL-CONFIG-ERROR", "unknown severity \"critcal\"",
+            sub () {
+                new GuardrailEngine((
+                    <GuardrailRuleConfig>{"type": "pii", "severity": "critcal"},
+                ));
+            }
+        );
+        # the case matters, as the engine compares the values
+        assertThrows("GUARDRAIL-CONFIG-ERROR", "unknown severity \"Critical\"",
+            sub () {
+                new GuardrailEngine((
+                    <GuardrailRuleConfig>{"type": "output_format", "severity": "Critical"},
+                ));
+            }
+        );
+        assertThrows("GUARDRAIL-CONFIG-ERROR", "unknown direction \"OUTPUT\"",
+            sub () {
+                new GuardrailEngine((
+                    <GuardrailRuleConfig>{"type": "output_format", "direction": "OUTPUT"},
+                ));
+            }
+        );
+        # a rule built directly is checked too
+        assertThrows("GUARDRAIL-CONFIG-ERROR", "unknown severity \"severe\"",
+            sub () {
+                new PiiDetector("severe");
+            }
+        );
+        PiiDetector rule();
+        rule.setDirection(GD_OUTPUT);
+        assertThrows("GUARDRAIL-CONFIG-ERROR", "unknown direction \"\"", \rule.setDirection(), "");
+        # the rule keeps its direction after a refused one
+        assertEq(GD_OUTPUT, rule.getDirection());
+        # a disabled rule is not created, so its configuration is not checked
+        GuardrailEngine engine((
+            <GuardrailRuleConfig>{"type": "pii", "enabled": False, "direction": "inptu"},
+        ));
+        assertEq(0, engine.getRuleCount());
+    }
+
+    #! every valid severity and direction is accepted, and the direction decides when the rule runs
+    engineValidSeverityDirectionTest() {
+        assertEq((GS_WARNING, GS_HIGH, GS_CRITICAL), GuardrailSeverities);
+        assertEq((GD_INPUT, GD_OUTPUT, GD_BOTH), GuardrailDirections);
+        foreach string severity in (GuardrailSeverities) {
+            foreach string direction in (GuardrailDirections) {
+                GuardrailEngine engine((
+                    <GuardrailRuleConfig>{
+                        "type": "pii",
+                        "severity": severity,
+                        "direction": direction,
+                        "params": {"action": "block"},
+                    },
+                ));
+                string label = sprintf("%s/%s", severity, direction);
+                hash<GuardrailResult> input = engine.evaluateInput("mail me at jane@example.com");
+                hash<GuardrailResult> output = engine.evaluateOutput("mail me at jane@example.com");
+                assertEq(direction != GD_OUTPUT, !input.passed, label + " input");
+                assertEq(direction != GD_INPUT, !output.passed, label + " output");
+                if (!input.passed) {
+                    assertEq(severity, input.violations[0].severity, label + " severity");
+                }
+            }
+        }
+        # an empty direction is no override, as before
+        GuardrailEngine engine((
+            <GuardrailRuleConfig>{"type": "pii", "direction": ""},
+        ));
+        assertFalse(engine.evaluateInput("mail me at jane@example.com").passed);
     }
 
     engineAllPassTest() {

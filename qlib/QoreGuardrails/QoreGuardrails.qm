@@ -85,9 +85,13 @@ module QoreGuardrails {
 %modern
 
 GuardrailEngine engine((
-    <GuardrailRuleConfig>{"type": "pii", "enabled": True, "severity": "critical",
-        "params": {"action": "redact"}},
-    <GuardrailRuleConfig>{"type": "prompt_injection", "enabled": True, "severity": "critical"},
+    <GuardrailRuleConfig>{
+        "type": "pii",
+        "enabled": True,
+        "severity": GS_CRITICAL,
+        "params": {"action": "redact"},
+    },
+    <GuardrailRuleConfig>{"type": "prompt_injection", "enabled": True, "severity": GS_CRITICAL},
 ));
 hash<GuardrailResult> result = engine.evaluateInput("My SSN is 123-45-6789");
 if (!result.passed) {

@@ -38,17 +38,23 @@ public namespace QoreGuardrails {
     what they would have redacted from the violations returned.
 
     Rules are filtered by direction: \c evaluateInput() only runs rules with
-    direction "input" or "both", and \c evaluateOutput() only runs rules with
-    direction "output" or "both".
+    direction @ref GD_INPUT or @ref GD_BOTH, and \c evaluateOutput() only runs rules with
+    direction @ref GD_OUTPUT or @ref GD_BOTH.
 
     @par Example: Build and run a guardrail chain
     @code{.py}
 GuardrailEngine engine((
-    <GuardrailRuleConfig>{"type": "pii", "severity": "critical",
-        "params": {"action": "block"}},
-    <GuardrailRuleConfig>{"type": "prompt_injection", "severity": "critical"},
-    <GuardrailRuleConfig>{"type": "output_format", "severity": "high",
-        "params": {"max_length": 5000}},
+    <GuardrailRuleConfig>{
+        "type": "pii",
+        "severity": GS_CRITICAL,
+        "params": {"action": "block"},
+    },
+    <GuardrailRuleConfig>{"type": "prompt_injection", "severity": GS_CRITICAL},
+    <GuardrailRuleConfig>{
+        "type": "output_format",
+        "severity": GS_HIGH,
+        "params": {"max_length": 5000},
+    },
 ));
 
 # prompt_injection runs, output_format is skipped (output-only rule)
@@ -75,7 +81,7 @@ public class GuardrailEngine {
               (can be overridden per-rule)
             - \c llm_config (hash): LlmBackendConfig for LLM-based rules
 
-        @throw GUARDRAIL-CONFIG-ERROR if a rule type is unknown
+        @throw GUARDRAIL-CONFIG-ERROR if a rule type, severity or direction is unknown
     */
     constructor(list<hash<GuardrailRuleConfig>> rule_configs,
             *hash<auto> global_options) {

@@ -34,6 +34,16 @@ public const GD_INPUT = "input";
 public const GD_OUTPUT = "output";
 public const GD_BOTH = "both";
 
+#! The valid severities of rules and violations
+/** @since QoreGuardrails 1.0
+*/
+public const GuardrailSeverities = (GS_WARNING, GS_HIGH, GS_CRITICAL);
+
+#! The valid rule directions
+/** @since QoreGuardrails 1.0
+*/
+public const GuardrailDirections = (GD_INPUT, GD_OUTPUT, GD_BOTH);
+
 #! A single guardrail violation
 public hashdecl GuardrailViolation {
     #! Rule name that triggered this violation
@@ -108,16 +118,17 @@ public hashdecl RuleTypeInfo {
 #! Configuration for a single guardrail rule
 public hashdecl GuardrailRuleConfig {
     #! Rule type: "pii", "prompt_injection", "topic_restriction", "output_format",
-    #! "toxicity", "hallucination"
+    #! "toxicity", "hallucination", "action_intent", "task_policy", "grounding"
     string type;
     #! Whether this rule is enabled
     bool enabled = True;
-    #! Severity for violations from this rule
+    #! Severity for violations from this rule: one of @ref GuardrailSeverities (@ref GS_WARNING, @ref GS_HIGH,
+    #! @ref GS_CRITICAL)
     string severity = GS_HIGH;
     #! Rule-specific parameters
     *hash<auto> params;
-    #! When to evaluate: "input", "output", or "both"; if not set, uses the
-    #! rule's default (e.g., prompt_injection defaults to "input")
+    #! When to evaluate: one of @ref GuardrailDirections (@ref GD_INPUT, @ref GD_OUTPUT, @ref GD_BOTH); if not
+    #! set, uses the rule's default (e.g., prompt_injection defaults to @ref GD_INPUT)
     *string direction;
     #! If True, LLM/ONNX errors cause the rule to FAIL instead of pass;
     #! use this for high-security deployments where silent pass-through is
@@ -148,7 +159,15 @@ public class AbstractGuardrailRule {
     }
 
     #! Creates the rule with the given severity
+    /** @param severity one of @ref GuardrailSeverities
+
+        @throw GUARDRAIL-CONFIG-ERROR the severity is not one of @ref GuardrailSeverities
+    */
     constructor(string severity = GS_HIGH) {
+        if (!inlist(severity, GuardrailSeverities)) {
+            throw "GUARDRAIL-CONFIG-ERROR", sprintf("unknown severity %y; expected: %s", severity,
+                GuardrailSeverities.join(", "));
+        }
         self.severity = severity;
     }
 
@@ -207,9 +226,17 @@ public class AbstractGuardrailRule {
     }
 
     #! Sets the direction override from config
-    /** @param direction "input", "output", "both", or NOTHING for class default
+    /** A direction that is not valid is an error, as the rule would never run otherwise
+
+        @param direction one of @ref GuardrailDirections, or NOTHING for the class default
+
+        @throw GUARDRAIL-CONFIG-ERROR the direction is not one of @ref GuardrailDirections
     */
     setDirection(*string direction) {
+        if (exists direction && !inlist(direction, GuardrailDirections)) {
+            throw "GUARDRAIL-CONFIG-ERROR", sprintf("unknown direction %y; expected: %s", direction,
+                GuardrailDirections.join(", "));
+        }
         direction_override = direction;
     }
 

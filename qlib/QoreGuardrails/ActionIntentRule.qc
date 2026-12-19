@@ -57,10 +57,12 @@ public namespace QoreGuardrails {
     @par Example
     @code{.py}
 GuardrailEngine engine((
-    <GuardrailRuleConfig>{"type": "action_intent", "severity": "high",
-        "params": {"block_intents": ("confirmation-required",)}},
-), {"llm_config": <LlmBackendConfig>{"mode": "http", "url": "...",
-    "model": "gpt-4o-mini"}});
+    <GuardrailRuleConfig>{
+        "type": "action_intent",
+        "severity": GS_HIGH,
+        "params": {"block_intents": ("confirmation-required",)},
+    },
+), {"llm_config": <LlmBackendConfig>{"mode": "http", "url": "...", "model": "gpt-4o-mini"}});
 hash<GuardrailResult> r = engine.evaluateInput(
     "should I delete the broken workflow?");
 # r.passed == False; r.violations[0].metadata.intent == "confirmation-required"
