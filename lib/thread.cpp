@@ -3350,6 +3350,20 @@ bool qore_thread_has_no_type_epoch() {
     return td && !td->type_epoch.load(std::memory_order_relaxed);
 }
 
+QoreDbgNoTypeEpochHelper::QoreDbgNoTypeEpochHelper() noexcept {
+    ThreadData* td = thread_data.get();
+    if (td && td->type_epoch.load(std::memory_order_relaxed)) {
+        td->type_epoch.store(0, std::memory_order_seq_cst);
+        slot = &td->type_epoch;
+    }
+}
+
+QoreDbgNoTypeEpochHelper::~QoreDbgNoTypeEpochHelper() noexcept {
+    if (slot) {
+        qore_publish_type_epoch(*slot);
+    }
+}
+
 //! signals the entries of threads into the builtin waits (see dbg_type_wait_entered())
 // never destroyed: code run at exit can use it (qore#8458)
 static QoreNeverDestroyed<std::mutex> qore_type_wait_entry_lock_storage;

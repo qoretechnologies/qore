@@ -6693,6 +6693,21 @@ DLLLOCAL unsigned qore_type_unsafe_frames();
 //! Returns true if the current thread has thread data and publishes no epoch of type retirement (issue #6419)
 DLLLOCAL bool qore_thread_has_no_type_epoch();
 
+//! Temporarily clears the calling thread's published type retirement epoch without entering a quiescent wait
+//! (debug builds only, for dbg_type_delete_quiescent() simulating deletion from a thread outside Qore code;
+//! issue #8442, qore#8758)
+class QoreDbgNoTypeEpochHelper {
+public:
+    DLLLOCAL QoreDbgNoTypeEpochHelper() noexcept;
+    DLLLOCAL ~QoreDbgNoTypeEpochHelper() noexcept;
+
+    QoreDbgNoTypeEpochHelper(const QoreDbgNoTypeEpochHelper&) = delete;
+    QoreDbgNoTypeEpochHelper& operator=(const QoreDbgNoTypeEpochHelper&) = delete;
+
+private:
+    std::atomic<uint64_t>* slot = nullptr;
+};
+
 //! Waits until the thread \a tid has entered \a count builtin waits (QoreTypeQuiescentWaitHelper) or the timeout
 //! has passed; returns true in the first case (debug builds, for the tests of issue #6419)
 DLLLOCAL bool qore_type_dbg_wait_entered(int tid, int64 count, int64 timeout_ms);
