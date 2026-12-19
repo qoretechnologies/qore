@@ -23,6 +23,22 @@ borrower's own Program.  A helper that cannot push refuses the call (`outOfMemor
 module code created is entered for a caller (qore#8703, `design/sandbox-provenance.md`): its records are the same
 records, so every check below that reads them applies to the code of such a Program too.
 
+The code of a module-created Program that runs for a restricted caller (entered through a method or the destructor of
+one of its objects, a closure or a call reference of its code) so gets every refusal of a lent call: a builtin of the
+DEBUGGER domain unless every borrower allows the debugger, the `ProgramControl` and `DebugProgram` operations (also by
+module code that it calls), a child Program of its own Program (`qore_lent_call_check_child_program()`), an object of
+one of its own classes by name or from data (`create_object()`, deserialization: `CREATE-OBJECT-ERROR`) and an import
+from it, and a reference that its code makes by name (`get_call_reference()`) carries the record, so it answers for the
+caller also when trusted code calls it later.  This fails closed on purpose: the module keeps the Program for all of
+its callers, and its code that runs for a restricted caller is that caller's call, so a child, an object, an import or
+a debugger that it made would answer for the module's Program outside of the call, which a record cannot follow.  A
+module whose Program does these things only for its own purposes (a child of its Program, objects of its classes by
+name) gets the refusals while it serves a restricted caller; exempting a module-created Program from the object, child
+and import refusals (as module code is exempt) is a possible follow-up.  A record decision made while a carried
+record could not be pushed (`lent_program_info_failed`) takes the slow path of `qore_lent_call_needs_record()`, which
+records the call without a borrower (fails closed), not its fast path for trusted code, which assumes that no record
+applies.
+
 The host attestation's walk of the chain (`qore_walk_call_chain()`, `design/host-attestation.md`) counts each record's
 target and borrower as frames and fails while `lent_program_info_failed` is not 0: `HostAttestation::check()` answers
 for the borrower inside a lent call, also in trusted code that a carried reference runs; the records must stay frames
@@ -175,3 +191,8 @@ of the walk.
 - `examples/test/qore/security/reflection-sandboxed-override.qtest`: the reflection API (qore#8670)
 - `examples/test/qore/security/lent-program-callables.qtest`: the callables and timers that builtins make in a lent
   call, the hand-outs and the fail-closed paths (qore#8690)
+- `examples/test/qore/security/lent-program-imports.qtest`: imports, child Programs, the DEBUGGER domain and the
+  `ProgramControl` operations in a lent call, and their fail-closed paths (qore#8782)
+- `examples/test/qore/security/module-created-program-lent.qtest`: the code of a module-created Program for a restricted
+  caller (qore#8703), the refusals of a lent call there, and a record decided while a carried record could not be
+  pushed (qore#8782)

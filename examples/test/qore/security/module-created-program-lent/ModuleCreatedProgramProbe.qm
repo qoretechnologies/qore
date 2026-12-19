@@ -72,6 +72,86 @@ public namespace ModuleCreatedProgramProbe {
         "sub setDtor(string kind, string target) { dtor_kind = kind; dtor_target = target; last_dtor = NOTHING; }\n"
         "sub clearDtor() { dtor_kind = \"\"; dtor_target = \"\"; }\n";
 
+    #! the code of a Program that module code created, with the debugger, for the operations that a lent Program call
+    #! refuses (qore#8782): each operation says what it made or the error that refused it; "control" asks the module's
+    #! helper object to read a global variable of another Program with a ProgramControl, "callref" keeps a reference
+    #! made by name for the caller to call later
+    const LentOpsSource = "%modern\n"
+        "our *object helper;\n"
+        "our *code last_ref;\n"
+        "class Ser inherits Serializable {\n"
+        "    public { string v = \"ser-value\"; }\n"
+        "}\n"
+        "class Ops {\n"
+        "    string op(string name) { return Ops::run(name); }\n"
+        "    static string run(string name) {\n"
+        "        try {\n"
+        "            if (name == \"debugger\") {\n"
+        "                return ProgramControl::getProgram().getProgramId() > 0 ? \"debugger\" : \"none\";\n"
+        "            }\n"
+        "            if (name == \"control\") {\n"
+        "                object h = helper;\n"
+        "                return h.targetGlobal();\n"
+        "            }\n"
+        "            if (name == \"child\") {\n"
+        "                Program c(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);\n"
+        "                return c.getProgramId() > 0 ? \"made\" : \"none\";\n"
+        "            }\n"
+        "            if (name == \"independent\") {\n"
+        "                Program c(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION, True);\n"
+        "                return c.getProgramId() > 0 ? \"made\" : \"none\";\n"
+        "            }\n"
+        "            if (name == \"create_object\") {\n"
+        "                object o = create_object(\"Ser\");\n"
+        "                return o.v;\n"
+        "            }\n"
+        "            if (name == \"deserialize\") {\n"
+        "                object o = Serializable::deserialize(Serializable::serialize(new Ser()));\n"
+        "                return o.v;\n"
+        "            }\n"
+        "            if (name == \"callref\") {\n"
+        "                last_ref = get_call_reference(\"probe\");\n"
+        "                return \"made\";\n"
+        "            }\n"
+        "            return \"unknown operation \" + name;\n"
+        "        } catch (hash<ExceptionInfo> ex) {\n"
+        "            return ex.err + (ex.desc =~ /functional domain: DEBUGGER\\b/ ? \" (DEBUGGER)\" : \"\");\n"
+        "        }\n"
+        "    }\n"
+        "}\n"
+        "string sub probe() {\n"
+        "    try { getuid(); return \"ALLOWED\"; } catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
+        "}\n"
+        "Ops sub mk() { return new Ops(); }\n"
+        "code sub mkc() { return string sub (string name) { return Ops::run(name); }; }\n"
+        "sub setHelper(object h) { helper = h; }\n"
+        "*code sub lastRef() { return last_ref; }\n"
+        "sub clearState() { remove last_ref; remove helper; }\n";
+
+    #! the code of the Program whose global variable the helper of the module reads with a ProgramControl
+    const LentOpsTargetSource = "%modern\n"
+        "our *string marker;\n"
+        "sub setMarker() { marker = \"target-marker\"; }\n";
+
+    our *Program g_lprog;
+    our *object g_lobj;
+    our *code g_lclo;
+    our *Program g_ltarget;
+
+    #! the module's helper that the code of the operations Program calls: its code is the module's, so the DEBUGGER
+    #! domain is not decided for it, but the operations on a ProgramControl are refused while a lent record applies
+    class LentOpsHelper {
+        string targetGlobal() {
+            ProgramControl pc = ProgramControl::resolveProgramId(g_ltarget.getProgramId());
+            try {
+                string v = pc.getGlobalVariable("marker");
+                return v;
+            } catch (hash<ExceptionInfo> ex) {
+                return "getGlobalVariable: " + ex.err;
+            }
+        }
+    }
+
     our *Program g_pprog;
     our *object g_pobj;
     our *code g_pclo;
@@ -112,6 +192,41 @@ public namespace ModuleCreatedProgramProbe {
             c.parse(DeepSource, "control");
             g_ctl_obj = cast<object>(c.callFunction("mk"));
             g_ctl_prog = c;
+        }
+
+        #! creates the Program of the operations that a lent call refuses, with the debugger, an object and a closure of
+        #! its code, and the Program whose global variable the module's helper reads (qore#8782)
+        static initOps(ExecMode mode) {
+            if (g_lprog) {
+                return;
+            }
+            Program t(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);
+            t.setExecMode(mode);
+            t.parse(LentOpsTargetSource, "ops target");
+            t.callFunction("setMarker");
+            g_ltarget = t;
+            Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION | PO_ALLOW_DEBUGGER);
+            p.setExecMode(mode);
+            p.parse(LentOpsSource, "ops");
+            p.callFunction("setHelper", new LentOpsHelper());
+            g_lobj = cast<object>(p.callFunction("mk"));
+            g_lclo = p.callFunction("mkc");
+            g_lprog = p;
+        }
+
+        #! runs the operation \a name in the code of the operations Program, entered through a method of its object
+        static string opsMethod(string name) {
+            return g_lobj.op(name);
+        }
+
+        #! runs the operation \a name in the code of the operations Program, entered through its closure
+        static string opsClosure(string name) {
+            return g_lclo(name);
+        }
+
+        #! the reference that the last "callref" operation made by name in the code of the operations Program
+        static code opsLastRef() {
+            return g_lprog.callFunction("lastRef");
         }
 
         #! a call of a method of the object of the child that the module made with a ProgramControl
@@ -219,6 +334,14 @@ public namespace ModuleCreatedProgramProbe {
 
         #! releases the objects and the closure before the Program that owns their code
         static cleanup() {
+            if (g_lprog) {
+                # the reference and the helper that the Program's globals hold are released before the Program
+                g_lprog.callFunction("clearState");
+            }
+            remove g_lclo;
+            remove g_lobj;
+            remove g_lprog;
+            remove g_ltarget;
             remove g_ctl_obj;
             remove g_ctl_prog;
             remove g_nested;

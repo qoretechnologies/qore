@@ -15686,6 +15686,7 @@ static QORE_INTERN_ALWAYS_INLINE bool qore_lent_call_needs_record(ThreadData* t,
         if (cur && !qore_program_is_module_inline(cur) && !t->runtime_po_state.caller_restrictions
                 && !t->runtime_po_state.code_pgm && !t->sandbox_provenance && t->capability_frames.empty()
                 && t->sandbox_policy_barrier_ctx.empty() && t->lent_program_info.empty()
+                && !t->lent_program_info_failed
                 && !qore_program_private::getParseOptions(*cur).hasAny(QoreParseOptions(PO_NO_EXTERNAL_INFO))) {
             // the predicate above is a copy of what qore_caller_may_read_external_info() decides for such code
             assert(qore_caller_may_read_external_info());
