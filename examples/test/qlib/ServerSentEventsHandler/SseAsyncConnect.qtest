@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires DataProvider
@@ -56,6 +57,9 @@ class RecordingBlockingHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         if (cx.raw_path == "/block") {
             entered.push(True);
             # bounded so that a failing test cannot leave the server thread blocked forever

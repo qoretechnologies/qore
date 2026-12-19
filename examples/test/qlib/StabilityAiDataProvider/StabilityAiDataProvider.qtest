@@ -2,6 +2,7 @@
 # Copyright 2026 Qore Technologies, s.r.o. SPDX-License-Identifier: MIT
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires StabilityAiDataProvider
 %requires HttpServer
@@ -13,6 +14,9 @@ const Png = parse_base64_string("iVBORw0KGgoAAAANSUhEUgAAAEAAAABACAYAAACqaXHeAAA
 class CompatibilityHandler inherits AbstractHttpRequestHandler {
     public { hash<auto> last; }
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         last = {"path": cx.raw_path, "headers": hdr, "body": body.toString("ISO-8859-1")};
         return makeResponse({"Content-Type": "image/png", "Seed": "0", "Finish-Reason": "SUCCESS"}, 200, Png);
     }

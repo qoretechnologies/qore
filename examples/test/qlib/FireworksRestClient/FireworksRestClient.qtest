@@ -5,6 +5,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires json
 %requires Util
 %requires QUnit
@@ -32,6 +33,9 @@ class FireworksWireHandler inherits AbstractHttpRequestHandler {
     }
 
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         AutoLock al(mutex);
         request = hdr;
         request.body = body.val() ? parse_json(body) : NOTHING;

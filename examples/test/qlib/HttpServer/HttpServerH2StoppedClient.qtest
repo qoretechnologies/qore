@@ -10,6 +10,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires HttpServerUtil
@@ -53,6 +54,9 @@ class FileBodyHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         received.push(True);
         return makeResponse(200, new FileInputStream(path), {"Content-Type": "application/octet-stream"});
     }

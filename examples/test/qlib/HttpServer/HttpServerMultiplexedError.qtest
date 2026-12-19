@@ -4,6 +4,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Logger
 %requires QUnit
 %requires HttpClientIo
@@ -27,6 +28,9 @@ class ErrorHandler inherits AbstractHttpRequestHandler {
 
     hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
             *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         if (cx.raw_path == "/ok") {
             return <HttpResponseInfo>{"code": 200, "body": "ok", "hdr": {"Content-Type": "text/plain"}};
         }

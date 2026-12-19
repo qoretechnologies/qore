@@ -42,6 +42,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 
 %exec-class HttpClientBufferedDuplexTest
@@ -238,7 +239,7 @@ class BufferedDuplexPeer {
         try {
             foreach hash<PeerPlan> plan in (plans) {
                 if (!conn) {
-                    conn = listener.accept(PeerTimeout);
+                    conn = TestConnectionCount::acceptOwn(listener, PeerTimeout);
                     conn.setNoDelay(True);
                     if (tls) {
                         conn.upgradeServerToSSL();

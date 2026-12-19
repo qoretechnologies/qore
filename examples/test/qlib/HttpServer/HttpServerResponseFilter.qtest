@@ -845,6 +845,9 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
     private static code refuseAll(*Counter calls) {
         return hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                 *HttpServer::AbstractHttpRequestHandler h) {
+            if (TestConnectionCount::foreignTcpRequest(cx)) {
+                return rv;
+            }
             if (calls) {
                 calls.inc();
             }
@@ -927,6 +930,9 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         Counter calls(0);
         hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                 *HttpServer::AbstractHttpRequestHandler h) {
+            if (TestConnectionCount::foreignTcpRequest(cx)) {
+                return rv;
+            }
             calls.inc();
             return rv;
         });
@@ -1019,6 +1025,9 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         Queue seen();
         hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                 *HttpServer::AbstractHttpRequestHandler h) {
+            if (TestConnectionCount::foreignTcpRequest(cx)) {
+                return rv;
+            }
             seen.push({"path": cx.raw_path, "method": hdr.method, "code": rv."code", "same": h === handler});
             return rv;
         });
@@ -1066,6 +1075,9 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         Counter calls(0);
         hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                 *HttpServer::AbstractHttpRequestHandler h) {
+            if (TestConnectionCount::foreignTcpRequest(cx)) {
+                return rv;
+            }
             calls.inc();
             return rv;
         });
@@ -1166,6 +1178,9 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         Queue seen();
         hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                 *HttpServer::AbstractHttpRequestHandler h) {
+            if (TestConnectionCount::foreignTcpRequest(cx)) {
+                return rv;
+            }
             seen.push({"code": rv."code", "handler": exists h});
             return rv;
         });
@@ -1269,6 +1284,9 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         bool refuse = True;
         hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                 *HttpServer::AbstractHttpRequestHandler h) {
+            if (TestConnectionCount::foreignTcpRequest(cx)) {
+                return rv;
+            }
             seen.push({"code": rv."code", "body": rv.body, "same": h === handler});
             if (refuse) {
                 throw "FILTER-REFUSED", "refused";
@@ -1570,6 +1588,9 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         Queue seen();
         hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                 *HttpServer::AbstractHttpRequestHandler h) {
+            if (TestConnectionCount::foreignTcpRequest(cx)) {
+                return rv;
+            }
             seen.push(bodyStr(rv.body));
             throw "FILTER-REFUSED", "refused";
         });
@@ -1645,6 +1666,9 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
             Queue seen();
             hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                     *HttpServer::AbstractHttpRequestHandler h) {
+                if (TestConnectionCount::foreignTcpRequest(cx)) {
+                    return rv;
+                }
                 seen.push(bodyStr(rv.body));
                 throw "FILTER-REFUSED", "refused";
             });
@@ -1809,6 +1833,9 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
             Counter calls(0);
             hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                     *HttpServer::AbstractHttpRequestHandler h) {
+                if (TestConnectionCount::foreignTcpRequest(cx)) {
+                    return rv;
+                }
                 calls.inc();
                 return rv;
             });
@@ -1865,6 +1892,9 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
             # the host accepts event streams only
             hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                     *HttpServer::AbstractHttpRequestHandler h) {
+                if (TestConnectionCount::foreignTcpRequest(cx)) {
+                    return rv;
+                }
                 calls.inc();
                 if ((rv.hdr."Content-Type" ?? "") =~ /event-stream/) {
                     return rv;
@@ -1934,6 +1964,9 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
             Counter calls(0);
             hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                     *HttpServer::AbstractHttpRequestHandler h) {
+                if (TestConnectionCount::foreignTcpRequest(cx)) {
+                    return rv;
+                }
                 calls.inc();
                 return rv;
             });
@@ -2097,6 +2130,9 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         Counter calls(0);
         hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                 *HttpServer::AbstractHttpRequestHandler h) {
+            if (TestConnectionCount::foreignTcpRequest(cx)) {
+                return rv;
+            }
             calls.inc();
             return rv;
         });
@@ -2210,6 +2246,9 @@ class HttpServerResponseFilterTest inherits QUnit::Test {
         FilterTestSource wrapper("wrapped-" + proto);
         hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                 *HttpServer::AbstractHttpRequestHandler h) {
+            if (TestConnectionCount::foreignTcpRequest(cx)) {
+                return rv;
+            }
             calls.inc();
             if (rv.sse_source) {
                 rv.sse_source.stop();

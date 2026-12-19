@@ -28,6 +28,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Util
 %requires Mime
@@ -109,6 +110,9 @@ class BinaryHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         last_body = body;
         # echo the request body back when one is sent, otherwise serve a fixed binary payload
         return makeResponse(200, body.val() ? binary(body) : <cafebabe0102030405>, {

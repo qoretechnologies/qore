@@ -4,6 +4,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires RestClientIo
 %exec-class RestClientIoCancelSubmitTest
@@ -69,7 +70,7 @@ class HoldingServer {
         on_exit running.dec();
         Socket conn;
         try {
-            conn = listener.accept(60s);
+            conn = TestConnectionCount::acceptOwn(listener, 60s);
         } catch (hash<ExceptionInfo> ex) {
             requests.push(NOTHING);
             closed.push({"closed": False, "error": ex.err + ": " + ex.desc});

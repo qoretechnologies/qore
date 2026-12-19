@@ -727,6 +727,9 @@ class HeaderCaptureHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         last_hdr = hdr;
         # the tests check the requests only: the response is JSON, which every client can decode, so that they need
         # no xml module

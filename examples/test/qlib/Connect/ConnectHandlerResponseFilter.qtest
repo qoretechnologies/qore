@@ -5,6 +5,7 @@
 %modern
 %no-child-restrictions
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Logger
 %requires HttpServerUtil
@@ -163,6 +164,9 @@ code sub grpc_method() {
         Queue codes();
         t.hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr, hash<HttpResponseInfo> rv,
                 *HttpServer::AbstractHttpRequestHandler h) {
+            if (TestConnectionCount::foreignTcpRequest(cx)) {
+                return rv;
+            }
             calls.inc();
             codes.push(rv.code);
             throw "FILTER-REFUSED", "refused";
@@ -241,6 +245,9 @@ code sub grpc_method() {
             Counter calls(0);
             t.hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr,
                     hash<HttpResponseInfo> rv, *HttpServer::AbstractHttpRequestHandler h) {
+                if (TestConnectionCount::foreignTcpRequest(cx)) {
+                    return rv;
+                }
                 calls.inc();
                 throw "FILTER-REFUSED", "refused";
             });
@@ -299,6 +306,9 @@ code sub grpc_method() {
                 if (trusted) {
                     t.hs.setResponseFilter(hash<HttpResponseInfo> sub (hash<auto> cx, hash<auto> hdr,
                             hash<HttpResponseInfo> rv, *HttpServer::AbstractHttpRequestHandler h) {
+                        if (TestConnectionCount::foreignTcpRequest(cx)) {
+                            return rv;
+                        }
                         calls.inc();
                         return rv;
                     });

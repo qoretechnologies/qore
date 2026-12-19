@@ -6,6 +6,7 @@
 
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires json
 %requires Util
 %requires QUnit
@@ -33,6 +34,9 @@ class FakeAzureHandler inherits AbstractHttpRequestHandler {
         *hash<auto> last_body;
     }
     hash handleRequest(hash cx, hash hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         last_path = cx.raw_path;
         last_api_key_header = hdr."api-key" ?? "";
         last_authorization = hdr."authorization" ?? "";

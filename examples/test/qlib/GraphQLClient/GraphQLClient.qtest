@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires Logger
 %requires QUnit
@@ -45,6 +46,9 @@ class TestGraphQLClient inherits RestClient::RestClient, GraphQLClient::GraphQLC
 */
 class StubGraphQLHandler inherits HttpServer::AbstractHttpRequestHandler {
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         hash<auto> req = body.val() ? parse_json(body.toString()) : {};
         *string mode = req.variables.mode;
         hash<auto> envelope;

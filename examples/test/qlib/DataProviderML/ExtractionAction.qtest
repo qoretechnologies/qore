@@ -5,6 +5,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires FsUtil
 %requires HttpServer
@@ -24,6 +25,9 @@ class ShipmentModel inherits AbstractHttpRequestHandler {
     }
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         hash<auto> request = parse_json(body.typeCode() == NT_BINARY ? body.toString() : body);
         requests.push(request.tools[0].function);
         string text = request.messages[-1].content;
