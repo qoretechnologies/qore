@@ -12,6 +12,15 @@
 
 %exec-class QoreCodeFormatTest
 
+#! Gives the tests the formatter's check of the comments of an emitted text
+class CommentCheckFormatter inherits CodeFormatter {
+    #! Formats the source, then returns True if a comment of the range is not exactly once in the text
+    bool losesCommentAfterFormat(string source, hash<auto> loc, string text) {
+        format(source);
+        return losesComment(loc, text);
+    }
+}
+
 class QoreCodeFormatTest inherits QUnit::Test {
     constructor() : Test("QoreCodeFormatTest", "1.0", ARGV) {
         addTestCase("basic formatting", \testBasicFormatting());
@@ -94,6 +103,7 @@ class QoreCodeFormatTest inherits QUnit::Test {
         addTestCase("comments in expressions", \testCommentsInExpressions());
         addTestCase("code is kept", \testCodeKept());
         addTestCase("formatted code parses as the source does", \testCodeParsesAsWritten());
+        addTestCase("a comment must be in the emitted text exactly once", \testCommentEmittedOnce());
 
         set_return_value(main());
     }
@@ -2381,6 +2391,20 @@ class Sub inherits Base {
     # each row's output must parse with Qore's parser to the same code (qore#9531): varargs, operator grouping,
     # typed hashes, case regex operators, directives in comments, comments between operands and long constructor
     # headers
+    testCommentEmittedOnce() {
+        string src = "sub f() {\n    g(1, #c\n        2);\n}\n";
+        # the whole source, with 0-based lines and columns
+        hash<auto> loc = {"start_line": 0, "start_column": 0, "end_line": 3, "end_column": 1};
+        CommentCheckFormatter fmt();
+        assertFalse(fmt.losesCommentAfterFormat(src, loc, "g(1, # c\n    2);"), "once, normalized");
+        assertFalse(fmt.losesCommentAfterFormat(src, loc, "g(1, #c\n    2);"), "once, as written");
+        assertTrue(fmt.losesCommentAfterFormat(src, loc, "g(1, 2);"), "not emitted");
+        assertTrue(fmt.losesCommentAfterFormat(src, loc, "g(1, # c\n    # c\n    2);"), "emitted twice");
+        assertTrue(fmt.losesCommentAfterFormat(src, loc, "g(1, #c\n    # c\n    2);"), "emitted twice, in both forms");
+        assertTrue(fmt.losesCommentAfterFormat(src, loc, "g(1, # cd\n    2);"), "only a longer comment");
+        assertTrue(fmt.losesCommentAfterFormat(src, loc, "g(\"# c\", 1, 2);"), "only in a string");
+    }
+
     testCodeParsesAsWritten() {
         checkFormat("varargs", "sub f(string a, ...) {
 }
@@ -2617,6 +2641,59 @@ class C {
     printf(\"%s %s\", # arg
         {\"a\": 1, # arg
             \"b\": 2}, \"c\");
+}
+");
+        checkFormat("comment without a space in a literal that is formatted", "sub f() {
+    printf(\"%s\", {\"a\": 1, #d
+        \"b\": 2});
+}
+", "sub f() {
+    printf(\"%s\", {
+        \"a\": 1, # d
+        \"b\": 2,
+    });
+}
+");
+        checkFormat("comment whose text starts a longer comment", "sub f() {
+    printf(\"%s %s\", # arg
+        {\"a\": 1, #argument
+            \"b\": 2}, \"c\");
+}
+", "sub f() {
+    printf(\"%s %s\", # arg
+        {\"a\": 1, #argument
+            \"b\": 2}, \"c\");
+}
+");
+        checkFormat("comment whose text starts a longer comment with a space", "sub f() {
+    printf(\"%s %s\", # arg
+        {\"a\": 1, #arg more
+            \"b\": 2}, \"c\");
+}
+", "sub f() {
+    printf(\"%s %s\", # arg
+        {\"a\": 1, #arg more
+            \"b\": 2}, \"c\");
+}
+");
+        checkFormat("comments with the same text with and without a space", "sub f() {
+    printf(\"%s %s\", #arg
+        {\"a\": 1, # arg
+            \"b\": 2}, \"c\");
+}
+", "sub f() {
+    printf(\"%s %s\", #arg
+        {\"a\": 1, # arg
+            \"b\": 2}, \"c\");
+}
+");
+        checkFormat("comment text also in a regular expression", "sub f(string s) {
+    bool b = (s =~ /# x/ # x
+        && s =~ /y/);
+}
+", "sub f(string s) {
+    bool b = (s =~ /# x/ # x
+        && s =~ /y/);
 }
 ");
         checkFormat("discard statements", "sub g(string s) {

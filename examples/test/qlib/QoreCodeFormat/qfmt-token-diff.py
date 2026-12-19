@@ -28,6 +28,10 @@
 #   ANGLE-SPACE             the same after another word (ex: a comparison "a<b" -> "a < b")
 #   SEMICOLON-ADDED         only ";" were added (an empty statement)
 #   SEMICOLON-REMOVED       only ";" were removed
+#   COMMENT-LOST            a comment of the original is not in the formatted file: the comments are compared by their
+#                           text, with a space after the "#" or "#!" of a line comment and without the indentation of
+#                           the lines of a block comment, as the formatter writes them, and by number
+#   COMMENT-DUPLICATED      the formatted file has a comment more often than the original (compared the same way)
 #   OTHER                   anything else
 # Trailing commas that do not change the code (before "}" and "]", and before ")" in a group of several elements)
 # are left out of the diff; a file whose number of them changed gets TRAILING-COMMA-DROPPED or TRAILING-COMMA-ADDED
@@ -40,6 +44,7 @@
 # prints one line per file and class of change: "<class>\t<file>\t<number of changes>\t<first change in context>"
 # (sorted by the caller), and exits 0
 
+import collections
 import difflib
 import multiprocessing
 import re
@@ -164,7 +169,21 @@ def lex_regex(src: str, i: int) -> tuple:
     return j, ("" if prefix == "m" else prefix) + body + opts
 
 
-def tokenize(src: str) -> list:
+def normalize_comment(text: str) -> str:
+    """returns the text of a comment as the formatter may write it"""
+    if text.startswith("/*"):
+        # the lines of a block comment are reindented with the code
+        return re.sub(r"[ \t]+\n", "\n", re.sub(r"\n[ \t]*", "\n", text))
+    text = text.rstrip()
+    if re.match(r"#[^!\s]", text):
+        return "# " + text[1:]
+    if re.match(r"#![^\s]", text):
+        return "#! " + text[2:]
+    return text
+
+
+def tokenize(src: str, comments: list = None) -> list:
+    """returns the code tokens of a source; its comments are appended to comments, if given, normalized"""
     toks = []
     i = 0
     n = len(src)
@@ -179,14 +198,19 @@ def tokenize(src: str) -> list:
             i += 1
             continue
         if c == "#":
+            j = i
             while i < n and src[i] != "\n":
                 i += 1
+            if comments is not None:
+                comments.append(normalize_comment(src[j:i]))
             sp = True
             continue
         if src.startswith("/*", i):
             j = src.find("*/", i + 2)
             j = n if j < 0 else j + 2
             line += src.count("\n", i, j)
+            if comments is not None:
+                comments.append(normalize_comment(src[i:j]))
             i = j
             sp = True
             continue
@@ -446,9 +470,23 @@ def strip_braces(toks: list) -> list:
 
 def compare(orig: str, fmt: str) -> list:
     """returns a list of (class, number of changes, first context) for the classes of the changes, empty if none"""
-    a = normalize(tokenize(orig))
-    b = normalize(tokenize(fmt))
+    comments_a = []
+    comments_b = []
+    a = normalize(tokenize(orig, comments_a))
+    b = normalize(tokenize(fmt, comments_b))
     found = {}
+    # a comment is kept if the formatted file has at least as many comments with its text
+    have = collections.Counter(comments_b)
+    lost = collections.Counter(comments_a) - have
+    if lost:
+        first = min(lost, key=comments_a.index)
+        found["COMMENT-LOST"] = [sum(lost.values()), "(%d of %d) %s" % (lost[first], lost[first] + have[first],
+                                                                       first[:80])]
+    extra = collections.Counter(comments_b) - collections.Counter(comments_a)
+    if extra:
+        first = min(extra, key=comments_b.index)
+        found["COMMENT-DUPLICATED"] = [sum(extra.values()), "(%d more than %d) %s" % (
+            extra[first], have[first] - extra[first], first[:80])]
     # braces are compared by number only: the formatter adds braces around the bodies of statements
     na = sum(1 for t in a if t.text in ("{", "}"))
     nb = sum(1 for t in b if t.text in ("{", "}"))

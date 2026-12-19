@@ -392,6 +392,12 @@ public class CodeFormatter {
         #! All comments sorted by location
         list<hash<CommentInfo>> allComments;
 
+        #! The last text whose comments @ref getEmittedComments() read
+        *string emittedCommentsText;
+
+        #! The comments of @ref emittedCommentsText: the number of each, by normalized text
+        hash<string, int> emittedComments;
+
         #! Index tracking which comments have been emitted
         int nextCommentIdx = 0;
 
@@ -830,13 +836,18 @@ public class CodeFormatter {
 
     #! Returns the text of a comment, with a space after the \c # or \c #! of a line comment
     private static string getCommentText(hash<CommentInfo> c) {
-        string text = c.text;
-        if (c.kind == ACK_Line || c.kind == ACK_DocLine) {
-            if (text =~ /^#[^!\s]/ && text != "#") {
-                text = "# " + text.substr(1);
-            } else if (text =~ /^#![^\s]/) {
-                text = "#! " + text.substr(2);
-            }
+        return (c.kind == ACK_Line || c.kind == ACK_DocLine) ? normalizeCommentText(c.text) : c.text;
+    }
+
+    #! Returns the text of a comment with a space after the \c # or \c #! of a line comment
+    /** The text of a block comment, which starts with \c /\*, is returned as it is
+    */
+    private static string normalizeCommentText(string text) {
+        if (text =~ /^#[^!\s]/) {
+            return "# " + text.substr(1);
+        }
+        if (text =~ /^#![^\s]/) {
+            return "#! " + text.substr(2);
         }
         return text;
     }
@@ -2868,8 +2879,6 @@ public class CodeFormatter {
         if (!exists node.loc || !allComments || text !~ /#|\/\*/) {
             return;
         }
-        # the source of the range, read when a comment is in it
-        *string src;
         foreach hash<CommentInfo> c in (allComments) {
             # comment lines and columns are 1-based
             int line = c.loc.firstLine - 1;
@@ -2879,7 +2888,7 @@ public class CodeFormatter {
             }
             if (posInRange(line, col, node.loc.start_line, node.loc.start_column, node.loc.end_line,
                     node.loc.end_column)
-                    && keepsComment(c, node.loc, src ?? (src = extractSourceText(node.loc)), text)) {
+                    && keepsComment(c, node.loc, text, False)) {
                 exprComments{commentKey(c)} = True;
             }
         }
@@ -2909,13 +2918,11 @@ public class CodeFormatter {
         return lo;
     }
 
-    #! Returns True if a comment in the range is not in the text that was emitted for it
+    #! Returns True if a comment in the range is not in the text that was emitted for it exactly once
     private bool losesComment(hash<auto> loc, string text) {
         if (!allComments) {
             return False;
         }
-        # the source of the range, read when a comment is in it
-        *string src;
         for (int i = firstCommentAt(loc.start_line, loc.start_column); i < allComments.size(); ++i) {
             hash<CommentInfo> c = allComments[i];
             int line = c.loc.firstLine - 1;
@@ -2923,7 +2930,7 @@ public class CodeFormatter {
             if (line > loc.end_line || (line == loc.end_line && col >= loc.end_column)) {
                 break;
             }
-            if (!keepsComment(c, loc, src ?? (src = extractSourceText(loc)), text)) {
+            if (!keepsComment(c, loc, text, True)) {
                 return True;
             }
         }
@@ -2931,25 +2938,21 @@ public class CodeFormatter {
     }
 
     #! Returns True if the text emitted for a range of the source has a comment of the range
-    /** The text of a comment can also be in a string or in another comment of the range (<tt>"# foo" + # foo</tt>),
-        so the comment is in the emitted text only if its text is there as many times as in the source of the range:
-        the formatter keeps the code, so the other occurrences are emitted too.  A line comment may be emitted with
-        a space after its \c #, as @ref getCommentText() gives it.
+    /** The comments of the emitted text are read with the parser, so the text of a comment in a string, in a regular
+        expression or in another comment (<tt>"# foo" + # foo</tt>, <tt># arg</tt> beside <tt># argument</tt>) is not
+        taken for it.  A line comment may be emitted with a space after its \c #, as @ref getCommentText() gives it,
+        so comments are compared in that form, and by number.
 
         @param c the comment
         @param loc the range of the source
-        @param src the source text of the range
         @param text the text emitted for the range
+        @param exact True if the emitted text must have as many comments of that form as the range of the source
+        (each comment emitted exactly once), False if it must have at least as many (the comment was emitted, maybe
+        also more than once)
     */
-    private bool keepsComment(hash<CommentInfo> c, hash<auto> loc, string src, string text) {
-        if (countText(text, c.text) >= countText(src, c.text)) {
-            return True;
-        }
-        string normalized = getCommentText(c);
-        if (normalized == c.text) {
-            return False;
-        }
-        # each comment of the range with the same text may be emitted in the normalized form
+    private bool keepsComment(hash<CommentInfo> c, hash<auto> loc, string text, bool exact) {
+        string key = normalizeCommentText(c.text);
+        # the comments of the range with the same text, each of which must be emitted
         int comments = 0;
         for (int i = firstCommentAt(loc.start_line, loc.start_column); i < allComments.size(); ++i) {
             hash<CommentInfo> other = allComments[i];
@@ -2957,25 +2960,36 @@ public class CodeFormatter {
             if (line > loc.end_line || (line == loc.end_line && other.loc.firstCol - 1 >= loc.end_column)) {
                 break;
             }
-            if (other.text == c.text) {
+            if (normalizeCommentText(other.text) == key) {
                 ++comments;
             }
         }
-        return countText(text, normalized) >= countText(src, normalized) + comments;
+        int emitted = getEmittedComments(text){key} ?? 0;
+        return exact ? emitted == comments : emitted >= comments;
     }
 
-    #! Returns the number of times that a string is in a text, without overlaps
-    private static int countText(string text, string str) {
-        if (str == "") {
-            return 0;
+    #! Returns the comments of an emitted text: the number of each, by normalized text
+    /** The text is parsed only for this; the comments of the last text are kept, as the comments of one range are
+        checked one after the other
+    */
+    private hash<string, int> getEmittedComments(string text) {
+        if (text !== emittedCommentsText) {
+            hash<string, int> counts = {};
+            if (text =~ /#|\/\*/) {
+                AstParser parser();
+                parser.setConditionalParsing(False);
+                *AstTree tree = parser.parseString(text);
+                if (tree) {
+                    foreach hash<auto> comment in (tree.getComments()) {
+                        string key = normalizeCommentText(comment.text);
+                        counts{key} = (counts{key} ?? 0) + 1;
+                    }
+                }
+            }
+            emittedCommentsText = text;
+            emittedComments = counts;
         }
-        int count = 0;
-        int pos = text.find(str);
-        while (pos >= 0) {
-            ++count;
-            pos = text.find(str, pos + str.size());
-        }
-        return count;
+        return emittedComments;
     }
 
     #! Returns True if a parse directive is in a range of the source
