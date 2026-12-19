@@ -386,6 +386,13 @@ public namespace TestConnectionCount {
         return True;
     }
 
+    #! Filter unrelated loopback TCP connections before recording a request in a test handler.
+    /** HTTP/3 runs over UDP and a Unix socket has no TCP port. Neither has a TCP client to look up. */
+    public bool sub foreignTcpRequest(hash<auto> cx) {
+        return !cx."header-info".http3 && cx."socket-info".port
+            && !ownsClient(cx."peer-info", cx."socket-info");
+    }
+
     #! Check the reverse TCP connection of a live request or accepted socket, including a named child client.
     public bool sub ownsClient(hash<auto> peer, hash<auto> local, *int client_pid) {
         int pid = client_pid ?? getpid();

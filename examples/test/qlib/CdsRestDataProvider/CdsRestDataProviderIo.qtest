@@ -4,6 +4,7 @@
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires DataProvider
@@ -118,6 +119,9 @@ class DataverseHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         string path = hdr.path;
         {
             AutoLock al(lck);

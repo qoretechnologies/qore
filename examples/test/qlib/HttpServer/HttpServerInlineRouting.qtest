@@ -6,6 +6,7 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires HttpServer
 
@@ -38,6 +39,8 @@ class TestAuthenticator inherits AbstractAuthenticator {
 #! a handler that opts in to inline handling and answers with its tag and the way that the request reached it
 class ProbeHandler inherits AbstractHttpRequestHandler {
     public {
+        # An inline context need not contain the local socket address.
+        static string token = TestConnectionCount::makeToken();
         int inlined = 0;
         int served = 0;
         # False: the handler does not ask for inline handling, so every request that it gets takes the full path
@@ -57,11 +60,17 @@ class ProbeHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr{TestConnectionCount::TokenHeaderLower} != ProbeHandler::token) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         ++inlined;
         return <HttpResponseInfo>{"code": 200, "body": tag + ":inline"};
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (hdr{TestConnectionCount::TokenHeaderLower} != ProbeHandler::token) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         ++served;
         return <HttpResponseInfo>{"code": 200, "body": tag + ":full"};
     }
@@ -92,7 +101,8 @@ class HttpServerInlineRoutingTest inherits QUnit::Test {
         Socket c();
         c.connect("127.0.0.1:" + port, HangGuard);
         on_exit c.close();
-        c.send(sprintf("GET %s HTTP/1.1\r\nHost: localhost\r\n%s%s\r\n", target,
+        c.send(sprintf("GET %s HTTP/1.1\r\nHost: localhost\r\n%s: %s\r\n%s%s\r\n", target,
+            TestConnectionCount::TokenHeader, ProbeHandler::token,
             authorization ? sprintf("Authorization: %s\r\n", authorization) : "", fields));
         hash<auto> h = c.readHTTPHeader(HangGuard);
         int len = h."content-length".toInt();

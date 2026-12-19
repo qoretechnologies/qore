@@ -16,6 +16,8 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
+%requires ../../TestInterpreter.qm
 %requires QUnit
 %requires reflection
 %requires HttpClientIo
@@ -74,7 +76,7 @@ class UpgradeServer {
                 # the listener was closed by stop()
                 break;
             }
-            if (!s) {
+            if (!s || TestConnectionCount::rejectForeign(s)) {
                 continue;
             }
             running.inc();
@@ -129,6 +131,7 @@ class HttpClientIoLentSwitchedSocketTest inherits QUnit::Test {
 our object sh;
 our object conn;
 our object sock;
+our *object new_socket;
 
 #! takes over the socket of a request answered with 101 by the lent manager; returns the status code
 int sub take(HttpClientConnectionManager mgr, string url) {
@@ -164,9 +167,8 @@ string sub call(string what, int other_port) {
             case \"close\": sock.close(); break;
             case \"connect\": sock.connect(target, 20s); break;
             case \"connect a new socket\": {
-                object s = create_object(\"Qore::Socket\");
-                s.connect(target, 20s);
-                s.close();
+                new_socket = create_object(\"Qore::Socket\");
+                new_socket.connect(target, 20s);
                 break;
             }
             case \"call reference\": { code c = \\sock.connect(); c(target, 20s); break; }
@@ -238,10 +240,16 @@ hash<string, string> sub sweep(list<string> names) {
     }
 
     #! a listener that only the unrestricted borrower may reach
-    static Socket getOther() {
+    private Socket getOther() {
         Socket other();
         other.bind("127.0.0.1:0");
         other.listen();
+        # Queue a connection from another process ahead of a possible connection by the borrower.
+        string interpreter = replace(TestInterpreter::qore_interpreter(), "'", "'\\''");
+        int rc = system(sprintf("'%s' -e 'Socket s(); s.connect(\"127.0.0.1:%d\", 10s);'",
+            interpreter, other.getSocketInfo().port));
+        assertEq(0, rc, "foreign client connected");
+        assertTrue(other.isDataAvailable(Timeout), "foreign connection pending");
         return other;
     }
 
@@ -275,7 +283,7 @@ hash<string, string> sub sweep(list<string> names) {
         hash<string, string> sweep = p.callFunction("sweep", no_arg_methods);
         assertEq((map {$1: "INVALID-FUNCTION-ACCESS"}, no_arg_methods), sweep, "methods without arguments, " + mode);
         # nothing reached the other listener
-        assertEq(NOTHING, other.accept(0), "the other listener, " + mode);
+        assertFalse(TestConnectionCount::hasOwnPending(other), "the other listener, " + mode);
 
         # the switched stream is intact: the host speaks the new protocol on it
         Socket s = p.callFunction("getSocket");
@@ -306,7 +314,7 @@ hash<string, string> sub sweep(list<string> names) {
         foreach string what in (("connect a new socket", "call reference", "call_object_method", "connect")) {
             assertEq("NETWORK-ACCESS-DENIED", p.callFunction("call", what, other_port), what + ", " + mode);
         }
-        assertEq(NOTHING, other.accept(0), "the other listener, " + mode);
+        assertFalse(TestConnectionCount::hasOwnPending(other), "the other listener, " + mode);
         assertEq("ok", p.callFunction("call", "close the connection", other_port), mode);
         assertEq("closed", server.ends.get(Timeout), mode);
     }
@@ -326,7 +334,8 @@ hash<string, string> sub sweep(list<string> names) {
         assertEq("ok", p.callFunction("call", "close", other_port), mode);
         assertEq("closed", server.ends.get(Timeout), mode);
         assertEq("ok", p.callFunction("call", "connect", other_port), mode);
-        *Socket a = other.accept(Timeout);
+        Socket client = p.callFunction("getSocket");
+        *Socket a = TestConnectionCount::acceptMatching(other, client, Timeout);
         assertTrue(exists a, "the other listener, " + mode);
         assertEq("ok", p.callFunction("call", "close the connection", other_port), mode);
     }

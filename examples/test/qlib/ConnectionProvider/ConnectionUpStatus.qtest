@@ -34,6 +34,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires FsUtil
 %requires QUnit
@@ -117,6 +118,9 @@ class TokenHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         paths.push(hdr.path);
         return makeResponse(200, "{\"access_token\": \"t\", \"token_type\": \"Bearer\", \"expires_in\": 3600}",
             {"Content-Type": MimeTypeJson});
@@ -768,15 +772,24 @@ public class ConnectionUpStatusTest inherits QUnit::Test {
         assertEq("PERMISSION-DENIED", p.callFunction("retarget", conn, other));
         assertDown(conn, "^PERMISSION-DENIED: ", "a retargeted lent connection pinged by restricted code");
         assertEq("PERMISSION-DENIED", p.callFunction("do_poll", conn), "the polling ping of another target");
-        assertNothing(listener.accept(0), "no connection to the other target was attempted");
+        assertFalse(TestConnectionCount::hasOwnPending(listener), "no connection to the other target was attempted");
 
         # a rest:// connection's proof has the connection's HTTP origin (its real URL, qore#7262): its ping connects to
         # its own target
-        conn = new RestConnection("lent", "test", "rest://127.0.0.1:" + listener.getSocketInfo().port,
+        # pingConnect disconnects before returning. Use a private socket for the queued connection proof.
+        string path = socketPath("rest-ping.sock");
+        Socket proof();
+        proof.bind(path);
+        on_exit {
+            proof.close();
+            unlink(path);
+        }
+        proof.listen();
+        conn = new RestConnection("lent", "test", "rest://socket=" + encode_url(path, True),
             {"monitor": False});
         assertEq("OK", p.callFunction("do_ping", conn), "a lent rest:// connection pinged by restricted code");
         {
-            *Socket accepted = listener.accept(0);
+            *Socket accepted = proof.accept(0);
             assertTrue(exists accepted, "the ping of a lent rest:// connection connected to its own target");
             if (accepted) {
                 accepted.close();
@@ -795,7 +808,8 @@ string sub own_ping(string url) {
     }
 }", "own");
         assertEq("PERMISSION-DENIED", own.callFunction("own_ping", other));
-        assertNothing(listener.accept(0), "the restricted code's own connection attempted no connection");
+        assertFalse(TestConnectionCount::hasOwnPending(listener),
+            "the restricted code's own connection attempted no connection");
 
         # an unrestricted ping is not checked
         conn = new RestConnection("lent", "test", "rest://127.0.0.1:" + rest_port, {"monitor": False});
@@ -843,7 +857,7 @@ string sub own_ping(string url) {
         assertEq("PERMISSION-DENIED", p.callFunction("retarget", conn,
             sprintf("http://[::1]:%d", listener.getSocketInfo().port)), "another IPv6 target");
         assertEq("PERMISSION-DENIED", p.callFunction("do_poll", conn), "the polling ping of another IPv6 target");
-        assertNothing(listener.accept(0), "no connection to the other IPv6 target was attempted");
+        assertFalse(TestConnectionCount::hasOwnPending(listener), "no connection to the other IPv6 target was attempted");
     }
 
     #! a UNIX domain socket target is compared by its socket path
@@ -968,7 +982,7 @@ string sub own_ping(string url) {
             }
         }
         assertNothing(evil_socket.accept(0), "no connection to the evil socket");
-        assertNothing(evil_tcp.accept(0), "no connection to the evil port");
+        assertFalse(TestConnectionCount::hasOwnPending(evil_tcp), "no connection to the evil port");
 
         # a lent connection with credentials at its own target pings up, a socket and a TCP one
         foreach string own in ((socket_own, tcp_own)) {
@@ -1116,7 +1130,7 @@ string sub own_ping(string url) {
             assertEq("PERMISSION-DENIED", p.callFunction("proxy_ping", conn,
                 sprintf("http://pu:pp@127.0.0.1:%d", evil_proxy.getSocketInfo().port)), label + ", another proxy");
         }
-        assertNothing(evil_proxy.accept(0), "no connection to the other proxy");
+        assertFalse(TestConnectionCount::hasOwnPending(evil_proxy), "no connection to the other proxy");
 
         foreach hash<auto> i in (listeners.pairIterator()) {
             assertNothing(i.value.accept(0), "no connection to " + i.key);

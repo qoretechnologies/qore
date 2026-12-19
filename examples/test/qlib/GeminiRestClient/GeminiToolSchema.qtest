@@ -3,6 +3,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires ../../LiveProviderTest.qm
 %requires Logger
 %requires Mime
@@ -88,6 +89,9 @@ class FakeGeminiStreamHandler inherits AbstractHttpRequestHandler {
         self.chunks = chunks;
     }
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         push requests, {"path": cx.raw_path, "body": body.val() ? parse_json(body) : {}};
         if (error_body) {
             return makeResponse(400, make_json(error_body), {"Content-Type": MimeTypeJson});

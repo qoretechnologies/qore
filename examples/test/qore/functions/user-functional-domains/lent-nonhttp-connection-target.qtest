@@ -6,6 +6,7 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 # the GCP clients are loaded: the test gives every option itself and reaches only its local servers
 %requires ../../../LiveProviderTest.qm
@@ -68,13 +69,15 @@ nothing sub redirect(object conn, string url) {
     conn.real_url = url;
     conn.urlh = parse_url(url);
 }
+# Keep the client alive for the host's reverse connection check.
+our *object live;
 string sub call(object conn, *string url, string method) {
     try {
         if (url) {
             redirect(conn, url);
         }
         switch (method) {
-            case \"get\": conn.get(True); return \"CONNECTED\";
+            case \"get\": live = conn.get(True); return \"CONNECTED\";
             case \"get0\": conn.get(False); return \"CREATED\";
             case \"async\": conn.getAsync(False); return \"CREATED\";
             case \"poll\": conn.getPollImpl(); return \"CREATED\";
@@ -247,7 +250,7 @@ string sub call_opts(object conn, string method) {
                 string label = sprintf("%s %s, %s", c.scheme, method, mode);
                 string rv = p.callFunction("call", conn, sprintf("%s://127.0.0.1:%d", c.scheme, other_port), method);
                 assertRegex(Denied, rv, label);
-                assertFalse(other.isDataAvailable(0), "the other listener sees no connection: " + label);
+                assertFalse(TestConnectionCount::hasOwnPending(other), "the other listener sees no connection: " + label);
             }
         }
     }
@@ -274,7 +277,7 @@ string sub call_opts(object conn, string method) {
         # a client that connects reaches the creator's target
         AbstractConnection telnet = getConnection(Connections[0], own_port);
         assertEq("CONNECTED", p.callFunction("call", telnet, NOTHING, "get"), "telnet get, " + mode);
-        Socket s = own.accept(5s);
+        Socket s = TestConnectionCount::acceptOwn(own, 5s);
         assertTrue(s.isOpen(), "the creator's listener sees the connection, " + mode);
         s.close();
     }
@@ -290,7 +293,7 @@ string sub call_opts(object conn, string method) {
         AbstractConnection ml = getConnection(mllp, own_port);
         assertRegex(RtoptsDenied, p.callFunction("call_rtopts", ml, {"host": "127.0.0.1", "port": other_port}),
             "mllp host/port, " + mode);
-        assertFalse(other.isDataAvailable(0), "the other listener sees no connection, " + mode);
+        assertFalse(TestConnectionCount::hasOwnPending(other), "the other listener sees no connection, " + mode);
         # a timeout does not change the target
         AbstractConnection mc2 = getConnection(memcached, own_port);
         assertEq("CREATED", p.callFunction("call_rtopts", mc2, {"connect_timeout": 1000}), "memcached timeout, " + mode);
@@ -315,7 +318,7 @@ string sub call_opts(object conn, string method) {
         assertRegex(DpOptsDenied, p.callFunction("call_dp", mc, NOTHING, {"memcached": NOTHING,
             "url": sprintf("memcached://127.0.0.1:%d", other_port)}), "memcached url, " + mode);
         # the refusal comes before any client is created
-        assertFalse(other.isDataAvailable(0), "the other listener sees no connection, " + mode);
+        assertFalse(TestConnectionCount::hasOwnPending(other), "the other listener sees no connection, " + mode);
     }
 
     #! a file connection lent to code restricted from the FILESYSTEM domain is used only with its creator's path
@@ -384,7 +387,7 @@ string sub call_opts(object conn, string method) {
         rest = new RestConnection("r", "r", "rest://" + url, {"monitor": False});
         assertRegex(FilesDenied, pn.callFunction("call_real", rest, "swagger",
             sprintf("http://127.0.0.1:%d/schema.json", other_port), "async"), "rest remote swagger, " + mode);
-        assertFalse(other.isDataAvailable(0), "the other listener sees no connection, " + mode);
+        assertFalse(TestConnectionCount::hasOwnPending(other), "the other listener sees no connection, " + mode);
         # the other connections are used only with their creator's members
         foreach string scheme in ("sse", "ws") {
             AbstractConnection conn = getConnection(getConnectionInfo(scheme), own_port);
@@ -443,10 +446,10 @@ string sub call_opts(object conn, string method) {
         on_exit call_static_method("ConnectionProvider::AbstractConnection", "dbgSetLentTargetHook");
         AbstractConnection telnet = getConnection(Connections[0], own_port);
         assertEq("CONNECTED", p.callFunction("call", telnet, NOTHING, "get"), "telnet get, " + mode);
-        Socket s = own.accept(5s);
+        Socket s = TestConnectionCount::acceptOwn(own, 5s);
         assertTrue(s.isOpen(), "the creator's listener sees the connection, " + mode);
         s.close();
-        assertFalse(other.isDataAvailable(0), "the other listener sees no connection, " + mode);
+        assertFalse(TestConnectionCount::hasOwnPending(other), "the other listener sees no connection, " + mode);
     }
 
     #! trusted code changes the members and creates the client as before

@@ -50,6 +50,9 @@ class TlsSendUrlPeer inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return AbstractHttpRequestHandler::makeResponse({}, 404, binary());
+        }
         string path = hdr.path ?? "";
         path =~ s/^\///;
         *string location;

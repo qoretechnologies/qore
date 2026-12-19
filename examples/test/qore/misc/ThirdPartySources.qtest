@@ -35,6 +35,11 @@ hashdecl ThirdPartySourcesCmakeResult {
 
 #! Serves archives as a mirror (/mirror/...) and as upstream (/upstream/...), and records the requests
 class ThirdPartySourcesHandler inherits AbstractHttpRequestHandler {
+    # The downloader runs in CMake. Give its mirror and upstream a common per-run URL prefix.
+    public {
+        string prefix = "/" + get_random_string(24);
+    }
+
     private {
         Mutex lck();
         list<hash<ThirdPartySourcesRequest>> requests;
@@ -44,8 +49,12 @@ class ThirdPartySourcesHandler inherits AbstractHttpRequestHandler {
 
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         AutoLock al(lck);
-        requests += <ThirdPartySourcesRequest>{"path": cx.raw_path, "headers": hdr};
-        *binary file = files{cx.raw_path};
+        if (cx.raw_path.find(prefix + "/") != 0) {
+            return makeResponse(404, "not found");
+        }
+        string path = cx.raw_path.substr(prefix.size());
+        requests += <ThirdPartySourcesRequest>{"path": path, "headers": hdr};
+        *binary file = files{path};
         if (exists file) {
             return makeResponse({"Content-Type": "application/octet-stream"}, 200, file);
         }
@@ -112,7 +121,7 @@ class ThirdPartySourcesTest inherits QUnit::Test {
         base_url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
-        }).port);
+        }).port) + handler.prefix;
         archive = makeArchive("fx-1.0", "the fixture archive");
         other_archive = makeArchive("fx-1.0", "another archive");
         archive_sha256 = SHA256(archive);

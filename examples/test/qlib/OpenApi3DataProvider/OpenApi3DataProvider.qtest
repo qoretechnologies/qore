@@ -7,6 +7,7 @@
 
 # Load the bundled JSON and YAML modules
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires json
 %requires yaml
 
@@ -72,6 +73,9 @@ class PetStoreHandler inherits AbstractHttpRequestHandler {
 #! Test handler that always responds with HTTP 429 to simulate rate limiting
 class RateLimitHandler inherits AbstractHttpRequestHandler {
     hash<auto> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         return makeResponse(429, make_json({"code": 429, "message": "Too Many Requests"}),
             {"Content-Type": MimeTypeJson});
     }

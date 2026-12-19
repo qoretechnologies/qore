@@ -297,6 +297,9 @@ class PingHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (TestConnectionCount::foreignTcpRequest(cx)) {
+            return <HttpResponseInfo>{"code": 404};
+        }
         authorizations += hdr.authorization;
         return <HttpResponseInfo>{
             "code": 200,

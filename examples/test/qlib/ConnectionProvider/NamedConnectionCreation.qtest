@@ -54,26 +54,15 @@ class NamedConnectionCreationTest inherits QUnit::Test {
     #! a synchronous client of the connections that the restricted code looks up is refused before any I/O, also for a
     #! target that its sandbox allows (qore#7262)
     private testSandbox(string mode) {
-        Socket allowed();
-        allowed.bind("127.0.0.1:0");
-        allowed.listen();
-        # a target that the policy denies: another port on the same address, which every platform has
-        Socket denied();
-        denied.bind("127.0.0.1:0");
-        denied.listen();
-        hash<auto> env = {
-            "NCC_ALLOWED_URL": sprintf("http://127.0.0.1:%d", allowed.getSocketInfo().port),
-            "NCC_DENIED_URL": sprintf("http://127.0.0.1:%d", denied.getSocketInfo().port),
-            "NCC_ALLOWED_PORT": allowed.getSocketInfo().port,
-        };
-        assertRegex(UnboundDenied, run(mode, True, "connect", "allowed", env), "allowed target, " + mode);
-        assertEq(NOTHING, allowed.accept(0), "the allowed target is not connected, " + mode);
-        assertRegex(UnboundDenied, run(mode, True, "connect", "denied", env), "denied target, " + mode);
-        assertEq(NOTHING, denied.accept(0), "the denied target is not connected, " + mode);
+        foreach string target in (("allowed", "denied")) {
+            list<string> result = run(mode, True, "connect", target).split("\n");
+            assertRegex(UnboundDenied, result[0], target + " target, " + mode);
+            assertEq("idle", result[1], target + " target is not connected, " + mode);
+        }
     }
 
     #! runs an operation in a child process with the test provider and returns its result
-    private string run(string mode, bool sandbox, string op, string name, *hash<auto> env) {
+    private string run(string mode, bool sandbox, string op, string name) {
         string qore_bin = TestInterpreter::qore_interpreter();
         string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
         string dir = realpath(get_script_dir() + "named-connection-creation");
@@ -84,9 +73,6 @@ class NamedConnectionCreationTest inherits QUnit::Test {
         string vars = sprintf("LD_LIBRARY_PATH=%s DYLD_LIBRARY_PATH=%s QORE_LIBDIR=%s QORE_MODULE_DIR=%s "
             "QORE_CONNECTION_PROVIDERS=%s", quote(libqore_dir), quote(libqore_dir), quote(libqore_dir),
             quote(mod_dir), "NamedConnectionTestProvider");
-        foreach hash<auto> i in (env.pairIterator()) {
-            vars += sprintf(" %s=%s", i.key, quote(sprintf("%s", i.value)));
-        }
         string cmd = sprintf("%s %s -b %s %s %s %s %s 2>/dev/null", vars, quote(qore_bin), quote(dir + "/child.q"),
             mode, sandbox ? "1" : "0", op, quote(name));
         return trim(backquote(cmd));
