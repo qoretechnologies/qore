@@ -2426,12 +2426,31 @@ class SocketWarningQueueTest inherits QUnit::Test {
 
             # Part A: flow-control-throttled buffered POST followed by fast reply
             hash<auto> gate_a = h.createGate("partA", False);
+            Counter post_done(1);
+            *string resp;
+            *hash<ExceptionInfo> post_ex;
+            int end_us = 0;
             background sub () {
-                gate_a.reached.waitForZero(5s);
-                usleep(400ms);
-                gate_a.release_read.push("read");
+                on_exit post_done.dec();
+                try {
+                    resp = hc.post("/slow-post?id=partA", payload, {"Content-Type": "application/octet-stream"});
+                    end_us = clock_get_monotonic_us();
+                } catch (hash<ExceptionInfo> ex) {
+                    post_ex = ex;
+                }
             }();
-            string resp = hc.post("/slow-post?id=partA", payload, {"Content-Type": "application/octet-stream"});
+            int release_us;
+            {
+                on_exit {
+                    gate_a.release_read.push("read");
+                    post_done.waitForZero(5s);
+                }
+                assertEq(0, gate_a.reached.waitForZero(5s), "the server must reach the body hold");
+                assertNeq(0, post_done.waitForZero(400ms), "POST must remain blocked while the body read is held");
+                release_us = clock_get_monotonic_us();
+            }
+            assertEq(0, post_done.getCount());
+            assertNothing(post_ex);
             assertEq(string(payload.size()), resp);
 
             list<hash<auto>> ws = drainQueue(q);
@@ -2442,8 +2461,14 @@ class SocketWarningQueueTest inherits QUnit::Test {
             assertEq(1, send_ops.size(),
                 sprintf("proto %s: throttled buffered POST must emit 1 send warning, got: %y", proto, ws));
             assertGe(250000, send_ops[0].us);
-            assertEq(0, recv_ops.size(),
-                sprintf("proto %s: upload flow-control delay must not be misattributed to recv, got: %y", proto, ws));
+            # Receive timing starts at the final send. The time after release includes the rest of the
+            # upload and the reply, so it bounds the receive interval even on a loaded server.
+            assertLe(1, recv_ops.size(), sprintf("proto %s: unexpected duplicate recv warnings: %y", proto, ws));
+            foreach hash<auto> w in (recv_ops) {
+                assertLe(end_us - release_us, w.us,
+                    sprintf("proto %s: upload flow-control delay must not be misattributed to recv, got: %y", proto,
+                        ws));
+            }
             hash<auto> u_sent = hc.getUsageInfo();
             assertGe(payload.size(), u_sent.bytes_sent);
             assertGe(250000, u_sent.us_sent);
@@ -2572,7 +2597,9 @@ class SocketWarningQueueTest inherits QUnit::Test {
             # Stream A stays inside handleRequest() until Stream B has paused h2op in REQUEST_READY
             # before calling register_body_queue().
             hash<auto> gate_a = h.createGate("a-" + prior_kind, True);
-            hash<auto> gate_b = h.createGate("b-" + prior_kind, False);
+            # Exercise both a prompt response and a response held after the upload has drained.
+            bool hold_reply = prior_kind == "post";
+            hash<auto> gate_b = h.createGate("b-" + prior_kind, hold_reply);
             *string a_resp;
             *hash<ExceptionInfo> a_ex;
             a_done.inc();
@@ -2598,6 +2625,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
 
             *string b_resp;
             *hash<ExceptionInfo> b_ex;
+            int b_end_us = 0;
             b_done.inc();
             background sub () {
                 on_exit b_done.dec();
@@ -2607,6 +2635,7 @@ class SocketWarningQueueTest inherits QUnit::Test {
                 } catch (hash<ExceptionInfo> ex) {
                     b_ex = ex;
                 }
+                b_end_us = clock_get_monotonic_us();
             }();
 
             # Wait until Stream B is in handleRequest() BEFORE register_body_queue() -> h2op is paused
@@ -2621,26 +2650,70 @@ class SocketWarningQueueTest inherits QUnit::Test {
                 sprintf("prior %s: stream A and stream B must use distinct HTTP/2 stream IDs (%y vs %y)",
                     prior_kind, meta_a, meta_b));
 
-            # Release Stream A and wait on its observable request_hold destructor, which runs
-            # strictly AFTER Stream A's safety-net resume and handleHttp2MultiplexedResult() return.
+            # Both streams report to the same queue. Exercise a slow A as well as a slow B:
+            # while B is waiting for registration, A cannot complete until we release its reply.
+            if (!hold_reply) {
+                assertNeq(0, a_done.waitForZero(300ms), "stream A must wait for the gated reply");
+            }
+            # A resume calls continueReading() and synchronously submits the connection operation.
+            # Count submissions on this server's only connection while B owns the REQUEST_READY pause.
+            Counter submissions(0);
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                HttpServerAsyncIo::HttpAsyncSocketIoController io = server.getHttpAsyncIo();
+                call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook",
+                    sub (HttpServerAsyncIo::HttpAsyncSocketIoController c, string uh) {
+                        if (c === io) {
+                            submissions.inc();
+                        }
+                    });
+            }
+            on_exit {
+                if (Option::HAVE_LIBRARY_DEBUGGING) {
+                    call_static_method("HttpServerAsyncIo::HttpAsyncSocketIoController", "dbgSetConnectionSubmitHook");
+                }
+            }
+            # The request_hold destructor runs after A's safety-net resume and handleHttp2MultiplexedResult().
             gate_a.release_reply.push("done");
             assertEq(0, gate_a.result_handled.waitForZero(5s),
                 sprintf("prior %s: stream A must finish handleHttp2MultiplexedResult() before B registers",
                     prior_kind));
-            # Allow any premature I/O resume (in unpatched/mutant code) to drain Stream B before
-            # register_body_queue() runs; on fixed code h2op remains paused in REQUEST_READY.
-            usleep(50ms);
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertEq(0, submissions.getCount(), "stream A must not resume B before body queue registration");
+            }
             gate_b.allow_reg.push("go");
             assertEq(0, gate_b.reached.waitForZero(5s),
                 sprintf("prior %s: stream B must reach body hold after register_body_queue()", prior_kind));
-            usleep(400ms);
+            if (Option::HAVE_LIBRARY_DEBUGGING) {
+                assertGe(1, submissions.getCount(), "stream B registration must resume reading");
+            }
+            # Wait for the client to finish A, too. Its recv warning can arrive after B starts.
+            # B cannot have finished sending yet, so any recv warning here belongs to A.
+            assertEq(0, a_done.waitForZero(5s));
+            assertNothing(a_ex);
+            assertEq(prior_kind == "get" ? "a-get-ok" : "a-post-ok", a_resp);
+            list<hash<auto>> prior = drainQueue(q);
+            list<hash<auto>> prior_recv = select prior,
+                $1.type == "SOCKET-OPERATION-WARNING" && $1.operation == "recv";
+            if (!hold_reply) {
+                assertEq(1, prior_recv.size(), sprintf("expected a recv warning for stream A: %y", prior));
+            } else {
+                assertLe(1, prior_recv.size(), sprintf("unexpected duplicate recv warnings for stream A: %y", prior));
+            }
+            assertNeq(0, b_done.waitForZero(400ms), "stream B must remain blocked while the body read is held");
+            # the upload cannot complete before the server reads the body (the payload is larger than the stream's
+            # flow-control window), so no recv interval of stream B starts before this time
+            int release_us = clock_get_monotonic_us();
             gate_b.release_read.push("read");
+            if (hold_reply) {
+                assertEq(0, gate_b.drained.waitForZero(5s), "the server must receive the entire body");
+                # A loaded server can take longer than the 250ms warning threshold to reply (CI job 296682).
+                # Keep the reply gated past that threshold and verify the client is still waiting for it.
+                assertNeq(0, b_done.waitForZero(300ms), "stream B must wait for the gated reply");
+                gate_b.release_reply.push("done");
+            }
 
             assertEq(0, b_done.waitForZero(10s));
-            assertEq(0, a_done.waitForZero(10s));
-            assertNothing(a_ex);
             assertNothing(b_ex);
-            assertEq(prior_kind == "get" ? "a-get-ok" : "a-post-ok", a_resp);
             assertEq(string(payload.size()), b_resp);
 
             list<hash<auto>> ws = drainQueue(q);
@@ -2652,9 +2725,19 @@ class SocketWarningQueueTest inherits QUnit::Test {
                 sprintf("prior %s: stream B must stay flow-control-throttled and emit 1 send warning, got: %y",
                     prior_kind, ws));
             assertGe(250000, send_ops[0].us);
-            assertEq(0, recv_ops.size(),
-                sprintf("prior %s: stream B upload delay must not be misattributed to recv, got: %y",
-                    prior_kind, ws));
+            # A slow reply must produce a recv warning, but even then the recv interval cannot
+            # include the time the upload spent waiting for the server to start reading.
+            if (hold_reply) {
+                assertEq(1, recv_ops.size(), sprintf("expected a recv warning for the held reply: %y", ws));
+                assertGe(250000, recv_ops[0].us);
+            } else {
+                assertLe(1, recv_ops.size(), sprintf("unexpected duplicate recv warnings: %y", ws));
+            }
+            foreach hash<auto> w in (recv_ops) {
+                assertLe(b_end_us - release_us, w.us,
+                    sprintf("prior %s: stream B upload delay must not be misattributed to recv, got: %y",
+                        prior_kind, ws));
+            }
         }
     }
 
