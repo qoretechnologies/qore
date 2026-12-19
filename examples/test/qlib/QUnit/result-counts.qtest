@@ -28,6 +28,14 @@ class ResultCountsTest inherits QUnit::Test {
 %exec-class CountedTest
 class CountedTest inherits QUnit::Test {
     constructor() : Test(\"CountedTest\", \"1.0\", \\ARGV) {
+        if (ARGV && ARGV[0] == \"many\") {
+            for (int i = 0; i < 256; ++i) {
+                addTestCase(\"failure \" + i, \\failAssertion());
+            }
+            set_return_value(main());
+            printf(\"errors=%d\\n\", errors());
+            return;
+        }
         addTestCase(\"pass\", \\pass());
         addTestCase(\"assertion failure\", \\failAssertion());
         addTestCase(\"condition failure\", \\failCondition());
@@ -67,11 +75,19 @@ class CountedTest inherits QUnit::Test {
         f.open2(path, O_CREAT | O_TRUNC | O_WRONLY);
         f.write(replace(Script, "QUNIT_PATH", get_module_hash().QUnit.filename));
         f.close();
+        addTestCase("256 failed cases cannot exit successfully", \manyFailures());
         addTestCase("plain summary", \plainSummary());
         addTestCase("verbose summary", \verboseSummary());
         addTestCase("junit report", \junitReport());
         addTestCase("failure list", \failureList());
         set_return_value(main());
+    }
+
+    manyFailures() {
+        hash<auto> res = runTest("many");
+        assertEq(255, res.rc);
+        assertRegex("Ran 256 test cases, 256 failed", res.out);
+        assertRegex("errors=256", res.out);
     }
 
     plainSummary() {
