@@ -122,8 +122,6 @@ foreach int uid in (imap.uidSearch("UNSEEN FROM \"boss@example.com\"")) {
     @section imapclient_relnotes ImapClient Release Notes
 
     @subsection imapclient_v1_0 ImapClient 1.0
-    - URL user names and passwords for ImapClient are percent-decoded once with
-      @ref Util::decode_url_userinfo() (qore#9290)
     - initial release
 */
 

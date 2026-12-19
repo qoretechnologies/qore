@@ -3675,6 +3675,7 @@
       - see @ref ftpclientdataprovider_v2_1 for all changes
 
     - @ref ftppollerintro "FtpPoller" module
+      - URL user information is decoded once and omitted from poller logs (see @ref ftppollerv2_4)
       - takes entry types from @ref ftppollerentries "machine-readable listings" when the server advertises MLST
       - uses the \c start_thread capability of the code that a host runs
         (@ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope")
@@ -3706,7 +3707,7 @@
         (\c *string) options to @ref FtpPoller::FtpPoller "FtpPoller" and its data providers; a previously ignored
         \c binary = @ref Qore::False "False" option now delivers a \c string, with matching event type info
         (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
-      - see @ref ftppollerv2_3 and @ref ftppollerv2_2 for all changes
+      - see @ref ftppollerv2_4, @ref ftppollerv2_3 and @ref ftppollerv2_2 for all changes
 
     - @ref ftppollerutilintro "FtpPollerUtil" module
       - added @ref FtpPoller::FtpPollerBinaryFileEventInfoDataType and
