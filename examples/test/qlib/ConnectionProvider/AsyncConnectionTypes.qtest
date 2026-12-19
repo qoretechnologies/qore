@@ -49,7 +49,8 @@ public class AsyncConnectionTypesTest inherits QUnit::Test {
         ServerSentEventClient::ServerSentEventClientIo async_sse = sse.getAsync(False);
         assertEq("http://127.0.0.1", async_sse.getUrl());
 
-        WooCommerceRestClient::WooCommerceRestConnection woo("woo", "", "woocommerce://127.0.0.1", {}, {
+        # the host "x" selects the service endpoint, here the store's API (qore#9264)
+        WooCommerceRestClient::WooCommerceRestConnection woo("woo", "", "woocommerce://x", {}, {
             "store_url": "https://shop.example.com",
             "consumer_key": "ck_test",
             "consumer_secret": "cs_test",
@@ -59,6 +60,14 @@ public class AsyncConnectionTypesTest inherits QUnit::Test {
         assertEq("https://shop.example.com/wp-json/wc/v3/", woo_opts.url);
         assertEq("ck_test", woo_opts.username);
         assertEq("cs_test", woo_opts.password);
+
+        # an explicit host is kept (qore#9264)
+        WooCommerceRestClient::WooCommerceRestConnection woo_host("woo", "", "woocommerce://127.0.0.1", {}, {
+            "store_url": "https://shop.example.com",
+            "consumer_key": "ck_test",
+            "consumer_secret": "cs_test",
+        });
+        assertEq("http://127.0.0.1", woo_host.getAsync(False).getConstructorOptions().url);
     }
 
     asyncSocketConnectionsTest() {
