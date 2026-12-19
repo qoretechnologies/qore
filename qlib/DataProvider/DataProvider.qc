@@ -3070,6 +3070,19 @@ class DataProviderGlobalLogger {
     }
 }
 
+#! Reports only typed events to an active inspection, independently of the module logger
+class DataProviderIndexDiagnostics {
+    private:internal {
+        static *hash<string, code> reporters = ProviderIndexUtil::getIndexDiagnosticReporters();
+    }
+
+    static report(ProviderIndexDiagnosticReason reason, *string module, *string app, *string action) {
+        if (*hash<string, code> sinks = reporters) {
+            sinks.add(reason, module, app, action);
+        }
+    }
+}
+
 #! Loads modules for the lookups of the DataProvider module (not public: only the module's own code uses it)
 /** The public APIs that load every known factory module declare the \c PROCESS_CONTROL domain
     (DataProvider::registerKnownFactories()); a lookup that loads them for its caller, as DataProvider::getFactory()
@@ -3172,6 +3185,10 @@ class DataProviderModuleLoader {
         } catch (hash<ExceptionInfo> ex) {
             if (rethrow_exception) {
                 rethrow;
+            }
+            # Discovery handles rethrown failures. Optional initialization probes log only at debug level.
+            if (!init) {
+                DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ModuleLoadFailed, module_str);
             }
             string err = sprintf("DataProvider load module %y: %s", module_str, get_exception_string(ex));
             if (logger) {

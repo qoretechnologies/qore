@@ -1,0 +1,20 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+module ProviderIndexMissingMapFixture {
+    version = "1.0";
+    desc = "Map for a provider that looks up a missing type module";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+public hash<string, string> sub get_data_provider_map() {
+    return {"lookup": getenv("QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE")};
+}
+
+public hash<string, string> sub get_type_provider_map() {
+    return {"qoretestlookup": "QoreTestMissingProviderModule"};
+}
