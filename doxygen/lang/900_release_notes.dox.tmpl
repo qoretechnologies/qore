@@ -4580,9 +4580,10 @@
       password whose database name has a \c "/" (ex: <tt>sqlite3:x\@a/shop.db</tt>).
     - @ref Qore::FtpClient::setURL() "FtpClient::setURL()" now releases the previous URL fields when replacing
       a URL and leaves the client's path unchanged if the new URL is rejected.
-    - a request of @ref Qore::HTTPClient::HTTPClient "HTTPClient" uses one consistent copy of the client's URL, taken
-      under its lock, so a concurrent @ref Qore::HTTPClient::HTTPClient::setURL() "setURL()" can no longer give it the
-      target of one URL and the \c Authorization of the other
+    - a request of @ref Qore::HTTPClient "HTTPClient" uses one consistent copy of the client's URL and proxy URL with
+      their credentials, taken under its lock, so a concurrent @ref Qore::HTTPClient::setURL() "setURL()" or
+      @ref Qore::HTTPClient::setProxyURL() "setProxyURL()" can no longer give it the target of one URL and the
+      \c Authorization or \c Proxy-Authorization of the other
       (<a href="https://github.com/qoretechnologies/qore/issues/9291">issue 9291</a>)
     - a class that inherits @ref Qore::Logger::Logger "Logger", a logger appender or a class of the logger interface
       (such as @ref RestClient::RestClient "RestClient") with \c private:internal inheritance is constructed or

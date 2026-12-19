@@ -34895,6 +34895,19 @@ static QoreValue f_dbg_http_client_set_url_after_snapshot(const QoreListNode* pa
     return rv;
 }
 
+//! Debug-only: arms the next HTTPClient request to set the given proxy URL (with its credentials) on its client right
+//! after it copied the client's URL and proxy URL (an empty string disarms); returns the proxy URL that was armed
+//! before (qore#9291)
+static QoreValue f_dbg_http_client_set_proxy_after_snapshot(const QoreListNode* params, RuntimeConfig& rc,
+        ExceptionSink* xsink) {
+    QoreStringValueHelper url(get_hard_value_param(params, 0));
+    auto& state = QoreHttpClientDrainDebug::get();
+    AutoLocker al(state.set_url_lock);
+    QoreStringNode* rv = new QoreStringNode(state.set_proxy_after_snapshot);
+    state.set_proxy_after_snapshot = url->c_str();
+    return rv;
+}
+
 //! Debug-only: arms (or disarms) the hold of the next request of an HTTPClient after the reservation of its
 //! connection's stream and before its submission (#6165)
 static QoreValue f_dbg_http_client_hold_after_reserve(const QoreListNode* params, RuntimeConfig& rc,
@@ -62090,6 +62103,9 @@ void init_debug_functions(QoreNamespace& qns) {
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, bigIntTypeInfo, 1,
         bigIntTypeInfo, QORE_PARAM_NO_ARG, "hop");
     qns.addBuiltinVariant("dbg_http_client_set_url_after_snapshot", f_dbg_http_client_set_url_after_snapshot,
+        QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringTypeInfo, 1,
+        stringTypeInfo, QORE_PARAM_NO_ARG, "url");
+    qns.addBuiltinVariant("dbg_http_client_set_proxy_after_snapshot", f_dbg_http_client_set_proxy_after_snapshot,
         QCF_NO_FLAGS, QDOM_DEBUG_HOOK, stringTypeInfo, 1,
         stringTypeInfo, QORE_PARAM_NO_ARG, "url");
     qns.addBuiltinVariant("dbg_http_client_hold_after_reserve", f_dbg_http_client_hold_after_reserve,

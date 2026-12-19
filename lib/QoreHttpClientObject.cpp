@@ -1161,11 +1161,13 @@ struct HttpRedirectTarget {
 struct ClientUrlSnapshot {
     //! The client's URL
     con_info conn;
+    //! The client's proxy URL with its credentials, taken under the same lock (qore#9291)
+    con_info proxy;
     //! The client's default path
     std::string default_path;
 
-    DLLLOCAL ClientUrlSnapshot(const con_info& conn, const std::string& default_path) : conn(conn),
-            default_path(default_path) {
+    DLLLOCAL ClientUrlSnapshot(const con_info& conn, const con_info& proxy, const std::string& default_path)
+            : conn(conn), proxy(proxy), default_path(default_path) {
     }
 };
 
@@ -1927,7 +1929,7 @@ struct qore_httpclient_priv {
     }
 
     //! Returns the Proxy-Authorization value for the connection manager, or an empty string if not needed
-    DLLLOCAL std::string getConnMgrProxyAuthorization() const {
+    DLLLOCAL static std::string getConnMgrProxyAuthorization(const con_info& proxy_connection) {
         if (!proxy_connection.has_url() || proxy_connection.username.empty()) {
             return std::string();
         }
@@ -1938,7 +1940,7 @@ struct qore_httpclient_priv {
         return rv.c_str();
     }
 
-    DLLLOCAL std::string getConnMgrProxyUrl() const {
+    DLLLOCAL static std::string getConnMgrProxyUrl(const con_info& proxy_connection) {
         if (!proxy_connection.has_url()) {
             return std::string();
         }
@@ -2233,7 +2235,8 @@ struct qore_httpclient_priv {
         return HttpClientProtocol::H1;
     }
 
-    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> getConnMgr(ExceptionSink* xsink) {
+    DLLLOCAL std::shared_ptr<HttpClientConnectionManagerBase> getConnMgr(ExceptionSink* xsink,
+            const con_info& proxy) {
         std::shared_ptr<HttpClientConnectionManagerBase> old_mgr;
         // the managers derived from a manager replaced (qore#9201, qore#9281)
         HttpDerivedConnMgrs old_xo_mgr;
@@ -2249,11 +2252,11 @@ struct qore_httpclient_priv {
                 // Recompute the effective protocol
                 bool want_required;
                 HttpClientProtocol want_proto = getConnMgrProtocol(want_required);
-                std::string proxy_url = getConnMgrProxyUrl();
+                std::string proxy_url = getConnMgrProxyUrl(proxy);
                 if (opts.protocol != want_proto
                         || opts.protocol_required != want_required
                         || opts.proxy_url != proxy_url
-                        || opts.proxy_authorization != getConnMgrProxyAuthorization()
+                        || opts.proxy_authorization != getConnMgrProxyAuthorization(proxy)
                         || opts.connect_timeout_ms != connect_timeout_ms
                         || opts.request_timeout_ms != timeout
                         || opts.max_response_body_size != max_response_body_size
@@ -2297,8 +2300,8 @@ struct qore_httpclient_priv {
                 opts.client_cert = httpCertificate();
                 opts.client_key = httpKey();
                 // Proxy URL from the existing connection info
-                opts.proxy_url = getConnMgrProxyUrl();
-                opts.proxy_authorization = getConnMgrProxyAuthorization();
+                opts.proxy_url = getConnMgrProxyUrl(proxy);
+                opts.proxy_authorization = getConnMgrProxyAuthorization(proxy);
 #ifdef DEBUG
                 // a test of max_age sets it with dbg_http_client_max_age() (#6150)
                 opts.max_age_ms = QoreHttpClientDrainDebug::get().max_age_ms.load(std::memory_order_acquire);
@@ -2908,7 +2911,7 @@ struct qore_httpclient_priv {
         then releases its stream reservation.  @a proxy_connection is checked
         first so the correct scheme/host/port is used for proxied setups.
     */
-    DLLLOCAL int connectViaConnMgr(ExceptionSink* xsink) {
+    DLLLOCAL int connectViaConnMgr(ExceptionSink* xsink, const con_info& proxy) {
         if (!connection.has_url()) {
             xsink->raiseException("HTTPCLIENT-CONNECT-ERROR",
                 "no URL set — cannot connect");
@@ -2919,7 +2922,7 @@ struct qore_httpclient_priv {
         // the origin that conn_mgr handles internally from the
         // proxy_info it was configured with in getConnMgr().
         const char* scheme = connection.ssl ? "https" : "http";
-        std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink);
+        std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink, proxy);
         if (*xsink || !mgr_holder) {
             return -1;
         }
@@ -3062,7 +3065,7 @@ struct qore_httpclient_priv {
         // creating a replacement connection.
         std::shared_ptr<HttpClientConnectionManagerBase> mgr = getConnMgrIfPresent();
         if ((!mgr || !mgr->getConnectionCount(connection.host.c_str(), connection.port, connection.ssl))
-                && connectViaConnMgr(xsink)) {
+                && connectViaConnMgr(xsink, proxy_connection)) {
             return;
         }
 
@@ -3307,7 +3310,18 @@ struct qore_httpclient_priv {
     */
     DLLLOCAL ClientUrlSnapshot snapshotClientUrl() {
         AutoLocker al(msock->m);
-        return ClientUrlSnapshot(connection, default_path);
+        return ClientUrlSnapshot(connection, proxy_connection, default_path);
+    }
+
+    //! One consistent copy of the client's proxy URL and its credentials, taken under the client's lock
+    /** For a request that selects its own target, whose copy of the client's URL is not taken here, and for the callers
+        that need only the proxy; the target of a proxy and its credentials are always taken together, so that a
+        setProxyURL() or setProxyUserPassword() in another thread meanwhile cannot combine the target of one proxy
+        with the credentials of another (qore#9291); must not be called with the client's lock held
+    */
+    DLLLOCAL con_info snapshotProxy() {
+        AutoLocker al(msock->m);
+        return proxy_connection;
     }
 
 #ifdef DEBUG
@@ -3315,14 +3329,23 @@ struct qore_httpclient_priv {
     //! calling setURL() would while a request is in progress (qore#9291); must be called after the request's copy of
     //! the client's URL was taken
     DLLLOCAL void debugSetUrlAfterSnapshot() {
-        std::string url = QoreHttpClientDrainDebug::get().takeSetUrlAfterSnapshot();
-        if (url.empty()) {
+        auto& state = QoreHttpClientDrainDebug::get();
+        std::string url = state.takeSetUrlAfterSnapshot();
+        // the proxy URL armed with dbg_http_client_set_proxy_after_snapshot() is set the same way (qore#9291)
+        std::string proxy = state.takeSetProxyAfterSnapshot();
+        if (url.empty() && proxy.empty()) {
             return;
         }
         ExceptionSink xsink;
         AutoLocker al(msock->m);
-        setUrlUnlocked(url.c_str(), &xsink);
-        xsink.clear();
+        if (!url.empty()) {
+            setUrlUnlocked(url.c_str(), &xsink);
+            xsink.clear();
+        }
+        if (!proxy.empty()) {
+            setProxyUrlUnlocked(proxy.c_str(), &xsink);
+            xsink.clear();
+        }
     }
 #endif
 
@@ -3764,11 +3787,13 @@ struct qore_httpclient_priv {
 
     // called locked
     DLLLOCAL const char* getMsgPath(ExceptionSink* xsink, const con_info& connection, const char* mpath,
-            QoreString& pstr, bool already_encoded = false, const std::string* snapshot_default_path = nullptr) {
+            QoreString& pstr, bool already_encoded, const std::string* snapshot_default_path) {
         pstr.clear();
 
-        // the default path of the request's copy of the client's URL, if given (qore#9291)
-        const std::string& def_path = snapshot_default_path ? *snapshot_default_path : default_path;
+        // the default path of the request's copy of the client's URL (qore#9291); required, so that no request can
+        // quietly read the client's live default path
+        assert(snapshot_default_path);
+        const std::string& def_path = *snapshot_default_path;
 
         // use default path if no path is set
         if (!mpath || !mpath[0]) {
@@ -4486,13 +4511,16 @@ struct qore_httpclient_priv {
         names its own target or of a followed redirect
         @param client_conn the client's URL that the request made its origin decisions with, whose credentials answer
         a 401 challenge (qore#9281)
+        @param proxy_connection the client's proxy URL that the request made its proxy decisions with, whose
+        credentials answer a 407 challenge: the copy taken with the client's URL, not the client's live proxy
+        (qore#9291)
         @param nh request headers (will be modified to add auth header)
         @param xsink exception sink
         @return true if an auth header was computed and the request should be retried
     */
     bool tryAuthChallenge(int code, QoreHashNode& ans, const char* meth,
-            const char* mpath, const con_info& req_conn, const con_info& client_conn, QoreHashNode* nh,
-            ExceptionSink* xsink) {
+            const char* mpath, const con_info& req_conn, const con_info& client_conn, const con_info& proxy_connection,
+            QoreHashNode* nh, ExceptionSink* xsink) {
         const char* challenge_hdr = (code == 401) ? "www-authenticate" : "proxy-authenticate";
         const char* auth_hdr = (code == 401) ? "Authorization" : "Proxy-Authorization";
         const con_info& creds = (code == 401) ? client_conn : proxy_connection;
@@ -4551,7 +4579,7 @@ struct qore_httpclient_priv {
                 sent = v.c_str();
             } else if (code == 407) {
                 // the credentials that the connection manager sends to the proxy with every request
-                sent = getConnMgrProxyAuthorization();
+                sent = getConnMgrProxyAuthorization(proxy_connection);
             }
             if (!sent.empty() && sent == auth_value->c_str()) {
                 return false;
@@ -5712,7 +5740,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp2Connect(const char* path, const Qor
         return nullptr;
     }
 
-    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = http_priv->getConnMgr(xsink);
+    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = http_priv->getConnMgr(xsink, client_snapshot.proxy);
     if (*xsink || !mgr_holder) {
         return nullptr;
     }
@@ -5951,7 +5979,7 @@ QoreHashNode* QoreHttpClientObject::sendHttp3Connect(const char* path, const Qor
         }
     };
 
-    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = http_priv->getConnMgr(xsink);
+    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = http_priv->getConnMgr(xsink, client_snapshot.proxy);
     if (*xsink || !mgr_holder) {
         restore_forced_h3();
         return nullptr;
@@ -6645,7 +6673,7 @@ int QoreHttpClientObject::connect(ExceptionSink* xsink) {
     close_priv = http_priv->disconnect_unlocked_prepare_close();
     sl.unlock();
     qore_httpclient_priv::closeReferencedSocket(close_priv);
-    return http_priv->connectViaConnMgr(xsink);
+    return http_priv->connectViaConnMgr(xsink, http_priv->snapshotProxy());
 }
 
 void QoreHttpClientObject::disconnect() {
@@ -6957,7 +6985,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
     // for a request that selected its own URL, the copy that the URL was resolved against (qore#9281)
     // (one consistent copy under the client's lock, so that a setURL() in another thread meanwhile cannot give the
     // request the target of one URL and the credentials of another; qore#9291)
-    ClientUrlSnapshot client_snapshot = request_target ? ClientUrlSnapshot(request_target->client_conn, std::string())
+    ClientUrlSnapshot client_snapshot = request_target ? ClientUrlSnapshot(request_target->client_conn, snapshotProxy(), std::string())
         : snapshotClientUrl();
     const con_info& client_connection = client_snapshot.conn;
     con_info this_connection = request_target ? request_target->conn : client_connection;
@@ -7125,7 +7153,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         }
 
         // Submit request via conn_mgr
-        std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink);
+        std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink, client_snapshot.proxy);
         if (*xsink || !mgr_holder) {
             return nullptr;
         }
@@ -7581,7 +7609,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                         if (!auth_retried && !error_passthru
                                 && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
                             if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin,
-                                    *nh, xsink)) {
+                                    client_snapshot.proxy, *nh, xsink)) {
                                 if (*xsink) {
                                     channel->close();
                                     return nullptr;
@@ -8090,7 +8118,7 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
                     if (!auth_retried && !error_passthru
                             && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
                         if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin,
-                                *nh, xsink)) {
+                                client_snapshot.proxy, *nh, xsink)) {
                             if (*xsink) {
                                 channel->close();
                                 return nullptr;
@@ -8605,7 +8633,8 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         // Handle 401/407 auth challenges — retry once with computed credentials
         if (!auth_retried && !error_passthru
                 && (code == 407 || (code == 401 && chain.canAuthenticate(this_connection)))) {
-            if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin, *nh, xsink)) {
+            if (tryAuthChallenge(code, **ans, meth, msgpath, this_connection, chain.credential_origin,
+                    client_snapshot.proxy, *nh, xsink)) {
                 if (*xsink) {
                     return nullptr;
                 }
@@ -8834,7 +8863,7 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
         const ResolvedCallReferenceNode* recv_callback, QoreObject* obj,
         const HttpRequestTarget* request_target) {
     // one consistent copy of the client's URL for the whole request (qore#9291)
-    ClientUrlSnapshot client_snapshot = request_target ? ClientUrlSnapshot(request_target->client_conn, std::string())
+    ClientUrlSnapshot client_snapshot = request_target ? ClientUrlSnapshot(request_target->client_conn, snapshotProxy(), std::string())
         : snapshotClientUrl();
     con_info this_connection = client_snapshot.conn;
 #ifdef DEBUG
@@ -8918,8 +8947,8 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
     opts.ssl_pinned_cert_der = msock->socket->priv->ssl_pinned_cert_der;
     opts.client_cert = httpCertificate();
     opts.client_key = httpKey();
-    opts.proxy_url = getConnMgrProxyUrl();
-    opts.proxy_authorization = getConnMgrProxyAuthorization();
+    opts.proxy_url = getConnMgrProxyUrl(client_snapshot.proxy);
+    opts.proxy_authorization = getConnMgrProxyAuthorization(client_snapshot.proxy);
     // a request that selects another origin than the client's is made without the TLS settings bound to the client's
     // origin, as a redirect to another origin is (see qore_httpclient_priv::getCrossOriginConnMgr(); qore#9281)
     if (cross_origin && tls_options_bound_to_origin(opts, (bool)owned_origin)) {
@@ -11091,7 +11120,7 @@ QoreObject* qore_httpclient_priv::startPollSendRecvConnMgr(ExceptionSink* xsink,
     // Acquire connection without waiting — a fresh connection is returned
     // in CONNECTING state so the poll op can report "connecting" until the
     // I/O thread finishes TCP/SSL setup.
-    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink);
+    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink, client_snapshot.proxy);
     if (*xsink || !mgr_holder) {
         return nullptr;
     }
@@ -11512,13 +11541,14 @@ QoreObject* qore_httpclient_priv::startPollConnectConnMgr(ExceptionSink* xsink, 
     SocketSyncPoll::assertNotOnIoThread("HTTPClient", "startPollConnect", xsink);
 
     // issue #9291: one consistent copy of the URL taken under the client's lock
-    con_info this_connection = snapshotClientUrl().conn;
+    ClientUrlSnapshot client_snapshot = snapshotClientUrl();
+    con_info this_connection = client_snapshot.conn;
     const char* scheme = this_connection.ssl ? "https" : "http";
 
     // Acquire connection without waiting.  A fresh connection is returned
     // in CONNECTING state so the returned poll op can report "connecting"
     // until the async I/O controller finishes TCP/SSL setup.
-    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink);
+    std::shared_ptr<HttpClientConnectionManagerBase> mgr_holder = getConnMgr(xsink, client_snapshot.proxy);
     if (*xsink || !mgr_holder) {
         return nullptr;
     }
@@ -12367,7 +12397,7 @@ int64 qore_http_client_object_ops::dbgStreamHoldImpl(QoreHttpClientObject* b, in
         {
             AutoLocker al(b->priv->m);
             target = b->http_priv->connection;
-            mgr = b->http_priv->getConnMgr(xsink);
+            mgr = b->http_priv->getConnMgr(xsink, b->http_priv->proxy_connection);
         }
         if (*xsink || !mgr) {
             return -1;
