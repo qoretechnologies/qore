@@ -28,7 +28,7 @@
 %modern
 
 %requires(reexport) Util >= 3.1
-%requires Logger
+%requires Logger >= 1.3
 %requires(reexport) DataProvider >= 3.23
 %requires AsyncSocketIo
 %requires FtpClientIo
@@ -306,6 +306,9 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       header options whose values the connection information redacts, for the clients of a connection to redact in
       their diagnostics
       (<a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @section connectionprovider_3_7 ConnectionProvider 3.7
     - URL user names and passwords for FTP are percent-decoded once with
@@ -1313,7 +1316,7 @@ public *hash<string, AbstractConnection> sub get_connections(*bool verbose) {
                 # the stdout constant needs terminal I/O only when it is written, so that the module can be loaded
                 # by code without it; such code gets no output (qore#6438)
                 if (verbose && SandboxManager::isTerminalIoAllowed()) {
-                    stdout.printf("%s: %s: %s\n", get_ex_pos(ex), ex.err, ex.desc);
+                    stdout.printf("%s: %s: %s\n", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
                 }
             }
         }

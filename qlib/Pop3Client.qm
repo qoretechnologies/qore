@@ -29,7 +29,7 @@
 %requires Util >= 3.1
 %requires(reexport) MailMessage >= 1.5
 %requires(reexport) ConnectionProvider >= 3.5
-%requires(reexport) Logger
+%requires(reexport) Logger >= 1.3
 
 %requires json
 
@@ -100,6 +100,9 @@ if (!h) {
     @subsection pop3client_v2_2 Pop3Client 2.2
     - URL user names and passwords for Pop3Client are percent-decoded once with
       @ref Util::decode_url_userinfo() (qore#9290)
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection pop3client_v2_1 Pop3Client 2.1
     - the \c ssl_ca_file and \c ssl_ca_cert_data options of the client and of the \c pop3 connection scheme give the
@@ -526,7 +529,7 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
         try {
             disconnect();
         } catch (hash<ExceptionInfo> ex) {
-            logDbg("Pop3Client disconnect: %s: %s", ex.err, ex.desc);
+            logDbg("Pop3Client disconnect: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
     }
 

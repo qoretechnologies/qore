@@ -60,7 +60,7 @@ public class KatanaWatchDataProviderBase inherits KatanaDataProviderBase,
 
     #! Logs an error raised during a polling cycle
     private logPollError(hash<ExceptionInfo> ex) {
-        log(LoggerLevel::ERROR, "Error polling %s: %s: %s", getEventName(), ex.err, ex.desc);
+        log(LoggerLevel::ERROR, "Error polling %s: %s: %s", getEventName(), ex.err, log_get_masked_exception_desc(ex));
     }
 
     #! Logs an informational message about a polling cycle
@@ -103,7 +103,7 @@ public class KatanaWatchDataProviderBase inherits KatanaDataProviderBase,
             return fetchRecordsUpdatedAfter(getEndpoint(), since, extra);
         } catch (hash<ExceptionInfo> ex) {
             LoggerWrapper::error(sprintf("Error fetching %s for %s: %s: %s", getEndpoint(), getEventName(),
-                ex.err, ex.desc));
+                ex.err, log_get_masked_exception_desc(ex)));
             return ();
         }
     }

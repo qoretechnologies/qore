@@ -35,13 +35,14 @@
 %requires json >= 1.12
 
 %requires protobuf
+%requires Logger >= 1.3
 
 %try-module grpc
 %define NoGrpc
 %endtry
 
 module Connect {
-    version = "1.4";
+    version = "1.5";
     desc = "Connect RPC protocol module implementing DataStream 2.0 with YAML as the primary "
         "codec; supports unary, server-streaming, client-streaming, bidirectional-streaming, "
         "and datagram RPC patterns over HTTP/1.1, HTTP/2, and HTTP/3";
@@ -433,6 +434,11 @@ hash<string, hash<auto>> all = refl.discoverAll();
 */
 
 /** @page connectrelnotes Release Notes
+
+    @section connect_v1_5 Connect Module Version 1.5
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @section connect_v1_4 Connect Module Version 1.4
     - a method that restricted code registered with @ref Connect::ConnectHandler "ConnectHandler" sends no response

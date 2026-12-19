@@ -361,7 +361,8 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceContracts: error fetching contracts: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceContracts: error fetching contracts: %s",
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -386,7 +387,8 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceWorkers: error fetching workers: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceWorkers: error fetching workers: %s",
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -407,7 +409,8 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceTimesheets: error fetching timesheets: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceTimesheets: error fetching timesheets: %s",
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -428,7 +431,8 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceAdjustments: error fetching adjustments: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceAdjustments: error fetching adjustments: %s",
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -451,7 +455,8 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceTimeOffTypes: error fetching time-off types: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceTimeOffTypes: error fetching time-off types: %s",
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -476,7 +481,7 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::DEBUG, "getReferenceTimeOffRequests: error fetching requests: %s",
-                ex.desc);
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -497,7 +502,8 @@ public class DeelDataProviderBase inherits DataProvider::AbstractDataProvider {
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceInvoices: error fetching invoices: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceInvoices: error fetching invoices: %s",
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }

@@ -74,7 +74,7 @@ public class SendCloudWatchParcelStatusChangedDataProvider inherits SendCloudWat
             parcels = fetchAllCursorPages("parcels", "parcels", params);
         } catch (hash<ExceptionInfo> ex) {
             LoggerWrapper::error(sprintf("SendCloudWatchParcelStatusChanged: error fetching parcels: %s: %s",
-                ex.err, ex.desc));
+                ex.err, log_get_masked_exception_desc(ex)));
             return ();
         }
 

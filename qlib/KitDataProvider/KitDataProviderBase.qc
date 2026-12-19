@@ -321,7 +321,7 @@ public class KitDataProviderBase inherits DataProvider::AbstractDataProvider {
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch subscribers reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -341,7 +341,7 @@ public class KitDataProviderBase inherits DataProvider::AbstractDataProvider {
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch tags reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -362,7 +362,7 @@ public class KitDataProviderBase inherits DataProvider::AbstractDataProvider {
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch custom_fields reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -384,7 +384,7 @@ public class KitDataProviderBase inherits DataProvider::AbstractDataProvider {
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch broadcasts reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -404,7 +404,7 @@ public class KitDataProviderBase inherits DataProvider::AbstractDataProvider {
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch forms reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -427,7 +427,7 @@ public class KitDataProviderBase inherits DataProvider::AbstractDataProvider {
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch purchases reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -448,7 +448,7 @@ public class KitDataProviderBase inherits DataProvider::AbstractDataProvider {
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch sequences reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }

@@ -551,7 +551,10 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
     versions:
     - an error status raises \c HTTP-CLIENT-RECEIVE-ERROR with the response headers, \c status_code,
       \c status_message, and \c body in the exception argument, unless the \c error_passthru option is set; the
-      non-blocking data reader returns the body of an error response, as it always has
+      non-blocking data reader returns the body of an error response, as it always has; the response headers are
+      masked with @ref HttpServer::http_mask_value() "http_mask_value()", for which the HttpServerUtil module is loaded
+      into the calling @ref Qore::Program "Program" at run time (it requires this module); if it cannot be loaded,
+      every header value is \c "<masked>"
     - a timeout raises \c SOCKET-TIMEOUT; the \c timeout option is the maximum time to wait for any I/O event
     - redirect errors raise \c HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED, \c HTTP-CLIENT-REDIRECT-ERROR, or
       \c HTTP-CLIENT-UNKNOWN-PROTOCOL; up to 5 redirects are followed for <tt>http(s)://</tt> locations
@@ -579,6 +582,9 @@ hash<FileResourceResult> import = FileLocationHandler::getResourceFromLocation(i
     @section filelocationhandler_v3_4 FileLocationHandler v3.4
     - URL user names and passwords for FTP are percent-decoded once with
       @ref Util::decode_url_userinfo() (qore#9290)
+    - the status message of an \c HTTP-CLIENT-RECEIVE-ERROR exception of an HTTP or REST location has the user
+      information of its URLs masked, in the description and in the argument
+      (<a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
 
     @section filelocationhandler_v3_3 FileLocationHandler v3.3
     - the read and write methods of a handler (such as one returned by

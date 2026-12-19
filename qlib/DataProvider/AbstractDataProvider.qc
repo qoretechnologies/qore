@@ -4388,7 +4388,7 @@ if (provider.supportsRequestObservation()) {
                 DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::RequestTypeFailed);
                 logCaughtError("%s (%s): failed to get the request type for data of type %y; using the request "
                     "type without the data: %s", getName(), self.className(), req.fullType(),
-                    get_exception_string(ex));
+                    log_get_masked_exception_string(ex));
                 rt = getRequestType();
             }
             if (rt && (*hash<auto> fields = rt.getFields())) {
@@ -4397,7 +4397,7 @@ if (provider.supportsRequestObservation()) {
         } catch (hash<ExceptionInfo> ex) {
             DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::RequestTypeFailed);
             logCaughtError("%s (%s): failed to get the request type for data of type %y; no action options can be "
-                "returned: %s", getName(), self.className(), req.fullType(), get_exception_string(ex));
+                "returned: %s", getName(), self.className(), req.fullType(), log_get_masked_exception_string(ex));
         }
     }
 
@@ -4645,7 +4645,7 @@ if (provider.supportsRequestObservation()) {
                 NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of action %s/%s with options %y; no action options "
                 "can be returned: %s", getName(), self.className(), action.app, action.action, keys options,
-                get_exception_string(ex));
+                log_get_masked_exception_string(ex));
         }
     }
 
@@ -4671,7 +4671,7 @@ if (provider.supportsRequestObservation()) {
                 NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of event action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -4697,7 +4697,7 @@ if (provider.supportsRequestObservation()) {
                 NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of request action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -4723,7 +4723,7 @@ if (provider.supportsRequestObservation()) {
                 NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of message action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -4749,7 +4749,7 @@ if (provider.supportsRequestObservation()) {
                 NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of search action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -4775,7 +4775,7 @@ if (provider.supportsRequestObservation()) {
                 NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of create action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -4801,7 +4801,7 @@ if (provider.supportsRequestObservation()) {
                 NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of upsert action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -4825,7 +4825,7 @@ if (provider.supportsRequestObservation()) {
                 NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of update action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -4851,7 +4851,7 @@ if (provider.supportsRequestObservation()) {
                 NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of delete action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -4877,7 +4877,7 @@ if (provider.supportsRequestObservation()) {
                 NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of pipeline processor action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
-                keys options, get_exception_string(ex));
+                keys options, log_get_masked_exception_string(ex));
         }
     }
 
@@ -5816,7 +5816,7 @@ if (provider.supportsRequestObservation()) {
         try {
             return getReferenceData(type, action_opts);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::debug("%s", get_exception_string(ex));
+            LoggerWrapper::debug("%s", log_get_masked_exception_string(ex));
         }
     }
 
@@ -5837,7 +5837,7 @@ if (provider.supportsRequestObservation()) {
         try {
             return getReferenceData(type, action_opts);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::debug("%s", get_exception_string(ex));
+            LoggerWrapper::debug("%s", log_get_masked_exception_string(ex));
         }
 
         if (!(*hash<string, bool> rd = getSupportedReferenceData()){type}) {
@@ -5906,7 +5906,7 @@ if (provider.supportsRequestObservation()) {
         try {
             return getElementReferenceData(type, action_opts);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::debug("%s", get_exception_string(ex));
+            LoggerWrapper::debug("%s", log_get_masked_exception_string(ex));
         }
     }
 
@@ -5927,7 +5927,7 @@ if (provider.supportsRequestObservation()) {
         try {
             return getElementReferenceData(type, action_opts);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::debug("%s", get_exception_string(ex));
+            LoggerWrapper::debug("%s", log_get_masked_exception_string(ex));
         }
 
         if (!(*hash<string, bool> rd = getSupportedElementReferenceData()){type}) {
@@ -5995,7 +5995,7 @@ if (provider.supportsRequestObservation()) {
         try {
             return getReferenceDataValue(type, action_opts);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::debug("%s", get_exception_string(ex));
+            LoggerWrapper::debug("%s", log_get_masked_exception_string(ex));
         }
     }
 
@@ -6016,7 +6016,7 @@ if (provider.supportsRequestObservation()) {
         try {
             return getReferenceDataValue(type, action_opts);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::debug("%s", get_exception_string(ex));
+            LoggerWrapper::debug("%s", log_get_masked_exception_string(ex));
         }
 
         if (!(*hash<string, bool> rd = getSupportedReferenceDataValues()){type}) {
@@ -9852,7 +9852,7 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             # example data always being available (e.g. design-time Qog/FSM
             # simulation of exec-search states).
             LoggerWrapper::debug("Failed to retrieve example row; returning generated data: %s",
-                get_exception_string(ex));
+                log_get_masked_exception_string(ex));
         }
         *hash<string, AbstractDataField> rec = getRecordTypeImpl();
         return rec ? generateExampleData(rec) : {};

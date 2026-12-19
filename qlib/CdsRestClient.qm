@@ -24,6 +24,7 @@
 
 # minimum qore version
 %requires qore >= 2.0
+%requires Logger >= 1.3
 
 # require type definitions everywhere
 
@@ -154,6 +155,9 @@ printf("%Y\n", ans.body);
       the exception and of the response information of that request, and such a request keeps raising the CDS error
       of an error response; it requires RestClientIo 1.3
       (<a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection cdsrestclientv2_2 CdsRestClient v2.2
     - @ref CdsRestClient::CdsRestConnection::getOAuth2Options() "CdsRestConnection::getOAuth2Options()" raises
@@ -650,7 +654,7 @@ public class CdsRestClientBase {
             # a failed discovery must not break an otherwise successful authorization
             if (logger) {
                 logger.error("Dynamics: cannot determine the environment to work in: %s: %s", ex.err,
-                    ex.desc);
+                    log_get_masked_exception_desc(ex));
             }
         }
         # outside of the discovery's error handling: a client that cannot be pointed at the environment, as its
@@ -1521,7 +1525,8 @@ public class DynamicsRestConnection inherits CdsRestConnection {
             }
         } catch (hash<ExceptionInfo> ex) {
             # a failed discovery must not break an otherwise successful authorization
-            error("Dynamics: cannot determine the environment to work in: %s: %s", ex.err, ex.desc);
+            error("Dynamics: cannot determine the environment to work in: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex));
         }
         return new_opts;
     }

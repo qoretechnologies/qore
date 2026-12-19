@@ -26,6 +26,7 @@
 
 # minimum qore version
 %requires qore >= 3.0
+%requires Logger >= 1.3
 
 # need mime definitions
 %requires Mime >= 1.9
@@ -189,6 +190,9 @@ smtp.sendMessage(msg);@endcode
     @subsection smtpclient_v2_3 SmtpClient 2.3
     - URL user names and passwords for SmtpClient are percent-decoded once with
       @ref Util::decode_url_userinfo() (qore#9290)
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection smtpclient_v2_2 SmtpClient 2.2
     - the \c ssl_ca_file and \c ssl_ca_cert_data options of the client and of the \c smtp connection scheme give the
@@ -822,7 +826,7 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
         try {
             disconnect();
         } catch (hash<ExceptionInfo> ex) {
-            logDbg("SmtpClient disconnect: %s: %s", ex.err, ex.desc);
+            logDbg("SmtpClient disconnect: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -1133,7 +1137,7 @@ smtp.setToken(new_access_token);
             }
             return reply;
         } catch(hash<ExceptionInfo> ex) {
-            logDbg("send error: %s: %s: %s", get_ex_pos(ex), ex.err, ex.desc);
+            logDbg("send error: %s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
             forceDisconnectIntern();
             rethrow;
         }

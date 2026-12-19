@@ -160,7 +160,7 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getSharedDriveReferenceData(): %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getSharedDriveReferenceData(): %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -190,7 +190,8 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getReferenceItems(folders: %y): %s: %s", folders, ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "getReferenceItems(folders: %y): %s: %s", folders, ex.err,
+                log_get_masked_exception_desc(ex));
         }
         return rv;
     }

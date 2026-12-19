@@ -36,7 +36,7 @@
 %requires(reexport) Util >= 3.0
 %requires(reexport) MapperUtil
 %requires(reexport) Mime
-%requires(reexport) Logger
+%requires(reexport) Logger >= 1.3
 %requires(reexport) ProviderIndexUtil
 %requires i18n
 
@@ -2023,6 +2023,9 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       class of an observer or a type can declare: an observer can no longer replace or remove the registration of
       another, and a type can no longer pass for another one
       (<a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
+    - the errors that the data providers and pipelines log, and the records of the debug log of a pipeline, are
+      masked, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @section dataprovider_v3_23 DataProvider v3.23
     - added @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit", which finds the options that hold

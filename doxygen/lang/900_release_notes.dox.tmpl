@@ -3572,8 +3572,8 @@
         code whose sandbox refuses SQL text creates no provider subclass of its own (see @ref sqlutil_sandbox_sql_text;
         <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dbdataprovider_v2_10, @ref dbdataprovider_v2_9, @ref dbdataprovider_v2_8, @ref dbdataprovider_v2_7,
-        @ref dbdataprovider_v2_6 and @ref dbdataprovider_v2_5 for all changes
+      - see @ref dbdataprovider_v2_11, @ref dbdataprovider_v2_10, @ref dbdataprovider_v2_9, @ref dbdataprovider_v2_8,
+        @ref dbdataprovider_v2_7, @ref dbdataprovider_v2_6 and @ref dbdataprovider_v2_5 for all changes
 
     - @ref debugcmdlineintro "DebugCmdLine" module
       - conditional breakpoints, logpoints, exception filters, the \c eval command and the commands of other
@@ -3607,7 +3607,8 @@
       - see @ref discordrestclientv1_1 for all changes
 
     - @ref discordwebsocketclientintro "DiscordWebSocketClient" module
-      - see @ref discordwebsocketclientv1_2 for all changes
+      - see @ref discordwebsocketclientv1_4, @ref discordwebsocketclientv1_3 and @ref discordwebsocketclientv1_2
+        for all changes
       - declares the \c THREAD_CONTROL @ref function_domains "domain": its threads start for a caller restricted with
         @ref Qore::PO_NO_THREAD_CONTROL "PO_NO_THREAD_CONTROL" and run under the caller's sandbox
 
@@ -3654,8 +3655,8 @@
       - the \c bool and \c int options of the handlers are checked strictly, in location strings and in the options of
         the read and write methods (see @ref filelocationhandler_option_defaults;
         <a href="https://github.com/qoretechnologies/qore/issues/8909">issue 8909</a>)
-      - see @ref filelocationhandler_v3_4, @ref filelocationhandler_v3_3, @ref filelocationhandler_v3_2, @ref filelocationhandler_v3_1 and
-        @ref filelocationhandler_v3_0 for all changes
+      - see @ref filelocationhandler_v3_4, @ref filelocationhandler_v3_3, @ref filelocationhandler_v3_2,
+        @ref filelocationhandler_v3_1 and @ref filelocationhandler_v3_0 for all changes
 
     - @ref filepollerintro "FilePoller" module
       - uses the \c start_thread capability of the code that a host runs
@@ -3756,7 +3757,8 @@
         <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
       - requests are made with an @ref httpclientiointro "HttpClientIo" connection manager (HTTP/1.1, HTTP/2 and
         HTTP/3) (<a href="https://github.com/qoretechnologies/qore/issues/5469">issue 5469</a>)
-      - see @ref httpclientdataprovider_v1_2 for all changes
+      - see @ref httpclientdataprovider_v1_4, @ref httpclientdataprovider_v1_3 and
+        @ref httpclientdataprovider_v1_2 for all changes
 
     - @ref httpserverintro "HttpServer" module
       - the server calls @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" of a
@@ -3799,7 +3801,7 @@
         restoreThreadLocalData() with a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can
         verify (see @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue
         9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
-      - see @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
+      - see @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - the server modules no longer call the \c uniqueHash(), \c className() or \c hasCallableMethod() method of a
@@ -3818,11 +3820,16 @@
       - added @ref HttpServer::http_mask_url_header_user_info() "http_mask_url_header_user_info()", and
         @ref HttpServer::http_mask_value() "http_mask_value()" masks the user information of the URLs of URL-bearing
         headers whole (<a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
+      - added @ref HttpServer::http_mask_text_url_user_info() "http_mask_text_url_user_info()", and the URLs in the
+        values of all headers have their user information masked (see @ref httputil1_12;
+        <a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
       - an authenticator can tell whether the server's own dispatch is authenticating the request with
         @ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating() "AbstractHttpRequestHandler::serverAuthenticating()"
         (<a href="https://github.com/qoretechnologies/qore/issues/8965">issue 8965</a>)
-      - see @ref httputil1_11, @ref httputil1_10, @ref httputil1_9, @ref httputil1_8, @ref httputil1_7 and @ref
-        httputil1_6 for all changes
+      - the masking functions are implemented by those of the @ref loggerintro "Logger" module, with the same results
+        (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+      - see @ref httputil1_12, @ref httputil1_11, @ref httputil1_10, @ref httputil1_9, @ref httputil1_8,
+        @ref httputil1_7 and @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
       - see @ref Huerestclientv1_0_1 for all changes
@@ -3839,7 +3846,10 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/3420">issue 3420</a>)
       - @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" masks everything that it logs
         (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
-      - see @ref logger_v1_1 and @ref logger_v1_2 for all changes
+      - added functions that mask the credentials in log messages, values and exceptions, such as
+        @ref Logger::log_get_masked_exception_desc() "log_get_masked_exception_desc()" (see @ref logger_masking;
+        <a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+      - see @ref logger_v1_1, @ref logger_v1_2 and @ref logger_v1_3 for all changes
 
     - @ref mailmessageintro "MailMessage" module
       - the \c From header of a message created to be sent keeps the sender's display name, which was dropped
@@ -4068,7 +4078,8 @@
       - see @ref salesforcerestclientv2_2 and @ref salesforcerestclientv2_1 for all changes
 
     - @ref salesforcerestdataproviderintro "SalesforceRestDataProvider" module
-      - see @ref salesforcerestdataprovider_v2_2 and @ref salesforcerestdataprovider_v2_1 for all changes
+      - see @ref salesforcerestdataprovider_v2_3, @ref salesforcerestdataprovider_v2_2 and @ref
+        salesforcerestdataprovider_v2_1 for all changes
 
     - @ref schemaintro "Schema" module
       - data-driven schema definitions and migrations from YAML and JSON files
@@ -4226,7 +4237,8 @@
       - @ref Util::string_ends_with() "string_ends_with()" finds a suffix that ends with a multi-byte character
         (ex: <tt>string_ends_with("café", "é")</tt> is @ref True "True"), through the fix of
         @ref <string>::rfind() "<string>::rfind()" (issue #6246)
-      - see @ref util_3_1 and @ref util_3_0 for all changes
+      - see @ref util_3_6, @ref util_3_5, @ref util_3_4, @ref util_3_3, @ref util_3_2, @ref util_3_1 and
+        @ref util_3_0 for all changes
 
     - @ref vscdebugadapterintro "VscDebugAdapter" module
       - variables shown as trees, expression evaluation, conditional breakpoints, logpoints, column breakpoints, data
@@ -4286,7 +4298,8 @@
         once on the monotonic clock, so that a step of the system clock does not change it; new
         @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosedFor() "waitForConnectionsClosedFor()" and
         waitForConnectionsClosedMonotonic() (<a href="https://github.com/qoretechnologies/qore/issues/9262">issue 9262</a>)
-      - see @ref websockethandler_v2_10, @ref websockethandler_v2_9 and @ref websockethandler_v2_8 for all changes
+      - see @ref websockethandler_v2_11, @ref websockethandler_v2_10, @ref websockethandler_v2_9 and
+        @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
       - a pluggable WebSocket extension framework
@@ -4725,6 +4738,10 @@
       debugger modules and others) mask the bodies, messages and URLs that they log with
       @ref HttpServer::http_mask_value() "http_mask_value()" and @ref HttpServer::http_mask_url() "http_mask_url()",
       or log only their size or type (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
+    - the library modules log the exceptions of network and connection paths, the records of data provider pipelines
+      and mappers and the error logs of HTTP handlers only masked, with the masking functions of the
+      @ref loggerintro "Logger" module (see @ref logger_masking; each module's release notes list its changes)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     - @ref Qore::rtrim() "rtrim()" (and the trailing-trim pass of @ref Qore::trim() "trim()") now leave trailing
       characters unchanged instead of partially trimmed when raising \c INVALID-ENCODING on an invalid trailing
@@ -4820,6 +4837,9 @@
       modules could give a URL with its password; URLs are masked as by @ref Qore::get_masked_url() "get_masked_url()"
       and schemes as by @ref Qore::get_masked_url_scheme() "get_masked_url_scheme()"
       (<a href="https://github.com/qoretechnologies/qore/issues/8912">issue 8912</a>)
+    - security fix: the \c arg of an \c HTTP-CLIENT-RECEIVE-ERROR exception of @ref Qore::HTTPClient "HTTPClient" for
+      an error status gave the URLs in the response headers with their passwords; their user information is masked
+      (see @ref httpclient_response_fields; <a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
 
     - deserializing an object of a class with a @ref transient "transient" member whose initializer references
       another member, \c self, or a method now evaluates the initializer in the deserialized object's context

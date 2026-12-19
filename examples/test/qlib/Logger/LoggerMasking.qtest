@@ -1,0 +1,169 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# LoggerMasking.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# the masking functions of the Logger module (qore#9272), whose implementation the HTTP masking functions of the
+# HttpServerUtil module use: the functions of both modules give the results of the HttpServerUtil functions before
+# the implementation was moved (recorded in LoggerMasking-golden.json), and the description of an exception of any
+# type is masked without an error
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires HttpServerUtil
+%requires json
+
+%exec-class LoggerMaskingTest
+
+#! the fake credential; no real credential is ever used
+const Secret = "Fake9272Secret";
+
+#! values with the credential in different shapes
+const Values = (
+    "password=" + Secret,
+    "GET /api/items?access_token=" + Secret + "&page=2 failed",
+    "https://user:" + Secret + "@example.com/path?api_key=" + Secret,
+    "Authorization: Bearer " + Secret,
+    "{\"password\":\"" + Secret + "\",\"note\":\"x\"}",
+    "<password>" + Secret + "</password>",
+    "no credential here",
+    "",
+);
+
+#! structured values with the credential under sensitive keys, in text and in URLs
+const Structured = (
+    {"password": Secret, "note": "token=" + Secret, "n": 1},
+    {"url": "https://example.com/?api_key=" + Secret, "list": ("secret=" + Secret, 2)},
+    ("password=" + Secret, {"Authorization": "Bearer " + Secret}),
+    1,
+    NOTHING,
+);
+
+public class LoggerMaskingTest inherits QUnit::Test {
+    constructor() : QUnit::Test("LoggerMasking", "1.0", \ARGV) {
+        addTestCase("the Logger masking functions mask credentials", \maskTest());
+        addTestCase("the description of an exception of any type is masked", \exceptionDescTest());
+        addTestCase("the Logger and HttpServerUtil masking functions give the results of HttpServerUtil 1.9 or stricter",
+            \wrapperTest());
+        set_return_value(main());
+    }
+
+    maskTest() {
+        foreach string value in (Values) {
+            assertEq(-1, log_mask_data(value).find(Secret), value);
+        }
+        assertEq("password=<masked>...", log_mask_data("password=" + Secret));
+        assertEq("https://example.com/path?api_key=<masked>",
+            log_mask_url("https://example.com/path?api_key=" + Secret));
+        foreach auto value in (Structured) {
+            assertEq(-1, sprintf("%y", log_mask_value(value)).find(Secret), sprintf("%y", value));
+        }
+        assertEq({"password": "<masked>", "n": 1}, log_mask_value({"password": Secret, "n": 1}));
+        assertTrue(log_is_sensitive_key("password"));
+        assertFalse(log_is_sensitive_key("note"));
+        assertTrue(log_is_sensitive_query_param("access_token"));
+        assertFalse(log_is_sensitive_query_param("page"));
+        assertEq("/x?access_token=<masked>&page=2", log_mask_url_query_values("/x?access_token=" + Secret
+            + "&page=2"));
+        assertEq("/x?access_token=<masked>&page=<masked>", log_mask_url_query_values("/x?access_token=" + Secret
+            + "&page=2", LogQueryMasking::MaskAll));
+        LogQueryMask mask(LogQueryMasking::NameMasked, "custom");
+        assertEq(LogQueryMasking::NameMasked, mask.getMode());
+        assertTrue(mask.isSensitive("custom"));
+        assertEq("/x?custom=<masked>", mask.maskTarget("/x?custom=" + Secret));
+    }
+
+    exceptionDescTest() {
+        hash<auto> cases = {
+            "string": "GET /api?access_token=" + Secret,
+            "hash": {"password": Secret, "url": "https://example.com/?api_key=" + Secret},
+            "list": ("password=" + Secret,),
+            "int": 1,
+            "binary": binary("password=" + Secret),
+        };
+        foreach hash<auto> i in (cases.pairIterator()) {
+            hash<ExceptionInfo> ex;
+            try {
+                throw "TEST-ERROR", i.value, {"password": Secret};
+            } catch (hash<ExceptionInfo> ex1) {
+                ex = ex1;
+            }
+            string desc = log_get_masked_exception_desc(ex);
+            assertEq(-1, desc.find(Secret), i.key + ": " + desc);
+            string str = log_get_masked_exception_string(ex);
+            assertEq(-1, str.find(Secret), i.key + ": " + str);
+            assertEq(True, str.find("TEST-ERROR") >= 0, i.key);
+        }
+        assertEq("GET /api?access_token=<masked>",
+            log_get_masked_exception_desc(<ExceptionInfo>{"err": "X", "desc": "GET /api?access_token=" + Secret}));
+        assertEq("1", log_get_masked_exception_desc(<ExceptionInfo>{"err": "X", "desc": 1}));
+        assertEq("", log_get_masked_exception_desc({"err": "X"}));
+        assertEq("{password: \"<masked>\"}", log_get_masked_exception_desc({"err": "X", "desc": {"password": Secret}}));
+    }
+
+    wrapperTest() {
+        # the results of the HttpServerUtil 1.9 functions, which implemented the masking before it was moved to the
+        # Logger module, for the values of this test (LoggerMasking-golden.json, with the credential as a placeholder);
+        # since qore#9392, the excerpt of a URL with user information masks the user information whole
+        string json = ReadOnlyFile::readTextFile(get_script_dir() + "LoggerMasking-golden.json");
+        hash<auto> golden = parse_json(replace(json, "@SECRET@", Secret));
+        foreach string value in (Values) {
+            list<auto> expected = golden.values[$#];
+            list<auto> lrow = (
+                log_mask_data(value),
+                log_mask_url(value),
+                log_mask_request_path(value),
+                log_mask_url_query_values(value),
+                log_mask_url_query_values(value, LogQueryMasking::MaskAll),
+                log_get_masked_excerpt(value),
+                log_get_value_summary(value),
+                log_mask_url_header_user_info("Location", value),
+                log_is_sensitive_key(value),
+                log_is_sensitive_query_param(value),
+            );
+            list<auto> hrow = (
+                http_mask_data(value),
+                http_mask_url(value),
+                http_mask_request_path(value),
+                mask_sensitive_url_query_values(value),
+                mask_sensitive_url_query_values(value, HttpQueryLogMasking::MaskAll),
+                http_get_masked_excerpt(value),
+                http_get_value_summary(value),
+                http_mask_url_header_user_info("Location", value),
+                http_is_sensitive_key(value),
+                http_is_sensitive_query_param(value),
+            );
+            assertEq(expected, lrow, "Logger: " + value);
+            assertEq(expected, hrow, "HttpServerUtil: " + value);
+        }
+        foreach auto value in (Structured) {
+            list<auto> expected = golden.structured[$#];
+            hash<ExceptionInfo> ex = <ExceptionInfo>{"err": "TEST-ERROR", "desc": value, "arg": value, "type": "User",
+                "file": "f.q", "line": 1, "endline": 1, "source": "", "offset": 0, "lang": "Qore", "callstack": ()};
+            list<auto> lrow = (
+                log_mask_value(value),
+                log_mask_value(value, LogQueryMasking::Full),
+                log_mask_query_args(value),
+                log_get_masked_exception_string(ex),
+            );
+            list<auto> hrow = (
+                http_mask_value(value),
+                http_mask_value(value, HttpQueryLogMasking::Full),
+                http_mask_query_args(value),
+                http_get_masked_exception_string(ex),
+            );
+            assertEq(expected, lrow, sprintf("Logger: %y", value));
+            assertEq(expected, hrow, sprintf("HttpServerUtil: %y", value));
+        }
+        assertEq(golden.names, LogSensitiveQueryParamNames);
+        assertEq(golden.names, HttpSensitiveQueryParamNames);
+        HttpQueryLogMask hmask(HttpQueryLogMasking::MaskAll, "custom");
+        LogQueryMask lmask(LogQueryMasking::MaskAll, "custom");
+        assertEq(golden.mask, (lmask.maskTarget("/x?custom=1&b=2"), lmask.maskArgs({"custom": "1", "b": "2"}),
+            lmask.getNames()));
+        assertEq(golden.mask, (hmask.maskTarget("/x?custom=1&b=2"), hmask.maskArgs({"custom": "1", "b": "2"}),
+            hmask.getInfo().names));
+    }
+}

@@ -34,7 +34,7 @@
 # type to resolve when this module is loaded from source
 %requires HttpServerAsyncIo
 %requires JsonRpcHandler
-%requires Logger
+%requires Logger >= 1.3
 %requires DataProvider
 %requires(reexport) McpClient
 %try-module uuid
@@ -419,6 +419,9 @@ hash<auto> sub myTool(*hash<auto> args) {
       keyed by the identity of the object (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by
       its \c uniqueHash() method, which their class can declare, so that one cannot replace another
       (<a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection McpServerHandler_1_2 McpServerHandler v1.2
     - fixed giving credentials to the client: the error code, description and argument of the exception of a failed

@@ -859,7 +859,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
                         "expecting 200 OK", http_mask_url(getSafeUrl()), ex.arg.status_code), http_mask_value(ex.arg);
                 }
                 throw "SSE-ERROR", sprintf("HTTP server at URL %y did not return an event stream: %s",
-                    http_mask_url(getSafeUrl()), http_mask_data(ex.desc)), http_mask_value(ex.arg);
+                    http_mask_url(getSafeUrl()), log_get_masked_exception_desc(ex)), http_mask_value(ex.arg);
             }
             rethrow;
         }
@@ -923,7 +923,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
                     return;
                 }
                 if (!ServerSentEventClientIo::threadLogError(ref, "SSE stream error: %s: %s", ex.err,
-                        http_mask_data(ex.desc))) {
+                        log_get_masked_exception_desc(ex))) {
                     reader.cancel();
                     return;
                 }
@@ -1194,7 +1194,7 @@ public class ServerSentEventClientIo inherits Logger::LoggerWrapper, ConnectionP
         try {
             reader = openStreamInRun(state, True);
         } catch (hash<ExceptionInfo> ex) {
-            logInfo("SSE reconnect failed: %s: %s", ex.err, http_mask_data(ex.desc));
+            logInfo("SSE reconnect failed: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             # the run is closing: the thread terminates
             AutoLock al(m);
             return state.stop ? NOTHING : {};

@@ -122,7 +122,8 @@ public class CustomerIoBaseEventDataProvider inherits CustomerIoDataProviderBase
                 return activities[0];
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "getExampleEventDataImpl: error fetching real data: %s", ex.desc);
+            log(LoggerLevel::DEBUG, "getExampleEventDataImpl: error fetching real data: %s",
+                log_get_masked_exception_desc(ex));
         }
         return getFakeExampleData();
     }

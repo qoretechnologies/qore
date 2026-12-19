@@ -34,7 +34,7 @@
 %requires HttpServerUtil
 %requires HttpServerAsyncIo
 %requires Util
-%requires(reexport) Logger
+%requires(reexport) Logger >= 1.3
 %requires Mime
 %requires(reexport) DataProvider >= 3.14
 %requires AsyncApi >= 1.0
@@ -42,7 +42,7 @@
 %requires json
 
 module ServerSentEventHandler {
-    version = "1.2.0";
+    version = "1.3.0";
     desc = "User module for handling SSE connections";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -87,6 +87,11 @@ hash<HttpHandlerResponseInfo> getEvents(hash<auto> cx, *hash<auto> ah) {
     @endcode
 
     @section serversenteventhandler_relnotes ServerSentEventHandler Release History
+
+    @subsection serversenteventhandler_v1_3_0 Version 1.3.0
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection serversenteventhandler_v1_2_0 Version 1.2.0
     - the \c SERVERSENTEVENTHANDLER-OPTION-ERROR for an unknown option and the errors of an unsupported

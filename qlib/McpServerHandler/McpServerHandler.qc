@@ -1456,7 +1456,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
                     # an invalid annotation is a server-side defect, not a client error: do not
                     # reject the call over headers the client could not have known to send
                     error("tool %y has invalid %s annotations, not validating %s* headers: %s",
-                        params.name, McpHeaderAnnotation, McpParamHeaderPrefix, ex.desc);
+                        params.name, McpHeaderAnnotation, McpParamHeaderPrefix, log_get_masked_exception_desc(ex));
                     return;
                 }
             }

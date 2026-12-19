@@ -329,7 +329,8 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceCarriers: error fetching carriers: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceCarriers: error fetching carriers: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -351,7 +352,8 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceStores: error fetching stores: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceStores: error fetching stores: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -373,7 +375,8 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceTags: error fetching tags: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceTags: error fetching tags: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -395,7 +398,8 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceUsers: error fetching users: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceUsers: error fetching users: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -417,7 +421,8 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceWarehouses: error fetching warehouses: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceWarehouses: error fetching warehouses: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -442,7 +447,8 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferenceServices: error fetching services: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferenceServices: error fetching services: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }
@@ -467,7 +473,8 @@ public class ShipStationDataProviderBase inherits DataProvider::AbstractDataProv
                 }
             }
         } catch (hash<ExceptionInfo> ex) {
-            @debug(log(LoggerLevel::DEBUG, "getReferencePackages: error fetching packages: %s", ex.desc));
+            @debug(log(LoggerLevel::DEBUG, "getReferencePackages: error fetching packages: %s",
+                log_get_masked_exception_desc(ex)));
         }
         return rv;
     }

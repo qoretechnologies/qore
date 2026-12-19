@@ -28,7 +28,7 @@
 %allow-opaque-references
 %allow-weak-references
 
-%requires Logger
+%requires Logger >= 1.3
 %requires HttpServerUtil >= 1.9
 %requires AsyncSocketIo
 %requires WebSocketUtil >= 1.6
@@ -37,7 +37,7 @@
 
 module HttpServerAsyncIo {
     # NOTE: this module has never been released; version starts at 1.0
-    version = "1.1";
+    version = "1.2";
     desc = "Async I/O support for HttpServer";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -131,6 +131,11 @@ module HttpServerAsyncIo {
       text or bytes and declares \c charset=utf-8 itself (as \c A2aServerHandler does)
 
     @section httpserverasyncio_relnotes Release Notes
+
+    @subsection httpserverasyncio_v1_2 Version 1.2
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection httpserverasyncio_v1_1 Version 1.1
     - the failures of connections that a listener accepted (a failed TLS handshake or connection setup) are no longer

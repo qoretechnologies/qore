@@ -2494,7 +2494,8 @@ if (action.data_provider_info) {
                 i.value();
             } catch (hash<ExceptionInfo> ex) {
                 if (SandboxManager::isTerminalIoAllowed()) {
-                    stderr.printf("Error in data provider shutdown handler %y: %s", i.key, get_exception_string(ex));
+                    stderr.printf("Error in data provider shutdown handler %y: %s", i.key,
+                        log_get_masked_exception_string(ex));
                 }
             }
         }
@@ -3190,7 +3191,9 @@ class DataProviderModuleLoader {
             if (!init) {
                 DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ModuleLoadFailed, module_str);
             }
-            string err = sprintf("DataProvider load module %y: %s", module_str, get_exception_string(ex));
+            # the error of a module can carry credentials, such as those of a connection that it opens: it is masked
+            # (qore#9272)
+            string err = sprintf("DataProvider load module %y: %s", module_str, log_get_masked_exception_string(ex));
             if (logger) {
                 if (init) {
                     logger.debug("INIT: %s", err);

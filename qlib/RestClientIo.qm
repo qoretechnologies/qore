@@ -26,7 +26,7 @@
 
 %allow-weak-references
 
-%requires Logger
+%requires Logger >= 1.3
 %requires DataProvider >= 3.14
 %requires(reexport) RestClient >= 2.7
 %requires HttpServerUtil >= 1.6
@@ -253,6 +253,9 @@ resp = rc.restGet("/api/data");
       @ref RestClientIo::RestClientIo::doSignedRequestAsync() "doSignedRequestAsync()" sign a request with is redacted
       in the request headers of the exception and of the response information of that request; it was shown in clear
       (<a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection restclientio_v1_2 Version 1.2
     - the requests, event streams and pings of @ref RestClientIo::RestClientIo "RestClientIo" send a request again
@@ -6902,7 +6905,8 @@ rest.addSensitiveHeaders("Qorus-Token");
                 try {
                     update_options(new_opts);
                 } catch (hash<ExceptionInfo> ex) {
-                    log(LoggerLevel::ERROR, "Error updating options: %s: %s", ex.err, ex.desc);
+                    log(LoggerLevel::ERROR, "Error updating options: %s: %s", ex.err,
+                        log_get_masked_exception_desc(ex));
                 }
             }
             return h;

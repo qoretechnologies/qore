@@ -30,11 +30,12 @@
 %requires(reexport) DataProvider
 %requires(reexport) GorgiasRestClient
 %requires RestClientIo
+%requires Logger >= 1.3
 
 module GorgiasDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "User module providing a data provider API for Gorgias customer support operations";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -621,6 +622,11 @@ module GorgiasDataProvider {
     To use this module, use \c "%requires GorgiasDataProvider" in your code.
 
     @section gorgiasdataproviderrelnotes Release Notes
+
+    @subsection gorgiasdataproviderv1_1 GorgiasDataProvider v1.1
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection gorgiasdataproviderv1_0 GorgiasDataProvider v1.0
     - initial release

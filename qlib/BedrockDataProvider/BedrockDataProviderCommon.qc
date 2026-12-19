@@ -583,7 +583,7 @@ public class BedrockDataProviderCommon inherits DataProvider::AbstractDataProvid
                     {"Content-Type": MimeTypeJson, "Accept": MimeTypeJson} + (hdr ?? {}));
             } catch (hash<ExceptionInfo> ex) {
                 if (DataProviderRetryUtil::isRetriableTransportError(ex, RetrySet) && ++retries < MaxIoRetries) {
-                    warn("Bedrock transient error: %s: %s; retrying", ex.err, ex.desc);
+                    warn("Bedrock transient error: %s: %s; retrying", ex.err, log_get_masked_exception_desc(ex));
                     continue;
                 }
                 if (ex.err == "REST-RESPONSE-ERROR" && ex.arg.status_code == 429

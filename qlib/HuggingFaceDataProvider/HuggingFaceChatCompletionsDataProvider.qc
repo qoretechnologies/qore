@@ -90,7 +90,7 @@ public class HuggingFaceChatCompletionsDataProvider inherits HuggingFaceDataProv
                 };
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::ERROR, "getChatCompatibleModels: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::ERROR, "getChatCompatibleModels: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }

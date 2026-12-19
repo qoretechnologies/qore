@@ -32,6 +32,7 @@
 %requires(reexport) FtpPollerUtil >= 1.1
 %requires ProducerClose
 %requires(reexport) DataProvider
+%requires Logger >= 1.3
 
 module FtpPoller {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
@@ -264,6 +265,9 @@ poller.waitStop();
     @section ftppollerv2_4 Version 2.4
     - the FTP data providers decode URL user information once with @ref Util::decode_url_userinfo() and
       the poller omits login information from logged URLs (issue 9290)
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @section ftppollerv2_3 Version 2.3
     - fixed a \c RUNTIME-TYPE-ERROR in @ref FtpPoller::FtpPoller::getFiles() "FtpPoller::getFiles()" when polling
@@ -1481,7 +1485,8 @@ public class FtpPoller {
             if ((ex.err != "FTP-LIST-ERROR" && ex.err != "FTP-DATA-ERROR") || !ftp.isConnected()) {
                 rethrow;
             }
-            logDebug("%s: the server refused LIST (%s: %s); entry types are taken from MDTM", url, ex.err, ex.desc);
+            logDebug("%s: the server refused LIST (%s: %s); entry types are taken from MDTM", url, ex.err,
+                log_get_masked_exception_desc(ex));
             return {};
         }
         # a server that refuses LIST with a 5xx gives no listing
@@ -2153,7 +2158,8 @@ public class FtpPoller {
             return poll_interval;
         } catch (hash<ExceptionInfo> ex) {
             if (isStopError(ex)) {
-                logInfo("polling operation in %y canceled by stop(): %s: %s", path, ex.err, ex.desc);
+                logInfo("polling operation in %y canceled by stop(): %s: %s", path, ex.err,
+                    log_get_masked_exception_desc(ex));
                 return 0;
             }
             if (get_files) {
@@ -2216,14 +2222,15 @@ public class FtpPoller {
 
     #! Handles an error that fails a poll, which is retried after the error delay
     private:internal pollError(hash<ExceptionInfo> ex) {
-        logError("FTP error in %y: %s: %s; waiting %ds for next try", path, ex.err, ex.desc, error_delay);
+        logError("FTP error in %y: %s: %s; waiting %ds for next try", path, ex.err, log_get_masked_exception_desc(ex),
+            error_delay);
         recordError(ErrorPoll, ex.err, ex.desc, NOTHING, error_delay);
     }
 
     #! Handles an error of the event handler of a file, which is kept; the poll is retried after the error delay
     private:internal eventError(hash<ExceptionInfo> ex) {
         logError("event handler error in %y: %s: %s; the remote file is kept; waiting %ds for next try", path,
-            ex.err, ex.desc, error_delay);
+            ex.err, log_get_masked_exception_desc(ex), error_delay);
         recordError(ErrorEvent, ex.err, ex.desc, NOTHING, error_delay);
     }
 
@@ -2240,7 +2247,7 @@ public class FtpPoller {
 
     #! Handles an error after a file event was handled, which stops polling
     private:internal fatalError(hash<ExceptionInfo> ex) {
-        logError("error in post transfer code; polling terminated: %s: %s", ex.err, ex.desc);
+        logError("error in post transfer code; polling terminated: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         recordError(ErrorFatal, ex.err, ex.desc);
     }
 
@@ -2291,7 +2298,8 @@ public class FtpPoller {
                 sleepRun(state, poll_interval);
             } catch (hash<ExceptionInfo> ex) {
                 if (isStopError(ex)) {
-                    logInfo("polling operation in %y canceled by stop(): %s: %s", path, ex.err, ex.desc);
+                    logInfo("polling operation in %y canceled by stop(): %s: %s", path, ex.err,
+                        log_get_masked_exception_desc(ex));
                     break;
                 }
                 if (get_files) {

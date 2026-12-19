@@ -188,7 +188,7 @@ public class TavilyDataProviderCommon inherits DataProvider::AbstractDataProvide
                 return False;
             }
             warn("Technical error making REST call: %s: %s; retrying",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
             return True;
         }
         return False;

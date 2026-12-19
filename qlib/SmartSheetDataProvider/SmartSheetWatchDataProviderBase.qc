@@ -166,7 +166,7 @@ public class SmartSheetWatchDataProviderBase inherits SmartSheetDataProviderBase
                 return;
             }
             log(LoggerLevel::ERROR, "Error polling Smartsheet events: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
     }
 

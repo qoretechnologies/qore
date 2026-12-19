@@ -25,7 +25,7 @@
 public namespace QoreRepl {
 
 #! QoreRepl module version; the same as the version of the module
-public const Version = "1.4";
+public const Version = "1.5";
 
 #! REPL result indicating the command requests exit
 public const ReplExit = {"exit": True};

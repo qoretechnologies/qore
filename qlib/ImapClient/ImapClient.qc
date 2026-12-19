@@ -333,7 +333,7 @@ ImapClient imap("imaps://imap.example.com", {
         try {
             disconnect();
         } catch (hash<ExceptionInfo> ex) {
-            logDbg("ImapClient disconnect: %s: %s", ex.err, ex.desc);
+            logDbg("ImapClient disconnect: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -1368,7 +1368,7 @@ while (True) {
         try {
             commandIntern(sprintf("ID (%s)", parts.join(" ")));
         } catch (hash<ExceptionInfo> ex) {
-            logDbg("ID command failed: %s: %s", ex.err, ex.desc);
+            logDbg("ID command failed: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -1378,14 +1378,14 @@ while (True) {
                 try {
                     stopIdleIntern();
                 } catch (hash<ExceptionInfo> ex) {
-                    logDbg("leaving the IDLE state failed: %s: %s", ex.err, ex.desc);
+                    logDbg("leaving the IDLE state failed: %s: %s", ex.err, log_get_masked_exception_desc(ex));
                     idle_tag = NOTHING;
                 }
             }
             try {
                 commandIntern("LOGOUT");
             } catch (hash<ExceptionInfo> ex) {
-                logDbg("LOGOUT failed: %s: %s", ex.err, ex.desc);
+                logDbg("LOGOUT failed: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             }
             sock.close();
         }

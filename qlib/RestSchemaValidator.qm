@@ -47,7 +47,7 @@
 %requires Util
 
 # supports logging with the Logger module
-%requires(reexport) Logger
+%requires(reexport) Logger >= 1.3
 
 # supports reflection for dynamic schema loading
 %requires reflection
@@ -64,7 +64,7 @@ module RestSchemaValidator {
     # setTimeZoneLocaleImpl() and getTimeZoneLocaleImpl() call set_thread_tz() and get_thread_tz();
     # the public entry points setTimeZoneLocale() and getTimeZoneLocale() declare [dom=LOCALE_CONTROL]
     domains = "LOCALE_CONTROL";
-    version = "2.6";
+    version = "2.7";
     desc = "RestSchemaValidator module providing an abstract REST schema validation API";
     author = "David Nichols <david.nichols@qoretechnologies.com>";
     url = "http://qore.org";
@@ -111,6 +111,11 @@ module RestSchemaValidator {
       registering it
 
     @section restschemavalidator_relnotes RestSchemaValidator Module Release Notes
+
+    @subsection restschemavalidator_2_7 RestSchemaValidator v2.7
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection restschemavalidator_2_6 RestSchemaValidator v2.6
     - declared \c LOCALE_CONTROL in the module header so the module loads under \c PO_NO_LOCALE_CONTROL, and
@@ -5436,7 +5441,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
                     } catch (hash<ExceptionInfo> ex1) {
                         log(LoggerLevel::ERROR, "error serializing response with Content-Type %y (%d/%d): "
                             "%s; failed with a response body of type %s", ct, $#, ctl.size(),
-                            get_exception_string(ex1), response_body.fullType());
+                            log_get_masked_exception_string(ex1), response_body.fullType());
                         # ignore serialization exceptions
                         ex = ex1;
                     }

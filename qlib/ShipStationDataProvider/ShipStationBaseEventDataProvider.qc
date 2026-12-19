@@ -276,7 +276,8 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                 return response.orders[0];
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "tryFetchRealOrder: error fetching order: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "tryFetchRealOrder: error fetching order: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex));
         }
         return NOTHING;
     }
@@ -306,7 +307,8 @@ public class ShipStationBaseEventDataProvider inherits ShipStationDataProviderBa
                 return response.shipments[0];
             }
         } catch (hash<ExceptionInfo> ex) {
-            log(LoggerLevel::DEBUG, "tryFetchRealShipment: error fetching shipment: %s: %s", ex.err, ex.desc);
+            log(LoggerLevel::DEBUG, "tryFetchRealShipment: error fetching shipment: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex));
         }
         return NOTHING;
     }

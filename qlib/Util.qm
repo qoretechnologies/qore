@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.5";
+    version = "3.6";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -114,6 +114,11 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_6 Util 3.6
+    - the status message of an \c HTTP-CLIENT-RECEIVE-ERROR exception of @ref Util::get_file_from_http()
+      "get_file_from_http()" has the user information of its URLs masked, in the description and in the argument
+      (<a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
 
     @section util_3_5 Util 3.5
     - @ref Util::get_http_endpoint_url() "get_http_endpoint_url()" raises \c HTTP-ENDPOINT-URL-ERROR for an endpoint
@@ -3552,8 +3557,11 @@ const HttpRetrievalMaxRedirects = 5;
     binary value if @ref Util::UrlRetrievalOptions::as_binary "as_binary" is set
 
     @throw HTTP-CLIENT-RECEIVE-ERROR the response has a status code less than 100 or greater than or equal to
-    300; the exception argument is a hash of the response headers with lower-case names plus the \c status_code,
-    \c status_message, and \c body keys
+    300; the exception argument is a hash of the response headers with lower-case names, masked with
+    @ref HttpServer::http_mask_value() "http_mask_value()", plus the \c status_code, \c status_message, and \c body
+    keys; to mask the headers, the HttpServerUtil module is loaded into the calling @ref Qore::Program "Program" at
+    run time (it requires this module, so this module cannot require it); if it cannot be loaded, every header value
+    is \c "<masked>"
     @throw HTTP-CLIENT-MAXIMUM-REDIRECTS-EXCEEDED more than 5 redirects
     @throw HTTP-CLIENT-REDIRECT-ERROR a redirect cannot be followed (no or more than one \c Location value, or
     a location with no or an invalid host or with an unsupported scheme)
@@ -3608,16 +3616,24 @@ public data sub get_file_from_http(string url, *string path, *hash<UrlRetrievalO
         # with HttpServer::http_mask_value(), loaded at run time as its module requires this one, failing closed
         # (qore#8885)
         hash<auto> rhdr = {};
-        if (resp.headers) {
-            try {
-                load_module("HttpServerUtil");
+        # the status message can hold a URL with credentials too (qore#9392)
+        *string msg = resp.status_message;
+        try {
+            load_module("HttpServerUtil");
+            if (resp.headers) {
                 rhdr = call_function("HttpServer::http_mask_value", resp.headers);
-            } catch () {
-                rhdr = map {$1: "<masked>"}, keys resp.headers;
+            }
+            if (exists msg) {
+                msg = call_function("HttpServer::http_mask_text_url_user_info", msg);
+            }
+        } catch () {
+            rhdr = resp.headers ? (map {$1: "<masked>"}, keys resp.headers) : {};
+            if (exists msg) {
+                msg = "<masked>";
             }
         }
         throw "HTTP-CLIENT-RECEIVE-ERROR", sprintf("HTTP status code %d received: message: %s", resp.status_code,
-            resp.status_message ?? "<no message>"), rhdr + resp{"status_code", "status_message", "body"};
+            msg ?? "<no message>"), rhdr + resp{"status_code", "body"} + {"status_message": msg};
     }
     # the media type of the response decides whether the body is a string or binary; a binary body
     # must not be forced to a string here, or its octets are reinterpreted as character data

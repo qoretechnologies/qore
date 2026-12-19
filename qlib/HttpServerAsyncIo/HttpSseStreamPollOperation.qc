@@ -491,7 +491,8 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
         }
         if (cb) {
             try {
-                cb(sprintf("http1 SSE stream: sending data failed; the stream is closed: %s: %s", ex.err, ex.desc));
+                cb(sprintf("http1 SSE stream: sending data failed; the stream is closed: %s: %s", ex.err,
+                    log_get_masked_exception_desc(ex)));
             } catch (hash<ExceptionInfo> ex1) {
                 # logging must not change the outcome
             }
@@ -694,7 +695,7 @@ public class HttpSseStreamPollOperation inherits HttpConnectionPollOperationBase
                 if (cb) {
                     try {
                         cb(sprintf("http1 SSE stream: the close callback of the dropped client raised %s: %s",
-                            ex.err, ex.desc));
+                            ex.err, log_get_masked_exception_desc(ex)));
                     } catch () {
                     }
                 }

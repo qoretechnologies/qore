@@ -30,11 +30,12 @@
 %requires(reexport) DataProvider
 %requires(reexport) FreshsalesRestClient
 %requires RestClientIo
+%requires Logger >= 1.3
 
 module FreshsalesDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.0";
+    version = "1.1";
     desc = "User module providing a data provider API for Freshsales CRM";
     author = "Qore Technologies <info@qoretechnologies.com>";
     url = "https://qore.org";
@@ -742,6 +743,11 @@ module FreshsalesDataProvider {
     All the public symbols in the module are defined in the FreshsalesDataProvider namespace.
 
     @section freshsalesdataproviderrelnotes Release Notes
+
+    @subsection freshsalesdataproviderv1_1 FreshsalesDataProvider v1.1
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection freshsalesdataproviderv1_0 FreshsalesDataProvider v1.0
     - initial release
