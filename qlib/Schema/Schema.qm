@@ -45,7 +45,7 @@ module Schema {
     # EMBEDDED_LOGIC: the Program that the module creates to run the script of a migration step (MigrationExecutor);
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "EMBEDDED_LOGIC";
-    version = "1.10.0";
+    version = "1.11.0";
     desc = "user module for working with SQL schemas";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -165,14 +165,9 @@ module Schema {
 
     sequences:
       seq_users: {}
-
-    reference_data:
-      strict:
-        schema_info:
-          columns: [name, version, modified]
-          rows:
-            - [MyApp, "1.0.0", {exp: "now"}]
     @endcode
+    The schema stores its version in the table \c schema_version, which is added to it as it defines no version
+    table (see @ref schema_data_version).
 
     @par Example: An identity column
     A column with \c identity is created with each database's own mechanism for generating its values (an identity
@@ -402,6 +397,32 @@ module Schema {
       version_where:                 # WHERE clause to locate the version row
         name: MyApp
     @endcode
+
+    @section schema_data_version The Schema Version in the Database
+    A schema stores its version in the database, so that an upgrade knows the version that the database is at and runs
+    the migrations of each later version.  The version is in the column \c version_column (default \c version) of the
+    row of the table \c version_table (default \c schema_version) that \c version_where selects (default
+    <tt>{name: </tt><em>schema name</em><tt>}</tt>), all of them keys of \c schema.
+
+    Since Schema 1.11.0 (issue #9426), DataSchema adds a missing version table with a primary key made of
+    the columns in \c version_where. Its values must be strings or integers. A generated table can hold the
+    versions of several schemas. Its existence alone does not establish that a schema has been installed.
+    Dropping a schema removes its own row after a successful drop and leaves the generated table in place.
+    An explicitly defined version table remains part of the schema's ordinary drop set.
+
+    The version column cannot be part of \c version_where. In \c normal and \c strict reference data, each row
+    selected by \c version_where must supply the target schema version. DataSchema rejects violations with
+    \c SCHEMA-VERSION-ERROR before alignment.
+
+    Alignment writes a missing version row after migrations and reference data succeed. Rows seeded by
+    \c create_only or \c insert_only also have their version advanced then. On a generated version table,
+    \c strict data for the version row is upserted without deleting other owners. Strict data missing the
+    owner's row or reference columns outside the generated table raise \c SCHEMA-VERSION-ERROR.
+
+    Older installations may lack version history. When existing objects have no recorded version and the
+    definition includes migrations, alignment raises \c SCHEMA-VERSION-ERROR even with force. Verify the
+    installed version and restore its row, or align a verified historical definition without migrations to
+    establish that baseline before upgrading. A fresh installation starts at the target version.
 
     @section schema_shared_definitions Shared Column and Index Definitions
 
@@ -900,7 +921,7 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
     $ qschema info schema.ysm
     Schema: MyApp
     Version: 2.0.0
-    Version table: schema_info.version
+    Version table: schema_version.version
 
     Tables (5)
       users                          4 columns, pk: pk_users
@@ -1043,6 +1064,12 @@ error: UNKNOWN-KEY at tables.customers.sequence_columns: table "customers": unkn
 */
 /** @page schema_relnotes Schema Module Release History
 
+
+    @section schema_v1_11_0 Schema Module v1.11.0
+    - a @ref Schema::DataSchema "DataSchema" that defines no version table or no version row has them added, so that
+      it records its version and its upgrades run their migrations; before, the next upgrade found no version and
+      skipped every migration (see @ref schema_data_version;
+      <a href="https://github.com/qoretechnologies/qore/issues/9426">issue 9426</a>)
 
     @section schema_v1_10_0 Schema Module v1.10.0
     - code whose sandbox refuses SQL text gives a schema and migration steps as at the \c untrusted access level: the

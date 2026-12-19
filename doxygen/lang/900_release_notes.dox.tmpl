@@ -96,6 +96,12 @@
     @ref ConnectionProvider::AbstractConnection::setPostProcessing() "AbstractConnection::setPostProcessing()" (see
     @ref connectionprovider_3_6 "ConnectionProvider 3.6"; <a href="https://github.com/qoretechnologies/qore/issues/9491">issue 9491</a>).
 
+    @par HTTP Request Handlers Read and Change Their Authenticator Through Methods
+    The member \c AbstractHttpRequestHandler::auth is private: use the new final \c getAuthenticator() and
+    @ref HttpServer::AbstractHttpRequestHandler::setAuthenticator() "setAuthenticator()", which restricted code cannot
+    call; a host gives a handler of restricted code its authenticator in the constructor and checks it before
+    registering (<a href="https://github.com/qoretechnologies/qore/issues/9011">issue 9011</a>).
+
     @par DataFrame Matrices and Vectors Now Have Typed Elements
     @ref Qore::DataFrame::DataFrame::toMatrix() "DataFrame::toMatrix()" now returns @ref list_type "list<list<float>>"
     and @ref Qore::DataFrame::DataFrame::toVector() "DataFrame::toVector()" returns @ref list_type "list<float>",
@@ -112,6 +118,11 @@
     \c INVALID-CODE-REFERENCE-CALL at parse time instead of silently discarding the first argument list on local
     declarations (see @ref variable_implicit_construction;
     <a href="https://github.com/qoretechnologies/qore/issues/9263">issue 9263</a>).
+
+    @par set_return_value() Is Allowed in Sandboxes and Checked When It Runs
+    @ref Qore::set_return_value() "set_return_value()" left the process-control domain: restricted code may set the
+    value that @ref Qore::Program::run() "Program::run()" returns to its host, but not the exit status of the process
+    (an exception at run time; <a href="https://github.com/qoretechnologies/qore/issues/9503">issue 9503</a>).
 
     @par File Polling Globs Match Whole Filenames
     File and FTP polling globs now match the whole name (<tt>*.csv</tt> excludes <tt>report.csv.part</tt>) and are
@@ -2183,6 +2194,12 @@
     every protocol, and the message body unchanged (see @ref httpserverutil_request_credentials;
     <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
 
+    @par Whether an Object Was Created Under a Sandbox
+    @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()" tells whether an object itself
+    was created while a sandbox governed its creating code, without looking at its members or its class, and fails
+    closed (see @ref Qore::Option::HAVE_SANDBOX_GOVERNED_OBJECT_QUERY "HAVE_SANDBOX_GOVERNED_OBJECT_QUERY";
+    <a href="https://github.com/qoretechnologies/qore/issues/9328">issue 9328</a>).
+
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
     "FtpClient::setSslVerifyCert()" and the \c ssl_verify_cert option of the POP3, IMAP, Redis, Memcached, MLLP and FTP
@@ -3984,7 +4001,7 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - a schema object that restricted code or a tenant was only lent gives it no connection (see
         @ref sqlutil_sandbox_table_names; <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
-      - see @ref schema_relnotes (versions 1.5.0 to 1.10.0) for all changes
+      - see @ref schema_relnotes (versions 1.5.0 to 1.11.0) for all changes
 
     - @ref schemareverseintro "SchemaReverse" module
       - export of database schemas to YAML and JSON schema files

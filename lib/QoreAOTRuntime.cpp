@@ -13494,6 +13494,8 @@ static void runAOTModuleDelClosure(const std::string& mod_name, const std::strin
         if (!xsink) {
             // the module's code runs in its own Program, as the init closure does
             ProgramCallContextHelper call_ctx(pgm);
+            // the compiled body leaves the thread's runtime location at its last statement (see executeInitFunctions())
+            QoreRuntimeLocationRestoreHelper loc_restore;
             // the unloading Program does not run the del closure on its own behalf: it runs with the module's
             // options, with the module's name and path as its context, as the init closure does
             QoreModuleLifecycleBarrierHelper lifecycle_barrier;
@@ -15164,6 +15166,10 @@ static int executeInitFunctions(
         ExceptionSink xsink;
         uint64_t raw_result = 0;
         {
+            // the compiled body sets the thread's runtime location as it runs and leaves it there (the caller of
+            // AOT code restores it, see QoreNativeCallStackLocation): restore the loader's location, or native code
+            // that runs Qore code next (QoreProgram::runClass(), for one) reports it as the caller's location
+            QoreRuntimeLocationRestoreHelper loc_restore;
             // Switch current_pgm to the shadow program (the module's own program)
             // during the init call so that reflection APIs (e.g. TypedHash::forName)
             // resolve types in the module's pgm — whose parse is complete — rather

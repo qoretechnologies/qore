@@ -4947,6 +4947,29 @@ bool qore_caller_owns_object(const QoreObject& obj) {
     return qore_owner_check_caller_created_object(obj);
 }
 
+bool qore_object_is_sandbox_governed(const QoreObject& obj) {
+    // only what the object itself recorded when it was created (or copied): not its members, the objects that it
+    // refers to or its class's Program (qore#9328); every record is immutable after the construction except the owner,
+    // which is set at most once
+    const qore_object_private* priv = qore_object_private::get(obj);
+    // created in a detached call, which left out of the provenance the sandboxes that governed its creation, or a copy
+    // that code that a sandbox governs made, which has the source's provenance instead of its own; created by the code
+    // of a sandboxed Program that no manager governed, which records no provenance, or a copy of such an object; or
+    // owned by a sandbox, also one that trusted code transferred to it, which that sandbox's code may change
+    if (priv->created_detached || priv->created_unmanaged_sandboxed || priv->getSandboxOwner()) {
+        return true;
+    }
+    // no provenance: no sandbox governed the creating code and it had no restrictions of its own
+    const QoreSandboxContext* ctx = priv->sandbox_provenance;
+    if (!ctx) {
+        return false;
+    }
+    // a sandbox manager governed the creating code; or the code was restricted or acted for restricted code, which a
+    // sandbox decides, or ran in a sandboxed Program, though the context records no manager (fails closed)
+    return ctx->manager || ctx->policy_manager || ctx->provenance_manager || ctx->provenance_policy_manager
+        || ctx->restricted || ctx->capturer_sandboxed;
+}
+
 int qore_check_caller_owns_object(const QoreObject& obj, const char* what, ExceptionSink* xsink) {
     assert(what);
     assert(xsink);

@@ -494,7 +494,33 @@ public namespace Schema {
                 }
             }
 
+            finishAlignment(verbose);
             return sch;
+        }
+
+        #! Finalizes bookkeeping after migrations and reference data have succeeded
+        private finishAlignment(int verbose) {
+        }
+
+        #! Returns the objects owned by this schema for drop
+        /** Pass the result to SqlUtil::AbstractDatabase::getDropSchemaSql() to preview a drop or check
+            for objects remaining after a drop. The definition covers DDL only. For example, a DataSchema
+            removes its version row separately and keeps the generated version table for other owners.
+
+            @return the schema definition used for drop operations
+            @since Schema 1.11.0
+        */
+        hash getDropDefinition() {
+            return schema;
+        }
+
+        #! Removes bookkeeping kept outside the dropped objects
+        private finishDrop() {
+        }
+
+        #! Returns True if a table represents an installed schema
+        private bool hasInstalledTable(string table_name) {
+            return exists db.getTable(table_name);
         }
 
         #! executes a schema drop operation in the database
@@ -538,9 +564,9 @@ public namespace Schema {
             }
 
 %ifndef QoreDebug
-            db.getDropSchemaSql(schema, callback_opts);
+            db.getDropSchemaSql(getDropDefinition(), callback_opts);
 %else
-            list<auto> al = db.getDropSchemaSql(schema, callback_opts);
+            list<auto> al = db.getDropSchemaSql(getDropDefinition(), callback_opts);
 
             if (al.size() != sch.sql_cache.size()) {
                 schema_terminal_printf("ERROR: callback had %d lines, getDropSchemaSql() had %d lines\n",
@@ -557,6 +583,9 @@ public namespace Schema {
             }
 %endif
 
+            if (!sch.error_count) {
+                finishDrop();
+            }
             if (do_msgs) {
                 if (sch.dot_count)
                     logProgress("\n");
@@ -897,7 +926,7 @@ public namespace Schema {
             }
             if (schema.tables) {
                 foreach string name in (keys schema.tables) {
-                    if (db.getTable(name)) {
+                    if (hasInstalledTable(name)) {
                         return True;
                     }
                 }
