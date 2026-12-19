@@ -829,6 +829,16 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! Http1ClientPollOperationPriv::startBufferedFullDuplex() armed req_recv_start_us via markRecvStart() while the
     //! buffered request body is still sending, before entering handleFullDuplex() (I/O thread, no lock held; qore#9399)
     Http1AfterDuplexRecvArmed,
+    //! a QUIC client poll operation sent datagrams of its batch and has not removed them from the batch yet (the thread
+    //! that sends them, with the operation's poll lock and the socket's lock held when it is the thread that drives
+    //! the operation; armed for the operation's socket; qore#9552)
+    QuicClientSent,
+    //! a QUIC client poll operation's abort() is about to take the lock that serializes it with the thread that drives
+    //! the operation (the aborting thread, with no lock held; armed for the operation's socket; qore#9552)
+    QuicClientAbortLock,
+    //! a QUIC client poll operation's getOutput() took the session to report a completed response and has not read
+    //! it yet (the thread that takes the output, with no lock held; armed for the operation's socket; qore#9552)
+    QuicClientOutput,
     //! the number of hold points
     Count,
 };
@@ -888,6 +898,18 @@ DLLLOCAL extern std::atomic<bool> qore_dbg_h3_fast_read_hold_armed;
     path takes no lock while the point is not armed (qore#9267)
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_h3_pre_flush_hold_armed;
+
+//! true while dbg_http_hold_at() has armed QoreDbgHttpHoldPoint::QuicClientSent and no thread has reached it yet
+/** Read before the hold point, which is on the path of every send of datagrams of a QUIC client poll operation, so
+    that the path takes no lock while the point is not armed (qore#9552)
+*/
+DLLLOCAL extern std::atomic<bool> qore_dbg_quic_client_sent_hold_armed;
+
+//! true while dbg_http_hold_at() has armed QoreDbgHttpHoldPoint::QuicClientOutput and no thread has reached it yet
+/** Read before the hold point, which is on the path of every completed response of a QUIC client poll operation, so
+    that the path takes no lock while the point is not armed (qore#9552)
+*/
+DLLLOCAL extern std::atomic<bool> qore_dbg_quic_client_output_hold_armed;
 
 //! the number of calls in which an HTTP/3 client poll operation was about to send the pending packets of a QUIC
 //! session that was already closed (dbg_h3_client_closed_sends(); qore#9267)

@@ -1554,9 +1554,19 @@ QoreValue SocketQuicClientPollOperation::getOutput() const {
         return QoreValue();
     }
 
+    // the I/O thread takes the output after continuePoll() released the poll lock, and an abort on another thread can
+    // release the session meanwhile: the session is read with its own lock and kept by the reference (qore#9552)
+    std::shared_ptr<QuicSession> session = getSession();
+#ifdef DEBUG
+    // a test can hold the thread here while another thread aborts the operation (qore#9552)
+    if (qore_dbg_quic_client_output_hold_armed.load(std::memory_order_relaxed)) {
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicClientOutput, sock);
+    }
+#endif
+
     ReferenceHolder<QoreHashNode> h(new QoreHashNode(autoTypeInfo), nullptr);
 
-    h->setKeyValue("session_id", quic_session ? quic_session->getSessionId() : (int64_t)0, nullptr);
+    h->setKeyValue("session_id", session ? session->getSessionId() : (int64_t)0, nullptr);
     h->setKeyValue("status_code", cached_stream->status_code, nullptr);
     h->setKeyValue("method", new QoreStringNode(cached_stream->method), nullptr);
     h->setKeyValue("path", new QoreStringNode(cached_stream->path), nullptr);
@@ -1631,6 +1641,8 @@ int SocketQuicClientPollOperation::sendPendingPackets(
     if (quic_session && quic_session->isClosed()) {
         qore_dbg_h3_client_closed_sends.fetch_add(1, std::memory_order_relaxed);
     }
+    // a test can hold the thread after the send and before the datagrams sent are removed from the batch (qore#9552)
+    QuicTestClientSending sending(sock);
 #endif
     return quic_client_send_packets(*quic_session, qore_socket_ops(sock->priv->socket).getDescriptor(), pkt_batch_,
         test_datagram_seq_, next_expiry, xsink);
@@ -1691,6 +1703,99 @@ QoreHashNode* SocketQuicClientPollOperation::trySetupEarlyHttp3(ExceptionSink* x
         return poll_info;
     }
     return nullptr;
+}
+
+// Client QUIC: clean up session and close the dedicated UDP socket.
+// Unlike SocketQuicServerPollOperation (shared socket, many sessions),
+// client connections own their UDP socket — it must be closed to prevent
+// fd leaks.
+void SocketQuicClientPollOperation::abort(ExceptionSink* xsink) {
+    std::shared_ptr<QuicSession> session_to_cleanup;
+    int64_t session_id_to_remove = 0;
+#ifdef DEBUG
+    qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicClientAbortLock, sock);
+#endif
+    {
+        // the abort can run on any thread (Http3ClientPollOperationPriv::abort()): with the poll lock, it runs before
+        // or after a pass of the thread that drives the operation, whose packet batch, connection attempts and
+        // session it uses, not during one (qore#9552)
+        std::lock_guard<std::mutex> poll_lock(poll_mtx_);
+        // the connection attempts of an address family race that has no winner yet are given up
+        releaseAttempts();
+        // Drain any pending stream data BEFORE sending CONNECTION_CLOSE.
+        // submitQuicRequestNoWake() queues stream data without producing UDP
+        // datagrams; the corresponding WakeSocket command may still be
+        // pending in this thread's cmdq when a fast
+        // closeAll() → cancelByOwner() arrives in the same batch.  Without
+        // this final sendPendingPackets() the data that was successfully
+        // submitted by the application is dropped: the cache entry is gone,
+        // Phase 1 cannot dispatch a Phase 2 send, and the CONNECTION_CLOSE
+        // emitted below discards the still-buffered stream data.
+        if (quic_session) {
+            ngtcp2_tstamp next_expiry = 0;
+            (void)sendPendingPackets(next_expiry, xsink);
+            if (*xsink) {
+                // Best-effort during shutdown: a send error here is fine
+                // because we are about to tear the session down anyway.
+                xsink->clear();
+            }
+        }
+        // Hold socket lock for session cleanup (lock ordering: poll_mtx_ → priv->m →
+        // quic_sessions_lock). Released before closeIo() which also takes
+        // priv->m.
+        AutoLocker al(sock->priv->m);
+        // Send CONNECTION_CLOSE (RFC 9000 §10.2) so the peer sees an
+        // immediate error instead of falling back to its 30s idle
+        // timeout.  Without this, a graceful client disconnect leaves
+        // the server's handler blocked on readQuicStreamDataBlock()
+        // until its own max_idle_timeout fires — observed as
+        // testH3DispatchStreamRaceOnClientClose body_read never
+        // setting and testH3MultiStreamServerCrash cleanup exceeding
+        // the 15s bound.  Best-effort: a send failure is fine because
+        // the peer may already be gone; we still do the normal
+        // teardown below.  Matches the pattern used on the server
+        // side (SocketQuicServerPollOperation::abort).
+        if (quic_session) {
+            int fd = qore_socket_ops(sock->priv->socket).getDescriptor();
+            if (fd >= 0) {
+                uint8_t close_buf[1280];
+                ssize_t close_len = quic_session->writeConnectionClose(
+                    close_buf, sizeof(close_buf));
+                if (close_len > 0) {
+                    // Client UDP socket is connect()-ed, so send()
+                    // works without specifying the peer.  MSG_DONTWAIT
+                    // keeps this non-blocking.
+                    (void)::send(fd, close_buf,
+                        static_cast<size_t>(close_len), MSG_DONTWAIT);
+                }
+            }
+        }
+        // Wake handler threads waiting for QUIC stream data/drain
+        // BEFORE removing the session from the socket map; keep the
+        // session registered until cleanupStreamInputStreams() finishes
+        // below so a concurrent close() waits for TID release on
+        // QuicSession::mtx_ instead of observing an empty map (qore#9115).
+        if (quic_session) {
+            session_to_cleanup = quic_session;
+            session_id_to_remove = quic_session->getSessionId();
+            quic_session->markClosed();
+            resetSession();
+        }
+        qore_socket_poll_claim::releaseLocked(this);
+    }
+    // Release any half-read body InputStream thread assignments outside
+    // the locks before removing the session from the socket map and
+    // dropping our reference so callers can reclaim them immediately even
+    // if another thread still holds a transient shared_ptr or races with
+    // Socket::close() (qore#9115).
+    if (session_to_cleanup) {
+        session_to_cleanup->cleanupStreamInputStreams();
+        sock->priv->socket->priv->removeQuicSession(session_id_to_remove);
+        session_to_cleanup.reset();
+    }
+    // Close the dedicated client UDP socket to prevent fd leak.
+    // Must be called outside the socket lock — closeIo() acquires it.
+    sock->closeIo(xsink);
 }
 
 QoreHashNode* SocketQuicClientPollOperation::flushAndReturnPollInfo(ExceptionSink* xsink,
@@ -1757,6 +1862,12 @@ QoreHashNode* SocketQuicClientPollOperation::flushAndReturnPollInfo(ExceptionSin
 }
 
 QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) {
+    // see poll_mtx_: abort() and migrateConnection() can be called by other threads (qore#9552)
+    std::lock_guard<std::mutex> poll_lock(poll_mtx_);
+    return continuePollLocked(xsink);
+}
+
+QoreHashNode* SocketQuicClientPollOperation::continuePollLocked(ExceptionSink* xsink) {
     if (qcs_state == QCS::NONE) {
         QoreHashNode* poll_info = race_addrs_.empty() ? continueResolve(xsink) : continueRace(xsink);
         // the race can be started by the resolution
@@ -2239,6 +2350,8 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
 }
 
 int SocketQuicClientPollOperation::migrateConnection(ExceptionSink* xsink, bool* conn_id_blocked) {
+    // an application thread can call it (SocketPollOperation::migrateQuicConnection()); see poll_mtx_ (qore#9552)
+    std::lock_guard<std::mutex> poll_lock(poll_mtx_);
     // Create a new connected UDP socket and swap the fd on the socket object.
     // The old fd is closed immediately — this removes it from epoll so the
     // controller's next continuePoll cycle re-adds the new fd cleanly.

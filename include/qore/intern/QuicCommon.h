@@ -454,6 +454,29 @@ public:
     QuicTestFlushSending& operator=(const QuicTestFlushSending&) = delete;
 };
 
+//! Debug-only: marks the current thread as sending the datagrams of a QUIC client poll operation while it exists
+/** So that a test can hold the thread with the \c "quic-client-sent" hold point of dbg_http_hold_at() after
+    sendQuicPacketsKeepingUnsent() sent datagrams of the operation's batch and before it removes them from the batch
+    (qore#9552); nested uses restore the operation of the enclosing one
+*/
+class QuicTestClientSending {
+public:
+    //! @param sock the socket of the operation (QoreSocketObject), the target of the hold point
+    DLLLOCAL QuicTestClientSending(const void* sock);
+    DLLLOCAL ~QuicTestClientSending();
+
+    QuicTestClientSending(const QuicTestClientSending&) = delete;
+    QuicTestClientSending& operator=(const QuicTestClientSending&) = delete;
+
+private:
+    const void* prev;
+};
+
+//! Debug-only: called by sendQuicPacketsKeepingUnsent() after it sent datagrams and before it removes them from the
+//! batch; holds the thread at the \c "quic-client-sent" hold point if it is armed for the operation whose datagrams
+//! the thread sends (see QuicTestClientSending, qore#9552)
+DLLLOCAL void qore_quic_test_batch_sent();
+
 //! Debug-only: receives the datagrams of a UDP socket that has none as the QUIC poll operations do
 /** For the test of the receive buffers that cannot be allocated: the socket must have no datagram to receive, as
     there is no session to dispatch it to.
@@ -885,6 +908,14 @@ inline QuicSendResult sendQuicPacketsKeepingUnsent(int fd, QuicPacketBatch& batc
     }
     int stop_error = 0;
     int sent = sendQuicPacketsBatch(fd, batch, addr, addrlen, local_addr, local_addrlen, &stop_error);
+#ifdef DEBUG
+    if (sent > 0) {
+        // the caller reads errno after the send
+        int saved_errno = errno;
+        qore_quic_test_batch_sent();
+        errno = saved_errno;
+    }
+#endif
     int err;
     if (sent < 0) {
         err = errno;

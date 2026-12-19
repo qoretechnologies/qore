@@ -1760,10 +1760,10 @@ QoreProgram* TypedHashDecl::getProgram() const {
 }
 
 QoreProgram* TypedHashDecl::getProgramDepRef() const {
-    // the reference is taken under the lock that the namespace's destruction takes: a Program destroys its namespaces
-    // (qore_program_private::del()) before its last dependency reference can be released, so a Program found here has
-    // not been freed and cannot be until the caller releases the reference (qore#8591); a Program released with the
-    // deref() that does not clear it keeps its namespaces and is not covered (qore#8902)
+    // the reference is taken under the lock that the namespace's destruction takes: the namespaces of a Program hold a
+    // dependency reference to it until qore_program_private::del() has destroyed them (qore#8902), so a Program found
+    // here has not been freed and cannot be until the caller releases the reference (qore#8591); a Program released
+    // with the deref() that does not clear it keeps its namespaces and stays allocated
     QoreProgram* pgm = nullptr;
     priv->withNamespaceLocked([&pgm](const qore_ns_private& n) {
         pgm = n.getProgram();

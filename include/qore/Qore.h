@@ -238,11 +238,15 @@ DLLEXPORT void qore_init(qore_license_t license = QL_GPL, const char* default_en
 //! frees all memory allocated by the library
 /** @note The openssl library is cleaned up as well
     @note This function can only be called once and should be called when a program using the Qore library terminates
-    @note The data of a Program that still exists once the modules have been deleted (ex: a Program that a module
-    keeps in an object with static storage duration) is cleared here, so its objects are destroyed and their
-    destructors run while the library can still run Qore code (but cannot start threads: \c THREAD-CREATION-FAILURE
-    is raised then); the Program itself is freed when its owner releases it, and no Qore code can be run after this
-    function returns
+    @note The data of a Program that is still registered (one that still has a reference) once the modules have been
+    deleted (ex: a Program that a module keeps in an object with static storage duration) is cleared here, so its
+    objects are destroyed and their destructors run while the library can still run Qore code (but cannot start
+    threads: \c THREAD-CREATION-FAILURE is raised then); the Program itself is freed once its owner has released it
+    and nothing else depends on it, and no
+    Qore code can be run after this function returns
+    @note A Program whose last reference was already released with QoreProgram::deref() without an exception sink,
+    without being cleared, is not cleared or freed here: its data's destructors do not run, and it stays allocated
+    (see QoreProgram::deref())
     @note If the module cleanup stopped waiting for work that it handed over to other threads (once the grace period
     after its deadline had passed, see qore_set_module_cleanup_handover_grace()), or a Program was left to a
     foreign thread, this function leaves the library allocated, as those threads can still run in it, and

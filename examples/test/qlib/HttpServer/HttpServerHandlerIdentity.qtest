@@ -17,6 +17,7 @@
 %requires HttpServerUtil
 %requires HttpServerAsyncIo
 %requires HttpServer
+%requires WebSocketHandler
 
 %exec-class HttpServerHandlerIdentityTest
 
@@ -153,6 +154,31 @@ class Overriding {
     }
 }
 
+#! a WebSocket connection whose class declares uniqueHash() with an answer that collides with another connection's
+class IdentityWsConnection inherits WebSocketConnection {
+    private {
+        string fake;
+    }
+
+    constructor(WebSocketHandler handler, string fake) : WebSocketConnection(handler) {
+        self.fake = fake;
+    }
+
+    string uniqueHash() {
+        return fake;
+    }
+
+    gotMessage(string msg) {
+    }
+}
+
+#! a WebSocket handler for the connections above
+class IdentityWsHandler inherits WebSocketHandler {
+    WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new IdentityWsConnection(self, "the-same-for-every-connection");
+    }
+}
+
 class HttpServerHandlerIdentityTest inherits QUnit::Test {
     private {
         IdentityCalls calls();
@@ -166,6 +192,7 @@ class HttpServerHandlerIdentityTest inherits QUnit::Test {
         addTestCase("removing a handler leaves the others registered", \removalTest());
         addTestCase("a throwing override is not called by the server", \throwingTest());
         addTestCase("persistent sessions of colliding handlers", \persistentTest());
+        addTestCase("the owner ID of a WebSocket connection is its engine identity", \webSocketOwnerIdTest());
         set_return_value(main());
     }
 
@@ -274,6 +301,20 @@ class HttpServerHandlerIdentityTest inherits QUnit::Test {
         assertEq("OK", cb.get("/ps/b/end").toString());
         assertEq(0, calls.getNames().size());
         assertEq(0, calls.getCount());
+    }
+
+    webSocketOwnerIdTest() {
+        IdentityWsHandler h();
+        IdentityWsConnection a(h, "the-same-for-every-connection");
+        IdentityWsConnection b(h, "the-same-for-every-connection");
+        # the connection's own method answers the same for both, as a hostile class would make it
+        assertEq(a.uniqueHash(), b.uniqueHash());
+        # the owner ID that tags the connection's async operations (and that cancelByOwner() matches at the stop of
+        # the server) does not come from that method
+        assertNeq(a.uniqueHash(), a.getOwnerId());
+        assertNeq(a.getOwnerId(), b.getOwnerId());
+        assertEq(get_object_unique_hash(a), a.getOwnerId());
+        assertEq(get_object_unique_hash(b), b.getOwnerId());
     }
 
     throwingTest() {

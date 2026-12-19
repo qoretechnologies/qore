@@ -915,6 +915,23 @@ QuicTestFlushSending::~QuicTestFlushSending() {
     quic_test_flush_sending = false;
 }
 
+//! The socket of the QUIC client poll operation whose datagrams the thread sends; see QuicTestClientSending
+static thread_local const void* quic_test_client_sending = nullptr;
+
+QuicTestClientSending::QuicTestClientSending(const void* sock) : prev(quic_test_client_sending) {
+    quic_test_client_sending = sock;
+}
+
+QuicTestClientSending::~QuicTestClientSending() {
+    quic_test_client_sending = prev;
+}
+
+void qore_quic_test_batch_sent() {
+    if (quic_test_client_sending && qore_dbg_quic_client_sent_hold_armed.load(std::memory_order_relaxed)) {
+        qore_dbg_http_hold(QoreDbgHttpHoldPoint::QuicClientSent, quic_test_client_sending);
+    }
+}
+
 void qore_quic_test_set_send_hook(std::function<int(int)> hook) {
     std::shared_ptr<const std::function<int(int)>> h;
     if (hook) {
