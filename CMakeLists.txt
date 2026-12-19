@@ -1956,6 +1956,7 @@ set(LIBQORE_CPP_SRC
     lib/QoreXSinkException.cpp
     lib/QoreClass.cpp
     lib/QoreClassGivenArgs.cpp
+    lib/QorePseudoNoArgsCalls.cpp
     lib/TypedHashDecl.cpp
     lib/QoreEnumDecl.cpp
     lib/QoreReflection.cpp
@@ -2849,12 +2850,14 @@ if (SINGLE_COMPILATION_UNIT)
     # - QoreAOTStringRuntime.cpp: the AOT calls of the canonical <string>::split() and trim() builtins without an
     #   argument list (issue #5578); in the SCU, it would change how the compiler inlines the call helpers that it
     #   shares with the other calls, and so their code
+    # - QorePseudoNoArgsCalls.cpp: the calls of the builtin pseudo-methods without arguments that need no
+    #   CodeEvaluationHelper (qore#7936), for the same reason
     # - QoreIRInterpreter.cpp: compiled with -fsemantic-interposition, while the rest of libqore is compiled with
     #   -fno-semantic-interposition (qore#7936, see the symbol binding below and design/libqore-symbol-binding.md)
     set(LIBQORE_EXTRA_SRC lib/qore-main.cpp lib/QoreModuleIsolation.cpp lib/qore_git_revision.cpp lib/qore_aot_runtime_identity.cpp
         lib/JITRuntimeGivenArgs.cpp lib/QoreIRInterpreterGivenArgs.cpp lib/QoreIRTakeOver.cpp
         lib/QoreClassGivenArgs.cpp lib/JITRuntimeTakeOver.cpp lib/QoreIRToLLVMOwnedEntries.cpp
-        lib/QoreAOTStringRuntime.cpp lib/QoreIRInterpreter.cpp)
+        lib/QoreAOTStringRuntime.cpp lib/QorePseudoNoArgsCalls.cpp lib/QoreIRInterpreter.cpp)
     if (SINGLE_COMPILATION_UNIT_CHUNKS GREATER 1)
         # sources that cannot share a translation unit with the LLVM users (see cmake/QoreScuChunks.cmake)
         list(APPEND LIBQORE_EXTRA_SRC ${LIBQORE_SCU_ISOLATED_SRC})

@@ -20323,6 +20323,19 @@ QORE_INTERN_ALWAYS_INLINE QoreValue NormalMethodFunction::evalPseudoMethodImpl(L
         const AbstractQoreFunctionVariant* variant, const QoreValue n, const QoreListNode* args,
         const qore_class_private* cctx) const {
     //QORE_TRACE("NormalMethodFunction::evalPseudoMethod()");
+    // a call without arguments of a builtin pseudo-method that has one variant for it needs no variant search and no
+    // CodeEvaluationHelper (qore#7936): the variant is the one the search selects (also when the parser committed it),
+    // and the call has no Program to enter; a call with an exception pending or a Program entry waiting for a call
+    // takes the ordinary path, which handles them
+    if (pseudo_no_args_variant && (!variant || variant == pseudo_no_args_variant) && (!args || args->empty())
+            && !*xsink && !qore_has_pending_program_entry()
+#ifdef DEBUG
+            // dbg_pseudo_no_args_handoffs() compares the call with the ordinary one
+            && !qore_dbg_pseudo_no_args_ordinary
+#endif
+            ) {
+        return evalPseudoMethodNoArgs(rc, n, Lexical ? policy.nativeFlags() : 0, xsink);
+    }
     const char* mname = getName();
     //printd(5, "NormalMethodFunction::evalPseudoMethod() '%s' cctx: '%s'\n", mname,
     //    cctx ? cctx->name.c_str() : "n/a");
@@ -20774,8 +20787,12 @@ QoreValue BuiltinNormalMethodVariantBase::evalMethod(QoreObject* self, CodeEvalu
     });
 }
 
-QoreValue BuiltinNormalMethodVariantBase::evalPseudoMethod(const QoreValue n, CodeEvaluationHelper& ceh,
-        ExceptionSink* xsink) const {
+// inlined in both callers, so that the ordinary call pays no extra call for the shared body; an instance for each
+// caller gives each a lambda of its own, so that the call wrapper is inlined too: with one lambda for both, the
+// compiler calls one out-of-line instance of qore_eval_builtin_call() from both (qore#7936)
+template <int Caller>
+QORE_INTERN_ALWAYS_INLINE QoreValue BuiltinNormalMethodVariantBase::evalPseudoMethodBody(const QoreValue n,
+        const QoreListNode* args, RuntimeConfig& rc, ExceptionSink* xsink) const {
     CodeContextHelper cch(xsink, CT_BUILTIN, qmethod->getName(), nullptr, runtime_get_class());
     QoreValue arg = n;
     ValueHolder materialized(xsink);
@@ -20789,8 +20806,18 @@ QoreValue BuiltinNormalMethodVariantBase::evalPseudoMethod(const QoreValue n, Co
         }
     }
     return qore_eval_builtin_call(xsink, [&]() -> QoreValue {
-        return evalImpl(nullptr, (AbstractPrivateData*)&arg, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+        return evalImpl(nullptr, (AbstractPrivateData*)&arg, args, rc, xsink);
     });
+}
+
+QoreValue BuiltinNormalMethodVariantBase::evalPseudoMethod(const QoreValue n, CodeEvaluationHelper& ceh,
+        ExceptionSink* xsink) const {
+    return evalPseudoMethodBody<0>(n, ceh.getArgs(), ceh.getRuntimeConfig(), xsink);
+}
+
+QoreValue BuiltinNormalMethodVariantBase::evalPseudoMethodIntern(const QoreValue n, const QoreListNode* args,
+        RuntimeConfig& rc, ExceptionSink* xsink) const {
+    return evalPseudoMethodBody<1>(n, args, rc, xsink);
 }
 
 std::vector<QoreMethod*> qore_methods_in_declaration_order(const hm_method_t& m) {

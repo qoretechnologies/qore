@@ -908,6 +908,10 @@ class RuntimeConfig;
 */
 DLLLOCAL extern thread_local constinit bool qore_dbg_runtime_chosen_variant;
 
+//! set on a thread whose calls of builtin pseudo-methods without arguments take the ordinary path
+//! (dbg_pseudo_no_args_handoffs(); read by NormalMethodFunction::evalPseudoMethod(), qore#7936)
+DLLLOCAL extern thread_local constinit bool qore_dbg_pseudo_no_args_ordinary;
+
 class QoreDbgRuntimeChosenVariantHelper {
 public:
     DLLLOCAL QoreDbgRuntimeChosenVariantHelper() {
