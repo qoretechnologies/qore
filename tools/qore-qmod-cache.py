@@ -287,7 +287,8 @@ class ContentRecorder:
         if stat.S_ISDIR(mode):
             seen = seen | {real}
             names = sorted(os.listdir(path))
-            self.dirs[path] = names
+            if self.dirs.setdefault(path, names) != names:
+                raise CacheError("compile dependency '%s' changed while the cache key was computed" % path)
             entries = []
             for name in names:
                 entries.append([name, self.record(os.path.join(path, name), seen, depth + 1)])
