@@ -34,12 +34,33 @@ class NumberRoundDecimalPrecisionTest inherits QUnit::Test {
     }
 
     constructor() : QUnit::Test("NumberRoundDecimalPrecision", "1.0", \ARGV) {
+        addTestCase("binary input and scaled decimal units", \binaryInput());
         addTestCase("the cases of the issue", \issueCases());
         addTestCase("digits 1 to 30 after the decimal point", \digits());
         addTestCase("large magnitudes", \largeMagnitudes());
         addTestCase("small magnitudes", \smallMagnitudes());
         addTestCase("no digits after the decimal point", \noDigits());
         set_return_value(main());
+    }
+
+    #! The shortest decimal string may be on a rounding boundary even when the number is not (qore#9363).
+    binaryInput() {
+        assertEq("1.235", 1.235n.toStringRoundTrip());
+        assertEq(1.23n, round(1.235n, 2));
+        assertEq(-1.23n, round(-1.235n, 2));
+        assertEq(2.67n, round(2.675n, 2));
+        assertEq(0.13n, round(0.125n, 2));
+        assertEq(-0.13n, round(-0.125n, 2));
+        assertEq(1.25n, ceil(1.24n, 2));
+        assertEq(-1.25n, floor(-1.24n, 2));
+        assertEq(1.22n, floor(1.23n, 2));
+        assertEq(-1.22n, ceil(-1.23n, 2));
+
+        # Round integer thousandths first, then convert the result to integer cents.
+        assertEq(124n, round(1235n, -1) / 10n);
+        assertEq(-124n, round(-1235n, -1) / 10n);
+        assertEq(124n, ceil(1240n, -1) / 10n);
+        assertEq(123n, floor(1230n, -1) / 10n);
     }
 
     issueCases() {

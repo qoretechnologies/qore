@@ -155,6 +155,10 @@ float round(softfloat value, int precision = 0) [flags=PURE,NAMED_ARGS] {
   *
   * @par Example:
   * @code{.py}
+  *     // The shortest decimal string can hide a small binary approximation error.
+  *     round(1.235n, 2);  // returns 1.23n
+  *     // For exact decimal input, round integer thousandths, then divide by ten to get integer cents.
+  *     round(1235n, -1) / 10n;  // returns 124n
   *     round( 645084.36481772n,  5);  // returns  645084.36482n
   *     round(-645084.36481772n,  3);  // returns -645084.365n
   *     round( 645084.36481772n, -4);  // returns  650000n
@@ -250,6 +254,10 @@ float ceil(softfloat value, int precision = 0) [flags=TOTAL,NAMED_ARGS] {
   *
   * @par Example:
   * @code{.py}
+  *     // The shortest decimal string can hide a small binary approximation error.
+  *     ceil(1.24n, 2);  // returns 1.25n
+  *     // For exact decimal input, round integer thousandths, then divide by ten to get integer cents.
+  *     ceil(1240n, -1) / 10n;  // returns 124n
   *     ceil(   357.271n, 2);  // returns 357.28n
   *     ceil(  -357.271n, 1);  // returns -357.2n
   *     ceil(-64599.28n, -2);  // returns -64500n
@@ -347,6 +355,10 @@ float floor(softfloat value, int precision = 0) [flags=TOTAL,NAMED_ARGS] {
   *
   * @par Example:
   * @code{.py}
+  *     // The shortest decimal string can hide a small binary approximation error.
+  *     floor(1.23n, 2);  // returns 1.22n
+  *     // For exact decimal input, round integer thousandths, then divide by ten to get integer cents.
+  *     floor(1230n, -1) / 10n;  // returns 123n
   *     floor(   357.271n, 2);  // returns 357.27n
   *     floor(  -357.271n, 1);  // returns -357.3n
   *     floor( 64599.28n, -2);  // returns 64500n
