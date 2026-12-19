@@ -54,7 +54,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.23";
+    version = "3.24";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2003,6 +2003,14 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 */
 /** @page dataprovider_relnotes Release Notes
 
+
+    @section dataprovider_v3_24 DataProvider v3.24
+    - @ref DataProvider::Observable "Observable" keys its observers, and the type descriptions, comparisons and soft
+      type conversions key the types they visit, by the identity of the object
+      (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by its \c uniqueHash() method, which the
+      class of an observer or a type can declare: an observer can no longer replace or remove the registration of
+      another, and a type can no longer pass for another one
+      (<a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
 
     @section dataprovider_v3_23 DataProvider v3.23
     - added @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit", which finds the options that hold

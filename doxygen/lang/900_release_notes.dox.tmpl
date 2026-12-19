@@ -3524,10 +3524,13 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
       - record creation raises a sandbox or security policy denial with its own code, not \c CREATE-RECORD-ERROR
         (see @ref dataprovider_v3_16; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dataprovider_v3_23, @ref dataprovider_v3_22, @ref dataprovider_v3_21, @ref dataprovider_v3_20,
-        @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17, @ref dataprovider_v3_16,
-        @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and @ref dataprovider_v3_12 for all
-        changes
+      - an @ref DataProvider::Observer "Observer" or a type cannot replace or pass for another one by declaring
+        \c uniqueHash() (see @ref dataprovider_v3_24;
+        <a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
+      - see @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22, @ref dataprovider_v3_21,
+        @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
+        @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
+        @ref dataprovider_v3_12 for all changes
 
     - @ref datasourceproviderintro "DatasourceProvider" module
       - @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()" returns a connection string and, for eligible

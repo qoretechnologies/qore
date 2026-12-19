@@ -1,0 +1,172 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Verifies that the DataProvider module keys its tables of objects by the engine's identity of an object
+# (get_object_unique_hash()), not by the object's uniqueHash() method, which the class of an observer or of a type can
+# declare (a method of the class wins over the pseudo-method of the same name) (qore#9517):
+# - an Observable keeps the registrations of two observers whose class returns the same uniqueHash() apart, and the
+#   deregistration of one of them does not remove the other one
+# - a hash type is not assignable from a type that returns the uniqueHash() of a type whose comparison is in progress
+# - none of these calls the uniqueHash() method of the observer or the type
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class ObjectIdentityKeysTest
+
+#! the state that the test classes share (%exec-class allows no top-level statements, as a global's initializer is)
+class Shared {
+    public {
+        #! the number of calls of the overriding uniqueHash() methods
+        static int uniqueHashCalls = 0;
+
+        #! the uniqueHash() value that HostileType returns
+        static *string hostileTypeHash;
+    }
+}
+
+#! an observer whose class returns the same uniqueHash() for every object
+class SameHashObserver inherits Observer {
+    public {
+        string name;
+        list<string> events = ();
+    }
+
+    constructor(string name) {
+        self.name = name;
+    }
+
+    string uniqueHash() {
+        ++Shared::uniqueHashCalls;
+        return "same";
+    }
+
+    update(string event_id, hash<auto> data_) {
+        events += event_id;
+    }
+}
+
+#! an observer of a class that does not inherit Observer, whose class returns the same uniqueHash() for every object
+class SameHashPlainObserver {
+    public {
+        list<string> events = ();
+    }
+
+    string uniqueHash() {
+        ++Shared::uniqueHashCalls;
+        return "same";
+    }
+
+    update(string event_id, hash<auto> data_) {
+        events += event_id;
+    }
+}
+
+#! a hash type that returns the uniqueHash() value given in Shared::hostileTypeHash
+class HostileType inherits HashDataType {
+    constructor() : HashDataType("hostile") {
+    }
+
+    string uniqueHash() {
+        ++Shared::uniqueHashCalls;
+        return Shared::hostileTypeHash ?? "hostile";
+    }
+}
+
+public class ObjectIdentityKeysTest inherits QUnit::Test {
+    constructor() : Test("ObjectIdentityKeysTest", "1.0", \ARGV) {
+        addTestCase("Observable: observers with the same uniqueHash() stay registered apart", \observerTest());
+        addTestCase("Observable: plain-object observers with the same uniqueHash() stay registered apart",
+            \plainObserverTest());
+        addTestCase("HashDataType: a type cannot pass for a type whose comparison is in progress", \assignableTest());
+        set_return_value(main());
+    }
+
+    observerTest() {
+        Shared::uniqueHashCalls = 0;
+        Observable o();
+        SameHashObserver a("a");
+        SameHashObserver b("b");
+        o.registerObserver(a);
+        o.registerObserver(b);
+        assertEq(2, o.getObserverCount(), "both observers are registered");
+
+        o.notifyObservers("e1", {});
+        assertEq(("e1",), a.events, "the first observer gets the event");
+        assertEq(("e1",), b.events, "the second observer gets the event");
+
+        assertTrue(o.deregisterObserver(b), "the second observer is deregistered");
+        assertEq(1, o.getObserverCount(), "the first observer is still registered");
+        assertFalse(o.deregisterObserver(b), "the second observer is no longer registered");
+
+        o.notifyObservers("e2", {});
+        assertEq(("e1", "e2"), a.events, "the first observer still gets events");
+        assertEq(("e1",), b.events, "the deregistered observer gets no more events");
+
+        # the variants that take a list of event IDs and a filter use the same key
+        Observable o2();
+        SameHashObserver c("c");
+        SameHashObserver d("d");
+        o2.registerObserverArgs(c, ("e3",));
+        o2.registerObserverArgs(d, ("e3",));
+        assertEq(2, o2.getObserverCount(), "both observers registered with event IDs are registered");
+        o2.notifyObservers("e3", {});
+        assertEq(("e3",), c.events);
+        assertEq(("e3",), d.events);
+
+        assertEq(0, Shared::uniqueHashCalls, "the observers' uniqueHash() is never called");
+    }
+
+    plainObserverTest() {
+        Shared::uniqueHashCalls = 0;
+        Observable o();
+        SameHashPlainObserver a();
+        SameHashPlainObserver b();
+        o.registerObserver(a);
+        o.registerObserver(b);
+        assertEq(2, o.getObserverCount(), "both observers are registered");
+        o.notifyObservers("e1", {});
+        assertEq(("e1",), a.events);
+        assertEq(("e1",), b.events);
+        assertTrue(o.deregisterObserver(a), "the first observer is deregistered");
+        assertEq(1, o.getObserverCount(), "the second observer is still registered");
+        o.notifyObservers("e2", {});
+        assertEq(("e1",), a.events);
+        assertEq(("e1", "e2"), b.events);
+        assertEq(0, Shared::uniqueHashCalls, "the observers' uniqueHash() is never called");
+    }
+
+    assignableTest() {
+        Shared::uniqueHashCalls = 0;
+        # "node" is a recursive type: its "child" field has the type itself
+        HashDataType node("node");
+        node.addField(new QoreDataField("value", "a mandatory int", IntType));
+        node.addField(new QoreDataField("child", "the child node", node));
+
+        # "other" has the same fields, but its "child" is a hostile type with no "value" field, which returns the
+        # uniqueHash() of "other": while node.isAssignableFrom(other) runs, the comparison of "node" with "child"
+        # looks like the comparison of "node" with "other" that is in progress
+        HashDataType other("other");
+        other.addField(new QoreDataField("value", "a mandatory int", IntType));
+        HostileType hostile();
+        hostile.addField(new QoreDataField("unrelated", "a string", StringType));
+        other.addField(new QoreDataField("child", "a hostile child", hostile));
+        Shared::hostileTypeHash = get_object_unique_hash(other);
+        on_exit remove Shared::hostileTypeHash;
+
+        assertFalse(node.isAssignableFrom(hostile), "the hostile type is not assignable to the node type");
+        assertFalse(node.isAssignableFrom(other), "a type whose child is not a node is not assignable");
+        assertEq(0, Shared::uniqueHashCalls, "the types' uniqueHash() is never called");
+
+        # a recursive type is still assignable from itself and from an equal recursive type
+        assertTrue(node.isAssignableFrom(node), "a recursive type is assignable from itself");
+        HashDataType node2("node2");
+        node2.addField(new QoreDataField("value", "a mandatory int", IntType));
+        node2.addField(new QoreDataField("child", "the child node", node2));
+        assertTrue(node.isAssignableFrom(node2), "a recursive type is assignable from an equal recursive type");
+    }
+}

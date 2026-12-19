@@ -1219,10 +1219,10 @@ what they register.  A builtin class whose private data holds objects or code an
 
 What the mark cannot reach, and why:
 
-- the public static members of qlib classes that act as process-wide registries (qore#7938), such as
-  `AbstractDataProvider::ExtraExpressionImplementations` (`AbstractConnection::post_processing` was one until
-  qore#9491 removed it): a static member is no object, and what is stored there is not registered, so
-  it is checked by no registration
+- the public static members of qlib classes that act as process-wide registries (qore#7938), such as the removed
+  `AbstractDataProvider::ExtraExpressionImplementations` (qore#9497) and `AbstractConnection::post_processing`
+  (qore#9491) were: a static member is no object, and what is stored there is not registered, so it is checked by no
+  registration
 - a registry with a weaker caller check than the value-aware one (qore#7939) registers values without the walk, so they
   are not marked
 
