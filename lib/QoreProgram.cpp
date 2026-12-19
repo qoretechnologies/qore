@@ -808,9 +808,9 @@ void qore_program_private::clearRemainingPrograms() {
             QoreAutoRWReadLocker al(&lck_programMap);
             for (QoreProgram* i : qore_program_set) {
                 // a Program without references is skipped: no reference can be taken to it; it has been cleared if
-                // its last reference was released with an exception sink (see clear()), and it is freed by the code
-                // that holds it otherwise; its references cannot drop to zero meanwhile, as that needs the write lock
-                // (see derefUnregister())
+                // its last reference was released with an exception sink (see clear()), and otherwise it is never
+                // cleared: its namespaces keep it allocated (see QoreProgram::deref(), qore#8902); its references
+                // cannot drop to zero meanwhile, as that needs the write lock (see derefUnregister())
                 qore_program_id_t id = i->priv->programId;
                 if (id > last_id && i->reference_count() > 0 && (!p || id < p->priv->programId)) {
                     p = i;
@@ -1340,6 +1340,11 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
             }
         }
     }
+    // the namespaces refer to the Program (qore_root_ns_private::pgm, which the declarations in them read): they hold a
+    // dependency reference, so that the Program stays allocated until del() has destroyed them, also when its last
+    // reference is released without clearing it (QoreProgram::deref() without an exception sink; qore#8902)
+    assert(RootNS);
+    depRef();
     registerProgram();
     // the Program's ID is known now
     thread_hub = new ProgramThreadHub(programId);
@@ -1649,6 +1654,8 @@ bool qore_program_output(int fd, const void* data, size_t len, ExceptionSink* xs
 qore_program_private::~qore_program_private() {
     // each user variant of the Program's code holds a dependency reference to it until it unregisters
     assert(!user_variants);
+    // the namespaces hold a dependency reference until del() destroys them (qore#8902)
+    assert(!RootNS);
     // the old values of process-information variables emptied after the Program's data were released
     {
         ExceptionSink xsink;
@@ -1670,12 +1677,13 @@ qore_program_private::~qore_program_private() {
     }
     // wait till all debug calls are finished, no new calls possible as dpgm->removeProgram() set dpmg to NULL
     qore_counter_ops(debug_program_counter).waitForZero();
-    // a Program destroyed without being cleared still holds its sandbox managers
+    // the sandbox managers that the Program still holds (a Program is destroyed only once it has been cleared, as
+    // its namespaces keep it allocated until then; qore#8902)
     releaseSandboxManagers(nullptr);
     // and the pending classes scoped to it (qore#7703)
     qore_program_release_pending_classes(this);
     deleteAllBreakpoints();
-    // a hook that was not run (the Program was destroyed without being cleared) is never run
+    // a hook that was not run is never run
     qore_drop_exit_hooks(pgm);
     QoreAutoRWWriteLocker al(&qore_program_private::lck_programMap);
     qore_program_set_t::iterator i = qore_program_set.find(pgm);
@@ -1684,8 +1692,8 @@ qore_program_private::~qore_program_private() {
 #ifdef DEBUG
     dbgProgramDestroyed();
 #endif
-    // a Program left the registry when its last reference was released (see derefUnregister()), unless it is
-    // destroyed with references, as a Program that was never handed out can be
+    // a Program left the registry when its last reference was released (see derefUnregister()), as its namespaces
+    // keep it allocated until it has been cleared (qore#8902); the registry is checked all the same
     programid_to_program_map_t::iterator pi = programid_to_program_map.find(programId);
     if (pi != programid_to_program_map.end()) {
         assert(pi->second == pgm);
@@ -5339,6 +5347,11 @@ void qore_program_private::del(ExceptionSink* xsink) {
         }
         delete rns;
     }
+    // no namespace refers to the Program any more: their dependency reference is released (see the constructor;
+    // qore#8902).  The caller holds another one, so this does not destroy the Program: a reference to it, which keeps
+    // its own dependency reference, or that dependency reference itself while clear() runs
+    assert(dc.reference_count() > 1);
+    depDeref();
 
     // delete all root code
     // method call can be repeated
@@ -6827,6 +6840,46 @@ QoreProgram::QoreProgram(QoreProgram* pgm, const QoreParseOptions& po, bool ec, 
     }
 }
 
+#ifdef DEBUG
+//! creates a child Program of \a parent with the given parse options, as Program::constructor() does for a Program
+//! that is not independent (with the parent's public code), but without a Program object, whose destruction would
+//! clear the Program; returns the Program with a reference for the caller, or nullptr if it could not be created
+/** For the embedding tests of Programs released without being cleared (qore#8902), which look it up with dlsym();
+    debug builds only.  The parent must be a Program that has not been deleted, and the caller must not run in a
+    Program (as an embedding application's thread), as there are no creator restrictions to apply.
+*/
+extern "C" DLLEXPORT QoreProgram* qore_dbg_new_child_program(QoreProgram* parent, int64 parse_options) {
+    assert(parent);
+    assert(!getProgram());
+    QoreParseOptions po(parse_options);
+    ExceptionSink xsink;
+    if (qore_program_private::checkSystemParseOptions(po, &xsink)) {
+        xsink.clear();
+        return nullptr;
+    }
+    QoreParseOptions parent_po = qore_program_private::readParseOptions(*parent);
+    if (qore_program_private::checkNewProgramModernOptions(parent, parent_po, po, &xsink,
+            "qore_dbg_new_child_program()")) {
+        xsink.clear();
+        return nullptr;
+    }
+    QoreProgram* pgm = new QoreProgram(parent, po, false, nullptr, &parent_po, &xsink);
+    if (xsink) {
+        qore_program_private::deleteFailedChild(pgm, &xsink);
+        xsink.clear();
+        return nullptr;
+    }
+    qore_program_private::get(*pgm)->deletable_decls.store(true, std::memory_order_release);
+    return pgm;
+}
+
+//! returns true if the Program with the given ID has not been destroyed (it is in the registry of live Programs);
+//! does not read the Program, so it can be called after qore_cleanup() (debug builds only)
+extern "C" DLLEXPORT bool qore_dbg_is_live_program(qore_program_id_t id) {
+    return qore_program_private::dbgIsLiveProgram(id);
+}
+#endif
+
 QoreThreadLock* qore_program_ops::getParseLockImpl(QoreProgram* b) {
     return &b->priv->plock;
 }
@@ -6846,8 +6899,10 @@ void QoreProgram::deref() {
     if (priv->derefUnregister()) {
         // the Program's own dependency reference is released, as clear() does, so that the Program is destroyed once
         // nothing refers to it (the user variants of its code, for example; qore#5822); its code is not deleted here,
-        // so a Program that was never cleared stays allocated with its code (its owner is expected to clear it first
-        // with waitForTerminationAndDeref())
+        // so a Program that was never cleared stays allocated with its code and its namespaces, whose dependency
+        // reference only the clearing of the Program releases (qore#8902; its owner is expected to make its final
+        // owning release with waitForTerminationAndDeref(ExceptionSink*), or with deref(ExceptionSink*) when the
+        // Program has stopped, instead of this method).  No code runs here, so no exception can be raised
         priv->depDeref();
     }
 }

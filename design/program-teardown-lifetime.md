@@ -113,6 +113,27 @@ after `ptid` is set (under `plock`; it must not wait).  `dbg_hold_program_teardo
 `dbg_wait_program_teardown_held()` and `dbg_continue_program_teardown()` use it to enter a Program from another
 thread exactly between steps 2 and 3 (`examples/test/qore/classes/Program/program-teardown-entry.qtest`).
 
+## The namespaces keep the Program allocated
+
+The `QoreProgram` object is freed with its last dependency reference (`qore_program_private::depDeref()`).  Its root
+namespace points to it (`qore_root_ns_private::pgm`), and every declaration in the namespace tree finds its Program
+through it (`TypedHashDecl::getProgram()`, `getProgramDepRef()`, `QoreEnumDecl::getProgram()`,
+`QoreNamespace::getProgram()`).  The namespaces are destroyed only by `qore_program_private::del()`, when the Program
+is cleared.  So the namespace tree holds a dependency reference of its own: the constructor takes it once `RootNS`
+exists, and `del()` releases it right after it has deleted `RootNS` (qore#8902).  A caller of `del()` always holds
+another dependency reference there (a reference to the Program, which keeps its own dependency reference, or that
+dependency reference itself while `clear()` runs), so this release never frees the Program in the middle of `del()`.
+`~qore_program_private()` asserts that `RootNS` is gone.
+
+`QoreProgram::deref()` without an exception sink releases the last reference without clearing the Program: it runs
+none of the Program's code (it is called with locks held and from threads that must not wait for the Program's
+threads, such as the release of a temporary reference) and so cannot raise an exception.  Such a Program keeps its
+namespaces, and they keep it allocated: it is never destroyed, as a Program whose code (user variants, classes) holds
+dependency references is not.  Without the namespaces' reference, a Program with no such code (nothing parsed, only
+declarations, or parsed in a thread that has ended, whose record of the Program held the last dependency reference, see
+`ThreadProgramData::saveProgram()`) would be freed while its namespaces still point to it.
+`examples/test/qore/classes/Program/program-deref-no-sink.qtest` runs the embedding test that checks this.
+
 ## Code of a class called from another Program
 
 A Program that inherits a public class runs the class's code in the Program that defines it (its source Program,
