@@ -1,0 +1,338 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServer
+
+%exec-class HttpServerInlineRoutingTest
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+#! the credentials that the test authenticator accepts
+const GoodCredentials = "Basic " + make_base64_string("alice:pw");
+
+#! an authenticator that accepts only the test's credentials
+class TestAuthenticator inherits AbstractAuthenticator {
+    bool requiresAuthentication() {
+        return True;
+    }
+
+    authenticate(reference<hash<auto>> cx, string user, string pass = "") {
+        if (user != "alice" || pass != "pw") {
+            throw "AUTHENTICATION-ERROR", "invalid credentials";
+        }
+        cx.user = user;
+    }
+
+    authenticateByIP(reference<hash<auto>> cx, string ip, reference<bool> authenticated) {
+        authenticated = False;
+    }
+}
+
+#! a handler that opts in to inline handling and answers with its tag and the way that the request reached it
+class ProbeHandler inherits AbstractHttpRequestHandler {
+    public {
+        int inlined = 0;
+        int served = 0;
+        # False: the handler does not ask for inline handling, so every request that it gets takes the full path
+        bool inline_ok = True;
+    }
+
+    private {
+        string tag;
+    }
+
+    constructor(string tag, *AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {
+        self.tag = tag;
+    }
+
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        return inline_ok;
+    }
+
+    hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++inlined;
+        return <HttpResponseInfo>{"code": 200, "body": tag + ":inline"};
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        ++served;
+        return <HttpResponseInfo>{"code": 200, "body": tag + ":full"};
+    }
+}
+
+#! The inline path (a request that a handler without an authenticator answers on the callback dispatcher) must choose
+#! the handler of a request from the same path as the full path, which authenticates it: the decoded resource path
+#! without its leading slash; a request whose path the full path refuses is not answered inline (qore#9063)
+class HttpServerInlineRoutingTest inherits QUnit::Test {
+    constructor() : QUnit::Test("HTTP server: the inline path routes as the full path", "1.0", \ARGV) {
+        addTestCase("a handler of an exact path is chosen from the decoded path", \exactPathTest());
+        addTestCase("a handler of a path expression is chosen from the decoded path", \regexPathTest());
+        addTestCase("a path that names no handler goes to the default handler", \defaultPathTest());
+        addTestCase("the inline path and the full path choose the same handler for the same request target",
+            \parityTest());
+        addTestCase("an escaped NUL character in the path is refused", \nulTest());
+        addTestCase("the handlers of a listener are chosen from the decoded path", \listenerTest());
+        addTestCase("a dynamic handler is chosen as on the full path", \dynamicTest());
+        addTestCase("a handler of a content type is chosen from the content type that the full path uses",
+            \contentTypeTest());
+        addTestCase("a request that the full path routes to a handler with an authenticator is authenticated",
+            \authenticatedTest());
+        set_return_value(main());
+    }
+
+    #! sends a GET request with the raw request target and credentials; returns the status code and the body
+    private list<auto> get(int port, string target, *string authorization, string fields = "") {
+        Socket c();
+        c.connect("127.0.0.1:" + port, HangGuard);
+        on_exit c.close();
+        c.send(sprintf("GET %s HTTP/1.1\r\nHost: localhost\r\n%s%s\r\n", target,
+            authorization ? sprintf("Authorization: %s\r\n", authorization) : "", fields));
+        hash<auto> h = c.readHTTPHeader(HangGuard);
+        int len = h."content-length".toInt();
+        *string body = len ? c.recv(len, HangGuard) : NOTHING;
+        return (h.status_code, body);
+    }
+
+    #! starts a server whose handlers are on the server (not on the listener): a handler of the exact path "secret"
+    #! with an authenticator, a handler of the path expression "^api/v[0-9]+$" with one, and an open default handler
+    private HttpServer getServer(ProbeHandler secret, ProbeHandler api, ProbeHandler open, reference<int> port) {
+        HttpServer server(<HttpServerOptionInfo>{});
+        server.setHandler("secret", "secret", NOTHING, secret, NOTHING, False);
+        server.setHandler("api", "^api/v[0-9]+$", NOTHING, api, NOTHING, True);
+        server.setDefaultHandler("open", open);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        return server;
+    }
+
+    #! the tag of the handler that answered (the body of a probe handler is "<tag>:<path>"), or an empty string
+    private static string tagOf(*string body) {
+        *list<string> m = body ? (body =~ x/^([a-z]+):/) : NOTHING;
+        return m ? m[0] : "";
+    }
+
+    #! the handler (the tag of the body) and the status that each request target gets from a server whose handlers
+    #! answer inline and from one whose handlers never do (the full path); the two must agree for every target
+    parityTest() {
+        ProbeHandler secret("secret", new TestAuthenticator());
+        ProbeHandler api("api", new TestAuthenticator());
+        ProbeHandler open("open");
+        int port;
+        HttpServer server = getServer(secret, api, open, \port);
+        on_exit server.stop();
+        ProbeHandler full_secret("secret", new TestAuthenticator());
+        ProbeHandler full_api("api", new TestAuthenticator());
+        ProbeHandler full_open("open");
+        full_secret.inline_ok = full_api.inline_ok = full_open.inline_ok = False;
+        int full_port;
+        HttpServer full_server = getServer(full_secret, full_api, full_open, \full_port);
+        on_exit full_server.stop();
+        # slashes in front of and inside the path, a path that continues the path of a handler, an escaped "?" (a
+        # character of the path, not the start of a query), an escaped slash and the open default handler's paths
+        list<string> targets = (
+            "/secret", "//secret", "///secret", "//secret/more", "//open", "///open", "//", "//api/v1", "///api/v1",
+            "/secret%3Fx", "//secret%3Fx", "/secret%3F", "/secret%2F", "//secret%2Fmore", "/secret//more", "/open",
+            "/api/v1", "/api%2Fv1", "//api%2Fv1", "/./secret", "//./secret", "/secret/.",
+        );
+        foreach string target in (targets) {
+            list<auto> a = get(port, target);
+            list<auto> b = get(full_port, target);
+            string tag_a = tagOf(a[1]);
+            string tag_b = tagOf(b[1]);
+            assertEq(b[0], a[0], "status of " + target);
+            assertEq(tag_b, tag_a, "handler of " + target);
+        }
+        # the paths that no handler of authentication guards are answered inline by the open default handler on the
+        # first server and never on the second
+        assertTrue(open.inlined > 0, "some were answered inline");
+        assertEq(0, full_open.inlined, "none on the full path server");
+        assertEq(0, secret.inlined, "never the protected handler inline");
+    }
+
+    exactPathTest() {
+        ProbeHandler secret("secret", new TestAuthenticator());
+        ProbeHandler api("api", new TestAuthenticator());
+        ProbeHandler open("open");
+        int port;
+        HttpServer server = getServer(secret, api, open, \port);
+        on_exit server.stop();
+        # the control: the path as the client wrote it
+        assertEq(401, get(port, "/secret")[0], "the path as written");
+        # the same path, escaped: the handler of the decoded path is chosen
+        assertEq(401, get(port, "/%73ecret")[0], "escaped letter");
+        assertEq(401, get(port, "/%73%65%63%72%65%74")[0], "every letter escaped");
+        assertEq(401, get(port, "/secre%74?x=1")[0], "escaped letter and a query");
+        assertEq(0, secret.inlined, "never answered inline");
+        assertEq(0, secret.served, "never served without credentials");
+        assertEq(0, open.inlined, "the open handler was not chosen");
+        # with credentials the full path serves it
+        list<auto> r = get(port, "/%73ecret", GoodCredentials);
+        assertEq(200, r[0], "credentials");
+        assertEq("secret:full", r[1], "served by the full path");
+        assertEq(0, open.inlined, "the open handler was not chosen");
+    }
+
+    regexPathTest() {
+        ProbeHandler secret("secret", new TestAuthenticator());
+        ProbeHandler api("api", new TestAuthenticator());
+        ProbeHandler open("open");
+        int port;
+        HttpServer server = getServer(secret, api, open, \port);
+        on_exit server.stop();
+        assertEq(401, get(port, "/api/v1")[0], "the path as written");
+        assertEq(401, get(port, "/%61pi/v1")[0], "escaped letter");
+        assertEq(401, get(port, "/api%2Fv2")[0], "escaped slash");
+        assertEq(0, api.inlined, "never answered inline");
+        assertEq(0, api.served, "never served without credentials");
+        assertEq(0, open.inlined, "the open handler was not chosen");
+        list<auto> r = get(port, "/%61pi/v1", GoodCredentials);
+        assertEq(200, r[0], "credentials");
+        assertEq("api:full", r[1], "served by the full path");
+        assertEq(0, open.inlined, "the open handler was not chosen");
+    }
+
+    defaultPathTest() {
+        ProbeHandler secret("secret", new TestAuthenticator());
+        ProbeHandler api("api", new TestAuthenticator());
+        ProbeHandler open("open");
+        int port;
+        HttpServer server = getServer(secret, api, open, \port);
+        on_exit server.stop();
+        # paths that name no handler on the full path either: slash handling, dot segments, case, a trailing slash and
+        # a query; the open default handler answers them inline
+        list<string> targets = (
+            "/", "/other", "//secret", "/./secret", "/../secret", "/Secret",
+            "/%2Fsecret", "/api", "/API/v1", "/api/v1/x", "/xapi/v1",
+        );
+        # the tree of exact paths gives a path that continues a path of a handler to that handler on the full path:
+        # the inline path does the same, whether the slash is escaped or not
+        foreach string target in ("/secret/", "/secret%2F", "/secret/more", "/secret%2Fmore", "/secret?x=1") {
+            assertEq(401, get(port, target)[0], target);
+        }
+        assertEq(0, open.inlined, "none of them was answered inline");
+        int expected = 0;
+        foreach string target in (targets) {
+            list<auto> r = get(port, target);
+            assertEq(200, r[0], target);
+            assertEq("open:inline", r[1], target);
+            ++expected;
+        }
+        assertEq(expected, open.inlined, "each was answered inline by the default handler");
+        assertEq(0, secret.served + api.served, "no handler with an authenticator was reached");
+    }
+
+    nulTest() {
+        ProbeHandler secret("secret", new TestAuthenticator());
+        ProbeHandler api("api", new TestAuthenticator());
+        ProbeHandler open("open");
+        int port;
+        HttpServer server = getServer(secret, api, open, \port);
+        on_exit server.stop();
+        # the full path refuses a path with an escaped NUL character before it selects a handler; the inline path
+        # does not choose a handler for it either
+        foreach string target in ("/%00", "/%00secret", "/secret%00", "/api%00/v1", "/a%00b") {
+            assertEq(400, get(port, target)[0], target);
+        }
+        assertEq(0, open.inlined, "the default handler answered none of them");
+        assertEq(0, open.served + secret.served + api.served, "no handler was reached");
+    }
+
+    listenerTest() {
+        ProbeHandler secret("secret", new TestAuthenticator());
+        ProbeHandler open("open");
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        # the first handler of a listener is its default handler
+        int port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "handler_info": {
+                "open": <HttpHandlerConfigInfo>{"path": "open", "isregex": False, "handler": open},
+                "secret": <HttpHandlerConfigInfo>{"path": "secret", "isregex": False, "handler": secret},
+            },
+        }).port;
+        server.waitForAsyncIo();
+        assertEq(401, get(port, "/secret")[0], "the path as written");
+        assertEq(401, get(port, "/%73ecret")[0], "escaped letter");
+        assertEq(400, get(port, "/%00")[0], "NUL");
+        assertEq(0, secret.inlined, "never answered inline");
+        assertEq(0, secret.served, "never served without credentials");
+        # the control: the open handler's own path and the default handler are answered inline
+        list<auto> r = get(port, "/open");
+        assertEq("open:inline", r[1], "the open handler's path");
+        r = get(port, "/other");
+        assertEq("open:inline", r[1], "the default handler");
+        assertEq(2, open.inlined, "answered inline");
+    }
+
+    dynamicTest() {
+        ProbeHandler secret("secret", new TestAuthenticator());
+        ProbeHandler dyn("dynamic", new TestAuthenticator());
+        ProbeHandler open("open");
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        server.setHandler("secret", "secret", NOTHING, secret, NOTHING, False);
+        server.setDefaultHandler("open", open);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        # without a dynamic handler the default handler answers inline
+        assertEq("open:inline", get(port, "/dyn")[1], "before the dynamic handler is set");
+        server.setDynamicHandler("dyn", "dyn", NOTHING, dyn, NOTHING, False);
+        # the full path gives the request to the dynamic handler, which authenticates it
+        assertEq(401, get(port, "/dyn")[0], "the dynamic handler's path");
+        assertEq(401, get(port, "/%64yn")[0], "the dynamic handler's path, escaped");
+        assertEq(0, dyn.served, "never served without credentials");
+        assertEq(1, open.inlined, "the default handler answered only the request before");
+        assertEq("dynamic:full", get(port, "/dyn", GoodCredentials)[1], "credentials");
+        # a handler of an exact permanent path is still chosen on the path as on the full path
+        assertEq(401, get(port, "/secret")[0], "the permanent path");
+    }
+
+    contentTypeTest() {
+        ProbeHandler typed("typed", new TestAuthenticator());
+        ProbeHandler header("header", new TestAuthenticator());
+        ProbeHandler open("open");
+        HttpServer server(<HttpServerOptionInfo>{});
+        on_exit server.stop();
+        # these handlers are chosen by the Content-Type and a field of the request, not by their paths
+        server.setHandler("typed", "^no-such-path$", "text/x-typed", typed, NOTHING, True);
+        server.setHandler("header", "^no-such-path$", NOTHING, header, "x-header-handler", True);
+        server.setDefaultHandler("open", open);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.waitForAsyncIo();
+        # the full path matches the content type without its parameters
+        assertEq(401, get(port, "/x", NOTHING, "Content-Type: text/x-typed\r\n")[0], "the content type");
+        assertEq(401, get(port, "/x", NOTHING, "Content-Type: text/x-typed; charset=utf-8\r\n")[0],
+            "the content type with a parameter");
+        assertEq(401, get(port, "/x", NOTHING, "X-Header-Handler: 1\r\n")[0], "the special field");
+        assertEq(0, typed.inlined + header.inlined, "never answered inline");
+        assertEq(0, typed.served + header.served, "never served without credentials");
+        assertEq(0, open.inlined, "the open handler was not chosen");
+        assertEq("open:inline", get(port, "/x", NOTHING, "Content-Type: text/plain\r\n")[1], "another content type");
+    }
+
+    authenticatedTest() {
+        # the control for the cases above: the handler that the full path chooses is the one whose authenticator
+        # refuses a request without credentials, and the one chosen by the same path is served with them
+        ProbeHandler secret("secret", new TestAuthenticator());
+        ProbeHandler api("api", new TestAuthenticator());
+        ProbeHandler open("open");
+        int port;
+        HttpServer server = getServer(secret, api, open, \port);
+        on_exit server.stop();
+        list<auto> r = get(port, "/secret", "Basic " + make_base64_string("alice:wrong"));
+        assertEq(401, r[0], "wrong credentials");
+        r = get(port, "/secret", GoodCredentials);
+        assertEq(200, r[0], "credentials");
+        assertEq("secret:full", r[1], "served by the full path");
+        assertEq(1, secret.served, "served once");
+        assertEq(0, secret.inlined, "never answered inline");
+    }
+}

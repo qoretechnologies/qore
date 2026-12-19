@@ -1601,6 +1601,16 @@ authenticate();
     reflection API, in every execution mode.  A binary module applies the same owner check to its own state with
     \c qore_caller_owns_object() and \c qore_check_caller_owns_object() (\c QORE_HAVE_SANDBOX_OBJECT_OWNER_CHECK).
 
+    @anchor sandbox_governed_object_query
+    Trusted code that keeps an object as the owner of work that it does for every tenant asks whether the object itself
+    was created while a sandbox governed its creating code with
+    @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()" (C++:
+    \c qore_object_is_sandbox_governed(), \c _QORE_HAS_SANDBOX_GOVERNED_OBJECT_QUERY), and refuses such an object: its
+    code runs governed by that sandbox.  The answer comes from what the object recorded at its creation only, not from
+    its members or the %Program of its class, and it fails closed: an object owned by a sandbox, one created in a
+    detached call, a copy that governed code made, and one that the code of a sandboxed %Program created when no sandbox
+    manager governed it count as governed.
+
     @anchor sandbox_file_redirect
     @ref Qore::File::redirect() "File::redirect()" makes a file refer to the descriptor of another, and the file
     keeps its own provenance, not that of the other file: code that redirects a file that it created to a file that

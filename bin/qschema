@@ -347,16 +347,7 @@ class QSchemaMain {
                 color.info(schema.getName()), color.type(ds.getDriverName()));
 
             SqlUtil::AbstractDatabase db = schema.getDatabase();
-            hash<auto> schema_hash = {
-                "tables": schema.getTables(),
-                "sequences": schema.getSequences(),
-                "types": schema.getTypes(),
-                "functions": schema.getFunctions(),
-                "procedures": schema.getProcedures(),
-                "packages": schema.getPackages(),
-                "materialized_views": schema.getMaterializedViews(),
-            };
-            list<auto> sql_list = db.getDropSchemaSql(schema_hash);
+            list<auto> sql_list = db.getDropSchemaSql(schema.getDropDefinition());
             if (sql_list) {
                 printf("\n%s\n", color.bold("SQL that would be executed:"));
                 foreach auto item in (sql_list) {

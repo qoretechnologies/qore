@@ -55,7 +55,11 @@ class MetadataPackagingTest(unittest.TestCase):
         dev_entries = install_entries(DEBIAN / "libqore-dev.install")
         self.assertIn("usr/share/qore/metadata/", stdlib_entries)
         self.assertFalse(
-            any(entry.startswith("usr/share/qore/metadata") for entry in dev_entries),
+            any(
+                entry.rstrip("/") == "usr/share/qore/metadata"
+                or entry.startswith("usr/share/qore/metadata/")
+                for entry in dev_entries
+            ),
             f"libqore-dev.install must not package runtime metadata: {dev_entries}",
         )
 
