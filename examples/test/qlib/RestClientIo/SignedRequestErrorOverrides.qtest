@@ -1,0 +1,81 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires RestClient
+%requires RestClientIo
+%requires CdsRestClient
+%requires ServiceNowRestClient
+
+%exec-class SignedRequestErrorOverridesTest
+
+#! builds the response of a signed request as RestClientIo::doSignedRequest() does
+class CdsSignedProbe inherits CdsRestClient::CdsRestClientIo {
+    constructor() : CdsRestClientIo({"url": "https://org.crm.dynamics.example.com", "token": "tok",
+            "oauth2_client_id": "id", "oauth2_client_secret": "cs"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> build(hash<auto> raw, hash<auto> hdr, string shdr) {
+        return buildResponse(raw, False, False, "GET", "accounts", hdr, NOTHING, NOTHING, shdr);
+    }
+}
+
+#! builds the response of a signed request as RestClientIo::doSignedRequest() does
+class ServiceNowSignedProbe inherits ServiceNowRestClient::ServiceNowRestClientIo {
+    constructor() : ServiceNowRestClientIo({"url": "https://acme.service-now.example.com", "apikey": "key"}) {
+    }
+
+    hash<RestClient::RestResponseInfo> build(hash<auto> raw, hash<auto> hdr, string shdr) {
+        return buildResponse(raw, False, False, "GET", "table/incident", hdr, NOTHING, NOTHING, shdr);
+    }
+}
+
+#! The clients that override RestClientIo::buildResponse() raise their own errors for the error response of a signed
+#! request, with the value of the signature header redacted (qore#8748)
+class SignedRequestErrorOverridesTest inherits QUnit::Test {
+    constructor() : Test("SignedRequestErrorOverridesTest", "1.0", \ARGV) {
+        addTestCase("CdsRestClientIo raises the CDS error of a signed request", \cdsTest());
+        addTestCase("ServiceNowRestClientIo raises the ServiceNow error of a signed request", \serviceNowTest());
+        set_return_value(main());
+    }
+
+    cdsTest() {
+        CdsSignedProbe probe();
+        check("CdsRestClientIo", "0x80040217", sub (hash<auto> raw, hash<auto> hdr) {
+            probe.build(raw, hdr, "X-Signature");
+        }, '{"error": {"code": "0x80040217", "message": "Entity does not exist"}}');
+    }
+
+    serviceNowTest() {
+        ServiceNowSignedProbe probe();
+        check("ServiceNowRestClientIo", "SERVICENOW-REST-RESPONSE-ERROR", sub (hash<auto> raw, hash<auto> hdr) {
+            probe.build(raw, hdr, "X-Signature");
+        }, '{"error": {"message": "No Record found", "detail": "no such record"}, "status": "failure"}');
+    }
+
+    private check(string what, string err, code build, string body) {
+        string signature = "signature-" + get_random_string(16);
+        hash<auto> raw = {
+            "status_code": 404,
+            "status_message": "Not Found",
+            "headers": {"content-type": "application/json"},
+            "body": body,
+        };
+        try {
+            build(raw, {"Accept": "application/json", "X-Signature": signature});
+            fail(what + ": the error response raised no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, what + ": the client's own error is raised for a signed request");
+            assertEq("<redacted>", ex.arg.request_headers."X-Signature",
+                what + ": the signature is redacted in the request headers of the exception");
+            assertEq("application/json", ex.arg.request_headers.Accept,
+                what + ": the other request headers are kept");
+            assertEq(-1, sprintf("%y", ex).find(signature), what + ": the signature is not in the exception");
+        }
+    }
+}

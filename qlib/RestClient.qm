@@ -39,7 +39,7 @@
 %requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.8
 %requires HttpUtil
-%requires(reexport) ConnectionProvider >= 3.5
+%requires(reexport) ConnectionProvider >= 3.8
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
@@ -54,7 +54,7 @@
 %requires json
 
 module RestClient {
-    version = "2.11";
+    version = "2.12";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -340,6 +340,19 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+
+    @section restclientv2_12 RestClient v2.12
+    - the clients of a REST connection redact in their diagnostics, such as the request debug log, the values of the
+      headers of its \c headers and \c ping_headers options that the connection information redacts where they
+      show the request headers, with the new
+      \c redacted_headers option of @ref RestClient::RestClient::constructor() "RestClient" and the new
+      @ref RestClient::RestClient::getRedactedHeaders() "RestClient::getRedactedHeaders()" method (see
+      @ref RestClient::AbstractRestConnection::getConnectionOptions() "AbstractRestConnection::getConnectionOptions()";
+      <a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>); it requires ConnectionProvider
+      3.8
+    - the value of the header that @ref RestClient::RestClient::doSignedRequest() "RestClient::doSignedRequest()"
+      signs a request with is redacted in the debug log, the exception and the request information of the request;
+      it was shown in clear (<a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
 
     @section restclientv2_11 RestClient v2.11
     - added @ref RestClient::RestConnection::endpointLabel() to check a host label before use in a URL (issue 9264)
@@ -3049,6 +3062,15 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
 
         #! Serializes the changes of the TLS settings that follow the origin of the URL (qore#9124)
         transient Mutex origin_tls_lock();
+
+        #! Lower-case names of further headers whose values the diagnostics of this client redact in the request
+        #! headers that they show
+        /** Unlike @ref sensitive_headers, these headers are sent as any other header (see the \c redacted_headers
+            option)
+
+            @since %RestClient 2.12
+        */
+        hash<string, bool> redacted_headers = {};
     }
 
     private {
@@ -3278,6 +3300,13 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         - \c proxy: The proxy URL for connecting through a proxy
         - \c redirect_passthru: if @ref True "True" then redirect responses will be passed to the caller instead
           of processed
+        - \c redacted_headers: a list of names of further headers whose values are redacted where exception
+          arguments, request information and log messages show the request headers, matched without regard to case;
+          unlike \c sensitive_headers, they are neither redacted elsewhere, as in the response headers or where a
+          response echoes them, nor change which headers are sent: a REST connection gives the headers of its header
+          options whose values its information redacts (see @ref AbstractRestConnection::getConnectionOptions()); a
+          name that is not a non-empty string or that contains a control character raises
+          \c SENSITIVE-HEADER-ERROR, as for \c sensitive_headers (since %RestClient 2.12)
         - \c rest_body_auth_error_check: A hash to check all deserialized bodies in 200 OK server responses for
           authentication errors
         - \c sensitive_headers: a list of names of further headers whose values are credentials, matched without regard
@@ -3460,6 +3489,9 @@ RestClient rest({"url": "http://localhost:8001/rest"});
         }
         if (exists opts.sensitive_headers) {
             sensitive_headers = RestDiagnostics::normalizeHeaderNames(opts.sensitive_headers);
+        }
+        if (exists opts.redacted_headers) {
+            redacted_headers = RestDiagnostics::normalizeHeaderNames(opts.redacted_headers);
         }
         if (opts.token_api_key_header) {
             # the header that carries the token is a credential; its name is checked as every declared name is
@@ -3853,6 +3885,24 @@ rest.addSensitiveHeaders("Qorus-Token");
         return keys sensitive_headers;
     }
 
+    #! Returns the names of the headers whose values the diagnostics of this client redact as declared with the
+    #! \c redacted_headers option
+    /** @return the lower-case names of the headers declared with the \c redacted_headers constructor option
+
+        @since %RestClient 2.12
+    */
+    list<string> getRedactedHeaders() {
+        return keys redacted_headers;
+    }
+
+    #! Returns the lower-case names of the headers whose values the diagnostics of this client redact in the request
+    #! headers that they show
+    /** @return the headers declared sensitive and those declared with the \c redacted_headers option
+    */
+    private:internal hash<string, bool> getRequestDiagnosticHeaders() {
+        return redacted_headers ? sensitive_headers + redacted_headers : sensitive_headers;
+    }
+
     #! Sets an optional callback that masks secret URL path segments in exceptions and diagnostic logs
     /** With a callback, the client masks:
         - every message that it logs, through its logger (including the logger it gives its schema validator), with
@@ -4011,13 +4061,13 @@ rest.addSensitiveHeaders("Qorus-Token");
     #! Returns headers with the values of sensitive headers replaced by \c "<redacted>", for diagnostics
     /** @param hdr the headers
 
-        @return the headers with the values of sensitive headers, including those declared for this client, replaced
-        by \c "<redacted>"
+        @return the headers with the values of sensitive headers, including those declared for this client and those
+        given with the \c redacted_headers option (qore#8748), replaced by \c "<redacted>"
 
         @since %RestClient 2.7
     */
     *hash<auto> getSafeHeaders(*hash<auto> hdr) {
-        return RestDiagnostics::headers(hdr, sensitive_headers);
+        return RestDiagnostics::headers(hdr, getRequestDiagnosticHeaders());
     }
 
     #! Returns a value with sensitive headers and echoed request credentials redacted, for diagnostics
@@ -6344,6 +6394,9 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         if (sensitive_headers) {
             opts.sensitive_headers = keys sensitive_headers;
         }
+        if (redacted_headers) {
+            opts.redacted_headers = keys redacted_headers;
+        }
         # the credentials of the connection that are bound to the origin of the token endpoint, which govern that
         # origin
         RestClient rv;
@@ -7158,7 +7211,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         on_error debug("OAuth2: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
             maskDiagnosticUrl(real_url ?? url), $1.err, http_mask_data($1.desc),
             info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
-            RestDiagnostics::headers(info.headers, sensitive_headers), info."response-uri",
+            RestDiagnostics::headers(info.headers, getRequestDiagnosticHeaders()), info."response-uri",
             RestDiagnostics::headers(info."response-headers-raw", sensitive_headers),
             http_get_masked_excerpt(info."response-body"));
 
@@ -7426,9 +7479,22 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     private hash<auto> sendAndDecodeResponse(*data body, string m, string path, hash<auto> hdr,
             *reference<hash<auto>> info, *softbool decode_errors, *string assume_content_type, *string shdr,
             *code signer, *bool no_auth_retry, *int max_response_bytes) {
+        # the header of a signature authenticates the request that it signs: its value is redacted in the diagnostics
+        # of this request (qore#8748)
+        hash<string, bool> sens = sensitive_headers;
+        hash<string, bool> diag = getRequestDiagnosticHeaders();
+        if (signer && shdr.val()) {
+            sens{shdr.lwr()} = True;
+            diag{shdr.lwr()} = True;
+        }
         on_error {
-            hash<auto> safe = RestDiagnostics::redact($1, hdr, sensitive_headers);
-            info = RestDiagnostics::redact(info, hdr, sensitive_headers);
+            hash<auto> safe = RestDiagnostics::redact($1, hdr, sens);
+            info = RestDiagnostics::redact(info, hdr, sens);
+            # the request headers of the information also have the values of the headers declared with the
+            # redacted_headers option redacted, which are redacted only there (qore#8748)
+            if (redacted_headers && info.headers) {
+                info.headers = RestDiagnostics::headers(info.headers, diag);
+            }
             # the shared send path of the request methods masks secret URL path segments (see setUrlPathMask())
             *code<string(string)> mask = url_path_mask;
             if (mask) {
@@ -7467,14 +7533,14 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     });
                     if (isDebugEnabled()) {
                         debug("sending (signed) %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(path),
-                            body.size(), RestDiagnostics::headers(hdr, sensitive_headers));
+                            body.size(), RestDiagnostics::headers(hdr, diag));
                     }
                 }
                 # in case of any "signer" and "shdr" args, the request could be signed twice
                 signRequest(m, path, body, \hdr);
                 if (isDebugEnabled()) {
                     debug("sending %y: path: %y body: %d bytes hdr: %y", m, maskDiagnosticPath(path), body.size(),
-                        RestDiagnostics::headers(hdr, sensitive_headers));
+                        RestDiagnostics::headers(hdr, diag));
                 }
                 h = max_response_bytes
                     ? sendWithResponseLimit(body, m, path, hdr, \info, max_response_bytes)
@@ -7502,7 +7568,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     continue;
                 }
             } catch (hash<ExceptionInfo> ex) {
-                string redacted_desc = RestDiagnostics::redact(ex.desc, hdr, sensitive_headers);
+                string redacted_desc = RestDiagnostics::redact(ex.desc, hdr, sens);
                 if (url_path_mask && redacted_desc.val()) {
                     redacted_desc = maskDiagnosticText(redacted_desc);
                 }
@@ -9138,6 +9204,12 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         no \c oauth2_* options, so that the client it creates does not run the OAuth2 flow of a defaulted grant type
         and is not given the OAuth2 options that the grant requires.
 
+        The headers of the \c headers and \c ping_headers options whose values the information of the connection
+        redacts (see @ref ConnectionProvider::AbstractConnection::getInfo() "getInfo()") are given in the
+        \c redacted_headers option, so that the client redacts their values where its diagnostics, such as its
+        request debug log, its exceptions and its request information, show the request headers, as the information
+        of the connection does; the headers are sent as before (qore#8748).
+
         @throw HTTP-CLIENT-URL-ERROR the user name or the password of the URL cannot be percent-decoded or sent (see
         @ref Util::decode_url_userinfo() "decode_url_userinfo()"); the error does not give the credentials
     */
@@ -9149,6 +9221,12 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         hash<auto> rv = real_opts;
         if (usesNonOAuth2Credential()) {
             rv -= (select keys rv, $1 =~ /^oauth2_/);
+        }
+        # the client's diagnostics redact the values of the headers of the header options that the information of
+        # the connection redacts (qore#8748)
+        *list<string> redacted_hdrs = getRedactedHeaderNames();
+        if (redacted_hdrs) {
+            rv.redacted_headers = redacted_hdrs;
         }
         # the CA certificate data, and a CA file location that no client reads, are given as a trust store (qore#8969)
         rv = getCaTrustClientOptions(rv);

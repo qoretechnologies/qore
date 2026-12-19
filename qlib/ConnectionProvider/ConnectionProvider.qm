@@ -302,6 +302,11 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       process, and the scheme that the loader of code restricted from process control gives is no longer registered
       process-wide (see the methods; <a href="https://github.com/qoretechnologies/qore/issues/9320">issue 9320</a>)
 
+    - added the protected method \c AbstractConnection::getRedactedHeaderNames(), which gives the headers of the
+      header options whose values the connection information redacts, for the clients of a connection to redact in
+      their diagnostics
+      (<a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
+
     @section connectionprovider_3_7 ConnectionProvider 3.7
     - URL user names and passwords for FTP are percent-decoded once with
       @ref Util::decode_url_userinfo() (qore#9290)

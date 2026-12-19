@@ -36,7 +36,7 @@
 
 %requires(reexport) Mime >= 1.3
 %requires(reexport) RestClient >= 2.8
-%requires(reexport) RestClientIo
+%requires(reexport) RestClientIo >= 1.3
 %requires(reexport) ConnectionProvider >= 1.4
 
 module CdsRestClient {
@@ -148,6 +148,12 @@ printf("%Y\n", ans.body);
 
     @subsection cdsrestclientv2_3 CdsRestClient v2.3
     - the Business Central connection keeps an explicit URL host and port (issue 9264)
+
+    - the value of the header that a signed request of
+      @ref CdsRestClient::CdsRestClientIo "CdsRestClientIo" is signed with is redacted in the request headers of
+      the exception and of the response information of that request, and such a request keeps raising the CDS error
+      of an error response; it requires RestClientIo 1.3
+      (<a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
 
     @subsection cdsrestclientv2_2 CdsRestClient v2.2
     - @ref CdsRestClient::CdsRestConnection::getOAuth2Options() "CdsRestConnection::getOAuth2Options()" raises
@@ -1794,13 +1800,26 @@ public class CdsRestClientIo inherits RestClientIo::RestClientIo, CdsRestClientB
 
     #! Builds the response and raises CDS errors
     /** An error response with a CDS error raises the CDS error code, as with @ref CdsRestClient
+
+        @param raw the raw HTTP response
+        @param req_error_passthru if False, raise an exception for an error response
+        @param req_allow_any_response if True, allow response deserialization errors
+        @param method the HTTP method of the request
+        @param path the path of the request
+        @param request_headers the headers of the request
+        @param request_body the body of the request
+        @param request_context the context of the request, if any
+        @param shdr the name of the header of the signature of a signed request, if any; passed on to
+        @ref RestClientIo::RestClientIo::buildResponse() "RestClientIo::buildResponse()", which redacts its value
+
+        @since CdsRestClient 2.3 the \a shdr parameter
     */
     private hash<RestClient::RestResponseInfo> buildResponse(hash<auto> raw, bool req_error_passthru,
             bool req_allow_any_response, string method, string path, *hash<auto> request_headers,
-            *data request_body, *hash<RestClient::RestRequestContext> request_context) {
+            *data request_body, *hash<RestClient::RestRequestContext> request_context, *string shdr) {
         try {
             return RestClientIo::buildResponse(raw, req_error_passthru, req_allow_any_response, method, path,
-                request_headers, request_body, request_context);
+                request_headers, request_body, request_context, shdr);
         } catch (hash<ExceptionInfo> ex) {
             CdsRestClientIo::checkCdsResponseError(ex);
             rethrow;

@@ -1998,6 +1998,64 @@ class MyDataProvider inherits AbstractDataProvider {
         return AbstractConnection::maskOptionUrls(opts);
     }
 
+    #! Returns the names of the headers of the header options whose values the information of the connection redacts
+    /** A header of the \c headers or \c ping_headers option whose value the information of the connection
+        (getInfo() without the \c with_passwords option) does not show as it is, because the value holds a form of a
+        sensitive value, has characters that the check does not look through, or cannot be checked (see
+        getSafeOptions()), can carry a credential: a connection gives these headers to its clients to redact, so that
+        where the diagnostics of the clients, such as their request debug log, show the request headers, they redact
+        the values that its information redacts (qore#8748).
+
+        Fails closed: if getSafeOptions() fails, every header of the header options is returned.  A header option
+        that is not a hash (which a scheme that declares it a hash never has) gives no names, and a header whose name
+        no header can have (an empty name or one with a control character, which cannot be sent) is left out.
+
+        The names are taken from the options of the connection, which its information shows; a subclass that adds
+        headers to the options of its clients itself declares them for its clients.
+
+        @return the lower-case names of the headers whose values the information of the connection redacts, or
+        @ref nothing if there are none
+
+        @since ConnectionProvider 3.8
+    */
+    private *list<string> getRedactedHeaderNames() {
+        bool present;
+        foreach string hdr_opt in (HeaderOptionNames) {
+            if (opts{hdr_opt}.typeCode() == NT_HASH && opts{hdr_opt}) {
+                present = True;
+                break;
+            }
+        }
+        if (!present) {
+            return;
+        }
+        *hash<auto> safe;
+        try {
+            safe = getSafeOptions(opts);
+        } catch () {
+            # fail closed: every header of the header options is redacted
+        }
+        hash<string, bool> rv = {};
+        foreach string hdr_opt in (HeaderOptionNames) {
+            auto val = opts{hdr_opt};
+            if (val.typeCode() != NT_HASH) {
+                continue;
+            }
+            auto shown = safe{hdr_opt};
+            # an option redacted as a whole (or removed) redacts every header in it
+            bool whole = shown.typeCode() != NT_HASH;
+            foreach hash<auto> i in (val.pairIterator()) {
+                if (!i.key.val() || i.key =~ /[[:cntrl:]]/) {
+                    continue;
+                }
+                if (whole || !shown.hasKey(i.key) || shown{i.key} !== i.value) {
+                    rv{i.key.lwr()} = True;
+                }
+            }
+        }
+        return rv ? keys rv : NOTHING;
+    }
+
     #! Returns the options given with the password of every URL in their values masked
     /** A string that can be a URL with a password (one with a \c ":" before an \c "@", as
         \c "scheme://user:password@host..." and \c "user:password@host..." have) is returned as
