@@ -43,6 +43,8 @@ public class QdpAppActionListTest inherits QUnit::Test {
         addTestCase("an unknown app", \unknownAppTest());
         addTestCase("the known apps of an unknown app without an index", \unknownAppNoIndexTest());
         addTestCase("qdp -a --json and --yaml with an index", \listAppsDataTest());
+        addTestCase("qdp -a --json and --yaml without an index", \listAppsDataNoIndexTest());
+        addTestCase("qdp -a --json gives the same app with and without an index", \listAppsSameTest());
         addTestCase("qdp -a -v without and with an index", \listAppsVerboseTest());
         addTestCase("qdp -f --json without and with an index", \listFactoriesTest());
         set_return_value(main());
@@ -211,5 +213,38 @@ public class QdpAppActionListTest inherits QUnit::Test {
         TmpDir dir("qdp-app-list-index-");
         createIndex(dir.path);
         checkFactories(runQdp("-f --json", dir.path), "index");
+    }
+
+    listAppsDataNoIndexTest() {
+        checkAppsData(runQdp("-a --json"), "no index, JSON", 2);
+        checkAppsData(runQdp("-a --yaml"), "no index, YAML", 2, True);
+    }
+
+    #! returns a value without its members that have no value and without the unique keys of types
+    /** These are the differences of form between indexed actions and registered actions in their indexed form; see
+        ProviderIndexUtil::getIndexedActionInfo()
+    */
+    private static auto normalize(auto v) {
+        switch (v.typeCode()) {
+            case NT_HASH:
+                return map {$1.key: normalize($1.value)}, v.pairIterator(),
+                    exists $1.value && $1.key != "unique_key";
+            case NT_LIST:
+                return map normalize($1), v;
+        }
+        return v;
+    }
+
+    listAppsSameTest() {
+        hash<auto> r = runQdp("-a --json");
+        assertEq(0, r.rc, "no index: exit status: " + r.err);
+        *hash<auto> no_index = (select parse_json(r.out), $1.name == "Csv")[0];
+        TmpDir dir("qdp-app-list-index-");
+        createIndex(dir.path);
+        r = runQdp("-a --json", dir.path);
+        assertEq(0, r.rc, "index: exit status: " + r.err);
+        *hash<auto> index = (select parse_json(r.out), $1.name == "Csv")[0];
+        assertEq(CsvActions, map $1.action, index.actions, "the index has the Csv actions");
+        assertEq(normalize(index), normalize(no_index), "the Csv app is the same with and without an index");
     }
 }

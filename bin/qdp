@@ -2511,9 +2511,14 @@ class QdpCmd {
         if (opts.json || opts.yaml) {
             list<hash<auto>> result = ();
             foreach hash<auto> app in (l) {
+                # without an index, the actions are given in the serializable form of indexed actions, so that the
+                # output has the same content with and without an index (see
+                # ProviderIndexUtil::getIndexedActionInfo(): without an index, the unique_key of a type is the key
+                # of the type in this process, and a member that a type description does not have is left out)
                 *list<hash<auto>> actions = QdpCmd::sortByKey(use_index
                     ? ProviderIndexUtil::tryGetActionMetadataForApp(app.name)
-                    : DataProviderActionCatalog::getActions(app.name), "action");
+                    : ProviderIndexUtil::getIndexedActionInfo(DataProviderActionCatalog::getActions(app.name)),
+                    "action");
                 push result, app + {"actions": actions};
             }
             output(result);
