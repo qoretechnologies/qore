@@ -153,6 +153,13 @@ printf("%s\n", get_module_hash().QoreCodeFormat.filename);' 2>&1)
     echo "qfmt-load-sweep: formatting $nfiles files"
     (cd "$fmt" && QORE_MODULE_DIR="$orig:$astparser_dir" xargs -P "$jobs" -n 20 -d '\n' \
         timeout -k 10 900 "$qore" "$src/bin/qfmt" -i < "$work/files.txt" > "$work/format.log" 2>&1)
+    fmt_rc=$?
+    # a qfmt run that fails (or is ended by its time limit) may have left files unformatted, which would then load
+    # and compare as the original: it is a formatter error even when it printed no diagnostic
+    if [ "$fmt_rc" -ne 0 ]; then
+        echo "qfmt: a formatter run failed (xargs exit status $fmt_rc); files may be left unformatted" \
+            >> "$work/format.log"
+    fi
     nfmt_err=$(grep -c '^qfmt: ' "$work/format.log")
     [ "$nfmt_err" -eq 0 ] || echo "qfmt-load-sweep: $nfmt_err formatter errors (see below)"
 
@@ -194,11 +201,15 @@ printf("%s\n", get_module_hash().QoreCodeFormat.filename);' 2>&1)
     }
     export -f load_one
     sed 's/^/orig /; p; s/^orig /fmt /' "$work/modules.txt" \
-        | xargs -P "$jobs" -L 1 bash -c 'load_one "$0" "$1"'
+        | xargs -P "$jobs" -L 1 bash -c 'load_one "$0" "$1"' \
+        || die "a module load worker failed (xargs exit status $?)"
 
     : > "$work/modules-report.txt"
     n_ok=0; n_diff=0; n_both=0; n_fixed=0
     while read -r name; do
+        # every load has a result, or the run is not complete
+        [ -s "$work/load/orig/$name.rc" ] && [ -s "$work/load/fmt/$name.rc" ] \
+            || die "no load result for module $name"
         rc_o=$(cat "$work/load/orig/$name.rc")
         rc_f=$(cat "$work/load/fmt/$name.rc")
         if [ "$rc_o" = 0 ] && [ "$rc_f" = 0 ]; then
@@ -223,7 +234,7 @@ nfiles=$(wc -l < "$work/files.txt")
 
 # 4. token comparison
 python3 -I -B "$script_dir/qfmt-token-diff.py" "$orig" "$fmt" "$work/files.txt" "$jobs" | sort -t "$(printf '\t')" -k 2 \
-    > "$work/token-diffs.txt"
+    > "$work/token-diffs.txt" || die "the token comparison failed"
 # the normalisations that do not change the code
 harmless='^(TRAILING-COMMA-DROPPED|TRAILING-COMMA-ADDED|BRACES-ADDED|BRACES-REMOVED)	'
 n_tok=$(grep -vcE "$harmless" "$work/token-diffs.txt")

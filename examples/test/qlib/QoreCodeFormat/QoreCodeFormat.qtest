@@ -2572,6 +2572,53 @@ int y = a -
         = 1;
 }
 ");
+        # a comment whose text is also in a string or in another comment of the expression is kept
+        checkFormat("comment text also in a string", "sub f() {
+    string s = \"# foo\" + # foo
+        \"bar\";
+    string t = \"/*abc*/\" + /*abc*/ \"x\";
+    string u = \"# foo\" + #foo
+        \"bar\";
+}
+", "sub f() {
+    string s = \"# foo\" + # foo
+        \"bar\";
+    string t = \"/*abc*/\" + /*abc*/ \"x\";
+    string u = \"# foo\" + #foo
+        \"bar\";
+}
+");
+        # a comment in a function header is kept in the body when a default value has its text
+        checkFormat("comment text also in a header", "sub f(string a = \"# x\", # x
+        int b = 1) {
+}
+
+class C {
+    constructor(string a = \"# y\", # y
+            int b = 1) {
+    }
+}
+", "sub f(string a = \"# x\", int b = 1) {
+    # x
+}
+
+class C {
+    constructor(string a = \"# y\", int b = 1) {
+        # y
+    }
+}
+");
+        checkFormat("comment text also in another comment", "sub f() {
+    printf(\"%s %s\", # arg
+        {\"a\": 1, # arg
+            \"b\": 2}, \"c\");
+}
+", "sub f() {
+    printf(\"%s %s\", # arg
+        {\"a\": 1, # arg
+            \"b\": 2}, \"c\");
+}
+");
         checkFormat("discard statements", "sub g(string s) {
     @discard(trim(s));
 }

@@ -2868,6 +2868,8 @@ public class CodeFormatter {
         if (!exists node.loc || !allComments || text !~ /#|\/\*/) {
             return;
         }
+        # the source of the range, read when a comment is in it
+        *string src;
         foreach hash<CommentInfo> c in (allComments) {
             # comment lines and columns are 1-based
             int line = c.loc.firstLine - 1;
@@ -2876,7 +2878,8 @@ public class CodeFormatter {
                 break;
             }
             if (posInRange(line, col, node.loc.start_line, node.loc.start_column, node.loc.end_line,
-                    node.loc.end_column) && (text.find(c.text) >= 0 || text.find(getCommentText(c)) >= 0)) {
+                    node.loc.end_column)
+                    && keepsComment(c, node.loc, src ?? (src = extractSourceText(node.loc)), text)) {
                 exprComments{commentKey(c)} = True;
             }
         }
@@ -2911,6 +2914,8 @@ public class CodeFormatter {
         if (!allComments) {
             return False;
         }
+        # the source of the range, read when a comment is in it
+        *string src;
         for (int i = firstCommentAt(loc.start_line, loc.start_column); i < allComments.size(); ++i) {
             hash<CommentInfo> c = allComments[i];
             int line = c.loc.firstLine - 1;
@@ -2918,11 +2923,59 @@ public class CodeFormatter {
             if (line > loc.end_line || (line == loc.end_line && col >= loc.end_column)) {
                 break;
             }
-            if (text.find(c.text) < 0 && text.find(getCommentText(c)) < 0) {
+            if (!keepsComment(c, loc, src ?? (src = extractSourceText(loc)), text)) {
                 return True;
             }
         }
         return False;
+    }
+
+    #! Returns True if the text emitted for a range of the source has a comment of the range
+    /** The text of a comment can also be in a string or in another comment of the range (<tt>"# foo" + # foo</tt>),
+        so the comment is in the emitted text only if its text is there as many times as in the source of the range:
+        the formatter keeps the code, so the other occurrences are emitted too.  A line comment may be emitted with
+        a space after its \c #, as @ref getCommentText() gives it.
+
+        @param c the comment
+        @param loc the range of the source
+        @param src the source text of the range
+        @param text the text emitted for the range
+    */
+    private bool keepsComment(hash<CommentInfo> c, hash<auto> loc, string src, string text) {
+        if (countText(text, c.text) >= countText(src, c.text)) {
+            return True;
+        }
+        string normalized = getCommentText(c);
+        if (normalized == c.text) {
+            return False;
+        }
+        # each comment of the range with the same text may be emitted in the normalized form
+        int comments = 0;
+        for (int i = firstCommentAt(loc.start_line, loc.start_column); i < allComments.size(); ++i) {
+            hash<CommentInfo> other = allComments[i];
+            int line = other.loc.firstLine - 1;
+            if (line > loc.end_line || (line == loc.end_line && other.loc.firstCol - 1 >= loc.end_column)) {
+                break;
+            }
+            if (other.text == c.text) {
+                ++comments;
+            }
+        }
+        return countText(text, normalized) >= countText(src, normalized) + comments;
+    }
+
+    #! Returns the number of times that a string is in a text, without overlaps
+    private static int countText(string text, string str) {
+        if (str == "") {
+            return 0;
+        }
+        int count = 0;
+        int pos = text.find(str);
+        while (pos >= 0) {
+            ++count;
+            pos = text.find(str, pos + str.size());
+        }
+        return count;
     }
 
     #! Returns True if a parse directive is in a range of the source
