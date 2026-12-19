@@ -39,11 +39,13 @@
 %requires DataProvider >= 3.14
 
 module BulkSqlUtil {
-    version = "1.7";
+    version = "1.8";
     desc = "user module performing bulk DML operations with SqlUtil";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
+    # the module\'s code operates on the datasource of its caller
+    domains = "DATABASE";
 }
 
 /** @mainpage BulkSqlUtil Module
@@ -119,6 +121,12 @@ module BulkSqlUtil {
     measures suitable for comparison with a declaration's growth bound, but they are not guaranteed to be identical.
 
     @section bulksqlutil_relnotes Release Notes
+
+    @subsection bulksqlutil_v1_8 BulkSqlUtil v1.8
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
+      (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a table or database object that the host lent it gets the same
+      outcome whether or not the object has already read its description from the database
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
 
     @subsection bulksqlutil_v1_7 BulkSqlUtil v1.7
     - code whose sandbox refuses SQL text creates no object of a subclass of

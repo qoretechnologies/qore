@@ -562,6 +562,16 @@ const HAVE_SANDBOX_LIVE_RULE_UPDATE = bool(true);
 */
 const HAVE_SANDBOX_NETWORK_LEASE = bool(true);
 
+//! Indicates that @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()" is available
+/** It tells whether an object itself was created while a sandbox governed the code that created it, failing closed
+    when that cannot be decided, without looking at its members or at the %Program of its class.
+
+    The parse define of the same name is set as well, so that code can test for it with @ref ifdef "%ifdef".
+
+    @since %Qore 3.0 (qore#9328)
+*/
+const HAVE_SANDBOX_GOVERNED_OBJECT_QUERY = bool(true);
+
 //! Indicates that the @ref Qore::SQL::Datasource "Datasource" and @ref Qore::SQL::DatasourcePool "DatasourcePool" constructors that take a @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" are available
 /** The parse define of the same name is set as well, so that code can test for it with @ref ifdef "%ifdef".
 

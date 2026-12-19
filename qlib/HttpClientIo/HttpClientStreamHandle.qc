@@ -693,7 +693,7 @@ public class HttpClientStreamHandle {
     /** Set by @ref HttpClientConnectionManager::acquireStream() (see @ref HttpClientConnection::hasCarriedRequest()):
         only such a connection can have been recycled by the server (qore#9143)
 
-        @since HttpClientIo 1.3
+        @since HttpClientIo 1.4
     */
     markConnectionServed() {
         connection_served = True;
@@ -702,7 +702,7 @@ public class HttpClientStreamHandle {
     #! Returns True if this stream's connection carried a request before the stream took it from the pool
     /** @see @ref markConnectionServed()
 
-        @since HttpClientIo 1.3
+        @since HttpClientIo 1.4
     */
     bool wasConnectionServed() {
         return connection_served;
@@ -712,7 +712,7 @@ public class HttpClientStreamHandle {
     /** Set by @ref HttpClientConnectionManager::acquireStream(): the connection has shown that its protocol works,
         and an error of the stream is not a failure of the protocol (qore#9143)
 
-        @since HttpClientIo 1.3
+        @since HttpClientIo 1.4
     */
     markConnectionReady() {
         connection_ready = True;
@@ -721,7 +721,7 @@ public class HttpClientStreamHandle {
     #! Returns True if this stream's connection was ready when the stream took it from the pool
     /** @see @ref markConnectionReady()
 
-        @since HttpClientIo 1.3
+        @since HttpClientIo 1.4
     */
     bool wasConnectionReady() {
         return connection_ready;

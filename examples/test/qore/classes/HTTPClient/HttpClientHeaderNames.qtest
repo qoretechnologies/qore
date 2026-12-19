@@ -6,7 +6,9 @@
 # a header field name given to HTTPClient is an ASCII HTTP token (RFC 9110 section 5.6.2): one that is not (ex: "Host "
 # or a name with ':') would be read by a server as another field; it is refused by HTTPClient itself with
 # HTTP-CLIENT-HEADER-ERROR (HTTP-CLIENT-OPTION-ERROR for a default header) before anything is sent, and the error gives
-# no character of the name, only its length and the offset of its first byte that is not allowed (qore#9020)
+# no character of the name, only its length and the offset of its first byte that is not allowed (qore#9020); a name
+# that starts with ":" (a pseudo-header field, which the client sets itself) is refused in the same way (qore#9195;
+# HttpClientPseudoHeaders.qtest checks it over HTTP/2 and HTTP/3)
 
 %modern
 
@@ -119,12 +121,16 @@ class HttpClientHeaderNamesTest inherits QUnit::Test {
 
         #! a name with every character of a token that is not a letter or a digit
         const AllTchars = "X-!#$%&'*+-.^_`|~09az";
+
+        #! pseudo-header field names: those of a request, one of a response and one that is not defined
+        const PseudoNames = (":method", ":path", ":authority", ":scheme", ":protocol", ":status", ":SECRET", ":");
     }
 
     constructor() : Test("HttpClientHeaderNamesTest", "1.0") {
         addTestCase("request header names that are not tokens", \requestTest());
         addTestCase("default header names that are not tokens", \defaultTest());
-        addTestCase("token names and pseudo-header names are accepted", \acceptedTest());
+        addTestCase("pseudo-header names are refused", \pseudoTest());
+        addTestCase("token names are accepted", \acceptedTest());
         set_return_value(main());
     }
 
@@ -225,19 +231,73 @@ class HttpClientHeaderNamesTest inherits QUnit::Test {
         assertEq(binary(), server.getReceived(), "nothing is sent");
     }
 
+    #! asserts that the call is refused with the error and the text of a pseudo-header field name
+    private assertPseudo(string err, code call, string name, string desc) {
+        try {
+            call();
+            assertTrue(False, desc + ": no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, desc);
+            assertEq(sprintf("an HTTP header field name (%d bytes) starts with \":\" (a pseudo-header field), which "
+                "the client sets itself from the request", name.size()), ex.desc, desc);
+            assertEq(-1, get_exception_string(ex).find("SECRET"), desc + ": no character of the name is given");
+        }
+    }
+
+    #! a pseudo-header field name is refused over HTTP/1.1, in a request, a default header and the extended CONNECT
+    #! methods, whatever its value, and nothing is sent
+    pseudoTest() {
+        RecordingHttpServer server();
+        on_exit server.stop();
+        string url = "http://127.0.0.1:" + server.getPort();
+        HTTPClient h({"url": url});
+        on_exit h.disconnect();
+        foreach string name in (PseudoNames) {
+            string desc = sprintf("%d-byte pseudo-header name", name.size());
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { h.get("/", {name: "/x"}); }, name, desc + " get");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { h.head("/", {name: "/x"}); }, name, desc + " head");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { h.post("/", "x", {name: "/x"}); }, name,
+                desc + " post");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { h.send("x", "PUT", "/", {name: ("/x",)}); }, name,
+                desc + " send list");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { h.send(NOTHING, "GET", "/", {"X-Ok": "1", name: 1}); },
+                name, desc + " send after a token name");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { h.sendUrl(NOTHING, "GET", url + "/u", {name: "/x"}); },
+                name, desc + " sendUrl");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { h.sendAndStream("GET", "/st", NOTHING, {name: "/x"}); },
+                name, desc + " sendAndStream");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { h.startPollSendRecv("GET", "/poll", NOTHING,
+                {name: "/x"}); }, name, desc + " startPollSendRecv");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { h.sendHttp2Connect("/", {name: "/x"}, "websocket"); },
+                name, desc + " sendHttp2Connect");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { h.sendHttp3Connect("/", {name: "/x"}, "websocket"); },
+                name, desc + " sendHttp3Connect");
+            assertPseudo("HTTP-CLIENT-OPTION-ERROR", sub () { HTTPClient c({"url": url, "headers": {name: "v"}}); },
+                name, desc + " headers option");
+            assertPseudo("HTTP-CLIENT-OPTION-ERROR", sub () { h.addDefaultHeaders({"X-Ok": "1", name: "v"}); }, name,
+                desc + " addDefaultHeaders");
+            assertNothing(h.getDefaultHeaders(){name}, desc + ": not added");
+            assertNothing(h.getDefaultHeaders()."X-Ok", desc + ": nothing is added");
+        }
+        # the error of a value is given first, as for any other name
+        assertThrows("HTTP-CLIENT-HEADER-ERROR", "control character", sub () { h.get("/", {":path": "/a\r\nb"}); });
+        # nothing was sent
+        assertEq(binary(), server.getReceived(), "nothing is sent");
+    }
+
     acceptedTest() {
         RecordingHttpServer server();
         on_exit server.stop();
         HTTPClient h({"url": "http://127.0.0.1:" + server.getPort(), "headers": {"X-Default-" + AllTchars: "d"}});
         on_exit h.disconnect();
         h.addDefaultHeaders({"X-Added": "a"});
-        # a pseudo-header field name is left to the writer, which does not send one over HTTP/1.1, as before
-        h.get("/", {AllTchars: "1", "X-Upper-CASE": "2", ":zqv": "3"});
+        # a name with ":" that is not its first character is not a token, and a name that starts with ":" is refused
+        # (pseudoTest()); these are sent as given
+        h.get("/", {AllTchars: "1", "X-Upper-CASE": "2"});
         binary got = server.getReceived();
         assertNeq(-1, got.find(binary("\r\n" + AllTchars + ": 1\r\n")), "every token character is sent");
         assertNeq(-1, got.find(binary("\r\nX-Upper-CASE: 2\r\n")), "the case of a name is kept");
         assertNeq(-1, got.find(binary("\r\nX-Default-" + AllTchars + ": d\r\n")), "default header");
         assertNeq(-1, got.find(binary("\r\nX-Added: a\r\n")), "added default header");
-        assertEq(-1, got.find(binary("zqv")), "no pseudo-header field is sent over HTTP/1.1");
     }
 }

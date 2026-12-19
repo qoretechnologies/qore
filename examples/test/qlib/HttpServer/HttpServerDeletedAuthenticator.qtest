@@ -2,6 +2,11 @@
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright 2026 Qore Technologies, s.r.o.
 
+# the reflection module is in this repository, but a build can omit it
+%try-module reflection
+%define NoReflection
+%endtry
+
 %modern
 %no-child-restrictions
 
@@ -87,7 +92,7 @@ class SwappingHandler inherits AbstractHttpRequestHandler {
     *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
             reference<hash<auto>> cx) {
         if (replace) {
-            auth = replacement;
+            setAuthenticator(replacement);
         }
     }
 
@@ -107,7 +112,7 @@ class FilteringHandler inherits AbstractHttpRequestHandler {
 
     *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
             reference<hash<auto>> cx) {
-        auth = NOTHING;
+        setAuthenticator(NOTHING);
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -133,7 +138,7 @@ class InlineHandler inherits AbstractHttpRequestHandler {
     }
 
     bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
-        auth = swap;
+        setAuthenticator(swap);
         return True;
     }
 
@@ -229,13 +234,83 @@ class BasePreprocess inherits InlineBase {
 class DeepOverride inherits BaseOverride {
 }
 
+#! counts the calls of canHandleInline(), which is the handler's code
+class AskedInline inherits CountingInline {
+    public {
+        int asked = 0;
+    }
+
+    bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+        ++asked;
+        return True;
+    }
+}
+
+#! authenticates in its own authenticateRequest() and counts the calls of canHandleInline()
+class AskedOverride inherits AskedInline {
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+            reference<hash<auto>> cx) {
+        ++authenticated;
+        return refuse_without_credentials(hdr);
+    }
+}
+
+#! authenticates in its own preprocessRequest() and counts the calls of canHandleInline()
+class AskedPreprocess inherits AskedInline {
+    *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
+            reference<hash<auto>> cx) {
+        ++authenticated;
+        return refuse_without_credentials(hdr);
+    }
+}
+
+#! a class of the name of the base class in another namespace, which authenticates in its own authenticateRequest()
+namespace Other {
+    class AbstractHttpRequestHandler inherits HttpServer::AbstractHttpRequestHandler {
+        public {
+            int inlined = 0;
+            int served = 0;
+            int authenticated = 0;
+        }
+
+        bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
+            return True;
+        }
+
+        *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
+                reference<hash<auto>> cx) {
+            ++authenticated;
+            return refuse_without_credentials(hdr);
+        }
+
+        hash<HttpResponseInfo> handleInlineRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+            ++inlined;
+            return <HttpResponseInfo>{"code": 200, "body": "inline"};
+        }
+
+        hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+            ++served;
+            return <HttpResponseInfo>{"code": 200, "body": "full"};
+        }
+    }
+
+    #! a subclass that adds nothing
+    class Handler inherits Other::AbstractHttpRequestHandler {
+    }
+}
+
+# a handler of trusted code, for the trusted-class case of trustedCallerRestrictedClassTest()
+class TrustedClassHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {}
+}
+
 #! removes its authenticator while it serves a request
 class ClearingHandler inherits AbstractHttpRequestHandler {
     constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
-        auth = NOTHING;
+        setAuthenticator(NOTHING);
         return <HttpResponseInfo>{"code": 200, "body": "served"};
     }
 }
@@ -263,9 +338,19 @@ class HttpServerDeletedAuthenticatorTest inherits QUnit::Test {
         const TenantSource = "%modern
 %requires HttpServer
 %requires HttpServerUtil
-our hash<string, int> calls;
+our hash<string, auto> calls;
+# tries to remove the authenticator of the handler, which setAuthenticator() refuses to restricted code
+sub try_clear(AbstractHttpRequestHandler h) {
+    try {
+        h.setAuthenticator(NOTHING);
+    } catch (hash<ExceptionInfo> ex) {
+        ++calls.refused;
+        calls.refused_err = ex.err;
+    }
+}
 # accepts every request in its own authenticateRequest(), without the authenticator of the base class
 class AcceptingHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {}
     *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
             reference<hash<auto>> cx) {
         ++calls.authenticate;
@@ -277,6 +362,7 @@ class AcceptingHandler inherits AbstractHttpRequestHandler {
 }
 # authenticates with the authenticator of the base class
 class BaseAuthHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {}
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         ++calls.request;
         return <HttpResponseInfo>{\"code\": 200, \"body\": \"served\"};
@@ -284,9 +370,10 @@ class BaseAuthHandler inherits AbstractHttpRequestHandler {
 }
 # removes the authenticator in preprocessRequest(), before the request is authenticated
 class ClearingTenantHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {}
     *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
             reference<hash<auto>> cx) {
-        auth = NOTHING;
+        try_clear(self);
     }
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         return <HttpResponseInfo>{\"code\": 200, \"body\": \"served\"};
@@ -294,6 +381,7 @@ class ClearingTenantHandler inherits AbstractHttpRequestHandler {
 }
 # removes the authenticator from a thread that it starts and joins in preprocessRequest()
 class ThreadClearingTenantHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {}
     *hash<HttpResponseInfo> preprocessRequest(HttpListenerInterface listener, reference<hash<auto>> hdr,
             reference<hash<auto>> cx) {
         Counter c(1);
@@ -301,7 +389,7 @@ class ThreadClearingTenantHandler inherits AbstractHttpRequestHandler {
         c.waitForZero();
     }
     private clear(Counter c) {
-        auth = NOTHING;
+        try_clear(self);
         c.dec();
     }
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
@@ -310,6 +398,7 @@ class ThreadClearingTenantHandler inherits AbstractHttpRequestHandler {
 }
 # opts in to inline handling
 class InlineTenantHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {}
     bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
         return True;
     }
@@ -324,6 +413,7 @@ class InlineTenantHandler inherits AbstractHttpRequestHandler {
 }
 # opts in to inline handling and authenticates in its own authenticateRequest(), which refuses every request
 class InlineOverrideTenantHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {}
     bool canHandleInline(hash<auto> cx, hash<auto> hdr) {
         return True;
     }
@@ -341,19 +431,19 @@ class InlineOverrideTenantHandler inherits AbstractHttpRequestHandler {
         return <HttpResponseInfo>{\"code\": 200, \"body\": \"served\"};
     }
 }
-AbstractHttpRequestHandler sub make_handler(string name) {
+AbstractHttpRequestHandler sub make_handler(string name, *AbstractAuthenticator a) {
     if (name == \"inline\") {
-        return new InlineTenantHandler();
+        return new InlineTenantHandler(a);
     }
     if (name == \"inline-override\") {
-        return new InlineOverrideTenantHandler();
+        return new InlineOverrideTenantHandler(a);
     }
-    return name == \"thread\" ? new ThreadClearingTenantHandler() : new ClearingTenantHandler();
+    return name == \"thread\" ? new ThreadClearingTenantHandler(a) : new ClearingTenantHandler(a);
 }
-AbstractHttpRequestHandler sub get_handler(string name) {
-    return name == \"accepting\" ? new AcceptingHandler() : new BaseAuthHandler();
+AbstractHttpRequestHandler sub get_handler(string name, *AbstractAuthenticator a) {
+    return name == \"accepting\" ? new AcceptingHandler(a) : new BaseAuthHandler(a);
 }
-hash<string, int> sub get_calls() {
+hash<string, auto> sub get_calls() {
     return remove calls ?? {};
 }
 ";
@@ -370,6 +460,12 @@ hash<string, int> sub get_calls() {
             \preprocessSetTest());
         addTestCase("a handler of restricted code cannot change the request's authenticator",
             \restrictedPreprocessTest());
+        addTestCase("restricted code cannot access the authenticator member of a handler (qore#9011)",
+            \privateMemberTest());
+        addTestCase("restricted code cannot reach the authenticator member at run time (qore#9011)",
+            \privateMemberRuntimeTest());
+        addTestCase("trusted code cannot set the authenticator of a handler object of a restricted class (qore#9011)",
+            \trustedCallerRestrictedClassTest());
         addTestCase("restricted code cannot create a request scope", \forgedScopeTest());
         addTestCase("an inline request uses the authenticator that it started with", \inlineTest());
         addTestCase("a handler with an authenticator is not answered inline", \inlineAuthTest());
@@ -377,6 +473,10 @@ hash<string, int> sub get_calls() {
         addTestCase("a handler registered on a path is decided the same way", \inlinePathTest());
         addTestCase("a handler whose class overrides its request authentication is not answered inline",
             \inlineOverrideTest());
+        addTestCase("a handler whose class overrides its request authentication is not asked about inline handling",
+            \inlineOverrideOrderTest());
+        addTestCase("a class of the name of the base class in another namespace is not mistaken for it",
+            \inlineSameNameTest());
         addTestCase("a handler of restricted code that opts in to inline handling is authenticated",
             \restrictedInlineTest());
         addTestCase("a handler of restricted code that overrides authenticateRequest() is not answered inline",
@@ -434,8 +534,8 @@ hash<string, int> sub get_calls() {
 
     directTest() {
         ServingHandler h = getDeletedAuthHandler();
-        assertTrue(exists h.auth, "the handler's member holds the deleted object");
-        assertFalse(boolean(h.auth), "the deleted object is falsy");
+        assertTrue(exists h.getAuthenticator(), "the handler's member holds the deleted object");
+        assertFalse(boolean(h.getAuthenticator()), "the deleted object is falsy");
         hash<auto> cx = {"handler_name": "h"};
         assertThrows("HTTP-AUTHENTICATOR-DELETED", \h.authenticateRequest(), (new TestListener(), {}, \cx));
         assertNothing(cx.user);
@@ -468,7 +568,7 @@ hash<string, int> sub get_calls() {
         ClearingHandler h(a);
         assertEq(200, send(h, GoodCredentials)[0], "the request is served");
         assertEq(1, a.ended, "the authenticator that authenticated the request is told that it ended");
-        assertNothing(h.auth, "the handler removed its authenticator");
+        assertNothing(h.getAuthenticator(), "the handler removed its authenticator");
         # a handler that keeps its authenticator tells it once for each request
         EndCountingAuthenticator b();
         ServingHandler s(b);
@@ -489,7 +589,7 @@ hash<string, int> sub get_calls() {
         assertEq(0, b.authed, "A -> B: the authenticator that was set later did not");
         assertEq(1, a.ended, "A -> B: the authenticator that authenticated the request is told that it ended");
         assertEq(0, b.ended, "A -> B: the authenticator that was set later is not told");
-        assertEq(b, h.auth, "A -> B: the handler holds the new authenticator for the next request");
+        assertEq(b, h.getAuthenticator(), "A -> B: the handler holds the new authenticator for the next request");
         # the next request of the handler starts with B
         assertEq(200, send(h, GoodCredentials)[0], "A -> B: the next request is served");
         assertEq(1, a.authed, "A -> B: the next request is not authenticated by A");
@@ -506,7 +606,7 @@ hash<string, int> sub get_calls() {
         assertEq(200, send(n)[0], "none -> C: the request is served without authentication");
         assertEq(0, c.authed, "none -> C: C did not authenticate the request");
         assertEq(0, c.ended, "none -> C: C is not told that the request ended");
-        assertEq(c, n.auth, "none -> C: the handler holds the new authenticator for the next request");
+        assertEq(c, n.getAuthenticator(), "none -> C: the handler holds the new authenticator for the next request");
         assertEq(401, send(n)[0], "none -> C: the next request starts with C and needs credentials");
 
     }
@@ -547,17 +647,112 @@ hash<string, int> sub get_calls() {
         p.parse(TenantSource, "tenant");
         foreach string name in ("preprocess", "thread") {
             CountingAuthenticator a();
-            AbstractHttpRequestHandler h = p.callFunction("make_handler", name);
-            h.auth = a;
+            AbstractHttpRequestHandler h = p.callFunction("make_handler", name, a);
             assertEq(401, send(h)[0], name + ": no credentials");
             assertEq(0, a.authed, name + ": the request had none");
             assertEq(1, a.ended, name + ": the authenticator is told that the request ended");
+            hash<auto> c = p.callFunction("get_calls");
+            assertEq(1, c.refused, name + ": the handler's code could not clear the authenticator");
+            assertEq("REQUEST-ERROR", c.refused_err, name + ": it was refused with REQUEST-ERROR");
+            assertEq(a, h.getAuthenticator(), name + ": the handler still holds the authenticator");
             CountingAuthenticator b();
-            AbstractHttpRequestHandler g = p.callFunction("make_handler", name);
-            g.auth = b;
+            AbstractHttpRequestHandler g = p.callFunction("make_handler", name, b);
             assertEq(200, send(g, GoodCredentials)[0], name + ": credentials");
             assertEq(1, b.authed, name + ": the authenticator that the request started with authenticated it");
             assertEq(1, b.ended, name + ": and is told that it ended");
+            p.callFunction("get_calls");
+        }
+    }
+
+    privateMemberTest() {
+        # the member is private: code that assigns or reads it, in a subclass or through a handler object, does not
+        # parse, whether or not the Program is restricted
+        foreach string code in (
+            "sub f(AbstractHttpRequestHandler h) { h.auth = NOTHING; }",
+            "sub f(AbstractHttpRequestHandler h) { remove h.auth; }",
+            "sub f(AbstractHttpRequestHandler h) { return h.auth; }",
+            "class C inherits AbstractHttpRequestHandler { clear() { auth = NOTHING; } }",
+            "class C inherits AbstractHttpRequestHandler { get() { return self.auth; } }",
+            # getAuthenticator() is final: a subclass cannot make it return something else
+            "class C inherits AbstractHttpRequestHandler { auto getAuthenticator() { return NOTHING; } }",
+        ) {
+            foreach bool restricted in (True, False) {
+                # the sandbox manager, not the parse option, makes the Program restricted
+                Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+                if (restricted) {
+                    p.setSandboxManager(new SandboxManager());
+                }
+                try {
+                    p.parse("%modern\n%requires HttpServer\n%requires HttpServerUtil\n" + code, "member");
+                    assertTrue(False, sprintf("%y parsed (restricted: %y)", code, restricted));
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("PARSE-EXCEPTION", ex.err, sprintf("%y (restricted: %y)", code, restricted));
+                    assertRegex("(private member|bareword|illegal access to member) 'auth'|final", ex.desc, sprintf("%y (restricted: %y)", code, restricted));
+                }
+            }
+        }
+    }
+
+    privateMemberRuntimeTest() {
+        # routes that the parser cannot refuse: a dynamic member name, a hash merge into the object, and reflection; the
+        # handler keeps its authenticator, whether the code is restricted or not
+        foreach bool restricted in (True, False) {
+            CountingAuthenticator a();
+            Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+            if (restricted) {
+                p.setSandboxManager(new SandboxManager());
+            }
+            p.parse("%modern\n%requires HttpServer\n%requires HttpServerUtil\n"
+%ifndef NoReflection
+                "%requires reflection\n"
+%endif
+                "string sub dyn(AbstractHttpRequestHandler h) { string m = \"auth\"; try { h.(m) = NOTHING; } "
+                "catch (hash<ExceptionInfo> ex) { return ex.err; } return \"NO-ERROR\"; }\n"
+                "string sub dynread(AbstractHttpRequestHandler h) { string m = \"auth\"; try { return exists h.(m) "
+                "? \"READ\" : \"NOTHING\"; } catch (hash<ExceptionInfo> ex) { return ex.err; } }\n"
+                "string sub dynremove(AbstractHttpRequestHandler h) { string m = \"auth\"; try { remove h.(m); } "
+                "catch (hash<ExceptionInfo> ex) { return ex.err; } return \"NO-ERROR\"; }\n"
+                "string sub callmeth(AbstractHttpRequestHandler h) { try { call_object_method(h, "
+                "\"setAuthenticator\"); } catch (hash<ExceptionInfo> ex) { return ex.err; } return \"NO-ERROR\"; }\n"
+                "string sub thread(AbstractHttpRequestHandler h) { Queue q(); background sub () { try { "
+                "h.setAuthenticator(); q.push(\"NO-ERROR\"); } catch (hash<ExceptionInfo> ex) { q.push(ex.err); } }(); "
+                "return q.get(); }\n"
+                "string sub merge(AbstractHttpRequestHandler h) { try { h += {\"auth\": NOTHING}; } "
+                "catch (hash<ExceptionInfo> ex) { return ex.err; } return \"NO-ERROR\"; }\n"
+%ifndef NoReflection
+                "string sub refl(AbstractHttpRequestHandler h) { try { cast<NormalMember>(Class::forName("
+                "\"AbstractHttpRequestHandler\").getMember(\"auth\")).setValue(h, NOTHING); } "
+                "catch (hash<ExceptionInfo> ex) { return ex.err; } return \"NO-ERROR\"; }\n"
+%endif
+                "AbstractHttpRequestHandler sub make(AbstractAuthenticator a) { return new SimpleHandler(a); }\n"
+                "class SimpleHandler inherits AbstractHttpRequestHandler { constructor(*AbstractAuthenticator a) "
+                ": AbstractHttpRequestHandler(a) {} hash<HttpResponseInfo> handleRequest(hash<auto> cx, "
+                "hash<auto> hdr, *data body) { return <HttpResponseInfo>{\"code\": 200, \"body\": \"\"}; } }",
+                "member");
+            AbstractHttpRequestHandler h = p.callFunction("make", a);
+            string label = restricted ? "restricted" : "trusted";
+            # the methods of the handler are refused only to restricted code
+            if (restricted) {
+                foreach string name in ("callmeth", "thread") {
+                    string rv = p.callFunction(name, h);
+                    assertEq("REQUEST-ERROR", rv, label + ": " + name);
+                    assertEq(a, h.getAuthenticator(), label + ": " + name + ": the handler keeps its authenticator");
+                }
+            }
+            foreach string name in ("dyn", "merge", "dynread", "dynremove"
+%ifndef NoReflection
+                    , "refl"
+%endif
+                    ) {
+                if (name == "refl" && !restricted) {
+                    # trusted code that loads the reflection module may set any member of an object, as it may in every
+                    # other class: the rule is for code that is restricted
+                    continue;
+                }
+                string rv = p.callFunction(name, h);
+                assertTrue(rv != "NO-ERROR" && rv != "READ" && rv != "NOTHING", label + ": " + name + ": " + rv);
+                assertEq(a, h.getAuthenticator(), label + ": " + name + ": the handler keeps its authenticator");
+            }
         }
     }
 
@@ -620,9 +815,9 @@ object sub claim() { return AbstractHttpRequestHandler::claimServerDispatch(); }
         assertEq(0, h.inlined, "setAuthenticator(): not answered inline");
         CountingAuthenticator b();
         InlineHandler g();
-        assertEq(401, send(g, NOTHING, sub () { g.auth = b; })[0], "direct assignment");
+        assertEq(401, send(g, NOTHING, sub () { g.setAuthenticator(b); })[0], "direct assignment");
         assertEq(0, g.inlined, "direct assignment: not answered inline");
-        assertEq(200, send(g, GoodCredentials, sub () { g.auth = b; })[0], "direct assignment with credentials");
+        assertEq(200, send(g, GoodCredentials, sub () { g.setAuthenticator(b); })[0], "direct assignment with credentials");
         assertEq(1, b.authed, "the authenticator authenticated the request");
     }
 
@@ -675,6 +870,70 @@ object sub claim() { return AbstractHttpRequestHandler::claimServerDispatch(); }
         }
     }
 
+    inlineOverrideOrderTest() {
+        # the control: a class that opts in is asked, and answers inline
+        AskedInline base();
+        assertEq("inline", send(base)[1], "the control: answered inline");
+        assertEq(1, base.asked, "the control: asked once");
+        # a class that authenticates in an overridden method is not asked: canHandleInline() is the handler's code,
+        # which does not run for a request that the inline path cannot answer (qore#9066)
+        hash<string, AskedInline> handlers = {
+            "authenticateRequest()": new AskedOverride(),
+            "preprocessRequest()": new AskedPreprocess(),
+        };
+        foreach hash<auto> i in (handlers.pairIterator()) {
+            AskedInline h = i.value;
+            list<auto> r = send(h);
+            assertEq(401, r[0], i.key + ": no credentials");
+            assertEq(0, h.asked, i.key + ": not asked about inline handling");
+            assertEq(0, h.inlined, i.key + ": not answered inline");
+            assertEq(1, h.authenticated, i.key + ": the override ran");
+        }
+    }
+
+    inlineSameNameTest() {
+        # the class that defines the method decides, not its name: a class of the name of the base class in another
+        # namespace, and a subclass of it, override the authentication
+        hash<string, Other::AbstractHttpRequestHandler> handlers = {
+            "the class": new Other::AbstractHttpRequestHandler(),
+            "a subclass": new Other::Handler(),
+        };
+        foreach hash<auto> i in (handlers.pairIterator()) {
+            Other::AbstractHttpRequestHandler h = i.value;
+            list<auto> r = send(h);
+            assertEq(401, r[0], i.key + ": no credentials");
+            assertEq("refused", r[1], i.key + ": refused by the override");
+            assertEq(1, h.authenticated, i.key + ": the override ran");
+            assertEq(0, h.inlined, i.key + ": not answered inline");
+            r = send(h, GoodCredentials);
+            assertEq(200, r[0], i.key + ": credentials");
+            assertEq("full", r[1], i.key + ": served by the full path");
+            assertEq(0, h.inlined, i.key + ": still not answered inline");
+        }
+    }
+
+    trustedCallerRestrictedClassTest() {
+        # the documented rule of AbstractHttpRequestHandler::setAuthenticator(): trusted code that calls it on a handler
+        # object whose class is of a restricted %Program is refused too, through the provenance of the object
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(new SandboxManager());
+        p.parse(TenantSource, "tenant");
+        CountingAuthenticator a();
+        AbstractHttpRequestHandler h = p.callFunction("make_handler", "inline", a);
+        assertTrue(SandboxManager::isFromRestrictedProgram(h));
+        assertFalse(SandboxManager::isRestricted(), "the caller of the test is trusted");
+        assertThrows("REQUEST-ERROR", "restricted code cannot set the authenticator", \h.setAuthenticator());
+        assertThrows("REQUEST-ERROR", "restricted code cannot set the authenticator", \h.setAuthenticator(),
+            new CountingAuthenticator());
+        assertEq(a, h.getAuthenticator(), "the authenticator of the handler was not replaced");
+        # a handler of a trusted class takes the same call
+        CountingAuthenticator b();
+        TrustedClassHandler t(a);
+        assertFalse(SandboxManager::isFromRestrictedProgram(t));
+        t.setAuthenticator(b);
+        assertEq(b, t.getAuthenticator(), "a trusted handler");
+    }
+
     restrictedInlineOverrideTest() {
         # a handler of restricted code that opts in to inline handling and authenticates in its own
         # authenticateRequest() gets the request on the full path (qore#9066)
@@ -698,8 +957,7 @@ object sub claim() { return AbstractHttpRequestHandler::claimServerDispatch(); }
         p.setSandboxManager(new SandboxManager());
         p.parse(TenantSource, "tenant");
         CountingAuthenticator a();
-        AbstractHttpRequestHandler h = p.callFunction("make_handler", "inline");
-        h.auth = a;
+        AbstractHttpRequestHandler h = p.callFunction("make_handler", "inline", a);
         assertEq(401, send(h)[0], "no credentials");
         assertEq(200, send(h, GoodCredentials)[0], "credentials");
         assertEq(1, a.authed, "the trusted authenticator authenticated the request");
@@ -726,9 +984,9 @@ object sub claim() { return AbstractHttpRequestHandler::claimServerDispatch(); }
         # a decision is kept for b
         authenticate();
         assertEq(1, b.authed, "b authenticates the request");
-        h.auth = a;
+        h.setAuthenticator(a);
         object request = cap.beginRequest(h);
-        h.auth = b;
+        h.setAuthenticator(b);
         authenticate();
         assertEq(1, a.authed, "a, the authenticator that the request started with, authenticates it");
         assertEq(1, b.authed, "b, which the member holds, does not");
@@ -755,7 +1013,7 @@ object sub claim() { return AbstractHttpRequestHandler::claimServerDispatch(); }
             try {
                 created.push(cap.beginRequest(h));
                 destroyed.get(HangGuard);
-                h.auth = b;
+                h.setAuthenticator(b);
                 hash<auto> cx = {"handler_name": "h"};
                 h.authenticateRequest(new TestListener(), {"authorization": GoodCredentials}, \cx);
                 result.push(True);
@@ -843,9 +1101,8 @@ object sub claim() { return AbstractHttpRequestHandler::claimServerDispatch(); }
         p.setSandboxManager(new SandboxManager());
         p.parse(TenantSource, "tenant");
         foreach string name in ("accepting", "base") {
-            AbstractHttpRequestHandler h = p.callFunction("get_handler", name);
             TestAuthenticator a();
-            h.auth = a;
+            AbstractHttpRequestHandler h = p.callFunction("get_handler", name, a);
             assertEq(200, send(h, GoodCredentials)[0], name + ": the trusted authenticator authenticates the request");
             assertEq(401, send(h)[0], name + ": no credentials");
             p.callFunction("get_calls");

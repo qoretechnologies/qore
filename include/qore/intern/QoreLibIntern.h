@@ -3001,9 +3001,10 @@ enum q_http_name_rule_e : unsigned char {
     //! a name is an ASCII HTTP token, and a pseudo-header field name is refused as one that an HTTP/1.1 message cannot
     //! have (the HTTP/1.1 writers of Socket, which write every field as given; see q_check_http_field_name())
     QHNR_TOKEN = 1,
-    //! a name is an ASCII HTTP token, but for one that starts with \c ":", which is left to the writer (the HTTP/1.1
-    //! writer does not send a pseudo-header field, and an HTTP/2 or HTTP/3 session checks it)
-    QHNR_TOKEN_SKIP_PSEUDO = 2,
+    //! a name is an ASCII HTTP token, and a pseudo-header field name is refused as one that the client sets itself
+    //! (HTTPClient, on every protocol: the method, target, authority and scheme of a request come from its own
+    //! arguments and URL, and the protocol of an extended CONNECT from the call's protocol argument; qore#9195)
+    QHNR_TOKEN_NO_PSEUDO = 2,
 };
 
 //! checks the names and string values of HTTP headers to be sent

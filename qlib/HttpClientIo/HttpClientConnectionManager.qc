@@ -10187,7 +10187,7 @@ printf("%d connection(s) migrated\n", migrated);
     private checkRequestBody(string method, *hash<auto> headers, *data body, bool body_streaming = False) {
         check_http_request_headers(headers, True, body, body_streaming);
         if (!opts.allow_get_body) {
-            check_http_request_body(method, headers, body, body_streaming);
+            check_http_request_body(method, body, body_streaming);
         }
     }
 

@@ -157,7 +157,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     }
 
     #! Create the object optionally with the given optiond
-    constructor(hash<auto> opts) : HttpServer::AbstractHttpSocketHandler(auth) {
+    constructor(hash<auto> opts) : HttpServer::AbstractHttpSocketHandler() {
         constructorInit(opts);
     }
 
