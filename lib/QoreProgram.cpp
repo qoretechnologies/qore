@@ -1208,8 +1208,21 @@ qore_program_private::CallerCreationRestrictions qore_program_private::getCaller
         // the calling code cannot be resolved: the Program has every restriction (fails closed)
         cr.restrictions = QoreParseOptions(QDOM_ALL) & ~QoreParseOptions::POSITIVE_OPTIONS
             & ~QoreParseOptions(PO_IN_MODULE);
+        cr.positive = QoreParseOptions();
         cr.lock = true;
+        cr.restrict_positive = true;
         cr.failed = true;
+        return cr;
+    }
+    // during a lent Program call, positive/allow options (PO_ALLOW_DEBUGGER, PO_ALLOW_INJECTION,
+    // ALLOW_OPAQUE_REFERENCES, etc.) are granted only if every borrower in the lent-call chain allows them
+    // (failing closed if a borrower is unknown or a lent record could not be pushed; qore#9559)
+    QoreParseOptions lent_positive;
+    if (qore_lent_call_positive_options(lent_positive)) {
+        cr.positive = lent_positive;
+        cr.restrict_positive = true;
+        cr.lock = true;
+        cr.restrictions |= QoreParseOptions(PO_NO_EXTERNAL_INFO);
     }
     return cr;
 }
@@ -1278,8 +1291,15 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
     // already, as the options that it was created with
     if (cr.lock) {
         assert((pwo.parse_options.loadShared() & cr.restrictions) == cr.restrictions);
+        pwo.parse_options &= ~QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
         locked_restrictions |= cr.restrictions;
         po_locked = true;
+    }
+    if (cr.restrict_positive) {
+        // also strip positive options that setParent() may have inherited from a parent Program whose options
+        // are not locked with PO_NO_CHILD_PO_RESTRICTIONS (qore#9559)
+        pwo.parse_options &= cr.positive | ~QoreParseOptions::POSITIVE_OPTIONS
+            | QoreParseOptions(PO_ALLOW_REPARSE);
     }
     // a Program created with no Program running is a host Program, whose code is not restricted for time zones
     // (QoreTimeZoneManager::callerRestricted())

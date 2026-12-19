@@ -14398,6 +14398,31 @@ bool qore_lent_program_refuses_debugger_builtin() {
     return false;
 }
 
+bool qore_lent_call_positive_options(QoreParseOptions& positive) {
+    if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
+        return false;
+    }
+    ThreadData* td = thread_data.get();
+    if (!td || !qore_lent_call_record_applies(td)) {
+        return false;
+    }
+    // a record that could not be pushed: no borrower is known (fails closed; qore#9559)
+    if (td->lent_program_info_failed) {
+        positive = QoreParseOptions();
+        return true;
+    }
+    QoreParseOptions allowed = QoreParseOptions::POSITIVE_OPTIONS;
+    for (const ThreadData::LentProgramInfo& i : td->lent_program_info) {
+        if (!i.borrower) {
+            allowed = QoreParseOptions();
+            break;
+        }
+        allowed &= qore_program_private::getParseOptions(*i.borrower) & QoreParseOptions::POSITIVE_OPTIONS;
+    }
+    positive = allowed;
+    return true;
+}
+
 int qore_lent_call_check_debugger_class(const QoreClass& cls, ExceptionSink* xsink) {
     if (!qore_lent_program_info_used.load(std::memory_order_relaxed)) {
         return 0;

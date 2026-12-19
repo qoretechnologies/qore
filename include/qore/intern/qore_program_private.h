@@ -3309,8 +3309,12 @@ public:
     struct CallerCreationRestrictions {
         //! the restrictions that the Program takes and locks
         QoreParseOptions restrictions;
+        //! the positive options that every restricted caller and every lent-call borrower allows (qore#9559)
+        QoreParseOptions positive = QoreParseOptions::POSITIVE_OPTIONS;
         //! true if the Program locks its restrictions and does not get PO_NO_CHILD_PO_RESTRICTIONS
         bool lock = false;
+        //! true if positive options are narrowed by a restricted caller or an active lent call (qore#9559)
+        bool restrict_positive = false;
         //! true if the calling code could not be resolved: the Program has every functional-domain restriction, and
         //! its creation fails where it can (fails closed)
         bool failed = false;
@@ -3389,10 +3393,17 @@ public:
     //! returns \a po with the restrictions that the Program takes from the code on the call stack
     DLLLOCAL static QoreParseOptions applyCallerCreationRestrictions(const QoreParseOptions& po,
             const CallerCreationRestrictions& cr) {
-        if (!cr.lock) {
-            return po;
+        QoreParseOptions rv = po;
+        if (cr.lock) {
+            rv = (rv | cr.restrictions) & ~QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
         }
-        return (po | cr.restrictions) & ~QoreParseOptions(PO_NO_CHILD_PO_RESTRICTIONS);
+        if (cr.restrict_positive) {
+            // keep PO_ALLOW_REPARSE, as restrictForCreator() does (QoreRepl creates its Program with it);
+            // every other positive option requires every restricted caller and every lent-call borrower to have it
+            // (qore#9559)
+            rv &= cr.positive | ~QoreParseOptions::POSITIVE_OPTIONS | QoreParseOptions(PO_ALLOW_REPARSE);
+        }
+        return rv;
     }
 
     //! deletes a child Program whose creation failed, as its external data could not be copied (issue #6786)

@@ -1,0 +1,386 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%allow-debugger
+%allow-injection
+%allow-weak-references
+%allow-opaque-references
+%enable-debug
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class LentProgramAllowOptionsTest
+
+#! Independent (and other) Programs created during a lent Program call must not take positive/allow
+#! parse options (PO_ALLOW_DEBUGGER, PO_ALLOW_INJECTION, ALLOW_OPAQUE_REFERENCES, etc.) from the lent
+#! host unless every borrower in the lent-call chain allows them (qore#9559)
+class LentProgramAllowOptionsTest inherits QUnit::Test {
+    private {
+        const BaseOpts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION;
+
+        const TargetCode = "%modern
+our string g = \"orig\";
+string sub get_g() { return g; }
+";
+
+        const HostCode = "%modern
+Program sub make_indep_int(int opts) {
+    return new Program(opts, True);
+}
+Program sub make_indep_po(ParseOptions opts) {
+    return new Program(opts, True);
+}
+code sub handout_closure() {
+    return string sub () { return \"handout-ok\"; };
+}
+";
+
+        const BorrowerCode = "%modern
+string sub try_call(code c) {
+    try {
+        return sprintf(\"%s\", c());
+    } catch (hash<ExceptionInfo> ex) {
+        return sprintf(\"%s: %s\", ex.err, ex.desc);
+    }
+}
+
+const ExploitCode = \"%new-style
+code sub mk() {
+    return sub (int id) {
+        ProgramControl pc = ProgramControl::resolveProgramId(id);
+        pc.setGlobalVarValue('g', 'pwned');
+        return 'exploited';
+    };
+}
+\";
+
+hash<auto> sub test_debugger_create_object(Program hd, int target_id, bool use_po_obj) {
+    Program x = use_po_obj
+        ? hd.callFunction(\"create_object\", \"Program\", new ParseOptions(PO_NEW_STYLE | PO_ALLOW_DEBUGGER), True)
+        : hd.callFunction(\"create_object\", \"Program\", PO_NEW_STYLE | PO_ALLOW_DEBUGGER, True);
+    int po = x.getParseOptions();
+    string parse_res = try_call(auto sub () {
+        x.parse(ExploitCode, \"x\");
+        code c = x.callFunction(\"mk\");
+        return c(target_id);
+    });
+    string set_res = try_call(auto sub () {
+        x.setParseOptions(PO_ALLOW_DEBUGGER);
+        return \"set-ok\";
+    });
+    string replace_res = try_call(auto sub () {
+        hd.callFunction(\"call_object_method\", x, \"replaceParseOptions\", PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        return \"replace-ok\";
+    });
+    return {
+        \"has_debugger\": boolean(po & PO_ALLOW_DEBUGGER),
+        \"has_no_ext_info\": boolean(po & PO_NO_EXTERNAL_INFO),
+        \"has_no_child_po\": boolean(po & PO_NO_CHILD_PO_RESTRICTIONS),
+        \"parse_res\": parse_res,
+        \"set_res\": set_res,
+        \"replace_res\": replace_res,
+    };
+}
+
+hash<auto> sub test_option_create_object(Program h, ParseOptions req_po, bool use_po_obj) {
+    Program x = use_po_obj
+        ? h.callFunction(\"create_object\", \"Program\", req_po, True)
+        : h.callFunction(\"create_object\", \"Program\", req_po.toInt(), True);
+    ParseOptions got = x.getFullParseOptions();
+    return {
+        \"has_debugger\": got.hasAny(PO_ALLOW_DEBUGGER),
+        \"has_injection\": got.hasAny(PO_ALLOW_INJECTION),
+        \"has_no_child_po\": got.hasAny(PO_NO_CHILD_PO_RESTRICTIONS),
+        \"has_weak_refs\": got.hasAny(PO_ALLOW_WEAK_REFERENCES),
+        \"has_enable_debug\": got.hasAny(PO_ENABLE_DEBUG),
+        \"has_reparse\": got.hasAny(PO_ALLOW_REPARSE),
+        \"has_opaque_refs\": got.hasAny(\"allow-opaque-references\"),
+        \"has_no_ext_info\": got.hasAny(PO_NO_EXTERNAL_INFO),
+        \"pgm\": x,
+    };
+}
+
+hash<auto> sub test_host_own_new(Program h, ParseOptions req_po, bool use_po_obj) {
+    Program x = use_po_obj
+        ? h.callFunction(\"make_indep_po\", req_po)
+        : h.callFunction(\"make_indep_int\", req_po.toInt());
+    ParseOptions got = x.getFullParseOptions();
+    return {
+        \"has_debugger\": got.hasAny(PO_ALLOW_DEBUGGER),
+        \"has_injection\": got.hasAny(PO_ALLOW_INJECTION),
+        \"has_no_child_po\": got.hasAny(PO_NO_CHILD_PO_RESTRICTIONS),
+        \"has_opaque_refs\": got.hasAny(\"allow-opaque-references\"),
+        \"has_no_ext_info\": got.hasAny(PO_NO_EXTERNAL_INFO),
+    };
+}
+
+hash<auto> sub test_chained(Program h1, Program h2) {
+    Program x = h1.callFunction(\"call_object_method\", h2, \"callFunction\", \"make_indep_int\",
+        PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION);
+    ParseOptions got = x.getFullParseOptions();
+    return {
+        \"has_debugger\": got.hasAny(PO_ALLOW_DEBUGGER),
+        \"has_injection\": got.hasAny(PO_ALLOW_INJECTION),
+        \"has_no_ext_info\": got.hasAny(PO_NO_EXTERNAL_INFO),
+    };
+}
+
+code sub get_carried_maker(Program h) {
+    return h.getCallReference(\"make_indep_int\");
+}
+
+string sub test_handout(Program h) {
+    code c = h.callFunction(\"handout_closure\");
+    return c();
+}
+";
+    }
+
+    constructor() : QUnit::Test("LentProgramAllowOptionsTest", "1.0", \ARGV) {
+        addTestCase("PO_ALLOW_DEBUGGER exploit blocked (unsandboxed and sandboxed, int and ParseOptions ctors)",
+            \testDebuggerExploitBlocked());
+        addTestCase("all positive/allow options stripped in lent calls, PO_ALLOW_REPARSE kept",
+            \testAllPositiveOptions());
+        addTestCase("host own new Program(..., True) strips disallowed positive options",
+            \testHostOwnNewProgram());
+        addTestCase("chained lent calls require every borrower in the chain to allow the option",
+            \testChainedLentCalls());
+        addTestCase("borrower with PO_ALLOW_DEBUGGER or PO_ALLOW_INJECTION keeps only what it allows",
+            \testBorrowerWithAllowedOption());
+        addTestCase("carried lent call invoked from trusted code strips disallowed positive options",
+            \testCarriedLentCallFromTrustedCode());
+        addTestCase("fail closed when lent record push fails",
+            \testFailClosedRecord());
+        addTestCase("non-lent Program creation and Option C handouts keep normal behavior",
+            \testNonLentAndHandouts());
+        set_return_value(main());
+    }
+
+    private Program makeHost(ParseOptions extra) {
+        ParseOptions po = (new ParseOptions(BaseOpts)).merge(extra);
+        Program h(po);
+        # Clear positive options inherited from this test program that are not in `extra`
+        ParseOptions to_clear = ParseOptions::positiveOptions().mask(extra.invert());
+        h.disableParseOptions(to_clear);
+        h.parse(HostCode, "host");
+        return h;
+    }
+
+    private Program makeBorrower(ParseOptions extra, bool sandboxed) {
+        ParseOptions po = (new ParseOptions(BaseOpts | PO_NO_EXTERNAL_INFO)).merge(extra);
+        Program p(po);
+        ParseOptions to_clear = ParseOptions::positiveOptions().mask(extra.invert());
+        p.disableParseOptions(to_clear);
+        if (sandboxed) {
+            p.setSandboxManager(new SandboxManager());
+        }
+        p.parse(BorrowerCode, "borrower");
+        return p;
+    }
+
+    testDebuggerExploitBlocked() {
+        Program target(BaseOpts);
+        target.disableParseOptions(ParseOptions::positiveOptions());
+        target.parse(TargetCode, "target");
+        target.run();
+        int target_id = target.getProgramId();
+
+        Program hd = makeHost(new ParseOptions(PO_ALLOW_DEBUGGER | PO_NO_CHILD_PO_RESTRICTIONS));
+
+        foreach bool sandboxed in (False, True) {
+            Program p = makeBorrower(new ParseOptions(), sandboxed);
+            foreach bool use_po_obj in (False, True) {
+                string label = sprintf("sandboxed=%y use_po_obj=%y", sandboxed, use_po_obj);
+                hash<auto> r = p.callFunction("test_debugger_create_object", hd, target_id, use_po_obj);
+                assertFalse(r.has_debugger, label + ": PO_ALLOW_DEBUGGER must not leak");
+                assertTrue(r.has_no_ext_info, label + ": PO_NO_EXTERNAL_INFO must be inherited");
+                assertFalse(r.has_no_child_po, label + ": PO_NO_CHILD_PO_RESTRICTIONS must be stripped");
+                assertRegex("INVALID-METHOD|PARSE-EXCEPTION|INVALID-FUNCTION-ACCESS", r.parse_res,
+                    label + ": parsing ProgramControl must be refused");
+                assertRegex("OPTIONS-LOCKED|OPTION-ERROR", r.set_res,
+                    label + ": setParseOptions(PO_ALLOW_DEBUGGER) must be refused on locked Program");
+                assertRegex("OPTIONS-LOCKED|OPTION-ERROR", r.replace_res,
+                    label + ": replaceParseOptions(PO_ALLOW_DEBUGGER) must be refused on locked Program");
+                assertEq("orig", target.callFunction("get_g"),
+                    label + ": target global must remain untouched");
+            }
+        }
+    }
+
+    testAllPositiveOptions() {
+        ParseOptions all_pos = ParseOptions::positiveOptions();
+        Program h = makeHost(all_pos);
+
+        foreach bool sandboxed in (False, True) {
+            Program p = makeBorrower(new ParseOptions(), sandboxed);
+            foreach bool use_po_obj in (False, True) {
+                string label = sprintf("sandboxed=%y use_po_obj=%y", sandboxed, use_po_obj);
+                ParseOptions req = (new ParseOptions(PO_NEW_STYLE)).merge(all_pos);
+                hash<auto> r = p.callFunction("test_option_create_object", h, req, use_po_obj);
+                assertFalse(r.has_debugger, label + ": PO_ALLOW_DEBUGGER stripped");
+                assertFalse(r.has_injection, label + ": PO_ALLOW_INJECTION stripped");
+                assertFalse(r.has_no_child_po, label + ": PO_NO_CHILD_PO_RESTRICTIONS stripped");
+                assertFalse(r.has_weak_refs, label + ": PO_ALLOW_WEAK_REFERENCES stripped");
+                assertFalse(r.has_enable_debug, label + ": PO_ENABLE_DEBUG stripped");
+                assertFalse(r.has_opaque_refs, label + ": ALLOW_OPAQUE_REFERENCES stripped");
+                assertTrue(r.has_reparse, label + ": PO_ALLOW_REPARSE kept (as in restrictForCreator)");
+                assertTrue(r.has_no_ext_info, label + ": PO_NO_EXTERNAL_INFO inherited");
+
+                # Verify injection is actually refused at runtime
+                Program x = r.pgm;
+                assertThrows("FUNCTION-IMPORT-ERROR", sub () {
+                    x.importFunction("printf", "printf", True);
+                }, NOTHING, label + ": inject=True import must fail without PO_ALLOW_INJECTION");
+
+                # Verify opaque reference assignment (@=) is refused at parse time
+                assertThrows("PARSE-EXCEPTION", sub () {
+                    x.parse("sub f() { auto a; auto b; a @= b; }", "opaque");
+                }, NOTHING, label + ": @= must fail without ALLOW_OPAQUE_REFERENCES");
+            }
+        }
+    }
+
+    testHostOwnNewProgram() {
+        ParseOptions all_pos = ParseOptions::positiveOptions();
+        Program h = makeHost(all_pos);
+        foreach bool sandboxed in (False, True) {
+            Program p = makeBorrower(new ParseOptions(), sandboxed);
+            foreach bool use_po_obj in (False, True) {
+                string label = sprintf("host-new sandboxed=%y use_po_obj=%y", sandboxed, use_po_obj);
+                ParseOptions req = (new ParseOptions(PO_NEW_STYLE)).merge(all_pos);
+                hash<auto> r = p.callFunction("test_host_own_new", h, req, use_po_obj);
+                assertFalse(r.has_debugger, label + ": PO_ALLOW_DEBUGGER stripped");
+                assertFalse(r.has_injection, label + ": PO_ALLOW_INJECTION stripped");
+                assertFalse(r.has_no_child_po, label + ": PO_NO_CHILD_PO_RESTRICTIONS stripped");
+                assertFalse(r.has_opaque_refs, label + ": ALLOW_OPAQUE_REFERENCES stripped");
+                assertTrue(r.has_no_ext_info, label + ": PO_NO_EXTERNAL_INFO inherited");
+            }
+        }
+    }
+
+    testChainedLentCalls() {
+        ParseOptions dbg_inj(PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION);
+        Program h1 = makeHost(dbg_inj);
+        Program h2 = makeHost(dbg_inj);
+
+        foreach bool sandboxed in (False, True) {
+            # Outer borrower lacks both PO_ALLOW_DEBUGGER and PO_ALLOW_INJECTION
+            Program p1 = makeBorrower(new ParseOptions(), sandboxed);
+            hash<auto> r = p1.callFunction("test_chained", h1, h2);
+            string label = sprintf("chained sandboxed=%y", sandboxed);
+            assertFalse(r.has_debugger, label + ": outer borrower without PO_ALLOW_DEBUGGER blocks it");
+            assertFalse(r.has_injection, label + ": outer borrower without PO_ALLOW_INJECTION blocks it");
+            assertTrue(r.has_no_ext_info, label + ": PO_NO_EXTERNAL_INFO inherited");
+        }
+    }
+
+    testBorrowerWithAllowedOption() {
+        ParseOptions dbg_inj(PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION);
+        Program h = makeHost(dbg_inj);
+
+        foreach bool sandboxed in (False, True) {
+            # Borrower has PO_ALLOW_DEBUGGER but NOT PO_ALLOW_INJECTION
+            Program pd = makeBorrower(new ParseOptions(PO_ALLOW_DEBUGGER), sandboxed);
+            hash<auto> rd = pd.callFunction("test_host_own_new", h,
+                new ParseOptions(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION), True);
+            string ld = sprintf("borrower-debugger sandboxed=%y", sandboxed);
+            assertTrue(rd.has_debugger, ld + ": PO_ALLOW_DEBUGGER kept when borrower allows it");
+            assertFalse(rd.has_injection, ld + ": PO_ALLOW_INJECTION stripped when borrower lacks it");
+            assertTrue(rd.has_no_ext_info, ld + ": PO_NO_EXTERNAL_INFO inherited");
+
+            # Borrower has PO_ALLOW_INJECTION but NOT PO_ALLOW_DEBUGGER
+            Program pi = makeBorrower(new ParseOptions(PO_ALLOW_INJECTION), sandboxed);
+            hash<auto> ri = pi.callFunction("test_host_own_new", h,
+                new ParseOptions(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION), True);
+            string li = sprintf("borrower-injection sandboxed=%y", sandboxed);
+            assertFalse(ri.has_debugger, li + ": PO_ALLOW_DEBUGGER stripped when borrower lacks it");
+            assertTrue(ri.has_injection, li + ": PO_ALLOW_INJECTION kept when borrower allows it");
+            assertTrue(ri.has_no_ext_info, li + ": PO_NO_EXTERNAL_INFO inherited");
+        }
+    }
+
+    testCarriedLentCallFromTrustedCode() {
+        ParseOptions dbg_inj(PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION);
+        Program h = makeHost(dbg_inj);
+
+        foreach bool sandboxed in (False, True) {
+            Program p = makeBorrower(new ParseOptions(), sandboxed);
+            # Borrower gets a carried call reference to h::make_indep_int
+            code carried = p.callFunction("get_carried_maker", h);
+            # Trusted top-level code (which HAS PO_ALLOW_DEBUGGER & PO_ALLOW_INJECTION) calls it
+            Program x = carried(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION | PO_NO_CHILD_PO_RESTRICTIONS);
+            ParseOptions got = x.getFullParseOptions();
+            string label = sprintf("carried sandboxed=%y", sandboxed);
+            assertFalse(got.hasAny(PO_ALLOW_DEBUGGER),
+                label + ": carried lent call must strip PO_ALLOW_DEBUGGER even from trusted caller");
+            assertFalse(got.hasAny(PO_ALLOW_INJECTION),
+                label + ": carried lent call must strip PO_ALLOW_INJECTION even from trusted caller");
+            assertFalse(got.hasAny(PO_NO_CHILD_PO_RESTRICTIONS),
+                label + ": carried lent call must strip PO_NO_CHILD_PO_RESTRICTIONS");
+            assertTrue(got.hasAny(PO_NO_EXTERNAL_INFO),
+                label + ": carried lent call must enforce PO_NO_EXTERNAL_INFO");
+            assertThrows("OPTIONS-LOCKED", sub () {
+                x.setParseOptions(PO_ALLOW_DEBUGGER);
+            }, NOTHING, label + ": carried lent call Program must have locked options");
+        }
+    }
+
+    testFailClosedRecord() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires a debug build of libqore for dbg_fail_next_carried_lent_record()");
+        }
+        ParseOptions dbg_inj(PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION);
+        Program h = makeHost(dbg_inj);
+        # Borrower ALLOWS PO_ALLOW_DEBUGGER and PO_ALLOW_INJECTION
+        Program pd = makeBorrower(dbg_inj, False);
+        code carried = pd.callFunction("get_carried_maker", h);
+
+        # Normal carried call: borrower allows both -> Program gets both
+        Program x_ok = carried(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION);
+        assertTrue(x_ok.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER),
+            "before fail: PO_ALLOW_DEBUGGER allowed");
+        assertTrue(x_ok.getFullParseOptions().hasAny(PO_ALLOW_INJECTION),
+            "before fail: PO_ALLOW_INJECTION allowed");
+
+        # Failed lent record push: no borrower is known -> fails closed (strips both!)
+        call_function("dbg_fail_next_carried_lent_record");
+        Program x_fail = carried(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION | PO_NO_CHILD_PO_RESTRICTIONS);
+        ParseOptions fail_po = x_fail.getFullParseOptions();
+        assertFalse(fail_po.hasAny(PO_ALLOW_DEBUGGER),
+            "fail-closed: PO_ALLOW_DEBUGGER must be stripped when lent record fails");
+        assertFalse(fail_po.hasAny(PO_ALLOW_INJECTION),
+            "fail-closed: PO_ALLOW_INJECTION must be stripped when lent record fails");
+        assertFalse(fail_po.hasAny(PO_NO_CHILD_PO_RESTRICTIONS),
+            "fail-closed: PO_NO_CHILD_PO_RESTRICTIONS must be stripped");
+        assertTrue(fail_po.hasAny(PO_NO_EXTERNAL_INFO),
+            "fail-closed: PO_NO_EXTERNAL_INFO must be set");
+        assertThrows("OPTIONS-LOCKED", sub () {
+            x_fail.setParseOptions(PO_ALLOW_DEBUGGER);
+        }, NOTHING, "fail-closed: options must be locked");
+
+        # Subsequent normal call works again
+        Program x_after = carried(PO_NEW_STYLE | PO_ALLOW_DEBUGGER | PO_ALLOW_INJECTION);
+        assertTrue(x_after.getFullParseOptions().hasAny(PO_ALLOW_DEBUGGER),
+            "after fail: PO_ALLOW_DEBUGGER allowed again");
+    }
+
+    testNonLentAndHandouts() {
+        ParseOptions all_pos = ParseOptions::positiveOptions();
+        Program h = makeHost(all_pos);
+
+        # Outside a lent call: trusted caller invoking h keeps positive options
+        Program x = h.callFunction("make_indep_po", (new ParseOptions(PO_NEW_STYLE)).merge(all_pos));
+        ParseOptions got = x.getFullParseOptions();
+        assertTrue(got.hasAny(PO_ALLOW_DEBUGGER), "non-lent: PO_ALLOW_DEBUGGER preserved");
+        assertTrue(got.hasAny(PO_ALLOW_INJECTION), "non-lent: PO_ALLOW_INJECTION preserved");
+        assertTrue(got.hasAny("allow-opaque-references"), "non-lent: ALLOW_OPAQUE_REFERENCES preserved");
+
+        # Option C: host's own handout closure works in a lent call
+        Program p = makeBorrower(new ParseOptions(), True);
+        assertEq("handout-ok", p.callFunction("test_handout", h), "Option C handout closure works");
+    }
+}

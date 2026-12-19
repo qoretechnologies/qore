@@ -1762,6 +1762,12 @@ DLLLOCAL bool qore_lent_program_refuses_external_info_builtin();
 //! borrower (qore#8782)
 DLLLOCAL bool qore_lent_program_refuses_debugger_builtin();
 
+//! returns true if a lent Program call record applies to the calling code (see qore_lent_call_record_applies()),
+//! setting \a positive to the intersection of QoreParseOptions::POSITIVE_OPTIONS across every borrower in the active
+//! lent-call chain, or to empty if any borrower is unknown or a lent record could not be pushed (fails closed;
+//! qore#9559)
+DLLLOCAL bool qore_lent_call_positive_options(QoreParseOptions& positive);
+
 //! returns true if the code of the current Program runs for an object or a call reference of sandboxed code restricted
 //! from external information (a provenance frame applied since the thread's latest switch between Programs; module
 //! code runs with the restrictions of a sandboxed caller only), and the calling code is restricted from it (see
