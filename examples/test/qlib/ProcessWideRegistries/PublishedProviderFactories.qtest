@@ -239,6 +239,13 @@ class HostSynthesizerFactory inherits QoreSpeechUtils::AbstractSpeechSynthesizer
 const Kinds = ("llm", "embedder", "reranker", "vector-store", "chunker", "image", "video", "transcriber",
     "synthesizer");
 
+#! the kinds whose registries load no provider module for code that a sandbox governs, with the word of their
+#! refusal (qore#9062)
+const SandboxRefusedKinds = {
+    "llm": "mode", "embedder": "embedder", "reranker": "reranker", "vector-store": "vector store",
+    "chunker": "chunker",
+};
+
 #! the fixture of each kind: its module, its abstract factory class, the method of its key and its create() method,
 #! its register method, a key of a standard provider module that the registry loads when a reader asks for it (each
 #! from a module of its own), and the error of a key that is taken
@@ -687,7 +694,9 @@ public class F inherits %s {
 
     #! The standard provider modules are library code: when a reader asks a registry for a factory of a module that
     #! is not loaded yet, the registry loads it on the reader's thread, and its factories are published whoever the
-    #! reader is; each reader runs in a process of its own, so that it loads the modules first
+    #! reader is, but for the LLM and RAG registries, which load no provider module for code that a sandbox governs
+    #! (qore#9062): such a reader is refused; each reader runs in a process of its own, so that it loads the modules
+    #! first
     lazyLoadTest() {
         string dir = make_tmp_dir();
         on_exit remove_tree(dir);
@@ -713,7 +722,15 @@ public class F inherits %s {
             foreach string kind in (Kinds) {
                 string what = sprintf("%s: %s (%s)", reader, kind, KindInfo{kind}.lazy);
                 assertFalse(r{kind}.loaded_before, what + ": the module was not loaded before");
-                assertEq("found", r{kind}.result, what);
+                if ((reader == "sandbox" || reader == "governed") && SandboxRefusedKinds{kind}) {
+                    assertEq(sprintf("%s: provider module %y for %s %y is not loaded and cannot be loaded from a "
+                        "sandbox", KindInfo{kind}.duplicate, KindInfo{kind}.lazy_module, SandboxRefusedKinds{kind},
+                        KindInfo{kind}.lazy), r{kind}.result, what + ": refused");
+                } else {
+                    assertEq("found", r{kind}.result, what);
+                }
+                # the host's own lookup after the reader's (which loads the module if the reader could not) finds the
+                # published factory
                 assertTrue(r{kind}.registered, what + ": registered");
                 assertTrue(r{kind}.shared, what + ": published");
             }

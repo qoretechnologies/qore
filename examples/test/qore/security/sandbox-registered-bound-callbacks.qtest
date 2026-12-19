@@ -303,6 +303,44 @@ string sub register_held(string k, object o) {
     });
 }
 
+#! the tenant registers a callback that the host gave it
+string sub register_code(string k, code c) {
+    return run(sub () { set_app_registry(k, c); });
+}
+
+#! the tenant registers a closure that it has a method of the host's object build, which captures a reference to a
+#! method of that object
+string sub register_own_wrapper(string k, object a) {
+    return run(sub () { set_app_registry(k, a.wrapper(\\a.sigHandler())); });
+}
+
+#! the tenant has a method of the host's object build, in a detached call, a closure that captures a reference to a
+#! method of that object, and registers it
+string sub register_detached_wrapper(string k, object a) {
+    return run(sub () {
+        code c = SandboxManager::callDetached(auto sub () { return a.wrapper(\\a.sigHandler()); });
+        set_app_registry(k, c);
+    });
+}
+
+#! the tenant has a method of the host's object wrap a callback that the host gave it in a closure, in a detached call,
+#! and registers it
+string sub register_detached_wrap(string k, object a, code c) {
+    return run(sub () {
+        code w = SandboxManager::callDetached(auto sub () { return a.wrapper(c); });
+        set_app_registry(k, w);
+    });
+}
+
+#! the tenant stores a reference to a method of the host's object, created in a detached call, in that object, then
+#! registers the host's closure bound to it
+string sub plant_and_register(string k, object a, code c) {
+    return run(sub () {
+        a.extra = SandboxManager::callDetached(auto sub () { return \\a.sigHandler(); });
+        set_app_registry(k, c);
+    });
+}
+
 #! the tenant copies an object of the host outside a detached call, and keeps the copy
 object sub copy_held(object o) {
     return kept.copy = o.copy();
@@ -569,6 +607,7 @@ string sub delete_object(object h) {
         addModeCases("a copy that governed code makes", \governedCopyTest());
         addModeCases("a call reference created in a detached call", \detachedReferenceTest());
         addModeCases("a governed registration of a callback bound to a host object", \governedHostObjectTest());
+        addModeCases("a governed registration of a closure that the host built", \governedTrustedClosureTest());
         addModeCases("a wrapper chain", \wrapperChainTest());
         addModeCases("removals of plain data", \plainDataRemovalTest());
         addModeCases("removals that drop an object, code or a reference", \droppingRemovalTest());
@@ -819,6 +858,63 @@ string sub delete_object(object h) {
         assertNothing(get_app_registry(key("governed-held")), "not registered");
         assertFalse(SandboxManager::isRegisteredObject(a), "the object is not marked");
         assertFalse(SandboxManager::isRegisteredObject(a.client.pool), "its graph is not marked");
+    }
+
+    #! a registration of governed code of a closure that the host built is admitted, also when the closure is bound to
+    #! a host object and captured a reference to a method of an object: the host chose what it captured, not the
+    #! governed code (qore#8245; a duplicate action registration of a trusted governed tenant, qore#8861); the same
+    #! closure built while the governed code runs records its sandbox and is refused
+    governedTrustedClosureTest() {
+        Program p = tenant();
+        HostApp a();
+        code c = a.wrapper(\a.sigHandler());
+        string k = key("governed-trusted-closure");
+        on_exit set_app_registry(k, NOTHING);
+        assertEq("ok", p.callFunction("register_code", k, c), "admitted");
+        assertEq(c, get_app_registry(k), "registered");
+
+        # a closure bound to a host object whose member holds a reference to its method that the host created, as a
+        # test object holds its test cases
+        HostApp h();
+        h.extra = \h.sigHandler();
+        code hc = h.closure(new HostBox());
+        string kh = key("governed-trusted-member");
+        on_exit set_app_registry(kh, NOTHING);
+        assertEq("ok", p.callFunction("register_code", kh, hc), "a host reference in the bound object: admitted");
+        assertEq(hc, get_app_registry(kh), "registered with the host reference");
+
+        HostApp b();
+        string k2 = key("governed-own-wrapper");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: ", p.callFunction("register_own_wrapper", k2, b),
+            "built for the governed code: refused");
+        assertNothing(get_app_registry(k2), "not registered");
+
+        # a closure that the host's code builds in a detached call of the governed code is the governed code's choice
+        HostApp d();
+        string k3 = key("governed-detached-wrapper");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*a call reference to a method bound to an object",
+            p.callFunction("register_detached_wrapper", k3, d), "built in a detached call: refused");
+        assertNothing(get_app_registry(k3), "not registered");
+        assertFalse(SandboxManager::isRegisteredObject(d), "the object is not marked");
+
+        # a reference that the host created, bound to its object, which the governed code may not register itself, in
+        # a closure that the host's code builds in a detached call of the governed code
+        HostApp w();
+        code wr = \w.sigHandler();
+        string k5 = key("governed-detached-wrap");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*a call reference to a method bound to an object",
+            p.callFunction("register_code", k5, wr), "the host's bound reference itself: refused");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*a call reference to a method bound to an object",
+            p.callFunction("register_detached_wrap", k5, w, wr), "wrapped in a detached call: refused");
+        assertNothing(get_app_registry(k5), "not registered");
+
+        # a reference created in a detached call that the governed code stored in the host closure's object
+        HostApp e();
+        code ec = e.closure(new HostBox());
+        string k4 = key("governed-planted");
+        assertRegex("^SANDBOX-REGISTRATION-ERROR: .*a call reference to a method bound to an object",
+            p.callFunction("plant_and_register", k4, e, ec), "a planted detached reference: refused");
+        assertNothing(get_app_registry(k4), "not registered");
     }
 
     #! each call reference of a chain is judged on its own

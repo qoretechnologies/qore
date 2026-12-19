@@ -6073,6 +6073,11 @@ private:
     bool governed_registration = false;
     //! set when the value is refused for a callback bound to an object (qore#8245)
     bool bound_callback_found = false;
+    //! more than 0 while the walk checks what a closure captured (its variables and the object that it is bound to)
+    //! that code built which no sandbox governs, outside a detached call: that code chose them, so a call reference
+    //! bound to an object there that such code also created is not refused as a callback that governed code registers
+    //! (see checkCallReference())
+    int trusted_capture_depth = 0;
     //! true for the check of a restricted origin (see setRestrictedOrigin())
     bool restricted_origin = false;
 
@@ -6181,8 +6186,12 @@ private:
         }
         // code that a sandbox governs registers no callback bound to an object, whoever created it: the
         // callback would let every later caller reach the object that governed code chose; only a function, a static
-        // method or a closure built by code that no sandbox governs (checked below) is registered (qore#8245)
-        if (governed_registration) {
+        // method or a closure built by code that no sandbox governs (checked below) is registered (qore#8245).  What
+        // such a closure captured (the object of the method that created it, for example, with the method references
+        // that its members hold) was chosen by that code, not by the governed code: a call reference bound to an
+        // object there is not refused for that if such code created it too, outside a detached call; one created in a
+        // detached call is governed code's choice (it may have stored it in an object of the host), and is refused
+        if (governed_registration && (!trusted_capture_depth || qore_call_reference_created_detached(ref))) {
             if (dynamic_cast<const RunTimeObjectMethodReferenceNode*>(ref)
                     || dynamic_cast<const RunTimeResolvedMethodReferenceNode*>(ref)
                     || dynamic_cast<const MethodCallReferenceNode*>(ref)
@@ -6268,6 +6277,24 @@ private:
                 return fail("a closure whose captured values cannot be read now");
             }
             size_t start = hold(captured.values);
+            // outside the check of a restricted origin, the closure passed the checks of its origin above: code that
+            // no sandbox governs and that has no restrictions built it, so what it captured is that code's choice (see
+            // trusted_capture_depth), unless it was built in a detached call, which governed code makes; restored
+            // however the check ends
+            struct TrustedCaptureHelper {
+                int& depth;
+                bool on;
+                TrustedCaptureHelper(int& d, bool o) : depth(d), on(o) {
+                    if (on) {
+                        ++depth;
+                    }
+                }
+                ~TrustedCaptureHelper() {
+                    if (on) {
+                        --depth;
+                    }
+                }
+            } trusted_capture(trusted_capture_depth, !restricted_origin && !qore_call_reference_created_detached(ref));
             // a captured reference (given only to a publication of host code and to the check of a restricted origin):
             // check() follows it to the storage that it designates, which the marking walk registers and walks
             // (qore#9043, qore#8245)
