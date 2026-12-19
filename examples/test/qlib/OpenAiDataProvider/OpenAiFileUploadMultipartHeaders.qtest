@@ -129,7 +129,7 @@ public class OpenAiFileUploadMultipartHeadersTest inherits QUnit::Test {
         assertEq("abc", parts[1].body.toString());
         assertEq("fine-tune", parts[0].body.toString());
 
-        # the content type "auto" is taken from the filename, and binary content is sent as it is
+        # the content type "auto" is taken from the filename, and binary content arrives unchanged
         handler.requests = ();
         prov.doRequest({
             "purpose": "fine-tune",
@@ -140,6 +140,30 @@ public class OpenAiFileUploadMultipartHeadersTest inherits QUnit::Test {
         assertEq("doc.pdf", parts[1].filename);
         assertEq(MimeTypePdf, parts[1].hdr."content-type");
         assertEq(<00ff01>, binary(parts[1].body));
+
+        # with an empty filename the file data type leaves "auto" as it is; the upload then sends the default
+        # filename and resolves the content type itself, so "auto" is never sent as a content type
+        handler.requests = ();
+        prov.doRequest({
+            "purpose": "fine-tune",
+            "file": {"name": "", "content": <00ff01>, "mime_type": "auto"},
+        });
+        parts = MultiPartFormDataMessage::parseMessageParts(handler.requests[0]."content-type",
+            handler.requests[0].body);
+        assertEq("upload", parts[1].filename);
+        assertEq(MimeTypeOctetStream, parts[1].hdr."content-type");
+        assertEq(<00ff01>, binary(parts[1].body));
+
+        # an empty filename and an empty content type are both replaced
+        handler.requests = ();
+        prov.doRequest({
+            "purpose": "fine-tune",
+            "file": {"name": "", "content": <00ff01>, "mime_type": ""},
+        });
+        parts = MultiPartFormDataMessage::parseMessageParts(handler.requests[0]."content-type",
+            handler.requests[0].body);
+        assertEq("upload", parts[1].filename);
+        assertEq(MimeTypeOctetStream, parts[1].hdr."content-type");
     }
 
     #! A filename or content type with a CR, LF or NUL character is refused, and nothing is sent

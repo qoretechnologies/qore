@@ -145,7 +145,13 @@ public class AnthropicMultipartHeadersTest inherits QUnit::Test {
         parts = getLastParts();
         assertEq("x.txt", parts[0].filename);
         assertEq(MimeTypeText, parts[0].hdr."content-type");
-        assertEq(2, handler.requests.size());
+
+        # with an empty filename the file data type leaves "auto" as it is, and the upload resolves it itself
+        prov.doRequest(getFileRequest("", "auto"));
+        parts = getLastParts();
+        assertEq("upload", parts[0].filename);
+        assertEq(MimeTypeOctetStream, parts[0].hdr."content-type");
+        assertEq(3, handler.requests.size());
     }
 
     #! A skill name with a double quote is sent as part of one escaped quoted-string filename
