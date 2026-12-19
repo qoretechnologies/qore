@@ -318,19 +318,21 @@ public class ConsoleDebugInfoCollector inherits AbstractDebugInfoCollector {
         @param color optional terminal color helper for colorized output
         @param output output file (default: stdout)
         @param masker optional code that takes a @ref DataProviderDebugInfo hash and returns it with its credentials
-        masked, as with the masking functions of the @ref httpserverutil "HttpServerUtil" module; without one, or if
-        it raises an exception, the URLs and headers are masked by the rules of this module and bodies are written by
-        size only, as this module cannot mask them (qore#9192); a binary body is always written by size only
+        masked, as with the masking functions of the \c Logger module (see @ref Logger::log_mask_data()
+        "log_mask_data()"); without one, or if it raises an exception, the URLs and headers are masked by the rules of
+        this module and bodies are written by size only, as a body can hold a credential in a form that the masking
+        rules do not know, so the caller decides whether a masked body is written (qore#9192, qore#9272); a binary
+        body is always written by size only
 
         @par Example:
         @code{.py}
 code masker = hash<DataProviderDebugInfo> sub (hash<DataProviderDebugInfo> i) {
-    i.url = http_mask_url(get_masked_url(i.url ?? ""));
-    i.request_headers = http_mask_value(i.request_headers);
-    i.response_headers = http_mask_value(i.response_headers);
-    i.request_body = i.request_body.typeCode() == NT_STRING ? http_mask_data(i.request_body) : i.request_body;
-    i.response_body = i.response_body.typeCode() == NT_STRING ? http_mask_data(i.response_body) : i.response_body;
-    i.error = i.error ? http_mask_data(i.error) : NOTHING;
+    i.url = log_mask_url(get_masked_url(i.url ?? ""));
+    i.request_headers = log_mask_value(i.request_headers);
+    i.response_headers = log_mask_value(i.response_headers);
+    i.request_body = i.request_body.typeCode() == NT_STRING ? log_mask_data(i.request_body) : i.request_body;
+    i.response_body = i.response_body.typeCode() == NT_STRING ? log_mask_data(i.response_body) : i.response_body;
+    i.error = i.error ? log_mask_data(i.error) : NOTHING;
     return i;
 };
 ConsoleDebugInfoCollector collector(3, NOTHING, NOTHING, masker);

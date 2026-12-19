@@ -350,7 +350,7 @@ public class CircleDataProviderBase inherits DataProvider::AbstractDataProvider 
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch communities reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -373,7 +373,7 @@ public class CircleDataProviderBase inherits DataProvider::AbstractDataProvider 
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch posts reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -392,7 +392,7 @@ public class CircleDataProviderBase inherits DataProvider::AbstractDataProvider 
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch spaces reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -413,7 +413,7 @@ public class CircleDataProviderBase inherits DataProvider::AbstractDataProvider 
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch members reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -432,7 +432,7 @@ public class CircleDataProviderBase inherits DataProvider::AbstractDataProvider 
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch tags reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -451,7 +451,7 @@ public class CircleDataProviderBase inherits DataProvider::AbstractDataProvider 
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch space groups reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }

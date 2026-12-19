@@ -43,7 +43,7 @@
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
-%requires(reexport) Logger
+%requires(reexport) Logger >= 1.3
 
 %requires yaml
 
@@ -54,7 +54,7 @@
 %requires json
 
 module RestClient {
-    version = "2.11";
+    version = "2.12";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -340,6 +340,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+
+    @section restclientv2_12 RestClient v2.12
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @section restclientv2_11 RestClient v2.11
     - the \c oauth2_token_args connection option is declared sensitive, as the arguments of a token request can carry
@@ -7155,7 +7160,7 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         # the request body (client secret, refresh token, password or authorization code) is not logged, and the
         # request headers are logged with their credentials redacted
         on_error debug("OAuth2: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
-            maskDiagnosticUrl(real_url ?? url), $1.err, http_mask_data($1.desc),
+            maskDiagnosticUrl(real_url ?? url), $1.err, log_get_masked_exception_desc($1),
             info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
             RestDiagnostics::headers(info.headers, sensitive_headers), info."response-uri",
             RestDiagnostics::headers(info."response-headers-raw", sensitive_headers),
@@ -7501,7 +7506,11 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
                     continue;
                 }
             } catch (hash<ExceptionInfo> ex) {
-                string redacted_desc = RestDiagnostics::redact(ex.desc, hdr, sensitive_headers);
+                # the values of the sensitive request headers are removed, and the credentials of other shapes, such
+                # as tokens in a URL query or a response body, are masked (qore#9272)
+                string redacted_desc = log_get_masked_exception_desc({
+                    "desc": RestDiagnostics::redact(ex.desc, hdr, sensitive_headers),
+                });
                 if (url_path_mask && redacted_desc.val()) {
                     redacted_desc = maskDiagnosticText(redacted_desc);
                 }
@@ -9604,7 +9613,7 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         try {
             checkConfiguration();
         } catch (hash<ExceptionInfo> ex) {
-            info("connection %y cannot connect: %s: %s", name, ex.err, ex.desc);
+            info("connection %y cannot connect: %s: %s", name, ex.err, log_get_masked_exception_desc(ex));
             up = False;
             status = ex.desc;
         }

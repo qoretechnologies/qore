@@ -96,7 +96,7 @@ public class Http1ClientStreamHandle inherits HttpClientStreamHandle {
             h1conn.closeUnclaimedUpgrade(stream_id);
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "closing the connection of upgrade stream %d failed: %s: %s", stream_id, ex.err,
-                ex.desc);
+                log_get_masked_exception_desc(ex));
         }
     }
 

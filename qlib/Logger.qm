@@ -34,7 +34,7 @@
 %requires(reexport) logger_bin
 
 module Logger {
-    version = "1.2";
+    version = "1.3";
     desc = "user module implementing Log4q logger library";
     author = "Tomas Mandys <tomas.mandys@qoretechnologies.com>";
     url = "http://qore.org";
@@ -64,6 +64,29 @@ module Logger {
     - @ref Qore::Logger::LoggerPattern "LoggerPattern" (abstract)
 
     Abstract base classes must be subclassed to implement the desired functionality.
+
+    @section logger_masking Masking Credentials in Log Messages
+
+    The errors of network clients, such as the exceptions of HTTP, REST, WebSocket and SSE clients, can carry
+    credentials: a request URL with a token in its query, request headers such as \c Authorization, or a response
+    body.  The following functions mask them before they are logged; they never throw an exception:
+    - @ref Logger::log_get_masked_exception_string() "log_get_masked_exception_string()": the string of an
+      exception, as with @ref Util::get_exception_string() "get_exception_string()", with its description and
+      argument masked
+    - @ref Logger::log_get_masked_exception_desc() "log_get_masked_exception_desc()": the description of an
+      exception, masked, for a message that gives its error code and description
+    - @ref Logger::log_mask_data() "log_mask_data()": a string, such as serialized data, with the values of
+      sensitive names, URL user information and parameters and credentials of a known shape masked
+    - @ref Logger::log_mask_value() "log_mask_value()": a copy of a value with the values of sensitive keys masked
+    - @ref Logger::log_mask_url() "log_mask_url()": a string with every query, fragment and path parameter value
+      and the user information of its URLs masked
+    - @ref Logger::log_get_value_summary() "log_get_value_summary()" and
+      @ref Logger::log_get_masked_excerpt() "log_get_masked_excerpt()": the shape of a value without its data, and a
+      masked excerpt of a value of any size
+
+    The \c HttpServerUtil module gives the same masking with its \c http_mask_data(), \c http_mask_value(),
+    \c http_mask_url() and \c http_get_masked_exception_string() functions, which call these; a module that does not
+    otherwise need the network stack, such as \c DataProvider, uses the functions of this module.
 
     Documentation:
     - @subpage logger_scenarios "Scenarios": complete examples of synchronous, multithreaded and application server
@@ -286,6 +309,12 @@ if (laq.isFull()) {
 /** @page loggerreleasenotes Logger Module Release Notes
 
     @tableofcontents
+
+    @section logger_v1_3 v1.3
+    - added the masking of credentials in log messages (see @ref logger_masking), the implementation of the masking
+      functions of the \c HttpServerUtil module, so that a module can mask the errors that it logs without requiring
+      a module of the network stack
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @section logger_v1_2 v1.2
     - @ref Logger::LoggerUtil::getArgSummary() "LoggerUtil::getArgSummary()" now bounds nested container traversal
@@ -4169,5 +4198,1776 @@ public class LoggerUtil {
         }
         return rv;
     }
+}
+
+# the masking of credentials in log messages (qore#9272): a module that logs the errors of network clients, such as
+# DataProvider, masks them without requiring a module of the network stack
+#! How the query values of the request targets that are logged are masked
+/** @par Example:
+    @code{.py}
+string str = log_mask_url_query_values("/cb?cursor=c1&page=2", LogQueryMasking::MaskAll);
+    @endcode
+
+    @see @ref log_mask_url_query_values()
+
+    @since Logger 1.3, as the implementation of \c HttpQueryLogMasking of the \c HttpServerUtil module, which has
+    the same values
+*/
+public enum LogQueryMasking : string {
+    #! The values of the parameters with a sensitive name are masked (the default)
+    /** A name is sensitive if @ref log_is_sensitive_query_param() returns @ref True "True" for it with the names
+        added to the defaults
+    */
+    NameMasked = "name-masked",
+
+    #! Every query value is masked, whatever the name of its parameter; for deployments whose logs must not hold any
+    #! query value
+    MaskAll = "mask-all",
+
+    #! No query value is masked by the mode; for debugging only, as credentials of the request target are logged
+    Full = "full",
+}
+
+#! The names of the query parameters whose values are masked in logs by default
+/** Compared without regard to case, and with \c "-" and \c "_" taken as the same character; see
+    @ref log_is_sensitive_query_param() for the other names that are masked
+
+    @since Logger 1.3, as the implementation of \c HttpSensitiveQueryParamNames of the \c HttpServerUtil module
+*/
+public const LogSensitiveQueryParamNames = (
+    "code", "state", "token", "access_token", "id_token", "refresh_token", "client_secret", "password", "pwd",
+    "secret", "api_key", "apikey", "key", "sig", "signature", "X-Amz-Signature", "X-Amz-Credential",
+    "X-Amz-Security-Token", "X-Goog-Signature", "AWSAccessKeyId", "session", "jwt", "auth", "qorus-token", "passwd",
+);
+
+# the names of LogSensitiveQueryParamNames in the form in which they are compared (log_query_param_cmp_name())
+# INVARIANT: keep in step with LogSensitiveQueryParamNames
+const LogSensitiveQueryParamSet = {
+    "code": True, "state": True, "token": True, "access_token": True, "id_token": True, "refresh_token": True,
+    "client_secret": True, "password": True, "pwd": True, "secret": True, "api_key": True, "apikey": True,
+    "key": True, "sig": True, "signature": True, "x_amz_signature": True, "x_amz_credential": True,
+    "x_amz_security_token": True, "x_goog_signature": True, "awsaccesskeyid": True, "session": True, "jwt": True,
+    "auth": True, "qorus_token": True, "passwd": True,
+};
+
+#! returns @ref True "True" if the value of a query parameter with the given name is masked in logs
+/** A name is sensitive, without regard to case, if:
+    - it is one of @ref LogSensitiveQueryParamNames or of \a names, where \c "-" and \c "_" are the same character
+      (\c access-token is \c access_token)
+    - it contains \c token, \c secret, \c password, \c signature or \c credential, such as \c oauth_token or
+      \c X-Goog-Credential
+    - @ref log_is_sensitive_key() returns @ref True "True" for it, as for the keys of logged hashes, such as
+      \c x-api-key or \c private_key
+
+    A name that is not sensitive, such as \c page or \c sort, keeps its value in the log.
+
+    @par Example:
+    @code{.py}
+bool b = log_is_sensitive_query_param("X-Amz-Signature"); # True
+    @endcode
+
+    @param name the URL-decoded name of a query parameter
+    @param names further names to mask, beside the defaults
+
+    @return @ref True "True" if the value of a query parameter with the given name is masked in logs with
+    @ref LogQueryMasking::NameMasked
+
+    @since Logger 1.3, as the implementation of \c http_is_sensitive_query_param() of the \c HttpServerUtil module
+*/
+public bool sub log_is_sensitive_query_param(string name, *softlist<string> names) {
+    return log_is_sensitive_query_param_intern(name, log_query_param_cmp_names(names));
+}
+
+# returns the form of a query parameter name in which it is compared: lower case, with "_" for "-"
+string sub log_query_param_cmp_name(string name) {
+    if (!name.isEncodingValid()) {
+        name = force_encoding(name, "ISO-8859-1");
+    }
+    # no regular expression: this runs for each added name of each message masked with a request context
+    return replace(name.lwr(), "-", "_");
+}
+
+# returns the names given in the form in which they are compared, as the keys of a hash
+*hash<string, bool> sub log_query_param_cmp_names(*softlist<string> names) {
+    if (!names) {
+        return;
+    }
+    hash<string, bool> rv = {};
+    foreach string name in (names) {
+        # a name with a NUL character cannot be a hash key; it is not compared
+        if (!name.contains(chr(0))) {
+            rv{log_query_param_cmp_name(name)} = True;
+        }
+    }
+    return rv;
+}
+
+# returns the masking mode of the masking in a request context; a value that is not a mode masks every query value
+LogQueryMasking sub log_query_log_masking_from_context(auto mode) {
+    try {
+        return cast<enum<LogQueryMasking>>(string(mode));
+    } catch () {
+        return LogQueryMasking::MaskAll;
+    }
+}
+
+# returns the added names of the masking in a request context in the form in which they are compared; they are
+# prepared from its names, which always apply, whatever else the masking has; preparing a name takes no regular
+# expression
+*hash<string, bool> sub log_query_log_mask_context_names(hash<auto> mask) {
+    return log_query_param_cmp_names(mask.names);
+}
+
+# returns True if a query parameter name is sensitive; see log_is_sensitive_query_param()
+bool sub log_is_sensitive_query_param_intern(string name, *hash<string, bool> names) {
+    # a decoded name can have bytes that are not valid text, which a regular expression cannot match; they are taken
+    # as ISO-8859-1, in which each byte is a character
+    if (!name.isEncodingValid()) {
+        name = force_encoding(name, "ISO-8859-1");
+    }
+    string cmp_name = log_query_param_cmp_name(name);
+    # INVARIANT: keep the names in step with LogSensitiveQueryParamNames and its documentation; a name with a NUL
+    # character (decoded from "%00") cannot be a hash key, so it is not looked up: none of the names has one
+    return (!cmp_name.contains(chr(0)) && (LogSensitiveQueryParamSet{cmp_name} || names{cmp_name}))
+        || cmp_name =~ /token|secret|password|signature|credential/
+        || log_is_sensitive_key(name);
+}
+
+#! returns a copy of a URI request target with sensitive query values masked
+/** Request targets can carry credentials in their query, such as an access token of a WebSocket request (browser
+    WebSocket APIs cannot set arbitrary HTTP headers), the authorization code and state of an OAuth callback or the
+    signature of a presigned URL.  This function masks the query values that the masking mode selects while
+    preserving the resource path, parameter names, separators, and all other values for useful diagnostics.
+
+    A parameter value, which ends at the next \c "&", \c ";" or \c "#", is replaced by \c "<masked>"; the parameters
+    of a fragment are processed as those of the query.  An empty value is kept.  The masking modes are:
+    - @ref LogQueryMasking::NameMasked (the default): the value of each parameter with a sensitive name (see
+      @ref log_is_sensitive_query_param()) is masked; the name is compared after URL decoding
+    - @ref LogQueryMasking::MaskAll: every value is masked, also a parameter without a name (as in \c "?abc"),
+      which is replaced as a whole
+    - @ref LogQueryMasking::Full: nothing is masked
+
+    @par Example:
+    @code{.py}
+# "/cb?code=<masked>&state=<masked>&page=2"
+string str = log_mask_url_query_values("/cb?code=abc&state=xyz&page=2");
+# "/cb?code=<masked>&cursor=<masked>"
+str = log_mask_url_query_values("/cb?code=abc&cursor=c1", LogQueryMasking::MaskAll);
+# "/cb?tenant_ref=<masked>&page=2"
+str = log_mask_url_query_values("/cb?tenant_ref=t1&page=2", LogQueryMasking::NameMasked, "tenant_ref");
+    @endcode
+
+    @param path the raw or decoded URI request target
+    @param mode how query values are masked
+    @param names further names whose values are masked with @ref LogQueryMasking::NameMasked, beside the defaults
+
+    @return the request target with query values replaced by \c "<masked>" as \a mode selects; the bytes of a target
+    that is not valid in its encoding are read as ISO-8859-1, so the result is valid text; a target in UTF-8 or a
+    single-byte encoding that extends ASCII keeps its encoding, a target in another encoding (such as UTF-16) is
+    returned in UTF-8, and a target that cannot be converted to UTF-8 is replaced by a message giving its size
+
+    @since Logger 1.3, as the implementation of \c mask_sensitive_url_query_values() of the \c HttpServerUtil module
+*/
+public string sub log_mask_url_query_values(string path,
+        LogQueryMasking mode = LogQueryMasking::NameMasked, *softlist<string> names) {
+    return log_mask_url_query_values_intern(path, mode, log_query_param_cmp_names(names));
+}
+
+#! returns a copy of the arguments of a request that is safe to log, where the arguments can come from its query
+/** The arguments of a request handler, such as those of a REST call, are made from the query of the request target
+    and often from its body too; every top-level key is taken as a query parameter, so that a value from the query
+    is masked by the same rules as in the logged request target, and the result is masked as with
+    @ref log_mask_value():
+    - @ref LogQueryMasking::NameMasked (the default): the value of each top-level key with a sensitive name (see
+      @ref log_is_sensitive_query_param()) is masked
+    - @ref LogQueryMasking::MaskAll: every top-level value is masked
+    - @ref LogQueryMasking::Full: only the keys of @ref log_is_sensitive_key() are masked, as by
+      @ref log_mask_value()
+
+    An empty value (an empty string or no value) is kept.
+
+    @par Example:
+    @code{.py}
+# {code: "<masked>", page: "2"}
+auto v = log_mask_query_args({"code": "c1", "page": "2"});
+    @endcode
+
+    @param args the arguments to mask; a value that is not a hash is masked as with @ref log_mask_value()
+    @param mode how query values are masked
+    @param names further names whose values are masked with @ref LogQueryMasking::NameMasked, beside the defaults
+
+    @return a copy of the arguments that is safe to log
+
+    @note this function does not throw exceptions for any value of \a args
+
+    @since Logger 1.3, as the implementation of \c http_mask_query_args() of the \c HttpServerUtil module
+*/
+public auto sub log_mask_query_args(auto args, LogQueryMasking mode = LogQueryMasking::NameMasked,
+        *softlist<string> names) {
+    return log_mask_query_args_intern(args, mode, log_query_param_cmp_names(names));
+}
+
+# masks the arguments of a request; see log_mask_query_args()
+auto sub log_mask_query_args_intern(auto args, LogQueryMasking mode, *hash<string, bool> names) {
+    if (args.typeCode() == NT_HASH && mode != LogQueryMasking::Full) {
+        hash<auto!> rv = {};
+        foreach hash<auto> item in (args.pairIterator()) {
+            bool sensitive = False;
+            if (item.value.val()) {
+                if (mode == LogQueryMasking::MaskAll) {
+                    sensitive = True;
+                } else {
+                    try {
+                        sensitive = log_is_sensitive_query_param_intern(item.key, names);
+                    } catch () {
+                        # a name that cannot be checked is taken as sensitive, so that its value is not logged
+                        sensitive = True;
+                    }
+                }
+            }
+            rv{item.key} = sensitive ? "<masked>" : item.value;
+        }
+        args = rv;
+    }
+    return log_mask_value_intern(args, 0, LogUrlKeyKind::None, False, mode, names);
+}
+
+#! The masking of the query values of the request targets and arguments that are logged
+/** An immutable object with the masking mode and the names added to the defaults, whose names are prepared once for
+    all the targets it masks, so that it can be shared by threads
+
+    @par Example:
+    @code{.py}
+LogQueryMask mask(LogQueryMasking::NameMasked, "tenant_ref");
+# "/cb?code=<masked>&tenant_ref=<masked>&page=2"
+string target = mask.maskTarget("/cb?code=c&tenant_ref=t&page=2");
+    @endcode
+
+    @since Logger 1.3, as the implementation of \c HttpQueryLogMask of the \c HttpServerUtil module
+*/
+public class LogQueryMask {
+    private:internal {
+        #! the masking mode
+        LogQueryMasking mode;
+
+        #! the names added to the defaults
+        list<string> names;
+
+        #! the added names in the form in which they are compared
+        *hash<string, bool> cmp_names;
+    }
+
+    #! creates the object from a mode and names added to the defaults
+    /** @param mode how query values are masked
+        @param names further names whose values are masked with @ref LogQueryMasking::NameMasked, beside the
+        defaults
+    */
+    constructor(LogQueryMasking mode = LogQueryMasking::NameMasked, *softlist<string> names) {
+        cmp_names = log_query_param_cmp_names(names);
+        self.mode = mode;
+        self.names = names ?? ();
+    }
+
+    #! returns the masking mode
+    LogQueryMasking getMode() {
+        return mode;
+    }
+
+    #! returns the names added to the defaults
+    list<string> getNames() {
+        return names;
+    }
+
+    #! returns a copy of a request target with its query values masked; see @ref log_mask_url_query_values()
+    string maskTarget(string target) {
+        return log_mask_url_query_values_intern(target, mode, cmp_names);
+    }
+
+    #! returns a copy of a value that is safe to log; see @ref log_mask_value()
+    /** @note this method does not throw exceptions for any value of \a value
+    */
+    auto maskValue(auto value) {
+        return log_mask_value_intern(value, 0, LogUrlKeyKind::None, False, mode, cmp_names);
+    }
+
+    #! returns a copy of the arguments of a request that is safe to log; see @ref log_mask_query_args()
+    /** @note this method does not throw exceptions for any value of \a args
+    */
+    auto maskArgs(auto args) {
+        return log_mask_query_args_intern(args, mode, cmp_names);
+    }
+
+    #! returns @ref True "True" if the value of a query parameter with the given name is masked with @ref LogQueryMasking::NameMasked; see @ref log_is_sensitive_query_param()
+    bool isSensitive(string name) {
+        return log_is_sensitive_query_param_intern(name, cmp_names);
+    }
+}
+
+# masks the query values of a request target; see log_mask_url_query_values()
+string sub log_mask_url_query_values_intern(string path, LogQueryMasking mode,
+        *hash<string, bool> names) {
+    # a target from a request can have bytes that are not valid text; the query is split at ASCII characters, so its
+    # bytes are taken as ISO-8859-1, in which each byte is a character (qore#6554)
+    if (!path.isEncodingValid()) {
+        path = force_encoding(path, "ISO-8859-1");
+    }
+    if (mode == LogQueryMasking::Full) {
+        return path;
+    }
+    # the target is split at ASCII characters, which a character of UTF-8 or of a single-byte encoding that extends
+    # ASCII never contains, so it is processed as bytes: the characters of a UTF-8 string are found by scanning it,
+    # which would make the time quadratic in its size (qore#8627); another encoding is converted to UTF-8
+    string enc = path.encoding();
+    if (enc != "UTF-8" && enc != "ISO-8859-1" && enc != "US-ASCII") {
+        try {
+            path = convert_encoding(path, "UTF-8");
+            enc = "UTF-8";
+        } catch () {
+            return sprintf("<masked: request target of %d bytes>", path.size());
+        }
+    }
+    string work = enc == "UTF-8" ? force_encoding(path, "ISO-8859-1") : path;
+
+    # the parameters start with the query or, without a query, with the fragment
+    int start = work.find("?");
+    {
+        int fragment = work.find("#");
+        if (fragment != -1 && (start == -1 || fragment < start)) {
+            start = fragment;
+        }
+    }
+    bool mask_all = mode == LogQueryMasking::MaskAll;
+    # the path parameters (";name=value" in a segment of the path, such as ";jsessionid=..."), are masked as the
+    # query parameters are (qore#9192)
+    int path_end = start == -1 ? work.size() : start;
+    *binary head;
+    {
+        int semi = work.find(";");
+        if (semi != -1 && semi < path_end) {
+            head = log_mask_path_params(work.substr(0, path_end), enc, mask_all, names);
+        }
+    }
+    if (start == -1) {
+        return head ? binary_to_string(head, enc) : path;
+    }
+
+    int end = work.size();
+    # the result is built as bytes, so that no piece is converted from the encoding of the working copy
+    binary rv = head ? head + binary(work.substr(start, 1)) : binary(work.substr(0, start + 1));
+    int pos = start + 1;
+    # the next position of each separator, found again only when it has been passed, so that the target is scanned
+    # once for each of them
+    int next_amp = -2;
+    int next_semi = -2;
+    int next_hash = -2;
+    while (True) {
+        if (next_amp != -1 && next_amp < pos) {
+            next_amp = work.find("&", pos);
+        }
+        if (next_semi != -1 && next_semi < pos) {
+            next_semi = work.find(";", pos);
+        }
+        if (next_hash != -1 && next_hash < pos) {
+            next_hash = work.find("#", pos);
+        }
+        int separator = end;
+        foreach int next in ((next_amp, next_semi, next_hash)) {
+            if (next != -1 && next < separator) {
+                separator = next;
+            }
+        }
+
+        string parameter = work.substr(pos, separator - pos);
+        int equals = parameter.find("=");
+        if (equals == -1) {
+            # a parameter without a value; with MaskAll, the parameter can be a value without a name
+            rv += binary((mask_all && parameter.val()) ? "<masked>" : parameter);
+        } else if (equals == parameter.size() - 1) {
+            # an empty value
+            rv += binary(parameter);
+        } else {
+            bool sensitive = mask_all;
+            if (!sensitive) {
+                # the bytes of the name are a whole string of the encoding of the target, as it is split at ASCII
+                # characters
+                string name = force_encoding(parameter.substr(0, equals), enc);
+                try {
+                    name = decode_url(name);
+                } catch () {
+                    # Invalid URL encoding is validated by the request parser; log
+                    # masking remains best-effort without changing request state.
+                }
+                try {
+                    sensitive = log_is_sensitive_query_param_intern(name, names);
+                } catch () {
+                    # a name that cannot be checked is taken as sensitive, so that its value is not logged
+                    sensitive = True;
+                }
+            }
+            # "<masked>" is ASCII, which is the same in the encoding of the working copy
+            rv += binary(sensitive ? parameter.substr(0, equals + 1) + "<masked>" : parameter);
+        }
+
+        if (separator == end) {
+            break;
+        }
+        rv += binary(work.substr(separator, 1));
+        pos = separator + 1;
+    }
+    return binary_to_string(rv, enc);
+}
+
+# masks the values of the path parameters of a path (as ";jsessionid=..."), given as bytes taken as ISO-8859-1, by
+# their names, as log_mask_url_query_values() masks query parameters; returns the path as bytes
+binary sub log_mask_path_params(string path, string enc, bool mask_all, *hash<string, bool> names) {
+    # a parameter ends at the next ";" or at the end of its segment
+    return binary(regex_subst(path, ";([^;/=]*+)(=?)([^;/]*+)", string sub (hash<RegexMatchInfo> m) {
+        *string name = m.groups[0];
+        bool has_value = m.groups[1].val() && m.groups[2].val();
+        if (!m.groups[1].val()) {
+            # a parameter without a value; with MaskAll, the parameter can be a value without a name
+            return (mask_all && name.val()) ? ";<masked>" : m.match;
+        }
+        if (!has_value) {
+            # an empty value
+            return m.match;
+        }
+        bool sensitive = mask_all;
+        if (!sensitive) {
+            string cmp_name = force_encoding(name ?? "", enc);
+            try {
+                cmp_name = decode_url(cmp_name);
+            } catch () {
+                # masking remains best-effort without changing request state
+            }
+            try {
+                sensitive = log_is_sensitive_query_param_intern(cmp_name, names);
+            } catch () {
+                # a name that cannot be checked is taken as sensitive, so that its value is not logged
+                sensitive = True;
+            }
+        }
+        return sensitive ? ";" + name + "=<masked>" : m.match;
+    }, RE_Global));
+}
+
+#! this function can be used to mask data in log messages
+/** @par Example:
+    @code
+    string msg = log_mask_data(msg);
+    @endcode
+
+    @param msg a log message with potentially sensitive data; expected to be a string of serialized data
+
+    @return a string with sensitive data removed; the masking fails closed, so that text that can carry a credential
+    is masked, also when it is not one:
+    - the value of every key for which @ref log_is_sensitive_key() returns @ref True "True", followed by a colon,
+      an equals sign or \c ">", is replaced by \c "<masked>...", on every line of the string, up to the end of its
+      line, as the end of a value without quotes is not known: it can hold any character, such as a space,
+      \c "&", \c ",", \c ";", a bracket or a quote; only a value in quotes with its matching closing quote (also
+      with escapes, and in serialized text with escaped quotes) is replaced alone, so that the values after it
+      remain readable, when the rest of its line is only closing brackets, the end of a start tag, or a separator
+      and another name (\c <tt>"password": "...", "user": "u"</tt> or an attribute after white space); a value that
+      is \c "<masked>" alone is kept, a value that only starts with it is replaced whole
+    - a query, path or connection string parameter after \c "?", \c "&" or \c ";" with a sensitive name ends at
+      the next \c "&", \c "#" or \c ";" or at the end of its line; a value in braces or quotes
+      (\c <tt>PWD={...}</tt>, \c <tt>Password="..."</tt>, with \c "}}" or a doubled quote as an escape) ends at
+      its matching closing character, else at the end of its line
+    - the value of a pair whose name is sensitive is replaced too: the \c value attribute (before or after the name,
+      up to its closing quote, also on another line) and the text up to the end tag (also on other lines) of an XML
+      or HTML element with a sensitive \c name or \c key attribute (\c <tt>name="password" value="..."</tt>), the
+      value after a \c name or \c key in serialized data (\c <tt>{"name": "password", "value": "..."}</tt>) or
+      right before it (\c <tt>{"value": "...", "name": "password"}</tt>; a value that is not next to the name is
+      found only by @ref log_mask_value(), which checks the whole hash), and the second element of a list that
+      starts with a sensitive name (\c <tt>["password", "..."]</tt>)
+    - the credential of an authorization scheme anywhere in the text, without regard to case (\c Basic, \c Bearer,
+      \c Negotiate, \c NTLM, \c DPoP, \c SSWS, \c Token, \c ApiKey, \c SharedKey, \c SharedAccessSignature and
+      others), and the parameters of a scheme that has them (\c Digest, \c Hawk, \c OAuth, \c AWS4-HMAC-SHA256 and
+      others) up to the end of the line; a scheme name in text, as in \c "the token expired", masks the word after it
+    - the key of a PEM private key block (<tt>-----BEGIN ... PRIVATE KEY-----</tt>) up to its end line
+    - the value of each part of a \c multipart/form-data text, from the empty line after its
+      \c Content-Disposition header up to the next boundary line, as the name of the part does not tell whether it
+      holds a credential
+    - the value of each pair of a form-encoded text or query (\c name=value after white space, a quote, a bracket,
+      an angle bracket, a comma, \c "?", \c "&", \c ";", \c "#" or a backslash, or at the start of the text;
+      the name can be empty, and a name can have no \c "=" and value) whose name or value has a percent-encoded
+      byte or a \c "+": the pair is decoded (\c "+" as a space, again until no percent-encoded byte is left), and
+      its value is masked if the decoded pair is masked by the rules here (\c <tt>note=token%3D...</tt>), with its
+      name if the decoded name is masked alone (\c <tt>?token%3D...&b=1</tt>); a pair that cannot be decoded, or is
+      still encoded after 8 passes, is masked, and so is every encoded pair of a text with more than 256 different
+      ones; a closing bracket ends a value or a name unless more of it follows
+    - the password of a Qore datasource string (\c driver:user/password@db) up to its last \c "@"
+    - the user information of every URL (\c "user:password@" or \c "token@"), and every query, fragment and path
+      parameter value of a URL with a scheme, as with @ref log_mask_url()
+    - the value after a credential phrase in text, without regard to case: \c "client secret", \c secret,
+      a key with a qualifier (\c "api key", \c "secret key", \c "access key", \c "private key",
+      \c "client key"), \c key followed by \c is or \c was, \c token, \c password or \c passphrase, optionally
+      followed by \c provided, \c is, \c was, \c given, \c value or \c used, a state (\c wrong, \c invalid,
+      \c incorrect, \c expired, \c revoked, \c rejected or \c unknown) and a colon, then white space and a value
+      in quotes, or a word of at least 8 characters with a letter and a digit (\c <tt>invalid client secret X</tt>,
+      \c <tt>token expired: X</tt>, where only \c X is masked); a key without a qualifier is an identifier
+      (\c <tt>lookup key id1234567</tt>)
+    - credentials of a known shape anywhere in the text, after their prefix: JSON Web Tokens (\c eyJ...) and
+      encrypted JSON Web Tokens (five parts, the first \c eyJ...), API keys that start with \c sk-, \c sk_live_,
+      \c rk_test_ and the like, \c whsec_, \c ghp_, \c gho_, \c ghs_, \c ghu_, \c ghr_, \c github_pat_,
+      \c glpat-, \c xox?- and \c xapp- (16 or more characters after the prefix), Google API keys (\c AIza...)
+      and AWS access key IDs (\c AKIA... and \c ASIA... with 16 characters)
+
+    Known over-masking: a value without quotes masks the rest of its line, so a log message with one line, such as a
+    serialized body of some MB, is masked from the first sensitive name to its end; a name followed by \c ">" in
+    XML (\c <tt><password>...</password></tt>) masks the rest of its line too, and so does a quoted value followed
+    by other text, as in a list of objects on one line (\c <tt>[{"password": "..."}, {"id": 1}]</tt>).  Not masked:
+    a value in quotes over more than one line after a sensitive name and \c "=" or \c ":" (its lines after the
+    first), an array or object over more than one line as the value of a sensitive name (its lines after the first,
+    as in \c <tt>{"api_keys": [</tt> followed by one key per line), and a YAML block scalar
+    (\c <tt>password: |</tt>).
+
+    The time taken is linear in the size of the string.  A string with invalid UTF-8, or one that the regular
+    expression engine cannot process, is replaced by a message giving its size.
+
+    @note this algorithm works on text, so it can have false positives, and it can miss sensitive data that has none
+    of the forms above; when the data is available before serialization, use @ref log_mask_value(); a value that
+    is only data, such as the arguments of a tool call or the body of a request to a service, is best logged as
+    metadata with @ref log_get_value_summary()
+
+    @since Logger 1.3, as the implementation of \c http_mask_data() of the \c HttpServerUtil module
+*/
+public string sub log_mask_data(string msg) {
+    # a string that is not valid in its encoding cannot be matched, so it cannot be masked; it is not given
+    if (!msg.isEncodingValid()) {
+        return sprintf("<masked: invalid string of %d bytes>", msg.size());
+    }
+    int size = msg.size();
+    try {
+        return log_mask_data_intern(msg);
+    } catch () {
+        # a string that cannot be masked, as when it exceeds a limit of the regular expression engine, is not given
+        return sprintf("<masked: string of %d bytes>", size);
+    }
+}
+
+# the value after a sensitive name in log_mask_data(): a value in quotes with its matching closing quote (also with
+# escapes, and in serialized text with escaped quotes) alone, when the rest of the line after it is only closing
+# brackets and the end of the line, the end of a start tag, or a separator and another name ("," and "user=", or
+# white space and an attribute); any other value to the end of its line, as its end is not known: a value without
+# quotes can hold any character, such as a space, "&", ",", ";", a bracket or a quote, and text after a quoted value
+# that is not another name can be part of it (qore#9192); a value that is "<masked>" alone is kept
+const LogMaskDataValuePattern =
+    "(?!\\\\*[\"']?<masked>(?:\\.\\.\\.)?\\\\*[\"']?(?:[,;&})\\]\\r\\n]|$))(?:(?:\\\\\"(?:[^\"\\\\\\n]++|\\\\"
+    "\\\\)*+\\\\\"|\\\\*\"[^\"\\\\\\n]*+(?:\\\\.[^\"\\\\\\n]*+)*+\"|'[^'\\\\\\n]*+(?:\\\\.[^'\\\\\\n]*+)*+\\'"
+    ")(?=[ \\t]*+(?:[}\\])][ \\t]*+)*+(?:$|[\\r\\n]|/?>|[,;&]\\s*+\\\\*[\"']?[\\w.$@-]++\\\\*[\"']?[ \\t]*+[="
+    ":]|(?<=[ \\t])[\\w.$@-]++[ \\t]*+=[ \\t]*+\\\\*[\"']))|.*)";
+
+# the value of a parameter after "?", "&" or ";" in log_mask_data(); see log_mask_data_intern()
+const LogMaskDataParamValuePattern =
+    "(?!<masked>(?:[&#;\\s]|$))(?:(?:\\{(?:[^}\\r\\n]++|\\}\\})*+\\}|\"(?:[^\"\\r\\n]++|\"\")*+\"|'(?:[^'\\r"
+    "\\n]++|'')*+')(?=[&#;\\s]|$)|[{\"'][^\\r\\n]*+|[^&#;\\r\\n]*+)";
+
+# the value of a pair before its name in log_mask_data(): a value in quotes with its matching closing quote, or a
+# value without quotes up to a separator; a value that is not followed by the name is skipped whole, so that the time
+# taken is linear
+const LogMaskDataPairValuePattern =
+    "(?>\\\\\"(?:[^\"\\\\\\n]++|\\\\\\\\)*+\\\\\"|\"[^\"\\\\\\n]*+(?:\\\\.[^\"\\\\\\n]*+)*+\"|'[^'\\\\\\n"
+    "]*+(?:\\\\.[^'\\\\\\n]*+)*+'|[^\\s,;}\\]\"'\\\\]++)(*SKIP)";
+
+# the names before a separator in log_mask_data(); a name that is not followed by a separator is skipped whole, so
+# that the time taken is linear
+const LogMaskDataNamePattern = "(?<![\\w.-])([\\w.-]++)(*SKIP)[ \\t]*+\\\\*[\"']?\\s*+[=:>]";
+
+# the names of pairs in log_mask_data(): the name or key attribute of an XML element, the name or key of serialized
+# data and the first element of a list
+const LogMaskDataPairNamePattern = "(?:\\b(?:name|key|id|field|param|parameter|property)\\s*=\\s*\\\\*[\"']|\\b(?:name|key)\\\\*[\"']?\\s*[:=]\\s*\\\\*[\"']|\\[\\s*\\\\*[\"'])([^\"'\\\\<>\\[\\]{}\\r\\n]{1,128})\\\\*[\"']";
+
+# the most names in one regular expression in log_mask_data()
+const LogMaskDataNameBatch = 64;
+
+# the start of a pair of a form-encoded text or of a query in log_mask_data(): the start of the text, white space, a
+# quote, an opening bracket, an angle bracket, a comma, a parameter separator, a fragment ("#") or a backslash (as in
+# a serialized escape such as "\n")
+const LogMaskDataEncodedPairStart = "(?<![^\\s\"'?&;,(\\[{<>#\\\\])";
+
+# a character of the name of a pair in log_mask_data(): no "=", white space, quote, bracket, angle bracket, backslash,
+# parameter separator or start of a pair, so that a name scanned from one start ends at the next one, and the time
+# taken is linear; a closing bracket is part of a name only before another character of the name or "="
+const LogMaskDataEncodedNameChar = "[^=?&#;,(\\[{)\\]}\\s\"'<>\\\\]";
+
+# a character of the value of a pair in log_mask_data(): no white space, quote, closing bracket, angle bracket,
+# backslash or parameter separator; a comma or an opening bracket is part of a value, as a form-encoded value can hold
+# one, and a closing bracket is part of a value only before another character of the value, so that a masked value
+# does not take the closing bracket of the text around it ("[note=<masked>]")
+const LogMaskDataEncodedValueChar = "[^&#;)\\]}\\s\"'<>\\\\]";
+
+# the name of a pair in log_mask_data() (possessive: the time taken is linear)
+const LogMaskDataEncodedName = "(?:" + LogMaskDataEncodedNameChar + "++|[)\\]}]++(?="
+    + LogMaskDataEncodedNameChar + "|=))*+";
+
+# the value of a pair in log_mask_data() (possessive: the time taken is linear)
+const LogMaskDataEncodedValue = "(?:" + LogMaskDataEncodedValueChar + "++|[)\\]}]++(?="
+    + LogMaskDataEncodedValueChar + "))*+";
+
+# what continues the name of a pair in log_mask_data(): a literal pair matches only where its name ends
+const LogMaskDataEncodedNameMore = "(?:" + LogMaskDataEncodedNameChar + "|[)\\]}]++(?:"
+    + LogMaskDataEncodedNameChar + "|=))";
+
+# what continues the value of a pair in log_mask_data(): a literal pair matches only where its value ends
+const LogMaskDataEncodedValueMore = "(?:" + LogMaskDataEncodedValueChar + "|[)\\]}]++"
+    + LogMaskDataEncodedValueChar + ")";
+
+# a pair of a form-encoded text or of a query in log_mask_data() without "%" or "+", which is skipped whole
+# ((*SKIP)), so that the time taken is linear
+const LogMaskDataEncodedPlainPair = "(?:[^=?&#;,(\\[{)\\]}\\s\"'<>\\\\%+]++|[)\\]}]++(?="
+    + LogMaskDataEncodedNameChar + "|=))*+(?:=(?:[^&#;)\\]}\\s\"'<>\\\\%+]++|[)\\]}]++(?="
+    + LogMaskDataEncodedValueChar + "))*+)?+(?![%+])(*SKIP)(*FAIL)";
+
+# the name, "=" and the value of a pair of a form-encoded text or of a query in log_mask_data() with "%" or "+" in
+# its name or value; the "=" and the value are optional, as a parameter can have no value ("?token%3D...&b=1"), and the
+# name can be empty ("&=token%3D..."); a pair without "%" or "+" is skipped whole
+const LogMaskDataEncodedPairPattern = LogMaskDataEncodedPairStart + "(?:" + LogMaskDataEncodedPlainPair + "|("
+    + LogMaskDataEncodedName + ")(?:(=)(" + LogMaskDataEncodedValue + "))?+)";
+
+# a pair of LogMaskDataEncodedPairPattern that has a "=": the name and the value
+const LogMaskDataEncodedValuePairPattern = LogMaskDataEncodedPairStart + "(?:" + LogMaskDataEncodedPlainPair
+    + "|(" + LogMaskDataEncodedName + ")=(" + LogMaskDataEncodedValue + "))";
+
+# the most different pairs with an encoded name or value that log_mask_data() decodes; with more, every such pair
+# is masked (fails closed)
+const LogMaskDataEncodedPairMax = 256;
+
+# the most decoding passes of a pair in log_mask_data(); a name or a value still encoded after them is masked
+# (fails closed)
+const LogMaskDataDecodeMax = 8;
+
+# returns the decoded text of a form-encoded name or value for log_mask_data_encoded_pairs(): "+" is a space and a
+# percent-encoded byte is decoded, again until none is left, so that a text encoded more than once ("%253D") is
+# decoded too; returns NOTHING if it cannot be decoded, if it is not valid text, or if it is still encoded after
+# LogMaskDataDecodeMax passes (fails closed)
+*string sub log_mask_data_decode(string str) {
+    try {
+        for (int i = 0; i < LogMaskDataDecodeMax; ++i) {
+            if (str !~ /%[0-9a-f]{2}|\+/i) {
+                return str;
+            }
+            str = decode_url(replace(str, "+", " "));
+            # decode_url() refuses a result that is not valid UTF-8 itself (URL-ENCODING-ERROR); this keeps a text
+            # that is not valid out of the regular expressions here and in log_mask_data() whatever it does
+            if (!str.isEncodingValid()) {
+                return;
+            }
+        }
+        # still encoded after the last pass: not given; inside the try, as a regular expression throws on text that
+        # is not valid
+        return str !~ /%[0-9a-f]{2}|\+/i ? str : NOTHING;
+    } catch () {
+        # a text that cannot be decoded is not given
+        return;
+    }
+}
+
+# masks the pairs of a form-encoded text or of a query whose name or value is encoded ("%" or "+") and carries a
+# credential once decoded (qore#9192): a credential that is percent-encoded in the value of a pair whose name is not
+# sensitive ("note=token%3D...") is not found in the encoded text; each such pair is decoded and masked as a message,
+# and if the decoded pair is masked, its value is masked, with its name if the decoded name is masked alone; a name
+# without "=" and value (a parameter without a value, or a word in quotes or after a pair) is masked if it carries a
+# credential once decoded ("?token%3D..."); a pair whose name cannot be decoded is masked whole, and one whose value
+# cannot be decoded has its value masked; every encoded pair of a text with more than LogMaskDataEncodedPairMax
+# different encoded pairs is masked whole (fails closed)
+nothing sub log_mask_data_encoded_pairs(reference<string> msg) {
+    if (msg !~ /[%+]/) {
+        return;
+    }
+    # the pairs to mask, as "name=value", or "name" for a name without "=": True if the value is masked, False if the
+    # name and the value are masked
+    hash<string, bool> masked = {};
+    # the different pairs found
+    hash<string, bool> seen = {};
+    *list<*string> pairs = regex_extract(msg, LogMaskDataEncodedPairPattern, RE_Global);
+    for (int i = 0; i < pairs.size(); i += 3) {
+        string name = pairs[i] ?? "";
+        bool has_value = exists pairs[i + 1];
+        string value = pairs[i + 2] ?? "";
+        string pair = has_value ? name + "=" + value : name;
+        if (seen{pair}) {
+            continue;
+        }
+        seen{pair} = True;
+        if (seen.size() > LogMaskDataEncodedPairMax) {
+            # too many to decode: every pair with an encoded name or value is masked whole, with its name, and then
+            # every encoded name without a value
+            msg = regex_subst(msg, LogMaskDataEncodedValuePairPattern, "<masked>=<masked>", RE_Global);
+            msg = regex_subst(msg, LogMaskDataEncodedPairPattern, "<masked>", RE_Global);
+            return;
+        }
+        *string dname = log_mask_data_decode(name);
+        # a name that cannot be decoded or that carries a credential is masked with its value
+        if (!exists dname || log_mask_data_intern(dname, True) != dname) {
+            masked{pair} = False;
+            continue;
+        }
+        if (!has_value) {
+            continue;
+        }
+        *string dvalue = log_mask_data_decode(value);
+        if (!exists dvalue) {
+            masked{pair} = True;
+            continue;
+        }
+        string decoded = dname + "=" + dvalue;
+        if (log_mask_data_intern(decoded, True) != decoded) {
+            masked{pair} = True;
+        }
+    }
+    if (!masked) {
+        return;
+    }
+    # the pairs are matched literally: they cannot contain a backslash, so they cannot contain "\E"; the name of a pair
+    # whose value is masked is kept (\K); a pair matches only where its name or value ends, so that a pair that is the
+    # start of a longer one does not mask a part of it
+    list<string> values = ();
+    list<string> whole = ();
+    list<string> names = ();
+    foreach hash<auto> i in (masked.pairIterator()) {
+        int eq = i.key.find("=");
+        if (eq < 0) {
+            names += "\\Q" + i.key + "\\E(?!=|" + LogMaskDataEncodedNameMore + ")";
+            continue;
+        }
+        string name = i.key.substr(0, eq);
+        string value = i.key.substr(eq + 1);
+        if (i.value) {
+            values += "\\Q" + name + "\\E=\\K\\Q" + value + "\\E(?!" + LogMaskDataEncodedValueMore + ")";
+        } else {
+            whole += "\\Q" + name + "\\E=\\Q" + value + "\\E(?!" + LogMaskDataEncodedValueMore + ")";
+        }
+    }
+    log_mask_data_literal_pairs(\msg, whole, "<masked>=<masked>");
+    log_mask_data_literal_pairs(\msg, values, "<masked>");
+    log_mask_data_literal_pairs(\msg, names, "<masked>");
+}
+
+# replaces the given pairs of a form-encoded text or query in log_mask_data_encoded_pairs(), in batches of
+# LogMaskDataNameBatch
+nothing sub log_mask_data_literal_pairs(reference<string> msg, list<string> pairs, string replacement) {
+    for (int i = 0; i < pairs.size(); i += LogMaskDataNameBatch) {
+        msg = regex_subst(msg, LogMaskDataEncodedPairStart + "(?:"
+            + pairs[i..(i + LogMaskDataNameBatch - 1)].join("|") + ")", replacement, RE_Global);
+    }
+}
+
+# masks a message; see log_mask_data(); a decoded pair of a form-encoded text is masked with \a decoded set, so
+# that it is not decoded again
+string sub log_mask_data_intern(string msg, bool decoded = False) {
+    # INVARIANT: the time taken is linear in the size of the string: a quantifier is possessive or bounded, or a run
+    # that cannot match is skipped whole; the value shapes are masked whatever the names in the text
+
+    # PEM private keys: the key up to its end line, or up to the end of the string
+    msg =~ s/(-----BEGIN [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)(?!<masked>)[^-]*+(?:-(?!----END )[^-]*+)*+(?:-----END [A-Z0-9 ]*PRIVATE KEY(?: BLOCK)?-----)?/$1<masked>/g;
+    # the value of each part of a multipart text, from the empty line after its headers to the next boundary line;
+    # a line ends at a newline or at an escaped one ("\r\n" or "\n" in serialized text)
+    msg =~ s/(Content-Disposition:(?:[^\r\n\\]++|\\(?![rn]))*+(*SKIP)(?:(?:\r?\n|\\r\\n|\\n)(?!\r?\n|\\r\\n|\\n)(?:[^\r\n\\]++|\\(?![rn]))*+){0,16}+(?:\r?\n|\\r\\n|\\n)(?:\r?\n|\\r\\n|\\n))(?!<masked>)(?:[^\r\n\\]++|\\(?![rn])|(?:\r?\n|\\r\\n|\\n)(?!--))*+/$1<masked>/gi;
+
+    # the pairs of a form-encoded text or query whose decoded name or value carries a credential (qore#9192)
+    if (!decoded) {
+        log_mask_data_encoded_pairs(\msg);
+    }
+
+    # the values of pairs with a sensitive name; before the values of sensitive names, as the name of a pair can be
+    # a value with a sensitive name itself, as in {"key": "api_key", ...}
+    {
+        hash<string, bool> names = {};
+        foreach *string name in (regex_extract(msg, LogMaskDataPairNamePattern, RE_Global | RE_Caseless)) {
+            if (name && !exists names{name}) {
+                names{name} = log_is_sensitive_key(name);
+            }
+        }
+        # with many sensitive names, any name of a pair
+        string generic = "[^\"'\\\\<>\\[\\]{}\\r\\n]{1,128}";
+        # the value attribute of an XML element after its name, up to its matching closing quote (also on another
+        # line) or the end of the text; the rest of a start tag is scanned once: a start in it finds the same end
+        log_mask_data_names(\msg, names,
+            "(\\b(?:name|key|id|field|param|parameter|property)\\s*=\\s*\\\\*[\"'](?:",
+            ")\\\\*[\"'](?:[^<>v]++|\\Bv|v(?!alue\\s*+=\\s*+\\\\*[\"']))*+(*SKIP)\\bvalue\\s*+=\\s*+\\\\*([\"']))"
+            "(?!<masked>\\2)"
+            "(?:(?<=\")(?:[^\"\\\\]++|\\\\.)*+|(?<=')(?:[^'\\\\]++|\\\\.)*+)",
+            "$1<masked>", generic);
+        # the value attribute of an XML element before its name; a value not followed by the name is skipped whole
+        log_mask_data_names(\msg, names, "(\\bvalue\\s*=\\s*\\\\*([\"']))(?!<masked>\\2)"
+            "(?:(?<=\")(?:[^\"\\\\]++|\\\\.)*+|(?<=')(?:[^'\\\\]++|\\\\.)*+)(*SKIP)(?=\\\\*\\2[^<>]{0,512}?"
+            "\\b(?:name|key|id|field|param|parameter|property)\\s*=\\s*\\\\*[\"'](?:",
+            ")\\\\*[\"'])", "$1<masked>", generic);
+        # the text of an XML element that is not empty ("<x/>"), up to its end tag (also on another line) or the end of
+        # the text; the rest of a start tag is scanned once, as above
+        log_mask_data_names(\msg, names, "(\\b(?:name|key)\\s*=\\s*\\\\*[\"'](?:",
+            ")\\\\*[\"'][^<>]*+(*SKIP)>)(?<!\\/>)(?!<masked><\\/)(?:[^<]++|<(?!\\/))*+", "$1<masked>",
+            generic);
+        # the value after a name in serialized data
+        log_mask_data_names(\msg, names, "(\\b(?:name|key)\\\\*[\"']?\\s*[:=]\\s*\\\\*[\"'](?:",
+            ")\\\\*[\"']\\s*,\\s*\\\\*[\"']?(?:value|val|data)\\\\*[\"']?\\s*[:=]\\s*)" + LogMaskDataValuePattern,
+            "$1<masked>...", generic);
+        # the value before a name in serialized data
+        log_mask_data_names(\msg, names, "(\\b(?:value|val|data)\\\\*[\"']?\\s*[:=]\\s*)(?!\\\\*[\"']?<masked>)"
+            + LogMaskDataPairValuePattern + "(?=\\s*,\\s*\\\\*[\"']?(?:name|key)\\\\*[\"']?\\s*[:=]\\s*\\\\*[\"'](?:",
+            ")\\\\*[\"'])", "$1<masked>...", generic);
+        # the second element of a list
+        log_mask_data_names(\msg, names, "(\\[\\s*\\\\*[\"'](?:", ")\\\\*[\"']\\s*,\\s*)"
+            + LogMaskDataValuePattern,
+            "$1<masked>...", generic);
+    }
+
+    # the values of sensitive names: the names before a separator in the text are checked with
+    # log_is_sensitive_key(), so that the names masked here are those masked in hashes
+    {
+        hash<string, bool> names = {};
+        foreach *string name in (regex_extract(msg, LogMaskDataNamePattern, RE_Global)) {
+            if (name && !exists names{name}) {
+                names{name} = log_is_sensitive_key(name);
+            }
+        }
+        # a parameter of a URL query, of a path or of a connection string (after "?", "&" or ";") ends at the next
+        # parameter or at the end of the line, so that the other parameters stay readable; a value can hold a space,
+        # as in a decoded query or a connection string; a value in braces or quotes (ODBC and ADO.NET connection
+        # strings, where "}}" and a doubled quote are escapes) ends at its matching closing character followed by the
+        # end of the parameter, else at the end of the line; a value already masked is kept
+        log_mask_data_names(\msg, names, "([?&;](?:", ")=)" + LogMaskDataParamValuePattern, "$1<masked>",
+            "[\\w.-]++");
+        # any other value, after "=", ":" or ">", to the end of its line, unless it is in quotes
+        log_mask_data_names(\msg, names, "((?<![\\w.?&;-])(?<!<\\/)(?:",
+            ")[ \\t]*+\\\\*[\"']?\\s*+[=:>]++\\s*+)" + LogMaskDataValuePattern, "$1<masked>...", "[\\w.-]++");
+    }
+    # a value after "pass" or "password" and white space, as in the PASS command of FTP
+    # (a name followed by a separator was masked above)
+    msg = regex_subst(msg, "(pass(?:word)?\\s\\s*+)(?![=:>])" + LogMaskDataValuePattern, "$1<masked>...",
+        RE_Global | RE_Caseless);
+
+    # a credential in an error message that names it, as in "invalid client secret X", "Incorrect API key
+    # provided: X" or "token expired: X": a value of at least 8 characters with a letter and a digit, or one in
+    # quotes, after the name, an optional verb, an optional state and an optional colon; a key is a credential only
+    # with a qualifier (an API, secret, access, private or client key) or as "key is" or "key was", so that the
+    # identifiers of other keys ("lookup key id1234567") are kept
+    msg =~ s/\b((?:client[ \t]++secret|secret|(?:api|secret|access|private|client)[ \t]++key
+        |key(?=[ \t]++(?:is|was)\b)|token|password|passphrase)
+        (?:[ \t]++(?:provided|is|was|given|value|used))?+
+        (?:[ \t]++(?:wrong|invalid|incorrect|expired|revoked|rejected|unknown))?+(?:[ \t]*+:)?+[ \t]++)
+        (?:"(?!<masked>)[^"\r\n]++"|'(?!<masked>)[^'\r\n]++'
+        |(?=[^\s"',;]*?[0-9])(?=[^\s"',;]*?[A-Za-z])(?!<masked>)[^\s"',;]{8,}+)/$1<masked>/gix;
+
+    # the credentials of authorization schemes; a scheme with parameters is masked up to the end of the line
+    # without regard to case, as HTTP compares scheme names (RFC 9110 11.1); a state word whose value the phrase
+    # pass above has masked ("token expired: <masked>") is kept
+    msg =~ s/\b(basic|bearer|negotiate|ntlm|dpop|ssws|token|api-?key|sharedkey(?:lite)?|sharedaccesssignature
+        |googlelogin|sapisidhash)[ \t]++(?!<masked>(?:[\s"'<>,;\\]|$))
+        (?!(?:wrong|invalid|incorrect|expired|revoked|rejected|unknown)(?:[ \t]*+:)?+[ \t]++<masked>)
+        [^\s"',;\\]++/$1 <masked>/gix;
+    msg =~ s/\b((?:digest|hawk|oauth|mutual|hoba)[ \t]++(?=[\w-]+\s*=)|aws4-hmac-sha256[ \t]++
+        |aws[ \t]++(?=[a-z0-9]{16,}:)|signature[ \t]++(?=keyid\s*=))(?!<masked>(?:[\r\n]|$))[^\r\n]++/$1<masked>/gix;
+
+    # the password of a URL, masked up to the "@" also across a "/" and a ":", as a message can give a URL that
+    # parse_url() refuses (a raw "/" or "?" in a password, which Qore 2 accepted; qore#8827), and masking more than
+    # the password is harmless here; in two passes, so that the time taken is linear in the size of the string; it was
+    # quadratic, as each URL start scanned to the end of the password run (#8498)
+    # 1: a URL whose user part has no quote: a password run that does not end at "@" ends at white space, a quote or
+    # the end of the string, where a URL of this pass that starts in it cannot have a password end either, so the next
+    # attempt starts at the end of the run ((*SKIP))
+    msg =~ s/(:\/\/[^\/\s:@"']*+:)[^\s@"']++(*SKIP)@/$1<masked>@/g;
+    # 2: a URL whose user part has a quote (as "o'brien"): its user part and password run reach past the quote, which
+    # only the last URL start before it can, so the scans of successive attempts do not overlap, and need no skip
+    msg =~ s/(:\/\/[^\/\s:@"']*+["'][^\/\s:@]*+:)[^\s@"']++@/$1<masked>@/g;
+    # 3: user information without a password, which can be a token ("https://token@host/")
+    msg =~ s/(\/\/)[^\/?#\s<>"'@:\\]++(*SKIP)@/$1<masked>@/g;
+
+    # the password of a Qore datasource string (driver:user/password@db) up to its last "@", as Qore parses it; a URL
+    # ("scheme://") is not a datasource
+    msg =~ s/(?<![\w.+-])([A-Za-z][\w-]*+:(?!\/\/)[^\s\/:@"'(){}<>,;=\\]*+\/)[^\s"'\\@]*+(*SKIP)@(?:[^\s"'\\@]*+@)*+/$1<masked>@/g;
+
+    # every query, fragment and path parameter value of a URL with a scheme, keeping its name, as with
+    # log_mask_url(): a match starts at the first parameter of a URL, and each further match continues at the end of
+    # the one before it (\G), so that only the parameters of URLs are masked; a URL without a parameter is skipped
+    # whole ((*SKIP) after its run), so that a URL start inside the run is not scanned again: the time taken is linear
+    # (#9192)
+    msg =~ s/((?:\b[a-z][a-z0-9+.-]*+(*SKIP):(?:\\?\/){2}[^\s"'<>?#;]*+(*SKIP)[?#;]|\G[?&#;])
+        (?:[^=?&#;\s"'<>\\]*+=)?+)(?:<masked>|[^?&#;\s"'<>\\]*+)/$1<masked>/gix;
+
+    return log_mask_credential_shapes(msg);
+}
+
+# masks credentials of a known shape anywhere in the text, whatever their name, keeping their prefix: JSON web tokens
+# (a header and a payload that start with "eyJ", or the five parts of an encrypted token whose header starts with
+# "eyJ"), the API keys of OpenAI and Anthropic ("sk-"), Stripe ("sk_live_", "whsec_" and others), GitHub ("ghp_" and
+# others), GitLab ("glpat-"), Slack ("xoxb-", "xapp-" and others), Google ("AIza") and the access key IDs of AWS
+# ("AKIA", "ASIA"); a run is skipped whole when it is not one ((*SKIP)), so that the time taken is linear; see
+# log_mask_data() and log_mask_value(), which masks hash keys of these shapes
+string sub log_mask_credential_shapes(string msg) {
+    msg =~ s/\b(eyJ)[A-Za-z0-9_-]++(*SKIP)\.(?:eyJ[A-Za-z0-9_-]*+(?:\.[A-Za-z0-9_-]*+)?+
+        |[A-Za-z0-9_-]*+\.[A-Za-z0-9_-]++\.[A-Za-z0-9_-]++\.[A-Za-z0-9_-]++)/$1<masked>/gx;
+    msg =~ s/\b(sk-|(?:sk|rk|pk)_(?:live|test)_|whsec_|gh[pousr]_|github_pat_|glpat-|xox[abeoprs]-|xapp-)
+        [A-Za-z0-9_-]{16,}+/$1<masked>/gx;
+    msg =~ s/\b(AIza)[A-Za-z0-9_-]{30,}+|\b(A(?:KIA|SIA))[A-Z0-9]{16}(?![A-Za-z0-9])/$1$2<masked>/g;
+    return msg;
+}
+
+# masks the values of the sensitive names given in a message with a regular expression made from the prefix, the
+# names and the suffix, in batches; with more sensitive names than a few batches, the values of all names that match
+# the generic pattern are masked instead, so that the time taken stays linear in the size of the message; see
+# log_mask_data()
+nothing sub log_mask_data_names(reference<string> msg, hash<string, bool> names, string prefix, string suffix,
+        string replacement, string generic) {
+    list<string> sensitive = select keys names, names{$1};
+    if (!sensitive) {
+        return;
+    }
+    if (sensitive.size() > LogMaskDataNameBatch * 4) {
+        msg = regex_subst(msg, prefix + generic + suffix, replacement, RE_Global | RE_Caseless);
+        return;
+    }
+    for (int i = 0; i < sensitive.size(); i += LogMaskDataNameBatch) {
+        # the names are matched literally: they cannot contain a backslash, so they cannot contain "\E"
+        list<string> batch = map "\\Q" + $1 + "\\E", sensitive[i..(i + LogMaskDataNameBatch - 1)];
+        msg = regex_subst(msg, prefix + batch.join("|") + suffix, replacement, RE_Global | RE_Caseless);
+    }
+}
+
+#! Returns the masked path of a request target: its query values masked, decoded and masked as a log message
+/** The \c masked_path key of the request context of an HTTP server: the query values of the
+    target are masked (see @ref log_mask_url_query_values()), the target is URL-decoded (if it cannot be
+    decoded, it is kept encoded), and the result is masked with the mask of log messages of the server.  The mask code
+    can be user code, which can raise an exception for a path that it cannot process, or return a value that is not a
+    string; the request is not refused for it, and the path is not given unmasked (qore#6553): the result is then
+    \c "<masked: request path of N bytes>".
+
+    @param target the request target with its query values masked
+    @param mask_data the mask of log messages of the server; without one, @ref log_mask_data()
+
+    @return the masked path
+
+    @since Logger 1.3, as the implementation of \c http_mask_request_path() of the \c HttpServerUtil module
+*/
+public string sub log_mask_request_path(string target, *code mask_data) {
+    string path = target;
+    try {
+        path = decode_url(path);
+    } catch () {
+        # kept encoded: request validation happens on the handler-visible path
+    }
+    try {
+        # a result of mask code that is not a string fails here, inside the try: the path is never given unmasked
+        string rv = mask_data ? mask_data(path) : log_mask_data(path);
+        return rv;
+    } catch () {
+        return sprintf("<masked: request path of %d bytes>", path.size());
+    }
+}
+
+#! returns @ref True if the value of a key with the given name must not be logged
+/** The rule fails closed: a name that can name a credential is sensitive, and only names that describe other data
+    are excepted.  Without regard to case, a key is sensitive if:
+    - it contains \c secret, \c credential, \c cookie, \c authoriz, \c bearer, \c jwt, \c signature,
+      \c assertion, \c verifier, \c sensitive, \c saml or \c mnemonic, or one of \c password, \c passwd,
+      \c passphrase, \c passcode, \c api_key, \c private_key, \c priv_key, \c master_key, \c app_key,
+      \c access_key, \c signing_key, \c encryption_key, \c decryption_key, \c wrapping_key, \c session_id,
+      \c sess_id, \c session_key, \c session_token, \c access_token, \c refresh_token, \c id_token,
+      \c auth_token, \c api_token, \c bearer_token, \c client_token, \c personal_token, \c security_token,
+      \c otp_seed, \c totp_seed, \c hotp_seed, \c mfa_seed, \c wallet_seed, \c recovery_seed, \c seed_phrase,
+      \c conn_str, \c connection_string, \c database_url, \c db_url, \c jdbc_url or \c odbc_url with or without a
+      \c "-", \c "_", \c "." or space between their words, such as \c clientSecretValue, \c SecretAccessKey,
+      \c accessKey, \c x-api-key, \c client_assertion, \c code_verifier, \c jsessionid, \c Set-Cookie,
+      \c pass_phrase, \c privkey, \c connstr and \c SAMLResponse
+    - one of its words (split at \c "-", \c "_", \c ".", spaces and the case changes of camel case, with any final
+      \c "s" and digits removed) is \c pass, \c pwd, \c pw, \c token, \c auth, \c key, \c sig, \c otp, \c totp,
+      \c hotp, \c hmac, \c pin, \c cred, \c creds, \c dsn, \c session or \c sid, and every word after it, if
+      any, describes the form of a value (such as \c value, \c data, \c id, \c b64, \c hex, \c header or
+      \c param), such as \c tokens,
+      \c refresh_token, \c Ocp-Apim-Subscription-Key, \c private_key_id, \c sig, \c otp and \c db_pw; except:
+      - \c key after a word that names a key of data (\c public, \c primary, \c foreign, \c partition, \c sort,
+        \c object, \c cache, \c routing, \c row, \c range, \c lookup, \c group, \c index, \c unique, \c composite,
+        \c natural, \c surrogate, \c map, \c shard, \c cluster, \c dedup, \c message or \c record), such as
+        \c public_key or \c partition_key
+      - \c tokens after a word that names a count of tokens (such as \c max, \c total, \c prompt, \c completion,
+        \c input, \c output or \c reasoning), and \c token after \c max, \c min or \c num before a word of the
+        form of a value, such as \c max_tokens, \c maxOutputTokens and \c max_token_id
+    - its last word is \c code and it is the only word or follows a word that names a kind of credential code
+      (such as \c auth, \c oauth, \c device, \c verification, \c recovery or \c otp), such as \c code and
+      \c auth_code; with the same words of the form of a value after it
+    - its last word ends in \c pass, \c pwd, \c token or \c auth, also with a final \c "s" or digits, such as
+      \c mytoken, \c oauth2 and \c dbpass, except a count of tokens as above
+    - it ends in \c pass, \c password, \c passwd, \c passphrase, \c pwd, \c secret, \c token, \c apikey,
+      \c api_key, \c api-key, \c authorization, \c cookie, \c credential, \c credentials, \c privatekey,
+      \c private_key, \c private-key, \c bearer, \c jwt, \c auth, \c sensitive or \c sensitive_data in any mix
+      of case (the names that HttpServerUtil 1.6 took as sensitive), such as \c ToKeN, \c tOKEN and \c max_token
+
+    Names like \c max_tokens, \c token_type, \c passenger, \c author, \c public_key and \c status_code describe data
+    and are not sensitive.
+
+    Known over-masking: the name \c key alone is sensitive (it can name an API key), so the value of a key named
+    \c key is masked also when it names data, as \c "status" in \c <tt>{"key": "status", "value": 1}</tt>; and
+    \c pin, \c sig and \c auth are sensitive also where they name other data.
+
+    Masking too much in a log message is harmless; a credential in a log file has to be treated as compromised.
+
+    @param key the key or header name
+
+    @return @ref True if the value of the key must not be logged
+
+    @note this function does not throw exceptions for any value of \a key
+
+    @since Logger 1.3, as the implementation of \c http_is_sensitive_key() of the \c HttpServerUtil module
+*/
+public bool sub log_is_sensitive_key(string key) {
+    try {
+        return log_is_sensitive_key_intern(key);
+    } catch () {
+        # a name that cannot be checked is taken as sensitive
+        return True;
+    }
+}
+
+# the words of a key name that name a credential, unless a word that does not describe the form of a value follows
+# them; see log_is_sensitive_key()
+const LogSensitiveKeyWords = {
+    "pass": True, "pwd": True, "pw": True, "token": True, "auth": True, "key": True, "sig": True, "otp": True,
+    "totp": True, "hotp": True, "hmac": True, "pin": True, "cred": True, "creds": True, "dsn": True, "session": True,
+    "sid": True,
+};
+
+# the words after a sensitive word of a key name that describe the form of its value; see log_is_sensitive_key()
+const LogSensitiveKeyValueWords = {
+    "value": True, "val": True, "data": True, "str": True, "string": True, "text": True, "b64": True,
+    "base64": True, "hex": True, "raw": True, "enc": True, "encoded": True, "encrypted": True, "header": True,
+    "hdr": True, "param": True, "parameter": True, "field": True, "id": True, "list": True, "plain": True,
+    "cleartext": True, "byte": True, "json": True, "input": True, "hash": True, "content": True, "secret": True,
+};
+
+# the words before "key" that name a key of data, not a credential; see log_is_sensitive_key()
+const LogDataKeyWords = {
+    "public": True, "primary": True, "foreign": True, "partition": True, "sort": True, "object": True,
+    "cache": True, "routing": True, "row": True, "range": True, "lookup": True, "group": True, "index": True,
+    "unique": True, "composite": True, "natural": True, "surrogate": True, "map": True, "shard": True,
+    "cluster": True, "dedup": True, "message": True, "record": True,
+};
+
+# the words before "tokens" that name a count of tokens; see log_is_sensitive_key()
+const LogTokenCountWords = {
+    "max": True, "min": True, "num": True, "total": True, "prompt": True, "completion": True, "input": True,
+    "output": True, "cached": True, "cache": True, "reasoning": True, "remaining": True, "used": True,
+    "audio": True, "text": True, "image": True, "thought": True, "candidate": True, "tool": True, "context": True,
+    "accepted": True, "rejected": True, "prediction": True,
+};
+
+# the words before "code" that name a kind of credential code; see log_is_sensitive_key()
+const LogCredentialCodeWords = {
+    "auth": True, "authorization": True, "oauth": True, "device": True, "user": True, "verification": True,
+    "verify": True, "otp": True, "mfa": True, "totp": True, "recovery": True, "backup": True, "reset": True,
+    "security": True, "access": True, "confirmation": True, "confirm": True, "pairing": True, "activation": True,
+    "sms": True, "login": True, "signin": True, "invite": True, "invitation": True, "time": True, "magic": True,
+    "one": True, "pass": True, "secret": True, "grant": True, "pin": True,
+};
+
+# returns True if a key name is sensitive; see log_is_sensitive_key()
+bool sub log_is_sensitive_key_intern(string key) {
+    # the bytes of a name that is not valid text are taken as ISO-8859-1, in which each byte is a character
+    if (!key.isEncodingValid()) {
+        key = force_encoding(key, "ISO-8859-1");
+    }
+    # INVARIANT: keep the stems in step with the documentation of log_is_sensitive_key()
+    if (key =~ /pass[-_. ]?(?:word|wd|phrase|code)|secret|credential|cookie|authoriz|bearer|jwt|signature
+            |assertion|verifier|sensitive|saml|mnemonic
+            |(?:api|private|priv|master|app|access|signing|encryption|decryption|wrapping)[-_. ]?key
+            |sess(?:ion)?[-_. ]?(?:id|key|token)
+            |(?:access|refresh|id|auth|api|bearer|client|personal|security)[-_. ]?token
+            |(?:otp|totp|hotp|mfa|wallet|recovery)[-_. ]?seed|seed[-_. ]?phrase
+            |conn(?:ection)?[-_. ]?str(?:ing)?|(?:database|db|jdbc|odbc)[-_. ]?ur[il]/ix) {
+        return True;
+    }
+    # a name that ends in a stem that HttpServerUtil 1.6 took as sensitive, without regard to case: the words below are
+    # split at the case changes of camel case, so that a name in an irregular mixed case ("ToKeN") would not be found
+    # in them (qore#9192)
+    if (key =~ /(?:pass(?:word|wd|phrase)?|pwd|secret|token|api[-_]?key|authorization|cookie|credentials?
+            |private[-_]?key|bearer|jwt|auth|sensitive(?:_data)?)$/ix) {
+        return True;
+    }
+    # the words of the name, in lower case: a run of lower-case letters and digits with an optional capital first
+    # letter, or a run of capitals that does not start a capitalized word
+    list<string> words = map $1.lwr(), (regex_extract(key, "([A-Z]?[a-z0-9]+|[A-Z]+(?![a-z]))", RE_Global) ?? ());
+    int count = words.size();
+    if (!count) {
+        return False;
+    }
+    for (int i = 0; i < count; ++i) {
+        # a word is compared without its digits and a final "s" (as in "tokens" or "key2")
+        string word = log_sensitive_key_word(words[i]);
+        bool code;
+        if (!LogSensitiveKeyWords{word}) {
+            if (word != "code" || (count > 1
+                    && (!i || !LogCredentialCodeWords{log_sensitive_key_word(words[i - 1])}))) {
+                continue;
+            }
+            code = True;
+        }
+        # every word after it must describe the form of a value
+        bool value_form = True;
+        for (int j = i + 1; j < count; ++j) {
+            if (!LogSensitiveKeyValueWords{log_sensitive_key_word(words[j])}) {
+                value_form = False;
+                break;
+            }
+        }
+        if (!value_form) {
+            continue;
+        }
+        if (!code && i) {
+            string prev = log_sensitive_key_word(words[i - 1]);
+            if (word == "key" && LogDataKeyWords{prev}) {
+                continue;
+            }
+            if (word == "token" && (words[i] =~ /s$/ ? LogTokenCountWords{prev} : (prev == "max" || prev == "min"
+                    || prev == "num"))) {
+                continue;
+            }
+        }
+        return True;
+    }
+    # the last word ends in a stem, as in "mytoken", "oauth2" or "dbpass"; a count of tokens is not sensitive
+    string last = words[count - 1];
+    if (last =~ /(?:pass|pwd|token|auth)s?[0-9]*$/) {
+        if (last =~ /tokens[0-9]*$/ && (count > 1 && LogTokenCountWords{log_sensitive_key_word(words[count - 2])}
+                || last =~ /^(?:max|min|num|total|prompt|completion|input|output|cached|reasoning)tokens/)) {
+            return False;
+        }
+        return True;
+    }
+    return False;
+}
+
+# returns a word of a key name as it is compared: without its digits and a final "s"
+string sub log_sensitive_key_word(string word) {
+    # digits are removed only at the end, as in "key2" or "oauth2"
+    word =~ s/[0-9]+$//;
+    if (word.size() >= 3 && word =~ /s$/ && word !~ /ss$/) {
+        word = word.substr(0, -1);
+    }
+    return word;
+}
+
+#! returns a copy of a value that is safe to log
+/** INVARIANT: request and response data, including headers, are logged only through this function or
+    @ref log_mask_data(), and a serialized body is never logged when the value it was made from can be logged instead:
+    masking a serialized body depends on its format, and a value that is not masked there is written out in the log.
+
+    @par Example:
+    @code{.py}
+logger.debug("request args: %y", log_mask_value(args));
+    @endcode
+
+    @param value the value to mask; hashes and lists are processed at any depth
+
+    @return a copy of the value where:
+    - the value of each key for which @ref log_is_sensitive_key() returns @ref True is \c "<masked>"
+    - a string value (or each string of a list value) of a key that names a header carrying a URL, without regard to
+      case \c Location, \c Content-Location, \c Refresh, \c Link, \c Referer or \c Destination, is also processed
+      with @ref log_mask_url(), as the URL of a redirect or a link can carry a credential in any query parameter,
+      such as the signature of a presigned download URL or an OAuth authorization code; this applies to a key with
+      such a name at any depth, also in a request or response body.  Before that, the user information of the URL
+      (an absolute URL or a network-path reference) of a \c Location, \c Content-Location, \c Referer or
+      \c Destination value, of the URL after \c url= of a \c Refresh value and of each URL in angle brackets of a
+      \c Link value is replaced whole by \c "<masked>@", after its password is found with
+      @ref Qore::get_masked_url() "get_masked_url()" as a URL parser finds it, so that a password with white space,
+      a quote, an angle bracket or \c "@#" is masked whole (a URL that it cannot parse is given as \c "<masked>";
+      after the first 64 URLs of a \c Link value, the rest is given as \c "<masked>")
+    - a string value of a key that names a request target, without regard to case \c path, \c orig_path,
+      \c raw_path or \c masked_path (as in a request header or context hash, where \c url.path is one too), is also
+      processed with @ref log_mask_url_query_values() with \a query_mode and \a query_names, as its query can
+      carry credentials; this applies to a key with such a name at any depth
+    - in a hash with a \c query_log_mask key (the request context of an HTTP server), its
+      masking applies to the request targets in the hash where it is stricter: its mode if it masks every value, and
+      its \c names, which always apply; a masking that cannot be read masks every query value
+    - strings are processed with @ref log_mask_data(), as they can be serialized data; one that cannot be processed
+      is replaced by a message giving its size
+    - binary values are replaced by a message giving their size, as the bytes of a credential are not hidden by being
+      logged in hexadecimal
+    - the value of a pair with a sensitive name is \c "<masked>": the \c value, \c values, \c val, \c data or
+      \c content key of a hash with a \c name, \c key, \c field, \c param, \c parameter, \c property, \c header
+      or \c attribute key (without regard to case) whose string value is sensitive (as
+      <tt>{"name": "password", "value": "..."}</tt>), and the second element of a list of two elements whose first is
+      a sensitive name (as <tt>("password", "...")</tt>), whose first element is masked as any other value
+    - hashes and lists more than 32 levels deep are replaced by a message
+    - an object is replaced by a message giving its class, as its members can hold credentials
+    - a key that is not valid text is replaced by a message, and its value is \c "<masked>"; a pair whose name is not
+      valid text is taken as a pair with a sensitive name
+    - a key in the shape of a credential (see @ref log_mask_data()), such as \c sk-..., is masked as in
+      @ref log_mask_data() (\c "sk-<masked>"), and its value is \c "<masked>"
+
+    It fails closed: a value that cannot be masked is replaced by \c "<masked: ...>" with the description of
+    @ref log_get_value_summary()
+
+    @param query_mode how the query values of a request target are masked (see @ref log_mask_url_query_values())
+    @param query_names further query parameter names whose values are masked with
+    @ref LogQueryMasking::NameMasked, beside the defaults
+
+    @note this function does not throw exceptions for any value of \a value
+
+    @since Logger 1.3, as the implementation of \c http_mask_value() of the \c HttpServerUtil module
+*/
+public auto sub log_mask_value(auto value, LogQueryMasking query_mode = LogQueryMasking::NameMasked,
+        *softlist<string> query_names) {
+    try {
+        return log_mask_value_intern(value, 0, LogUrlKeyKind::None, False, query_mode,
+            log_query_param_cmp_names(query_names));
+    } catch () {
+        # fails closed: a value that cannot be masked is described without its data
+        return sprintf("<masked: %s>", log_get_value_summary(value));
+    }
+}
+
+#! returns the string of an exception for a log, as with @ref Util::get_exception_string() "get_exception_string()", with its credentials masked
+/** The description and the argument of an exception, such as the response headers and body that an HTTP or REST
+    client gives in the argument of an error, are masked as with @ref log_mask_value() before the string is made
+
+    @par Example:
+    @code{.py}
+logger.error("%s", log_get_masked_exception_string(ex));
+    @endcode
+
+    @param ex the exception
+
+    @return the string of the exception with its credentials masked; if it cannot be made, a string with the error
+    code of the exception only
+
+    @note this function does not throw exceptions for any value of \a ex
+
+    @since Logger 1.3, as the implementation of \c http_get_masked_exception_string() of the \c HttpServerUtil module
+*/
+public string sub log_get_masked_exception_string(hash<auto> ex) {
+    try {
+        return get_exception_string(log_mask_value(ex));
+    } catch () {
+        return sprintf("<masked exception: %s>", ex.err.typeCode() == NT_STRING ? log_mask_data(ex.err) : "unknown");
+    }
+}
+
+#! returns the description of an exception for a log, with its credentials masked
+/** For a log message that gives the error code and the description of an exception, such as the error of a request
+    to a service, whose description can hold a URL with a query, a request header or a response body: a description
+    that is a string is masked as with @ref log_mask_data(); a description of another type is given as with the
+    \c "%y" format, masked as with @ref log_mask_value() and @ref log_mask_data(); no description gives an empty
+    string
+
+    @par Example:
+    @code{.py}
+logger.error("cannot read the record: %s: %s", ex.err, log_get_masked_exception_desc(ex));
+    @endcode
+
+    @param ex the exception
+
+    @return the description of the exception with its credentials masked; if it cannot be made,
+    \c "<masked>"
+
+    @note this function does not throw exceptions for any value of \a ex
+
+    @see @ref log_get_masked_exception_string() for the whole exception, with its argument and location
+
+    @since Logger 1.3
+*/
+public string sub log_get_masked_exception_desc(hash<auto> ex) {
+    try {
+        # an exception can be a hashdecl instance without a description key (qore#9047)
+        auto desc = ex.hasKey("desc") ? ex.desc : NOTHING;
+        switch (desc.typeCode()) {
+            case NT_NOTHING:
+                return "";
+            case NT_STRING:
+                return log_mask_data(desc);
+        }
+        return log_mask_data(sprintf("%y", log_mask_value(desc)));
+    } catch () {
+        return "<masked>";
+    }
+}
+
+#! returns a masked excerpt of a value of any size, for a log or an exception text
+/** The value is cut down to an excerpt of a size that does not depend on the size of the value: at most 20 elements
+    of each hash and list and at most 100 in all, and the first 1024 characters of each string and key name; binary
+    data of more than 100 bytes and an object are described; the excerpt is masked with @ref log_mask_value(), and
+    then each string of the result is cut to its first 100 characters, as with
+    @ref Logger::LoggerUtil::getArgSummary() "LoggerUtil::getArgSummary()"; a string is masked before it is cut to
+    100 characters, so that a credential at the end of the excerpt is masked whole.  The time taken does not depend on
+    the size of the value, so that it can be used where a peer gives the value, such as the body of a message that
+    cannot be handled, also where it is not logged.
+
+    A hash that is a pair with a sensitive name (see @ref log_mask_value()) is found before it is cut, so its value
+    is masked also when the cut drops its name; the name keys are compared without regard to case.  This check fails
+    closed to bound its work: in a hash of more than 256 keys, or with a name of more than 256 characters, the value
+    keys (\c value, \c values, \c val, \c data and \c content) are masked.
+
+    @par Example:
+    @code{.py}
+logger.error("cannot handle message %y", log_get_masked_excerpt(buf));
+    @endcode
+
+    @param value the value
+
+    @return the masked excerpt of the value; if it cannot be made, the description of
+    @ref log_get_value_summary()
+
+    @note this function does not throw exceptions for any value of \a value
+
+    @since Logger 1.3, as the implementation of \c http_get_masked_excerpt() of the \c HttpServerUtil module
+*/
+public auto sub log_get_masked_excerpt(auto value) {
+    try {
+        int budget = LogExcerptMaxElements;
+        auto masked = log_mask_value(log_get_excerpt(value, \budget, LogExcerptMaskSize,
+            LoggerUtil::MaxSummaryElements));
+        # the masked excerpt has at most LogExcerptMaxElements elements, with the messages of omitted elements
+        budget = LogExcerptMaxElements * 2;
+        return log_get_excerpt(masked, \budget, LoggerUtil::MaxSummaryLogStringSize, LogExcerptMaxElements * 2);
+    } catch () {
+        return log_get_value_summary(value);
+    }
+}
+
+# the most elements of all hashes and lists in an excerpt; see log_get_masked_excerpt()
+const LogExcerptMaxElements = 100;
+# the size of each string of an excerpt that is masked; see log_get_masked_excerpt()
+const LogExcerptMaskSize = 1024;
+
+# returns an excerpt of a value: strings and key names cut to the given size, at most the given number of elements of
+# each hash and list and the budget in all; see log_get_masked_excerpt()
+auto sub log_get_excerpt(auto v, reference<int> budget, int max_string, int max_elements) {
+    switch (v.typeCode()) {
+        case NT_STRING:
+            return v.size() > max_string ? v.substr(0, max_string) + "..." : v;
+        case NT_BINARY:
+            return v.size() > LoggerUtil::MaxSummaryLogStringSize ? sprintf("binary data (%d bytes)", v.size()) : v;
+        case NT_OBJECT:
+            return sprintf("%s object", get_class_name(v));
+        case NT_HASH: {
+            hash<auto> rv = {};
+            int count = 0;
+            # a pair is found in the whole hash, before it is cut: the cut can drop its name
+            bool pair = log_is_sensitive_pair_quick(v);
+            foreach hash<auto> i in (v.pairIterator()) {
+                if (count == max_elements || budget <= 0) {
+                    rv."_info_" = sprintf("%d hash keys omitted", v.size() - count);
+                    break;
+                }
+                ++count;
+                --budget;
+                rv{log_get_excerpt(i.key, \budget, max_string, max_elements)}
+                    = (pair && log_is_pair_value_key(i.key))
+                    ? "<masked>"
+                    : log_get_excerpt(i.value, \budget, max_string, max_elements);
+            }
+            return rv;
+        }
+        case NT_LIST: {
+            list<auto> rv = ();
+            int count = 0;
+            foreach auto e in (v) {
+                if (count == max_elements || budget <= 0) {
+                    push rv, sprintf("remaining %d elements omitted", v.size() - count);
+                    break;
+                }
+                ++count;
+                --budget;
+                push rv, log_get_excerpt(e, \budget, max_string, max_elements);
+            }
+            return rv;
+        }
+    }
+    return v;
+}
+
+# returns True if a key name can be logged by log_get_value_summary(): a short identifier that has no shape of a
+# credential, as a credential can be the key of a map (an API key mapped to its account); see log_get_value_summary()
+bool sub log_is_loggable_key_name(string key) {
+    if (!key.isEncodingValid() || key !~ /^[A-Za-z_$@][A-Za-z0-9_.$@:-]{0,31}$/) {
+        return False;
+    }
+    # INVARIANT: keep in step with the documentation of log_get_value_summary()
+    # a run of 6 digits, a run of 16 letters, digits, "_" and "-" with a digit and a letter, the prefixes of API keys
+    # and tokens, a JWT
+    return key !~ /[0-9]{6}|(?<![A-Za-z0-9_-])(?=[A-Za-z0-9_-]{16})(?=[A-Za-z_-]*+[0-9])(?=[0-9_-]*+[A-Za-z])
+        |^(?:sk|rk)-|^(?:sk|pk|rk)_(?:live|test)_
+        |^(?:ghp|gho|ghu|ghs|ghr|github_pat|glpat|xox[abeoprs]|hf|npm|shp(?:at|ss|ca|pa)|whsec)_|^xox[abeoprs]-
+        |^(?:AKIA|ASIA|AGPA|AIDA|AROA)[A-Z0-9]{8}|^AIza|^eyJ/x;
+}
+
+#! returns a description of a value that gives its shape and no data, for logs that need no data
+/** A value that is only data, such as the arguments of a tool call or the body of a request to a service, can hold a
+    credential in any form; such a value is logged without its data, so that no form is missed:
+    - a hash gives the number and the names of its keys; as a credential can be the key of a map (an API key mapped
+      to its account), a key name is given only if it is a short identifier without the shape of a credential: at
+      most 32 characters, a letter, \c "_", \c "$" or \c "@" followed by letters, digits, \c "_", \c "-", \c ".",
+      \c "$", \c "@" or \c ":", without a run of 6 digits or a run of 16 or more letters, digits, \c "_" and
+      \c "-" with a digit and a letter (as \c abcd1234-efgh5678), and
+      without the prefix of an API key or a token (such as \c "sk-", \c "ghp_", \c "xoxb-", \c "AKIA" or the
+      \c "eyJ" of a JWT); any other name is given as \c "<key of N bytes>"; at most 32 names are given
+    - a list gives the number of its elements
+    - a string and binary data give their size in bytes
+    - any other value gives its type alone, such as \c "int" or \c "date"
+    - no value gives \c "no value"
+
+    @par Example:
+    @code{.py}
+# "hash of 2 keys: (name, password)"
+string str = log_get_value_summary({"name": "x", "password": "y"});
+logger.debug("REST POST %y body: %s", log_mask_url(path), log_get_value_summary(body));
+    @endcode
+
+    @param value the value to describe
+
+    @return a description of the value that holds none of its data
+
+    @note this function does not throw exceptions for any value of \a value
+
+    @see @ref log_mask_value() to log data with its credentials masked
+
+    @since Logger 1.3, as the implementation of \c http_get_value_summary() of the \c HttpServerUtil module
+*/
+public string sub log_get_value_summary(auto value) {
+    switch (value.typeCode()) {
+        case NT_NOTHING:
+            return "no value";
+        case NT_HASH: {
+            int count = value.size();
+            list<string> names = ();
+            foreach string key in (keys value) {
+                if (names.size() == 32) {
+                    push names, "...";
+                    break;
+                }
+                push names, log_is_loggable_key_name(key) ? key : sprintf("<key of %d bytes>", key.size());
+            }
+            return sprintf("hash of %d key%s%s", count, count == 1 ? "" : "s",
+                count ? ": (" + names.join(", ") + ")" : "");
+        }
+        case NT_LIST:
+            return sprintf("list of %d element%s", value.size(), value.size() == 1 ? "" : "s");
+        case NT_STRING:
+            return sprintf("string of %d byte%s", value.size(), value.size() == 1 ? "" : "s");
+        case NT_BINARY:
+            return sprintf("binary of %d byte%s", value.size(), value.size() == 1 ? "" : "s");
+    }
+    return value.type();
+}
+
+#! returns a copy of a string with the credentials that URLs in it can carry masked
+/** Every query, fragment and path parameter (such as \c ";jsessionid=...") value of each URL in the string is
+    replaced by \c "<masked>", keeping the parameter names, and the user information of a URL (\c "user:password@" or
+    \c "token@"), also of a network-path reference (\c "//user:password@host/..."), is replaced by \c "<masked>@".
+    A value ends at the next \c "&", \c "#", \c ";", white space, double quote or \c ">" other than one ending
+    \c "<masked>" in the value, such as the masked user information of a URL in the value (it can contain \c "/" and
+    \c "?", so the rest of a URL after a path parameter is masked with its value), and user information at white
+    space, a double quote, an angle bracket or the end of the authority; such a character in a malformed URL can end
+    the masking early.  The value of a URL-bearing header such as \c Location cannot be masked by the names of its
+    query parameters, as any of them can be a credential (the signature of a presigned URL, an OAuth authorization
+    code or state, a session ID).
+
+    @par Example:
+    @code{.py}
+# "https://x.invalid/inv.pdf?X-Amz-Signature=<masked>&page=<masked>"
+string str = log_mask_url("https://x.invalid/inv.pdf?X-Amz-Signature=SIG&page=2");
+    @endcode
+
+    @param str the string to mask, a URL or a header value with URLs, such as a \c Link or \c Refresh header
+
+    @return a copy of the string with the values of all query, fragment and path parameters and any user
+    information masked; a string with invalid UTF-8, or one that the regular expression engine cannot process (a
+    string of millions of \c "<masked>" tokens), is replaced by a message giving its size
+
+    @note this function does not throw exceptions for any value of \a str
+
+    @see log_mask_value()
+
+    @since Logger 1.3, as the implementation of \c http_mask_url() of the \c HttpServerUtil module
+*/
+public string sub log_mask_url(string str) {
+    # a string that is not valid in its encoding cannot be matched, so it cannot be masked; it is not given
+    if (!str.isEncodingValid()) {
+        return sprintf("<masked: invalid string of %d bytes>", str.size());
+    }
+    # INVARIANT: the time taken is linear in the size of the string, which a client can make as large as a header
+    # allows: no run of a class can cross a character where another match can start, and a run that can backtrack
+    # ends at the next "/"
+    int size = str.size();
+    try {
+        # the user information of a URL, also of a network-path reference (//user:password@host), up to the last "@"
+        # before the end of the authority, as a password can have an unescaped "@", "&" or ";"; a URL ends at white
+        # space, a double quote or an angle bracket (as in a Link header); this runs first, as a parameter would start
+        # inside user information with "&" or ";"
+        str =~ s/(\/\/)[^\/?#\s<>"]*@/$1<masked>@/g;
+        # every value of a query, a fragment or a path parameter (;jsessionid=...), keeping its name; a name cannot
+        # contain a character that starts a parameter, so a match cannot scan past the start of another one; an empty
+        # value and a value already masked are kept; a value continues over the ">" of the "<masked>" of user
+        # information, so that a URL in a value is masked whole; the group repeats only at such a ">", as each
+        # repetition counts against the match limit of PCRE2 without JIT, which a value of some MB would otherwise
+        # exceed; a string with millions of them can still exceed it: such a string is not given
+        str =~ s/([?&#;])((?:[^=?&#;\s<>"]*+=)?+)(?!<masked>(?:[&#;\s">]|$))(?=[^&#;\s">])[^&#;\s">]*+(?:(?<=<masked)>[^&#;\s">]*+)*+/$1$2<masked>/g;
+    } catch () {
+        return sprintf("<masked: string of %d bytes>", size);
+    }
+    return str;
+}
+
+# returns True if a hash names a value with a sensitive name, as {"name": "password", "value": "..."}; see
+# log_mask_value()
+bool sub log_is_sensitive_pair(hash<auto> h) {
+    foreach hash<auto> item in (h.pairIterator()) {
+        # a key that is not valid text is not a name key; a name that is not valid text is sensitive (fails closed)
+        if (item.key.isEncodingValid() && item.key =~ /^(?:name|key|field|param|parameter|property|header|attribute)$/i
+                && item.value.typeCode() == NT_STRING
+                && (!item.value.isEncodingValid() || log_is_sensitive_key(item.value))) {
+            return True;
+        }
+    }
+    return False;
+}
+
+# the most keys of a hash that log_is_sensitive_pair_quick() checks; see log_get_masked_excerpt()
+const LogPairQuickMaxKeys = 256;
+
+# the most characters of a pair name that log_is_sensitive_pair_quick() checks
+const LogPairQuickMaxName = 256;
+
+# returns True if a hash names a value with a sensitive name, as log_is_sensitive_pair(), with work bounded whatever
+# the size of the hash and of its values, failing closed: a hash with more than LogPairQuickMaxKeys keys, and a name
+# longer than LogPairQuickMaxName characters, are taken as sensitive pairs; see log_get_masked_excerpt()
+bool sub log_is_sensitive_pair_quick(hash<auto> h) {
+    if (h.size() > LogPairQuickMaxKeys) {
+        return True;
+    }
+    foreach string key in (keys h) {
+        # the longest key of a pair name has 9 characters
+        if (key.size() > 9 || !key.isEncodingValid()
+                || key !~ /^(?:name|key|field|param|parameter|property|header|attribute)$/i) {
+            continue;
+        }
+        auto name = h{key};
+        if (name.typeCode() == NT_STRING && (name.size() > LogPairQuickMaxName || !name.isEncodingValid()
+                || log_is_sensitive_key(name))) {
+            return True;
+        }
+    }
+    return False;
+}
+
+# returns True if a key holds the value of a pair; see log_is_sensitive_pair()
+bool sub log_is_pair_value_key(string key) {
+    return key =~ /^(?:value|values|val|data|content)$/i;
+}
+
+# the kind of value of a URL-bearing header; see log_url_key_kind() and log_mask_value()
+enum LogUrlKeyKind : int {
+    # not the value of a URL-bearing header
+    None = 0,
+    # a single URL: Location, Content-Location, Referer or Destination
+    Single = 1,
+    # "<delay>; url=<URL>": Refresh
+    Refresh = 2,
+    # "<URL>; <params>, <URL>; ...": Link
+    Link = 3,
+}
+
+# the most URLs of a Link header value whose user information log_premask_link_urls() masks with get_masked_url();
+# the rest of a value with more is masked whole
+const LogLinkMaxUrls = 64;
+
+# returns the kind of a key that names a header whose value can hold a URL with credentials; see log_mask_value()
+LogUrlKeyKind sub log_url_key_kind(string key) {
+    if (key =~ /^(?:location|content-location|referer|destination)$/i) {
+        return LogUrlKeyKind::Single;
+    }
+    if (key =~ /^refresh$/i) {
+        return LogUrlKeyKind::Refresh;
+    }
+    if (key =~ /^link$/i) {
+        return LogUrlKeyKind::Link;
+    }
+    return LogUrlKeyKind::None;
+}
+
+# masks the password of a single absolute URL or network-path reference with get_masked_url(), which finds the end
+# of the user information as a URL parser does (a password can hold white space, quotes, angle brackets, "@" and
+# "#"), then masks the user information whole as "<masked>@", as log_mask_url() gives it; any other string is
+# returned unchanged; the caller processes the result with log_mask_url() (qore#8885)
+string sub log_premask_single_url(string str) {
+    if (str !~ /^\s*+(?:[a-z][a-z0-9+.-]*+:)?\/\//i) {
+        return str;
+    }
+    str = get_masked_url(str);
+    # the user information up to the last "@" before the end of the authority, white space and quotes included
+    str =~ s/^(\s*+(?:[a-z][a-z0-9+.-]*+:)?\/\/)[^\/?#]*@/$1<masked>@/i;
+    return str;
+}
+
+# masks the user information of the URL of a Refresh header value ("<delay>; url=<URL>", the URL optionally quoted)
+# as log_premask_single_url() does; the URL is the rest of the value (qore#8885)
+string sub log_premask_refresh_url(string str) {
+    *list<*string> m = (str =~ x/^([^;,]*+[;,]\s*+url\s*+=\s*+["']?)(.*)$/is);
+    if (!m) {
+        return str;
+    }
+    return m[0] + log_premask_single_url(m[1]);
+}
+
+# masks the user information of each URL of a Link header value ("<URL>; rel=..., <URL>; ...") as
+# log_premask_single_url() does; a URL ends at the ">" that the parameters of the link, the next link or the end of
+# the value follows; after LogLinkMaxUrls URLs, the rest of the value is masked whole if it has another URL; the
+# time taken is linear in the size of the value times LogLinkMaxUrls (qore#8885)
+string sub log_premask_link_urls(string str) {
+    string rv;
+    for (int i = 0; i < LogLinkMaxUrls; ++i) {
+        *list<*string> m = (str =~ x/^([^<]*+<)((?:[^>]++|>(?!\s*+(?:[;,]|$)))*+)(>.*)$/s);
+        if (!m) {
+            return rv + str;
+        }
+        rv += m[0] + log_premask_single_url(m[1]);
+        str = m[2];
+    }
+    # the rest of the value after the last URL masked: masked whole if it has another URL
+    return str.find("<") >= 0 ? rv + "<masked>" : rv + str;
+}
+
+# masks the user information of the URLs of the value of a URL-bearing header with get_masked_url() first, as
+# log_mask_url() ends user information at white space, a quote or an angle bracket and does not find the end of
+# a password that starts with "@#" (qore#8885); the caller processes the result with log_mask_url()
+string sub log_premask_url_value(string str, LogUrlKeyKind kind) {
+    switch (kind) {
+        case LogUrlKeyKind::Single: return log_premask_single_url(str);
+        case LogUrlKeyKind::Refresh: return log_premask_refresh_url(str);
+        case LogUrlKeyKind::Link: return log_premask_link_urls(str);
+        case LogUrlKeyKind::None: return str;
+    }
+}
+
+#! Masks the user information of the URLs of the value of a header that can carry a URL with credentials
+/** For a \c Location, \c Content-Location, \c Referer or \c Destination header, the user information of the URL
+    of the value is masked whole; for a \c Refresh header, that of the URL after \c url=; for a \c Link header, that
+    of each URL in angle brackets. Each URL is processed with @ref Qore::get_masked_url() "get_masked_url()" first,
+    and its user information is then replaced with \c "<masked>", so that a password with white space, a quote, an
+    angle bracket or \c "@#" cannot leak. The rest of the value, such as the query of the URL, is not changed; use
+    @ref log_mask_value() to mask a header value for a log message.
+
+    @par Example:
+    @code{.py}
+string loc = log_mask_url_header_user_info("Location", hdr.location);
+    @endcode
+
+    @param name the name of the header, in any case
+    @param value the value of the header
+
+    @return the value with the user information of its URLs masked; the value unchanged if the header does not carry
+    a URL or if no URL of the value has user information; \c "<masked>" if the value of a header that carries a URL
+    has an invalid encoding
+
+    @note this function does not throw exceptions
+
+    @since Logger 1.3, as the implementation of \c http_mask_url_header_user_info() of the \c HttpServerUtil module
+*/
+public string sub log_mask_url_header_user_info(string name, string value) {
+    LogUrlKeyKind kind = log_url_key_kind(name);
+    if (kind == LogUrlKeyKind::None) {
+        return value;
+    }
+    if (!value.isEncodingValid()) {
+        return "<masked>";
+    }
+    return log_premask_url_value(value, kind);
+}
+
+# returns True if a key names a request target, whose query can hold credentials; see log_mask_value()
+bool sub log_is_request_target_key(string key) {
+    return key =~ /^(?:path|orig_path|raw_path|masked_path)$/i;
+}
+
+# masks a value at the given depth; see log_mask_value(); a string or the strings of a list are masked as URLs too
+# if the value is that of a URL-bearing header (\a url is not LogUrlKeyKind::None), and a string as a request target
+# if it is that of a request target
+auto sub log_mask_value_intern(auto value, int depth, LogUrlKeyKind url, bool target, LogQueryMasking query_mode,
+        *hash<string, bool> query_names) {
+    switch (value.typeCode()) {
+        case NT_HASH: {
+            if (depth >= 32) {
+                return "<masked: nested too deeply>";
+            }
+            # a request context gives the masking of the server that the request came to (its "query_log_mask"
+            # key): it applies to the request targets in the context, where it is stricter
+            if (value.hasKey("query_log_mask") && value.query_log_mask.typeCode() == NT_HASH) {
+                try {
+                    hash<auto> mask = value.query_log_mask;
+                    # an unrecognized mode masks every query value
+                    if (exists mask.mode && log_query_log_masking_from_context(mask.mode)
+                            == LogQueryMasking::MaskAll) {
+                        query_mode = LogQueryMasking::MaskAll;
+                    }
+                    *hash<string, bool> names = log_query_log_mask_context_names(mask);
+                    if (names) {
+                        query_names = (query_names ?? {}) + names;
+                    }
+                } catch () {
+                    # a masking that cannot be read masks every query value
+                    query_mode = LogQueryMasking::MaskAll;
+                }
+            }
+            # a hash that names a value with a sensitive name, as {"name": "password", "value": "..."}, has the value
+            # masked too
+            bool pair = log_is_sensitive_pair(value);
+            hash<auto!> rv = {};
+            foreach hash<auto> item in (value.pairIterator()) {
+                # a key that is not valid text is not given, and its value is masked (fails closed)
+                if (!item.key.isEncodingValid()) {
+                    rv{sprintf("<masked: invalid key %d>", $#)} = "<masked>";
+                    continue;
+                }
+                # a key in the shape of a credential is given masked, with its value (fails closed)
+                string mkey = log_mask_credential_shapes(item.key);
+                if (mkey != item.key) {
+                    rv{rv.hasKey(mkey) ? sprintf("%s (%d)", mkey, $#) : mkey} = "<masked>";
+                    continue;
+                }
+                rv{item.key} = (log_is_sensitive_key(item.key) || (pair && log_is_pair_value_key(item.key)))
+                    ? "<masked>"
+                    : log_mask_value_intern(item.value, depth + 1, log_url_key_kind(item.key),
+                        log_is_request_target_key(item.key), query_mode, query_names);
+            }
+            return rv;
+        }
+        case NT_LIST: {
+            if (depth >= 32) {
+                return "<masked: nested too deeply>";
+            }
+            # a list of a sensitive name and its value, as ("password", "..."), has the value masked; the name is
+            # masked too, as a string taken for a sensitive name can be a value with a credential, such as the first
+            # of two URLs of a URL-bearing header (qore#8885)
+            if (value.size() == 2 && value[0].typeCode() == NT_STRING && log_is_sensitive_key(value[0])
+                    && exists value[1]) {
+                return (log_mask_value_intern(value[0], depth + 1, url, target, query_mode, query_names),
+                    "<masked>");
+            }
+            return map log_mask_value_intern($1, depth + 1, url, target, query_mode, query_names), value;
+        }
+        case NT_STRING: {
+            try {
+                if (url != LogUrlKeyKind::None) {
+                    # log_mask_url() gives a string that is not valid text by its size
+                    if (value.isEncodingValid()) {
+                        value = log_premask_url_value(value, url);
+                    }
+                    value = log_mask_url(value);
+                } else if (target) {
+                    value = log_mask_url_query_values_intern(value, query_mode, query_names);
+                }
+                return log_mask_data(value);
+            } catch () {
+                return sprintf("<masked: string of %d bytes>", value.size());
+            }
+        }
+        case NT_BINARY: {
+            return sprintf("<masked: binary of %d bytes>", value.size());
+        }
+        case NT_OBJECT: {
+            # an object is described by its class, as its members can hold credentials
+            return sprintf("<masked: object of class %s>", get_class_name(value));
+        }
+    }
+    return value;
 }
 }

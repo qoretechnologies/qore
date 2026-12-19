@@ -38,7 +38,8 @@ public class KatanaWatchNewMaterialsDataProvider inherits KatanaWatchDataProvide
         try {
             return doGetList(getEndpoint(), params);
         } catch (hash<ExceptionInfo> ex) {
-            LoggerWrapper::error(sprintf("Error fetching new materials: %s: %s", ex.err, ex.desc));
+            LoggerWrapper::error(sprintf("Error fetching new materials: %s: %s", ex.err,
+                log_get_masked_exception_desc(ex)));
             return ();
         }
     }

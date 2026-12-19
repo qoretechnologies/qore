@@ -468,7 +468,7 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
                 "Failed to fetch %s/Search?updated_after_utc=%s: %s: %s -- "
                 "falling back to plain list",
                 resource, InsightlyDataProviderBase::formatUtcIso8601(since),
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
             return fetchAllPages(resource);
         }
     }
@@ -578,7 +578,7 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch users reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -603,7 +603,7 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch contacts reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -622,7 +622,7 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch organisations reference data: %s: %s",
-                ex.err, ex.desc);
+                ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }
@@ -647,7 +647,7 @@ public class InsightlyDataProviderBase inherits DataProvider::AbstractDataProvid
             }
         } catch (hash<ExceptionInfo> ex) {
             log(LoggerLevel::WARN, "Failed to fetch %s reference data: %s: %s",
-                endpoint, ex.err, ex.desc);
+                endpoint, ex.err, log_get_masked_exception_desc(ex));
         }
         return rv;
     }

@@ -95,7 +95,7 @@ public class BigCommerceWatchNewShipmentDataProvider inherits BigCommerceWatchDa
             } catch (hash<ExceptionInfo> ex) {
                 # Skip orders where shipment fetch fails (e.g., 404)
                 log(LoggerLevel::DEBUG, "Error fetching shipments for order %d: %s: %s",
-                    order.id, ex.err, ex.desc);
+                    order.id, ex.err, log_get_masked_exception_desc(ex));
             }
         }
 

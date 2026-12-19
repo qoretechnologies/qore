@@ -26,6 +26,7 @@
 
 # minimum qore version
 %requires qore >= 3.0
+%requires Logger >= 1.3
 
 # need mime definitions
 %requires Mime >= 1.9
@@ -42,7 +43,7 @@
 module SmtpClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.2";
+    version = "2.3";
     desc = "SMTP client support module";
     author = "Wolfgang Ritzinger <aargon@rat.at>, Marian Bonda <marian_bonda@users.sourceforge.net>, "
         "Pavol Potoncok <ppotancok@gmail.com>";
@@ -184,6 +185,11 @@ smtp.sendMessage(msg);@endcode
     - http://tools.ietf.org/html/rfc2822: message structure, headers, body, etc
 
     @section smtpclient_relnotes SmtpClient Release Notes
+
+    @subsection smtpclient_v2_3 SmtpClient 2.3
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection smtpclient_v2_2 SmtpClient 2.2
     - the \c ssl_ca_file and \c ssl_ca_cert_data options of the client and of the \c smtp connection scheme give the
@@ -811,7 +817,7 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
         try {
             disconnect();
         } catch (hash<ExceptionInfo> ex) {
-            logDbg("SmtpClient disconnect: %s: %s", ex.err, ex.desc);
+            logDbg("SmtpClient disconnect: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
     }
 
@@ -1122,7 +1128,7 @@ smtp.setToken(new_access_token);
             }
             return reply;
         } catch(hash<ExceptionInfo> ex) {
-            logDbg("send error: %s: %s: %s", get_ex_pos(ex), ex.err, ex.desc);
+            logDbg("send error: %s: %s: %s", get_ex_pos(ex), ex.err, log_get_masked_exception_desc(ex));
             forceDisconnectIntern();
             rethrow;
         }

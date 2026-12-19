@@ -212,7 +212,7 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
             # "error(string err, string fmt, ...)", which throws rather than logging and wins overload
             # resolution, so a bare call would raise an exception from the handler that reports the error
             LoggerWrapper::error(sprintf("Error polling for %s events: %s: %s", getEventName(), ex.err,
-                ex.desc));
+                log_get_masked_exception_desc(ex)));
         }
     }
 
@@ -317,7 +317,7 @@ public class GoogleDriveWatchDataProviderBase inherits GoogleDriveDataProviderBa
                 return GoogleDriveDataProviderBase::getFileInfo(resp.body.files[0]);
             }
         } catch (hash<ExceptionInfo> ex) {
-            debug("getExampleEventDataImpl(): %s: %s", ex.err, ex.desc);
+            debug("getExampleEventDataImpl(): %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
         return getFakeExampleData();
     }

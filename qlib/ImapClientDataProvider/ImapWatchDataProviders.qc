@@ -416,7 +416,7 @@ public class ImapWatchDataProviderBase inherits ImapClientDataProviderBase,
 
     #! Logs an error raised during a polling cycle
     private logPollError(hash<ExceptionInfo> ex) {
-        logError("error watching mailbox %y: %s: %s", mailbox, ex.err, ex.desc);
+        logError("error watching mailbox %y: %s: %s", mailbox, ex.err, log_get_masked_exception_desc(ex));
     }
 
     private logInfo(string msg, ...) {
@@ -522,7 +522,7 @@ public class ImapMessageWatchDataProvider inherits ImapWatchDataProviderBase {
                     };
                 }
             } catch (hash<ExceptionInfo> ex) {
-                logDbg("could not retrieve example event data: %s: %s", ex.err, ex.desc);
+                logDbg("could not retrieve example event data: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             }
             return ImapMessageWatchDataProvider::getFakeExampleData(mailbox);
         }
@@ -691,7 +691,7 @@ public class ImapAttachmentWatchDataProvider inherits ImapWatchDataProviderBase 
                     }
                 }
             } catch (hash<ExceptionInfo> ex) {
-                logDbg("could not retrieve example event data: %s: %s", ex.err, ex.desc);
+                logDbg("could not retrieve example event data: %s: %s", ex.err, log_get_masked_exception_desc(ex));
             }
             return ImapAttachmentWatchDataProvider::getFakeExampleData(mailbox);
         }

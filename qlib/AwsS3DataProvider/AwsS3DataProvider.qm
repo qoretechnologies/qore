@@ -24,6 +24,7 @@
 
 # minimum qore version
 %requires qore >= 2.0
+%requires Logger >= 1.3
 
 # don't use "$" for vars, members, and methods, assume local variable scope
 %modern
@@ -47,7 +48,7 @@ module AwsS3DataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background I/O thread of its file location handler streams
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.1";
+    version = "1.2";
     desc = "user module providing a data provider API for Amazon S3 object storage";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -612,6 +613,11 @@ module AwsS3DataProvider {
     none: <tt>conn://s3/bucket/key</tt>.
 
     @section awss3dataprovider_relnotes Release Notes
+
+    @subsection awss3dataprovider_v1_2 AwsS3DataProvider v1.2
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection awss3dataprovider_v1_1 AwsS3DataProvider v1.1
     - the region of a connection is checked as a region name before it builds the host that the signed requests

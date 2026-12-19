@@ -34,6 +34,7 @@
 %requires(reexport) SalesforceRestClient >= 2.2
 # all Salesforce REST I/O runs on the async socket I/O controller
 %requires RestClientIo
+%requires Logger >= 1.3
 
 # The Salesforce Pub/Sub API event source lives in module-grpc, because it is gRPC + Avro and this
 # module has no business depending on either.  It registers itself back into this module as the
@@ -45,7 +46,7 @@
 module SalesforceRestDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.2";
+    version = "2.3";
     desc = "user module providing a data provider API for Salesforce instances through the REST API";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -257,6 +258,11 @@ module SalesforceRestDataProvider {
     because dynamic children are exposed only when this provider was constructed from a connection.
 
     @section salesforcerestdataprovider_relnotes Release Notes
+
+    @subsection salesforcerestdataprovider_v2_3 SalesforceRestDataProvider v2.3
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection salesforcerestdataprovider_v2_2 SalesforceRestDataProvider v2.2
     - a data provider created with a \c salesforcerestclient option checks the client's options against its own again,

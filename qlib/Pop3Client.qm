@@ -29,7 +29,7 @@
 %requires Util
 %requires(reexport) MailMessage >= 1.5
 %requires(reexport) ConnectionProvider >= 3.5
-%requires(reexport) Logger
+%requires(reexport) Logger >= 1.3
 
 %requires json
 
@@ -37,7 +37,7 @@
 %modern
 
 module Pop3Client {
-    version = "2.1";
+    version = "2.2";
     desc = "POP3 client support module";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -96,6 +96,11 @@ if (!h) {
     @note based on http://tools.ietf.org/html/rfc1939 (POP3)
 
     @section pop3client_relnotes Pop3Client Module Release Notes
+
+    @subsection pop3client_v2_2 Pop3Client 2.2
+    - the errors and values that the module logs from exceptions are masked with the masking functions of the
+      \c Logger module, as they can carry credentials
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     @subsection pop3client_v2_1 Pop3Client 2.1
     - the \c ssl_ca_file and \c ssl_ca_cert_data options of the client and of the \c pop3 connection scheme give the
@@ -516,7 +521,7 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
         try {
             disconnect();
         } catch (hash<ExceptionInfo> ex) {
-            logDbg("Pop3Client disconnect: %s: %s", ex.err, ex.desc);
+            logDbg("Pop3Client disconnect: %s: %s", ex.err, log_get_masked_exception_desc(ex));
         }
     }
 

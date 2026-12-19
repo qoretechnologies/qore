@@ -550,7 +550,7 @@ public class AbstractSseConnection {
             } catch (hash<ExceptionInfo> ex) {
                 # the end of the stream is reported; the exception raised is the overflow, and this one is logged
                 warn(sprintf("%s SSE stream: the peer-close callback of the dropped client raised %s: %s",
-                    getProtocol(), ex.err, ex.desc));
+                    getProtocol(), ex.err, log_get_masked_exception_desc(ex)));
             }
         }
         throw SseClientOverflowErr, msg;

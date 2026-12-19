@@ -3450,9 +3450,9 @@
       - a sandboxed lookup of a pending scheme leaves the host's pending initialization as it is, and waits for
         another thread's initialization are seen by deadlock detection (see @ref connectionprovider_3_2;
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
-      - see @ref connectionprovider_3_7, @ref connectionprovider_3_6, @ref connectionprovider_3_5,
-        @ref connectionprovider_3_4, @ref connectionprovider_3_3, @ref connectionprovider_3_2 and
-        @ref connectionprovider_3_1 for all changes
+      - see @ref connectionprovider_3_8, @ref connectionprovider_3_7, @ref connectionprovider_3_6,
+        @ref connectionprovider_3_5, @ref connectionprovider_3_4, @ref connectionprovider_3_3,
+        @ref connectionprovider_3_2 and @ref connectionprovider_3_1 for all changes
 
     - @ref dataproviderintro "DataProvider" module
       - actions whose caller supplies SQL text declare
@@ -3524,10 +3524,10 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9062">issue 9062</a>)
       - record creation raises a sandbox or security policy denial with its own code, not \c CREATE-RECORD-ERROR
         (see @ref dataprovider_v3_16; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dataprovider_v3_23, @ref dataprovider_v3_22, @ref dataprovider_v3_21, @ref dataprovider_v3_20,
-        @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17, @ref dataprovider_v3_16,
-        @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and @ref dataprovider_v3_12 for all
-        changes
+      - see @ref dataprovider_v3_24, @ref dataprovider_v3_23, @ref dataprovider_v3_22, @ref dataprovider_v3_21,
+        @ref dataprovider_v3_20, @ref dataprovider_v3_19, @ref dataprovider_v3_18, @ref dataprovider_v3_17,
+        @ref dataprovider_v3_16, @ref dataprovider_v3_15, @ref dataprovider_v3_14, @ref dataprovider_v3_13 and
+        @ref dataprovider_v3_12 for all changes
 
     - @ref datasourceproviderintro "DatasourceProvider" module
       - @ref DatasourceProvider::get_ds_string_ex() "get_ds_string_ex()" returns a connection string and, for eligible
@@ -3547,8 +3547,8 @@
         code whose sandbox refuses SQL text creates no provider subclass of its own (see @ref sqlutil_sandbox_sql_text;
         <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dbdataprovider_v2_10, @ref dbdataprovider_v2_9, @ref dbdataprovider_v2_8, @ref dbdataprovider_v2_7,
-        @ref dbdataprovider_v2_6 and @ref dbdataprovider_v2_5 for all changes
+      - see @ref dbdataprovider_v2_11, @ref dbdataprovider_v2_10, @ref dbdataprovider_v2_9, @ref dbdataprovider_v2_8,
+        @ref dbdataprovider_v2_7, @ref dbdataprovider_v2_6 and @ref dbdataprovider_v2_5 for all changes
 
     - @ref debugcmdlineintro "DebugCmdLine" module
       - conditional breakpoints, logpoints, exception filters, the \c eval command and the commands of other
@@ -3770,7 +3770,7 @@
         restoreThreadLocalData() with a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can
         verify (see @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue
         9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
-      - see @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
+      - see @ref http1_11, @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - the server modules no longer call the \c uniqueHash(), \c className() or \c hasCallableMethod() method of a
@@ -3792,8 +3792,10 @@
       - an authenticator can tell whether the server's own dispatch is authenticating the request with
         @ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating() "AbstractHttpRequestHandler::serverAuthenticating()"
         (<a href="https://github.com/qoretechnologies/qore/issues/8965">issue 8965</a>)
-      - see @ref httputil1_11, @ref httputil1_10, @ref httputil1_9, @ref httputil1_8, @ref httputil1_7 and @ref
-        httputil1_6 for all changes
+      - the masking functions are implemented by those of the @ref loggerintro "Logger" module, with the same results
+        (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+      - see @ref httputil1_12, @ref httputil1_11, @ref httputil1_10, @ref httputil1_9, @ref httputil1_8,
+        @ref httputil1_7 and @ref httputil1_6 for all changes
 
     - @ref huerestclientintro "HueRestClient" module
       - see @ref Huerestclientv1_0_1 for all changes
@@ -3810,7 +3812,10 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/3420">issue 3420</a>)
       - @ref Logger::MaskingLoggerWrapper "MaskingLoggerWrapper" masks everything that it logs
         (<a href="https://github.com/qoretechnologies/qore/issues/8630">issue 8630</a>)
-      - see @ref logger_v1_1 and @ref logger_v1_2 for all changes
+      - added functions that mask the credentials in log messages, values and exceptions, such as
+        @ref Logger::log_get_masked_exception_desc() "log_get_masked_exception_desc()" (see @ref logger_masking;
+        <a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+      - see @ref logger_v1_1, @ref logger_v1_2 and @ref logger_v1_3 for all changes
 
     - @ref mailmessageintro "MailMessage" module
       - the \c From header of a message created to be sent keeps the sender's display name, which was dropped
@@ -4030,7 +4035,8 @@
       - see @ref salesforcerestclientv2_2 and @ref salesforcerestclientv2_1 for all changes
 
     - @ref salesforcerestdataproviderintro "SalesforceRestDataProvider" module
-      - see @ref salesforcerestdataprovider_v2_2 and @ref salesforcerestdataprovider_v2_1 for all changes
+      - see @ref salesforcerestdataprovider_v2_3, @ref salesforcerestdataprovider_v2_2 and @ref
+        salesforcerestdataprovider_v2_1 for all changes
 
     - @ref schemaintro "Schema" module
       - data-driven schema definitions and migrations from YAML and JSON files
@@ -4245,7 +4251,8 @@
         once on the monotonic clock, so that a step of the system clock does not change it; new
         @ref WebSocketHandler::WebSocketHandler::waitForConnectionsClosedFor() "waitForConnectionsClosedFor()" and
         waitForConnectionsClosedMonotonic() (<a href="https://github.com/qoretechnologies/qore/issues/9262">issue 9262</a>)
-      - see @ref websockethandler_v2_10, @ref websockethandler_v2_9 and @ref websockethandler_v2_8 for all changes
+      - see @ref websockethandler_v2_11, @ref websockethandler_v2_10, @ref websockethandler_v2_9 and
+        @ref websockethandler_v2_8 for all changes
 
     - @ref websocketutilintro "WebSocketUtil" module
       - a pluggable WebSocket extension framework
@@ -4680,6 +4687,10 @@
       debugger modules and others) mask the bodies, messages and URLs that they log with
       @ref HttpServer::http_mask_value() "http_mask_value()" and @ref HttpServer::http_mask_url() "http_mask_url()",
       or log only their size or type (<a href="https://github.com/qoretechnologies/qore/issues/9192">issue 9192</a>)
+    - the library modules log the exceptions of network and connection paths, the records of data provider pipelines
+      and mappers and the error logs of HTTP handlers only masked, with the masking functions of the
+      @ref loggerintro "Logger" module (see @ref logger_masking; each module's release notes list its changes)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
 
     - @ref Qore::rtrim() "rtrim()" (and the trailing-trim pass of @ref Qore::trim() "trim()") now leave trailing
       characters unchanged instead of partially trimmed when raising \c INVALID-ENCODING on an invalid trailing

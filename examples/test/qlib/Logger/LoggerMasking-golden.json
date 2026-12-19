@@ -1,0 +1,208 @@
+{
+  "values": [
+    [
+      "password=<masked>...",
+      "password=@SECRET@",
+      "password=<masked>...",
+      "password=@SECRET@",
+      "password=@SECRET@",
+      "password=<masked>...",
+      "string of 23 bytes",
+      "password=@SECRET@",
+      true,
+      true
+    ],
+    [
+      "GET /api/items?access_token=<masked>&page=2 failed",
+      "GET /api/items?access_token=<masked>&page=<masked> failed",
+      "GET /api/items?access_token=<masked>&page=2 failed",
+      "GET /api/items?access_token=<masked>&page=2 failed",
+      "GET /api/items?access_token=<masked>&page=<masked>",
+      "GET /api/items?access_token=<masked>&page=2 failed",
+      "string of 56 bytes",
+      "GET /api/items?access_token=@SECRET@&page=2 failed",
+      true,
+      true
+    ],
+    [
+      "https://user:<masked>@example.com/path?api_key=<masked>",
+      "https://<masked>@example.com/path?api_key=<masked>",
+      "https://user:<masked>@example.com/path?api_key=<masked>",
+      "https://user:@SECRET@@example.com/path?api_key=<masked>",
+      "https://user:@SECRET@@example.com/path?api_key=<masked>",
+      "https://user:<masked>@example.com/path?api_key=<masked>",
+      "string of 67 bytes",
+      "https://<masked>@example.com/path?api_key=@SECRET@",
+      true,
+      true
+    ],
+    [
+      "Authorization: <masked>...",
+      "Authorization: Bearer @SECRET@",
+      "Authorization: <masked>...",
+      "Authorization: Bearer @SECRET@",
+      "Authorization: Bearer @SECRET@",
+      "Authorization: <masked>...",
+      "string of 36 bytes",
+      "Authorization: Bearer @SECRET@",
+      true,
+      true
+    ],
+    [
+      "{\"password\":<masked>...,\"note\":\"x\"}",
+      "{\"password\":\"@SECRET@\",\"note\":\"x\"}",
+      "{\"password\":<masked>...,\"note\":\"x\"}",
+      "{\"password\":\"@SECRET@\",\"note\":\"x\"}",
+      "{\"password\":\"@SECRET@\",\"note\":\"x\"}",
+      "{\"password\":<masked>...,\"note\":\"x\"}",
+      "string of 40 bytes",
+      "{\"password\":\"@SECRET@\",\"note\":\"x\"}",
+      true,
+      true
+    ],
+    [
+      "<password><masked>...",
+      "<password>@SECRET@</password>",
+      "<password><masked>...",
+      "<password>@SECRET@</password>",
+      "<password>@SECRET@</password>",
+      "<password><masked>...",
+      "string of 35 bytes",
+      "<password>@SECRET@</password>",
+      true,
+      true
+    ],
+    [
+      "no credential here",
+      "no credential here",
+      "no credential here",
+      "no credential here",
+      "no credential here",
+      "no credential here",
+      "string of 18 bytes",
+      "no credential here",
+      true,
+      true
+    ],
+    [
+      "",
+      "",
+      "",
+      "",
+      "",
+      "",
+      "string of 0 bytes",
+      "",
+      false,
+      false
+    ]
+  ],
+  "structured": [
+    [
+      {
+        "password": "<masked>",
+        "note": "token=<masked>...",
+        "n": 1
+      },
+      {
+        "password": "<masked>",
+        "note": "token=<masked>...",
+        "n": 1
+      },
+      {
+        "password": "<masked>",
+        "note": "token=<masked>...",
+        "n": 1
+      },
+      "User exception: f.q:1 (Qore): TEST-ERROR:  (arg: {password: \"<masked>\", note: \"token=<masked>...\", n: 1})"
+    ],
+    [
+      {
+        "url": "https://example.com/?api_key=<masked>",
+        "list": [
+          "secret=<masked>...",
+          "<masked>"
+        ]
+      },
+      {
+        "url": "https://example.com/?api_key=<masked>",
+        "list": [
+          "secret=<masked>...",
+          "<masked>"
+        ]
+      },
+      {
+        "url": "https://example.com/?api_key=<masked>",
+        "list": [
+          "secret=<masked>...",
+          "<masked>"
+        ]
+      },
+      "User exception: f.q:1 (Qore): TEST-ERROR:  (arg: {url: \"https://example.com/?api_key=<masked>\", list: [\"secret=<masked>...\", \"<masked>\"]})"
+    ],
+    [
+      [
+        "password=<masked>...",
+        "<masked>"
+      ],
+      [
+        "password=<masked>...",
+        "<masked>"
+      ],
+      [
+        "password=<masked>...",
+        "<masked>"
+      ],
+      "User exception: f.q:1 (Qore): TEST-ERROR:  (arg: [\"password=<masked>...\", \"<masked>\"])"
+    ],
+    [
+      1,
+      1,
+      1,
+      "User exception: f.q:1 (Qore): TEST-ERROR: 1 (arg: 1)"
+    ],
+    [
+      null,
+      null,
+      null,
+      "User exception: f.q:1 (Qore): TEST-ERROR: "
+    ]
+  ],
+  "names": [
+    "code",
+    "state",
+    "token",
+    "access_token",
+    "id_token",
+    "refresh_token",
+    "client_secret",
+    "password",
+    "pwd",
+    "secret",
+    "api_key",
+    "apikey",
+    "key",
+    "sig",
+    "signature",
+    "X-Amz-Signature",
+    "X-Amz-Credential",
+    "X-Amz-Security-Token",
+    "X-Goog-Signature",
+    "AWSAccessKeyId",
+    "session",
+    "jwt",
+    "auth",
+    "qorus-token",
+    "passwd"
+  ],
+  "mask": [
+    "/x?custom=<masked>&b=<masked>",
+    {
+      "custom": "<masked>",
+      "b": "<masked>"
+    },
+    [
+      "custom"
+    ]
+  ]
+}

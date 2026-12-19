@@ -201,7 +201,8 @@ public class EasyPostBaseEventDataProvider inherits EasyPostDataProviderBase, Da
                     payload = parsed;
                 }
             } catch (hash<ExceptionInfo> ex) {
-                log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: cannot parse webhook body: %s", ex.desc);
+                log(LoggerLevel::ERROR, "EasyPostBaseEventDataProvider: cannot parse webhook body: %s",
+                    log_get_masked_exception_desc(ex));
                 return;
             }
             if (!payload) {
