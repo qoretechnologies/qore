@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.10";
+    version = "1.11";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -532,6 +532,11 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
+
+    @section http1_11 HttpServer 1.11
+    - the HTTP/2 and HTTP/3 500 error response sent when a handler returns \c reply_sent without sending a response
+      now passes through the response filter set with setResponseFilter(), matching HTTP/1.x
+      (<a href="https://github.com/qoretechnologies/qore/issues/9253">issue 9253</a>)
 
     @section http1_10 HttpServer 1.10
     - the server's tables of handlers and its error text use @ref Qore::get_object_unique_hash()
@@ -8496,7 +8501,14 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         string err = sprintf("handler %y set reply_sent without sending a response",
                             cx.handler_name);
                         logErrorIntern("%s", err);
-                        async_response_out = buildAsyncErrorResponse(500, err, cx, listener, s, False);
+                        if (response_filter) {
+                            # route through sendReply() so the response filter sees the error response, matching
+                            # HTTP/1.x (qore#9253)
+                            sendFilteredRequestError(request_helper, listener, s, handler, \cx, hdr, head, 500, err,
+                                NOTHING, \async_response_out, False);
+                        } else {
+                            async_response_out = buildAsyncErrorResponse(500, err, cx, listener, s, False);
+                        }
                     }
                 } else if (!is_multiplexed && rv."code" >= 200) {
                     cx."response-sent" = True;
@@ -8631,21 +8643,22 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
     }
 
-    #! Sends the error response of an exception that a request of handleRequest() raised through the response filter
+    #! Sends a handler error response of handleRequest() through the response filter
     /** The response is sent by sendReply(), which hands it to the response filter (see setResponseFilter()), and is
         sent as an error response of the server is: the message as an HTML page or as plain text, as the request
-        prefers, and the connection closed afterwards (an HTTP/1.x connection); an error in sending it is logged
+        prefers, and on HTTP/1.x the connection closed afterwards when \a close is @ref True; an error in sending it
+        is logged
     */
     private:internal sendFilteredRequestError(RequestHelper request_helper, HttpListener listener, Socket s,
             *HttpServer::AbstractHttpRequestHandler handler, reference<hash<auto>> cx, hash<auto> hdr, bool head,
             int err_code, string body, *hash<auto> err_hdr,
-            *reference<hash<HttpAsyncResponseInfo>> async_response_out) {
+            *reference<hash<HttpAsyncResponseInfo>> async_response_out, bool close = True) {
         try {
             sendReply(request_helper, listener, s, handler, <HttpResponseInfo>{
                 "code": err_code,
                 "body": body,
                 "hdr": err_hdr ?? {},
-                "close": True,
+                "close": close,
             }, \cx, hdr, head, \async_response_out);
         } catch (hash<ExceptionInfo> ex) {
             logErrorToListener(listener, "cid %d: the error response for handler %y could not be sent: %s: %s",
