@@ -30,6 +30,7 @@
 # strict argument handling
 # enable all warnings
 
+%requires Util >= 3.1
 %requires(reexport) ConnectionProvider >= 3.5
 %requires(reexport) DataProvider
 
@@ -214,6 +215,8 @@ module RedisDataProvider {
     @section redisdataprovider_relnotes Release Notes
 
     @subsection redisdataprovider_v1_0 RedisDataProvider v1.0
+    - URL user names and passwords for RedisDataProvider are percent-decoded once with
+      @ref Util::decode_url_userinfo() (qore#9290)
     - initial release
 */
 

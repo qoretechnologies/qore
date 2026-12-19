@@ -26,7 +26,7 @@
 %requires qore >= 3.0
 
 %requires Mime >= 1.7
-%requires Util
+%requires Util >= 3.1
 %requires(reexport) MailMessage >= 1.5.1
 %requires(reexport) ConnectionProvider >= 3.5
 %requires(reexport) Logger
@@ -122,6 +122,8 @@ foreach int uid in (imap.uidSearch("UNSEEN FROM \"boss@example.com\"")) {
     @section imapclient_relnotes ImapClient Release Notes
 
     @subsection imapclient_v1_0 ImapClient 1.0
+    - URL user names and passwords for ImapClient are percent-decoded once with
+      @ref Util::decode_url_userinfo() (qore#9290)
     - initial release
 */
 

@@ -3408,6 +3408,76 @@ int q_check_http_string(const QoreString& str, const char* what, const char* wha
     return q_raise_bad_char(p, len, i, what, what_plural, "a NEL character", "NEL characters", err, secret, xsink);
 }
 
+//! Percent-decodes the user name or the password of a URL (RFC 3986 section 3.2.1; qore#9200)
+/** User information without a '%' character is kept as it is, byte for byte, as before.  Otherwise it is decoded
+    as decode_url() decodes it: the text is converted from the encoding of the URL to UTF-8, then each '%' with
+    two hexadecimal digits gives the byte that they give ("%25" gives '%'), and a '%' without two hexadecimal
+    digits after it is kept; the result must be valid UTF-8.  The
+    credentials go into HTTP authorization headers or FTP login commands.  A line break, NUL or NEL character
+    in them, as given or decoded, could add lines or cut the credentials (qore#9093).  No
+    error gives the text of the credentials: the user name is treated as secret as the password is.
+
+    @param str the user name or the password as given in the URL, if any
+    @param enc the encoding of the text of the URL
+    @param out the decoded value
+    @param is_password true for the password, false for the user name
+    @param err the protocol-specific URL exception name
+    @param xsink for exceptions
+
+    @return 0 for OK, -1 if an exception was raised
+*/
+int q_decode_url_userinfo(const QoreString* str, const QoreEncoding* enc, std::string& out,
+        bool is_password, const char* err, ExceptionSink* xsink) {
+    out.clear();
+    if (!str || str->empty()) {
+        return 0;
+    }
+    const char* what = is_password ? "URL password" : "URL user name";
+    const char* whats = is_password ? "URL passwords" : "URL user names";
+    if (!memchr(str->c_str(), '%', str->size())) {
+        if (q_check_http_string(*str, what, whats, err, true, xsink)) {
+            return -1;
+        }
+        out.assign(str->c_str(), str->size());
+        return 0;
+    }
+    QoreString decoded(QCS_UTF8);
+    {
+        // the decoder's message is not given: it can say where an invalid byte is in the credentials
+        ExceptionSink decode_sink;
+        // the text is taken in the encoding of the URL (QoreURL gives its parts in the default encoding), and
+        // converted to UTF-8 before it is decoded
+        QoreString src(str->c_str(), str->size(), enc);
+        if (decoded.concatDecodeUrl(src, &decode_sink)) {
+            decode_sink.clear();
+            xsink->raiseException(err, "invalid %s: percent-decoding it does not give "
+                "valid UTF-8 text (RFC 3986 section 3.2.1)", what);
+            return -1;
+        }
+    }
+    if (q_check_http_string(decoded, what, whats, err, true, xsink)) {
+        return -1;
+    }
+    out.assign(decoded.c_str(), decoded.size());
+    return 0;
+}
+
+//! Appends a user name or a password to a URL, percent-encoding the characters that would end it or be decoded
+/** The user information of a URL is percent-decoded when it is set (see q_decode_url_userinfo()), so it is encoded when
+    a URL is made from it, which then gives the same credentials (qore#9200)
+*/
+void q_concat_url_userinfo(QoreString& url, const std::string& str, bool is_password) {
+    for (unsigned char c : str) {
+        // characters that are not ASCII are kept: a URL in another encoding than UTF-8 can give them
+        if (c == '%' || c == '@' || c == '/' || c == '?' || c == '#' || c == '[' || c == ']' || c == '\\'
+                || c <= ' ' || c == 0x7f || (!is_password && c == ':')) {
+            url.sprintf("%%%02X", (unsigned)c);
+        } else {
+            url.concat((char)c);
+        }
+    }
+}
+
 int q_check_line_text(const char* str, size_t len, const char* what, const char* what_plural, const char* err,
         bool secret, ExceptionSink* xsink) {
     assert(str || !len);

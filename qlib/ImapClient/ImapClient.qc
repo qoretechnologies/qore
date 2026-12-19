@@ -201,6 +201,12 @@ ImapClient imap("imaps://imap.example.com", {
         logger = remove opts.logger;
 
         hash<UrlInfo> hurl = parse_url(url, True);
+        if (exists hurl.username) {
+            hurl.username = decode_url_userinfo(hurl.username, False, "IMAP-URL-ERROR");
+        }
+        if (exists hurl.password) {
+            hurl.password = decode_url_userinfo(hurl.password, True, "IMAP-URL-ERROR");
+        }
 
         if (!hurl.protocol.val()) {
             if (!hurl.port && hurl.host[0] != "/") {

@@ -90,6 +90,10 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par Percent Escapes in URL Login Data
+    @ref Qore::FtpClient::setURL() "FtpClient", Redis, SMTP, POP3 and IMAP clients now decode percent escapes
+    once in URL user names and passwords, so write a literal percent sign as \c "%25" (issue 9290).
+
     @par AbstractConnection::post_processing Removed
     The public static member \c AbstractConnection::post_processing of the ConnectionProvider module, which any code
     could set, also sandboxed code, was removed; set the default post-processing code of connections with
@@ -3417,6 +3421,7 @@
       - see @ref csvutil_v1_12 for all changes
 
     - @ref connectionproviderintro "ConnectionProvider" module
+      - FTP URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - the tests of a module can check that the options of its connection schemes that hold credentials are declared
         sensitive (see @ref ConnectionProvider::ConnectionSchemeOptionAudit "ConnectionSchemeOptionAudit";
         <a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
@@ -3603,6 +3608,7 @@
       - see @ref filedataprovider_v2_2 for all changes
 
     - @ref filelocationhandlerintro "FileLocationHandler" module
+      - FTP URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of an HTTP or REST location has the response
         headers masked (see @ref filelocationhandler_v3_1;
         <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
@@ -3626,7 +3632,7 @@
       - the \c bool and \c int options of the handlers are checked strictly, in location strings and in the options of
         the read and write methods (see @ref filelocationhandler_option_defaults;
         <a href="https://github.com/qoretechnologies/qore/issues/8909">issue 8909</a>)
-      - see @ref filelocationhandler_v3_3, @ref filelocationhandler_v3_2, @ref filelocationhandler_v3_1 and
+      - see @ref filelocationhandler_v3_4, @ref filelocationhandler_v3_3, @ref filelocationhandler_v3_2, @ref filelocationhandler_v3_1 and
         @ref filelocationhandler_v3_0 for all changes
 
     - @ref filepollerintro "FilePoller" module
@@ -3909,9 +3915,10 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref pop3clientintro "Pop3Client" module
+      - URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - a line of a message that starts with \c "." is returned without the \c "." that the server adds before it
         (RFC 1939 section 3) (<a href="https://github.com/qoretechnologies/qore/issues/6319">issue 6319</a>)
-      - see @ref pop3client_v2_1 for all changes
+      - see @ref pop3client_v2_2 and @ref pop3client_v2_1 for all changes
 
     - @ref providerindexintro "ProviderIndex" module
       - indexes can be built with worker processes, which
@@ -4080,6 +4087,9 @@
 
     - @ref servicenowrestdataproviderintro "ServiceNowRestDataProvider" module
       - see @ref servicenowrestdataprovider_v2_1 for all changes
+
+    - @ref smtpclientintro "SmtpClient" module
+      - URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
 
     - @ref sqlite3sqlutilintro "Sqlite3SqlUtil" module
       - a column's \c NOT \c NULL constraint can be set or dropped with SQLite 3.53.0 and later (see

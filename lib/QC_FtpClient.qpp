@@ -142,7 +142,7 @@ FtpClient ftp("ftp://user:pass@example.com:2021");
     @throw UNSUPPORTED-PROTOCOL Only \c "ftp" or \c "ftps" are allowed as the protocol in the URL
     @throw FTP-URL-ERROR No hostname given in the URL, or the URL contains a NUL, CR or LF character (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; the URL cannot be parsed (since %Qore 3.0), and it is not shown in any form (see @ref url_refusal_messages); the URL is not valid in its encoding (since %Qore 3.0)
 
-    @note The URL is read as text in any encoding: a URL in an encoding whose ASCII characters are other bytes (such as an EBCDIC encoding, UTF-16, UTF-32 or UTF-7) is converted to UTF-8 first, and its user name, password and path are sent in UTF-8; before %Qore 3.0 its bytes were read as a host name, which connection errors gave with its password.  A URL in an encoding whose ASCII characters are ASCII bytes (such as UTF-8, ISO-8859-1 or Shift_JIS) is parsed as bytes, and its user name, password and path are sent with its bytes, as before
+    @note The URL is read as text in any encoding: a URL in an encoding whose ASCII characters are other bytes (such as an EBCDIC encoding, UTF-16, UTF-32 or UTF-7) is converted to UTF-8 first, and its user name, password and path are sent in UTF-8; before %Qore 3.0 its bytes were read as a host name, which connection errors gave with its password.  A URL in an encoding whose ASCII characters are ASCII bytes (such as UTF-8, ISO-8859-1 or Shift_JIS) is parsed as bytes, and its path and any user name or password without a percent sign are sent with their original bytes
 */
 FtpClient::constructor(string url) [flags=NAMED_ARGS] {
     ReferenceHolder<QoreFtpClientClass> f(new QoreFtpClientClass(url, xsink), xsink);
@@ -894,6 +894,10 @@ nothing FtpClient::setPort(int port) [flags=NAMED_ARGS] {
 //! Sets the connection and login parameters based on the URL passed as an argument
 /** Only \c "ftp" and \c "ftps" protocols (schemes) are accepted; any other protocol (scheme) will cause an exception to be thrown.
 
+    @since %Qore 3.0 the user name and password are percent-decoded once as UTF-8 before login.  Use
+    \c "%25" for a literal percent sign.  A plus sign stays a plus sign.  Invalid UTF-8 after decoding,
+    NUL and line breaks raise \c FTP-URL-ERROR and leave the previous settings intact.
+
     @param url The URL to use for the next connection; the URL must contain at least a hostname
 
     @par Example:
@@ -904,7 +908,7 @@ ftp.setURL("ftps://user:pass@example.com:2021");
     @throw UNSUPPORTED-PROTOCOL Only \c "ftp" and "ftps" are allowed as the protocol (scheme) in the URL
     @throw FTP-URL-ERROR No hostname given in the URL, or the URL contains a NUL, CR or LF character (since %Qore 3.0); the URL is not shown in the exception, as it can contain a password; the URL cannot be parsed (since %Qore 3.0), and it is not shown in any form (see @ref url_refusal_messages); the URL is not valid in its encoding (since %Qore 3.0)
 
-    @note The URL is read as text in any encoding: a URL in an encoding whose ASCII characters are other bytes (such as an EBCDIC encoding, UTF-16, UTF-32 or UTF-7) is converted to UTF-8 first, and its user name, password and path are sent in UTF-8; before %Qore 3.0 its bytes were read as a host name, which connection errors gave with its password.  A URL in an encoding whose ASCII characters are ASCII bytes (such as UTF-8, ISO-8859-1 or Shift_JIS) is parsed as bytes, and its user name, password and path are sent with its bytes, as before
+    @note The URL is read as text in any encoding: a URL in an encoding whose ASCII characters are other bytes (such as an EBCDIC encoding, UTF-16, UTF-32 or UTF-7) is converted to UTF-8 first, and its user name, password and path are sent in UTF-8; before %Qore 3.0 its bytes were read as a host name, which connection errors gave with its password.  A URL in an encoding whose ASCII characters are ASCII bytes (such as UTF-8, ISO-8859-1 or Shift_JIS) is parsed as bytes, and its path and any user name or password without a percent sign are sent with their original bytes
 */
 nothing FtpClient::setURL(string url) [flags=NAMED_ARGS] {
     f->setURL(url, xsink);
@@ -1097,6 +1101,8 @@ int FtpClient::getPort() {
     @code{.py}
 string url = ftp.getURL();
     @endcode
+
+    @since %Qore 3.0 percent signs and URL delimiters in login data are escaped for @ref setURL().
 
     @since %Qore 3.0 an IPv6 address is enclosed in brackets (RFC 3986 section 3.2.2), and its zone follows the
     RFC 6874 delimiter \c "%25" (ex: <tt>ftp://[fe80::1%25eth0]:21</tt>), so that @ref Qore::parse_url() "parse_url()"

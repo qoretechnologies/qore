@@ -26,7 +26,7 @@
 
 %modern
 
-%requires Util
+%requires Util >= 3.1
 %requires Mime
 %requires HttpClientIo
 %requires ConnectionProvider
@@ -129,6 +129,8 @@ try {
     @section urldownloader_relnotes Release Notes
 
     @subsection urldownloader_v1_1 UrlDownloader v1.1
+    - URL user names and passwords for FTP are percent-decoded once with
+      @ref Util::decode_url_userinfo() (qore#9290)
     - @ref UrlDownloader::UrlDownloadOptions "UrlDownloadOptions" accepts the standard TLS client options of
       @ref HttpClientIo::HttpClientTlsOptions "HttpClientTlsOptions" (see @ref urldownloadertls;
       <a href="https://github.com/qoretechnologies/qore/issues/9130">issue 9130</a>)
