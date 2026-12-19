@@ -355,6 +355,7 @@ string sub program_set_global_own(string key) {
                 ("setThreadEntryHandler", ("<code>", "<code>")),
                 ("saveObject", ("<box>",)),
                 ("define", ("TENANT_DEFINE", "<code>")),
+                ("setOutput", ("<queue>",)),
             ),
             register("pool-error", tp): (
                 ("setTaskErrorCallback", ("<code>",)),

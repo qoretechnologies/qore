@@ -5419,14 +5419,22 @@ hash<ProgramThreadSubscription> Program::subscribeThreadEvents(Qore::Thread::Que
     @throw PROGRAM-OUTPUT-ERROR invalid owner, repeated assignment or bounded queue. Writes also raise this
     exception for invalid UTF-8, more than 65536 bytes per write, 256 pending queue entries or an unavailable
     queue. A refused write never reaches the process descriptors.
+    @throw SANDBOX-REGISTRATION-ERROR the Program is registered in a process-wide registry, and code that a sandbox
+    governs gave a queue that no registration accepted (see @ref sandbox_registered_objects)
  */
 nothing Program::setOutput(Qore::Thread::Queue[Queue] queue) [dom=THREAD_CONTROL,EMBEDDED_LOGIC] {
+    // a store in an object that a process-wide registration accepted is checked and marked (qore#6948)
+    QoreRegisteredStore rs(self);
+    if (rs.check(args, "set the output queue of", xsink)) {
+        return QoreValue();
+    }
     if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
         return QoreValue();
     }
     if (qore_program_private::get(*p)->setOutput(getProgram(), *queue, xsink)) {
         queue.release();
     }
+    rs.recheck(args, xsink);
 }
 
 //! Removes a subscription made with @ref Qore::Program::subscribeThreadEvents() "subscribeThreadEvents()"
