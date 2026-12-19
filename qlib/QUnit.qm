@@ -190,7 +190,8 @@ Ran 4 test cases, 1 succeeded, 1 failed, 1 error, 1 skipped (2 assertions, 1 suc
     failed an assertion, an \c error element when it raised an unexpected exception, and a \c skipped element when
     it was skipped; the \c message attribute of \c failure and \c error gives where the test case failed and their
     text gives the details.  In all formats, @ref QUnit::Test::main() "Test::main()" returns the number of test
-    cases that failed or ended with an error, which a test script gives as its exit status.
+    cases that failed or ended with an error, capped at 255 for use as a process exit status.
+    @ref QUnit::TestReporter::errors() "TestReporter::errors()" and the reports give the full count.
 
     @section qunit_stack_dump Call Stacks of a Test That Hangs
 
@@ -220,6 +221,8 @@ Ran 4 test cases, 1 succeeded, 1 failed, 1 error, 1 skipped (2 assertions, 1 suc
 
 
     @section qunit_v0_5_2 Version 0.5.2
+    - @ref QUnit::Test::main() "Test::main()" caps its return value at 255 so that 256 failed cases cannot give a
+      successful exit status
     - @ref QUnit::Test::getEnv() "Test::getEnv()" gives no values of the host's environment, the \c QUNIT_* options
       of the environment are not used, and the JUnit report names \c localhost instead of the hostname, for code
       restricted from external information (see @ref sandbox_ambient_host_data)
@@ -1399,7 +1402,7 @@ public class TestReporter {
     }
 
     #! returns the number of test cases that failed an assertion or raised an unexpected exception
-    /** This is the value returned by @ref QUnit::Test::main() "Test::main()"; skipped test cases are not counted
+    /** This count excludes skipped test cases and has no upper limit of 255 as the exit status does.
     */
     int errors() {
         return countResults(TEST_FAILURE) + countResults(TEST_ERROR);
@@ -2974,7 +2977,10 @@ fail("Unexpected code executed");
         return mine;
     }
 
-    #! Run the whole suite, report results
+    #! Run the whole suite and report results
+    /** @return the number of failed cases and errors, capped at 255 so a nonzero count fits in an eight-bit
+        process exit status. Use @ref QUnit::TestReporter::errors() "errors()" for the full count.
+    */
     int main() {
         if (!testCases) {
             throw "TESTING-EXCEPTION", sprintf("Please define some tests first by calling %s::addTestCase()", self.className());
@@ -3098,7 +3104,8 @@ fail("Unexpected code executed");
         }
 
         printSummary();
-        return errors();
+        int count = errors();
+        return count > 255 ? 255 : count;
     }
 
     #! returns a timestamp prefix for assertion output if enabled
