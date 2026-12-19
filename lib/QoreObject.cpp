@@ -2354,6 +2354,11 @@ bool qore_private_data_is_sandboxed_program(qore_classid_t cid, const AbstractPr
 }
 
 int qore_object_private::isSandboxedProgramHandle() {
+    // only an object of a class that inherits Program can be one; its class does not change, so this needs no lock, and
+    // the lock of another object that a thread holds does not make the walk busy (qore#6948)
+    if (!theclass->getClass(CID_PROGRAM)) {
+        return 0;
+    }
     int tid = q_gettid();
     if (rml.hasWriteLock(tid) || rml.hasRSectionLock(tid)) {
         return -2;

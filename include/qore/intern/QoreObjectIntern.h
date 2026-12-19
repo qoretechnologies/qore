@@ -1062,7 +1062,7 @@ public:
 
     //! Returns 1 if the object is a handle of a sandboxed Program and holds nothing else (no members), 0 if not, -1 if
     //! another thread holds its lock now, -2 if the calling thread does; decided with its read lock held, taken only
-    //! if it is free (qore#6948)
+    //! if it is free, but for an object whose class does not inherit Program, which is none (0) at once (qore#6948)
     /** A marking walk of a registration of code that no sandbox governs leaves such an object unmarked: the Program is
         an opaque handle, whose entry points check the isolation of the caller, and its contents are not the contents
         of the registry
