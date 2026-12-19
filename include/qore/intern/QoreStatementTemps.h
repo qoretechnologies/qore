@@ -531,13 +531,15 @@ private:
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE void evalOwnScope(const QoreValue& exp, const QoreValue* pin_lvalue) {
         QoreStatementTempScope temps(xsink);
         eval(exp);
-        if (!needs_deref && v.needsRef() && (!temps.empty() || pin_lvalue)) [[unlikely]] {
-            pinBorrowed(pin_lvalue, temps.empty());
+        // pinned if the scope holds temporaries, or if the lvalue is not a variable (a variable has no path keys)
+        if (!needs_deref && v.needsRef()
+                && (!temps.empty() || (pin_lvalue && pin_lvalue->getType() != NT_VARREF))) [[unlikely]] {
+            pinBorrowed();
         }
     }
 
-    //! pins the borrowed value if the scope holds temporaries or if @p pin_lvalue is not a variable
-    DLLLOCAL void pinBorrowed(const QoreValue* pin_lvalue, bool no_temps);
+    //! pins the borrowed value, unless an exception was raised
+    DLLLOCAL void pinBorrowed();
 };
 
 //! evaluates the operand of a change to an lvalue, as a statement of its own where the other modes do
