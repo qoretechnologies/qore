@@ -1852,8 +1852,11 @@ public string sub serialize_to_string(auto val) {
             return Util::serialize_string_intern(val, False);
         case NT_INT:
             return sprintf("%d", val);
-        case NT_FLOAT:
-            return sprintf("%.25g", val);
+        case NT_FLOAT: {
+            # Keep the float marker so parse_to_qore_value() does not read an integer (qore#9482).
+            string text = sprintf("%.25g", val);
+            return text =~ /[.e]/ ? text : text + ".0";
+        }
         case NT_BOOLEAN:
             return val ? "true" : "false";
         case NT_DATE:

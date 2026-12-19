@@ -625,6 +625,14 @@ static int get_number(char** param) {
 #define P_SPACE_FILL        4
 #define P_ZERO_FILL         8
 
+// A module can change the decimal point to a comma with setlocale() (issue 1556).
+// Preserve the precision, exponent and padding of an explicit printf conversion.
+static void q_normalize_decimal_point(QoreString& str, size_t offset) {
+    if (char* p = const_cast<char*>(strchr(str.c_str() + offset, ','))) {
+        *p = '.';
+    }
+}
+
 // writes a NaN for a floating-point conversion of the printf functions as glibc writes it: the sign of a negative NaN,
 // else '+' or ' ' by the flags; "nan" or "NAN" by the conversion; padded with spaces to the width (a '0' flag does not
 // apply); the C library of macOS writes a NaN without any sign, even with the '+' flag (qore#8393)
@@ -1129,9 +1137,7 @@ static int process_opt(QoreString *cstr, char* param, QoreValue qv, int type, bo
                     process_opt_format_error(str, param, xsink);
                     return static_cast<int>(param - str);
                 }
-                // issue 1556: external modules that call setlocale() can change
-                // the decimal point character used here from '.' to ','
-                q_fix_decimal(&tbuf, offset);
+                q_normalize_decimal_point(tbuf, offset);
                 //printd(5, "fmt: '%s' val: %f tbuf: '%s'\n", fmt, val, tbuf.c_str());
             }
             if (type && (width != -1)) {
@@ -6259,10 +6265,8 @@ QoreStringNode* q_read_string(ExceptionSink* xsink, int64 size, const QoreEncodi
 
 template <typename T>
 T* q_fix_decimal_tmpl(T* str, size_t offset) {
-    char* p = const_cast<char*>(strchr(str->c_str() + offset, ','));
-    if (p)
-        *p = '.';
-    // concatentate ".0" to floating-point strings without a decimal point or an exponent
+    q_normalize_decimal_point(*str, offset);
+    // concatenate ".0" to floating-point strings without a decimal point or an exponent
     if (!strchrs(str->c_str() + offset, ".e")) {
         str->concat(".0");
     }

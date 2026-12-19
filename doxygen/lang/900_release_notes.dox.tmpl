@@ -4995,6 +4995,9 @@
     - the @ref string_type "string" form of a negative float NaN is \c "-nan.0" on every platform; on macOS, it was
       \c "nan.0" (<a href="https://github.com/qoretechnologies/qore/issues/8391">issue 8391</a>)
 
+    - floating-point conversions in @ref Qore::sprintf() "sprintf()" and related functions no longer append
+      \c ".0" to formatted integers, exponents, infinities or NaNs (issue #9482)
+
     - \c "%n" and \c "%N" in @ref Qore::sprintf() "sprintf()" write a negative float NaN as \c "-nan.0" like the
       other string conversions (it was \c "nan"), and its float conversions write a NaN with its sign on every platform
       (<a href="https://github.com/qoretechnologies/qore/issues/8393">issue 8393</a>)
