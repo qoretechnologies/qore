@@ -38,6 +38,40 @@ class DebugGlobalDeclarationTest inherits QUnit::Test {
         # "implicit": the error of a declaration with a type and without "my"; "errors": the number of errors, when
         # the source has declarations that are not implicit global variables, which raise no error of their own)
         const Rejected = (
+            # A rejected block must neither register its global nor resolve its references (#9359).
+            {
+                "name": "a global assigned in a rejected block and used afterwards",
+                "src": "@debug { our int x; x = 1; }\nprintf(\"%d\\n\", x);\n",
+                "line": 1,
+                "errors": 1,
+            },
+            {
+                "name": "a global declared again after a rejected block",
+                "src": "@debug { our int x; }\nour int x;\n",
+                "line": 1,
+                "errors": 1,
+            },
+            {
+                "name": "a function called after a rejected global of the same name",
+                "src": "int sub x() { return 1; }\n@debug { our int x; }\nprintf(\"%d\\n\", x());\n",
+                "line": 2,
+                "errors": 1,
+            },
+            {
+                "name": "a constant used after a rejected global of the same name",
+                "src": "const x = 1;\n@debug { our int x; }\nprintf(\"%d\\n\", x);\n",
+                "line": 2,
+                "errors": 1,
+            },
+            # The argument list checks each typed parameter's scope during parsing. Registering the rejected
+            # globals would change both parameters from local to global in both modes.
+            {
+                "name": "a rejected our list does not change the scope of closure parameters",
+                "src": "@debug { my code f = sub (our (int x, int y)) {}; }\n",
+                "line": 1,
+                "errors": 3,
+                "local_params": True,
+            },
             # the examples of the issue and of the review of qore#9184 fu3 (seat 2 B1)
             {
                 "name": "@debug(our code role = ...) shadows a function (g05)",
@@ -467,6 +501,7 @@ class DebugGlobalDeclarationTest inherits QUnit::Test {
     constructor() : QUnit::Test("DebugGlobalDeclarationTest", "1.0", \ARGV) {
         addTestCase("a global declaration in a @debug or @assert statement is rejected in both modes",
             \rejectedTest());
+        addTestCase("a rejected debug block in an expression introduces no other errors", \expressionTest());
         addTestCase("declarations outside the statement and local declarations are accepted in both modes",
             \acceptedTest());
         addTestCase("the error with %enable-debug and %disable-debug in the source", \directiveTest());
@@ -494,10 +529,32 @@ class DebugGlobalDeclarationTest inherits QUnit::Test {
             *hash<auto> err = findError(rel, c.implicit ? ImplicitMsg : Msg);
             assertEq("PARSE-EXCEPTION", err.err, c.name + ": the error of the declaration: " + getErrorText(rel));
             assertEq(c.line, err.line, c.name + ": the line of the error");
+            if (c.local_params) {
+                assertTrue(exists findError(rel, "invalid local variable declaration in argument list"), c.name);
+                assertFalse(exists findError(rel, "invalid global variable declaration in argument list"), c.name);
+            }
             if (c.errors) {
                 assertEq(c.errors, getErrorChain(rel).size(), c.name + ": the number of errors: " + getErrorText(rel));
             }
         }
+    }
+
+    expressionTest() {
+        # A Program parse stops before resolving names after the declaration error. An Expression initializes
+        # its closure while parsing, so keeping the rejected block would also resolve the assignment inside it.
+        list<auto> chains = ();
+        foreach bool dbg in (False, True) {
+            Program p(PO_NEW_STYLE | (dbg ? PO_ENABLE_DEBUG : 0));
+            try {
+                Expression e(p, "sub () { @debug { our int x; x = 1; } return x; }", "closure");
+                fail("the expression with the global declaration parsed");
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(exists findError(ex, Msg), "the error of the global declaration");
+                push chains, getErrorChain(ex);
+            }
+        }
+        assertEq(2, chains.size());
+        assertEq(chains[0], chains[1], "the same errors for the closure in both modes");
     }
 
     acceptedTest() {
