@@ -2182,9 +2182,15 @@ public:
         }
     };
     std::vector<ReceiverProvenance> receiver_provenance;
-    //! the outermost helper of a call whose record of an elided frame could not be made, or nullptr: while set, the
-    //! owner checks count every frame (qore_owner_check_caller_created_object(); fails closed)
+    //! the outermost helper of a call whose record of an elided frame, or of the frame that it applied for its
+    //! receiver (qore#9040), could not be made, or nullptr: while set, the owner checks count every frame
+    //! (qore_owner_check_caller_created_object()) and a capture of the calling code records no manager
+    //! (qore_receiver_caller_context()); fails closed
     const QoreSandboxProvenanceHelper* receiver_elision_lost = nullptr;
+    //! the receiver of a builtin method that creates an object for its caller (QoreReceiverCallerCreationScope), or
+    //! nullptr: the frames that do not count for its owner checks do not count for the provenance and the owner of
+    //! the object either (qore#9040)
+    const QoreObject* creation_receiver = nullptr;
 
     //! a capability set of the thread, set by a ThreadCapabilityScope (qorus#867)
     struct CapabilityScope {
@@ -16781,6 +16787,8 @@ bool QoreSandboxDetachHelper::omits(const QoreSandboxManager* sm) const {
     return omitsOne(sm);
 }
 
+static QoreSandboxContext* qore_receiver_caller_context(const QoreObject* receiver, bool lost_empty);
+
 QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm, bool spans, bool* capability,
         QoreSandboxContext** undetached, bool builtin_class, bool* lent_state) {
     // (qore_creation_records_provenance() decides as this function does for module code: keep the two in step)
@@ -16848,15 +16856,30 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
     if (!manager && !origin && !carried) {
         return nullptr;
     }
+    // an object that a builtin method creates for its caller (QoreReceiverCallerCreationScope): the provenance of the
+    // calling code, without the frames of the receiver, whose creator is not the creator of the new object (qore#9040)
+    const QoreObject* creation_receiver = qore_creation_receiver();
     // in a detached call, the trusting managers that governed its caller are left out (qore#7745); looked up only for a
-    // creation that found a manager
-    if (manager) {
+    // creation that found a manager (not in a creation for the caller of a receiver, whose frames that call applied
+    // would not be left out there)
+    if (manager && !creation_receiver) {
         ThreadData* td = thread_data.get();
         if (td && td->sandbox_detach) {
             return qore_capture_detached_provenance(*td->sandbox_detach, origin, undetached, !!code_pgm, carried);
         }
     }
-    std::unique_ptr<QoreSandboxContext> ctx(new QoreSandboxContext(false));
+    std::unique_ptr<QoreSandboxContext> ctx(creation_receiver
+        ? qore_receiver_caller_context(creation_receiver, true) : new QoreSandboxContext(false));
+    // the manager found above was only that of the receiver's frames: the calling code records nothing, as for any
+    // creation of code that no sandbox governs (unless the frames could not be told apart: the context with no manager
+    // is kept then, which matches no sandboxed code, so that it fails closed)
+    if (creation_receiver && !origin && !carried && !ctx->manager && !ctx->policy_manager && !ctx->provenance_manager
+            && !ctx->provenance_policy_manager) {
+        ThreadData* td = thread_data.get();
+        if (!td || !td->receiver_elision_lost) {
+            return nullptr;
+        }
+    }
     ctx->origin_restrictions = origin;
     // the restrictions for the Programs that the object's methods create, as for its creating code: those of an object
     // of a builtin class, and of a module's class, whose methods run where the creating code is not on the stack
@@ -17465,8 +17488,9 @@ static bool qore_sandbox_managers_created(const std::vector<const QoreSandboxMan
 static QoreSandboxContext* qore_receiver_caller_context(const QoreObject* receiver, bool lost_empty) {
     std::unique_ptr<QoreSandboxContext> ctx(new QoreSandboxContext(false));
     ThreadData* td = thread_data.get();
-    // no frame was applied for a receiver: the context of the current code
-    if (!td || !td->sandbox_provenance || td->receiver_provenance.empty()) {
+    // no frame was applied for a receiver: the context of the current code (a frame whose record could not be made
+    // leaves the list empty: the lost state decides then, see below)
+    if (!td || !td->sandbox_provenance || (td->receiver_provenance.empty() && !td->receiver_elision_lost)) {
         return ctx.release();
     }
     ReferenceHolder<QoreSandboxManager> manager(nullptr, nullptr);
@@ -17484,6 +17508,25 @@ static QoreSandboxContext* qore_receiver_caller_context(const QoreObject* receiv
         policy = qore_sandbox_policy_fail_closed(base_policy);
         provenance = find_thread_provenance_ref(false, &skip);
         provenance_policy = find_thread_provenance_ref(true, &skip);
+        // the Programs of the frames that count, as the constructor collects them from every frame: a Program whose
+        // code created the receiver is not one that the calling code runs for (its cancellation scope, for example)
+        std::vector<qore_program_id_t> ids;
+        if (ctx->pgm_id) {
+            ids.push_back(ctx->pgm_id);
+        }
+        for (const auto* frame = td->sandbox_provenance; frame; frame = frame->getPrevious()) {
+            if (!skip.skips(frame)) {
+                const auto& fids = frame->getContext()->program_ids;
+                ids.insert(ids.end(), fids.begin(), fids.end());
+            }
+        }
+        const QoreSandboxContext* tctx = td->sandbox_context ? td->sandbox_context : td->inherited_sandbox_context;
+        if (tctx) {
+            ids.insert(ids.end(), tctx->program_ids.begin(), tctx->program_ids.end());
+        }
+        std::sort(ids.begin(), ids.end());
+        ids.erase(std::unique(ids.begin(), ids.end()), ids.end());
+        ctx->program_ids = std::move(ids);
     } else if (!lost_empty) {
         return ctx.release();
     }
@@ -17504,6 +17547,22 @@ static QoreSandboxContext* qore_receiver_caller_context(const QoreObject* receiv
 
 QoreSandboxContext* qore_capture_receiver_caller_sandbox(const QoreObject& receiver) {
     return qore_receiver_caller_context(&receiver, true);
+}
+
+QoreReceiverCallerCreationScope::QoreReceiverCallerCreationScope(const QoreObject* receiver) {
+    ThreadData* td = thread_data.get();
+    assert(td);
+    old = td->creation_receiver;
+    td->creation_receiver = receiver;
+}
+
+QoreReceiverCallerCreationScope::~QoreReceiverCallerCreationScope() {
+    thread_data.get()->creation_receiver = old;
+}
+
+const QoreObject* qore_creation_receiver() {
+    ThreadData* td = thread_data.get();
+    return td ? td->creation_receiver : nullptr;
 }
 
 //! qore_sandbox_current_code_created() and qore_receiver_caller_created(): \a current is the context of the code
@@ -17964,15 +18023,46 @@ QoreSandboxProvenanceHelper::QoreSandboxProvenanceHelper(const QoreObject* objec
     set(object);
 }
 
+#ifdef DEBUG
+//! the number of the next records of receiver frames that fail as if no memory could be allocated (debug builds, for
+//! tests)
+static std::atomic<int> dbg_fail_receiver_records{0};
+
+void qore_dbg_fail_next_receiver_records(int count) {
+    dbg_fail_receiver_records.store(count > 0 ? count : 0);
+}
+
+//! Returns true if a record of a receiver frame must fail (debug builds, for tests)
+static bool qore_dbg_fail_receiver_record() {
+    int count = dbg_fail_receiver_records.load();
+    while (count > 0) {
+        if (dbg_fail_receiver_records.compare_exchange_weak(count, count - 1)) {
+            return true;
+        }
+    }
+    return false;
+}
+#endif
+
 // records the frame that \a frame applied for \a object (qore#7146); out of line and cold, so that the common path of
 // QoreSandboxProvenanceHelper::set() (an object without provenance) keeps its code
 [[gnu::noinline, gnu::cold]] static void qore_record_receiver_provenance(const QoreSandboxProvenanceHelper* frame,
         const QoreObject* object) {
     ThreadData* td = thread_data.get();
     try {
+#ifdef DEBUG
+        if (qore_dbg_fail_receiver_record()) {
+            throw std::bad_alloc();
+        }
+#endif
         td->receiver_provenance.emplace_back(frame, object);
     } catch (std::bad_alloc&) {
-        // not recorded: the frame counts for its receiver too (fails closed)
+        // not recorded: the frame cannot be told from the frames of the calling code until it ends, so the owner
+        // checks count every frame and a capture of the calling code records no manager (fails closed, qore#9040);
+        // the frame's destructor ends the state
+        if (!td->receiver_elision_lost) {
+            td->receiver_elision_lost = frame;
+        }
     }
 }
 
@@ -18390,6 +18480,10 @@ QoreSandboxProvenanceHelper::~QoreSandboxProvenanceHelper() {
         }
         if (td->call_site_lost == this) {
             td->call_site_lost = nullptr;
+        }
+        // a frame whose record could not be made (qore_record_receiver_provenance())
+        if (td->receiver_elision_lost == this) {
+            td->receiver_elision_lost = nullptr;
         }
         context->deref();
     } else if (previous) [[unlikely]] {

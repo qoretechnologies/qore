@@ -1628,7 +1628,11 @@ tenant.callFunction("setLogger", new RestrictedLogger(logger));
     registered after the copy is made), which the same code controls on both; \c newDatasource() and \c newPool() give a
     datasource or pool of the calling code's own, whose operations the mutation observer of the original observes as
     well: its owner cannot change or remove that observer through it, and the observer that it registers on it is its
-    own, which is called after the inherited one.  A mutation declaration (\c pushMutationDeclaration(),
+    own, which is called after the inherited one.  Such an object, and a datasource, pool or snapshot of a
+    @ref Qore::SQL::DatasourceCreatorSnapshot "DatasourceCreatorSnapshot" or
+    @ref Qore::SQL::DatasourceCreatorProof "DatasourceCreatorProof", records the sandbox of the calling code only, not
+    that of the code that created the object that it was made from: a tenant that made a datasource has no right over
+    one that another tenant or the host makes from it.  A mutation declaration (\c pushMutationDeclaration(),
     @ref Qore::SQL::SqlMutationDeclaration "SqlMutationDeclaration") is not restricted: it only describes the operations
     that the calling thread issues on the object, and the observer of the owner decides what it admits; a declaration
     that such code pushes on an object that it does not own describes only the operations of the code of its sandbox

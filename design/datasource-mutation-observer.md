@@ -83,7 +83,16 @@ the original's observer observes every operation of the new object as well, with
 pushed on the new object, and it is called first (an admission that it rejects is not offered to
 the new object's own observer); `setMutationObserver()` and `clearMutationObserver()` on the new
 object change only its own observer, so its owner cannot remove or replace the original's
-(qore#9040); `hasMutationObserver()` reports both.  The inherited dispatch increments the
+(qore#9040); `hasMutationObserver()` reports both.  "The calling code owns" means the calling code
+only: the call of a method of the original applies the original's provenance frame, which names the
+code that created the original, so these factories (and the datasources, pools and snapshots of
+`DatasourceCreatorSnapshot` and `DatasourceCreatorProof`) create the object in a
+`QoreReceiverCallerCreationScope`, in which `qore_capture_sandbox_provenance()` captures the calling
+code without the receiver's frames (`qore_receiver_caller_context()`, also for the Program IDs that
+a cancellation scope matches) and `qore_creator_is_sandbox_owner()` decides the owner by the calling
+code's object instead of the receiver; otherwise a tenant that created the original would co-own
+what another tenant or the host makes from it, and could replace that object's observer.  The
+inherited dispatch increments the
 re-entrancy depth of the inherited context, so an observer that queries its own datasource from
 the callback is not called again for that query.  A new object can be made from a new object again,
 so the chain of inherited contexts has no bound; every walk of it is a loop (`hasObserver()` and
@@ -107,7 +116,10 @@ its datasource.  The other settings of a datasource or pool are not restricted (
 operations that the calling thread issues on the object, which any code that may use the object
 issues (for example, host library code that serves sandboxed code on a lent pool), and the owner's
 observer decides what it admits.  A declaration that code pushes on an object that it does not own
-is scoped to its sandbox (`SqlMutationDeclarationScope`; qore#9040): it carries that sandbox, the
+is scoped to its sandbox (`SqlMutationDeclarationScope`; qore#9040): it carries that sandbox (when
+the record of the receiver's frame cannot be allocated, the frames cannot be told apart and the
+thread enters the lost state until the frame ends: the declaration then carries no sandbox, which no
+code matches, and the owner checks count every frame, so it fails closed), the
 operations of other code on the thread do not see it (`getDeclaration()` and the dispatch report the
 innermost declaration visible to the calling code), only that sandbox's code pops it (and it never
 pops a declaration of the owner), and the owner's pop of its enclosing declaration removes it as

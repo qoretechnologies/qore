@@ -288,6 +288,27 @@ DLLLOCAL bool qore_sandbox_current_code_created(const QoreSandboxContext* creati
     @throw std::bad_alloc
 */
 DLLLOCAL QoreSandboxContext* qore_capture_receiver_caller_sandbox(const QoreObject& receiver);
+//! While it exists, the objects that the current thread creates are created for the code that calls a method of
+//! \a receiver (qore#9040)
+/** For a builtin method that creates an object for its caller from its receiver (Datasource::newDatasource(), for
+    example): the provenance of the new object is captured as qore_capture_receiver_caller_sandbox() captures it, and
+    its owner is decided for the calling code and its object (not the receiver, whose creator did not create the new
+    object), so that the creator of the receiver gains no right over what other code creates from it.  Only around the
+    creation of the object that the method returns.
+*/
+class QoreReceiverCallerCreationScope {
+public:
+    DLLLOCAL explicit QoreReceiverCallerCreationScope(const QoreObject* receiver);
+    DLLLOCAL ~QoreReceiverCallerCreationScope();
+    QoreReceiverCallerCreationScope(const QoreReceiverCallerCreationScope&) = delete;
+    QoreReceiverCallerCreationScope& operator=(const QoreReceiverCallerCreationScope&) = delete;
+
+private:
+    //! the receiver of the enclosing scope, or nullptr
+    const QoreObject* old;
+};
+//! Returns the receiver of the current QoreReceiverCallerCreationScope, or nullptr (qore#9040)
+DLLLOCAL const QoreObject* qore_creation_receiver();
 //! qore_sandbox_current_code_created() for an object that is owned (\a owned true), for the code that calls a method
 //! of \a receiver (qore#9040)
 /** The managers of the current code are looked up as qore_capture_receiver_caller_sandbox() does: without the frames
