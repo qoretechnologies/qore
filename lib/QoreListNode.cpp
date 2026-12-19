@@ -247,6 +247,9 @@ int qore_list_private::getLValue(size_t ind, LValueHelper& lvh, bool for_remove,
         if (ind > length && elementTypeRejectsNothing() && raiseAssignmentGapError(ind, xsink)) {
             return -1;
         }
+        if (ind >= MaxListEntries) {
+            return raiseGrowFailure(xsink);
+        }
         // the elements are added for this assignment; a rejected assignment removes them again
         lvh.trackVivifiedListSize(this, length);
         resize(ind + 1);
@@ -759,6 +762,10 @@ int QoreListNode::setEntry(size_t index, QoreValue val, ExceptionSink* xsink) {
         // an assignment past the end of a list whose element type does not take NOTHING would leave a gap: the
         // compiled stores reach it here (qore#6435)
         if (priv->checkAssignmentGap(index, xsink)) {
+            val.discard(xsink);
+            return -1;
+        }
+        if (priv->reserve(index + 1, xsink)) {
             val.discard(xsink);
             return -1;
         }

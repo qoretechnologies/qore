@@ -8691,23 +8691,32 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsRangeOperatorNode* op)
             assert(weak_list || l->reference_count() == 1);
             size_t orig_size = l->size();
             // the list of a weak reference is shared with its owners
-            QoreListNode* nl = qore_list_private::get(*l)->extract(start, stop - start + 1);
+            size_t diff = static_cast<size_t>(stop) - static_cast<size_t>(start);
+            size_t count = (diff == std::numeric_limits<size_t>::max())
+                ? std::numeric_limits<size_t>::max()
+                : (diff + 1);
+            ReferenceHolder<QoreListNode> nl(qore_list_private::get(*l)->extract(start, count), xsink);
             // add additional elements if necessary
             //printd(5, "l->size: %d start: %d stop: %d\n", (int)orig_size, (int)start, (int)stop);
             if (stop >= (int64)orig_size) {
                 // the elements past the end of the list are NOTHING, so the removed list has the or-nothing element
                 // type of the list (list<*int> for a list<int>), as a range past the end of a list does (qore#6434)
-                qore_list_private* npriv = qore_list_private::get(*nl);
-                npriv->resize(nl->size() + stop - orig_size + 1);
+                size_t extra_diff = static_cast<size_t>(stop) - orig_size;
+                if (extra_diff >= qore_list_private::MaxListEntries
+                        || (extra_diff + 1) > qore_list_private::MaxListEntries - nl->size()) {
+                    qore_throw_bad_alloc();
+                }
+                qore_list_private* npriv = qore_list_private::get(**nl);
+                npriv->resize(nl->size() + extra_diff + 1);
                 npriv->setOrNothingElementType();
             }
-            v = nl;
-            if (*xsink)
+            if (*xsink) {
                 return;
+            }
             if (reverse) {
                 nl = nl->reverse();
-                v = nl;
             }
+            v = nl.release();
             break;
         }
         case NT_STRING: {

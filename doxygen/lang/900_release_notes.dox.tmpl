@@ -4615,6 +4615,10 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - extending a list to an index near \c MAXINT (such as \c 9223372036854775807) no longer overflows the
+      allocation size calculation and now raises \c MEMORY-ALLOCATION-ERROR in all execution modes
+      (<a href="https://github.com/qoretechnologies/qore/issues/9538">issue 9538</a>)
+
     - @ref base_class_constructor_args "Base class constructor arguments" can now call <tt>private:hierarchy</tt>
       methods inherited from another parent class (<a href="https://github.com/qoretechnologies/qore/issues/9518">issue 9518</a>)
 

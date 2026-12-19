@@ -1,0 +1,109 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class ListLargeIndexOverflowTest
+
+#! Assigning to or extending a list at INT64_MAX or wraparound indices raises MEMORY-ALLOCATION-ERROR
+#! without crashing or corrupting the list (qore#9538)
+public class ListLargeIndexOverflowTest inherits QUnit::Test {
+    private {
+        const BigIndices = (
+            9223372036854775807,  # INT64_MAX: (num + num/4) * 8 wraps to 0
+            9223372036854775806,  # INT64_MAX - 1
+            1844674407370955161,  # 0x1999999999999999: allocated * 8 wraps to 0
+            1844674407370955162,  # 0x199999999999999a: allocated * 8 wraps to 8 bytes
+            2305843009213693952,  # 0x2000000000000000: 2^61
+        );
+    }
+
+    constructor() : Test("ListLargeIndexOverflowTest", "1.0", \ARGV) {
+        addTestCase("untyped list element assignment at huge indices", \untypedListTest());
+        addTestCase("softlist element assignment at huge indices", \softlistTest());
+        addTestCase("typed list element assignment at huge indices", \typedListTest());
+        addTestCase("list range remove up to INT64_MAX", \rangeRemoveTest());
+        addTestCase("splice at INT64_MAX clamps to list end", \spliceClampTest());
+        set_return_value(main());
+    }
+
+    untypedListTest() {
+        foreach int idx in (BigIndices) {
+            list<auto!> q = (1,);
+            try {
+                q[idx] = 2;
+                fail(sprintf("list[%d] = 2 did not throw", idx));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("MEMORY-ALLOCATION-ERROR", ex.err, sprintf("list[%d] error code", idx));
+            }
+            assertEq((1,), q, sprintf("list[%d] left unchanged", idx));
+        }
+    }
+
+    softlistTest() {
+        foreach int idx in (BigIndices) {
+            softlist<auto> q = 1;
+            try {
+                q[idx] = 2;
+                fail(sprintf("softlist[%d] = 2 did not throw", idx));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("MEMORY-ALLOCATION-ERROR", ex.err, sprintf("softlist[%d] error code", idx));
+            }
+            assertEq((1,), q, sprintf("softlist[%d] left unchanged", idx));
+        }
+    }
+
+    typedListTest() {
+        foreach int idx in (BigIndices) {
+            list<*int> qi = (10,);
+            try {
+                qi[idx] = 20;
+                fail(sprintf("list<*int>[%d] = 20 did not throw", idx));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("MEMORY-ALLOCATION-ERROR", ex.err, sprintf("list<*int>[%d] error code", idx));
+            }
+            assertEq((10,), qi, sprintf("list<*int>[%d] left unchanged", idx));
+
+            list<*string> qs = ("a",);
+            try {
+                qs[idx] = "b";
+                fail(sprintf("list<*string>[%d] = 'b' did not throw", idx));
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("MEMORY-ALLOCATION-ERROR", ex.err, sprintf("list<*string>[%d] error code", idx));
+            }
+            assertEq(("a",), qs, sprintf("list<*string>[%d] left unchanged", idx));
+        }
+    }
+
+    rangeRemoveTest() {
+        # under modern parse options, range remove clamps stop to list end without signed overflow
+        list<auto!> q = (1, 2);
+        int big = 9223372036854775807;
+        auto r = remove q[0..big];
+        assertEq((1, 2), r, "remove q[0..INT64_MAX] returns clamped range under modern mode");
+        assertEq((), q, "list is empty after clamped range remove");
+
+        # under %broken-list-range, extending the removed range to INT64_MAX raises MEMORY-ALLOCATION-ERROR
+        Program p(PO_NEW_STYLE | PO_BROKEN_LIST_RANGE);
+        p.parse("sub run() { list<auto!> q = (1, 2); int big = 9223372036854775807; remove q[0..big]; }",
+            "broken-list-range-test");
+        try {
+            p.callFunction("run");
+            fail("broken-list-range remove q[0..INT64_MAX] did not throw");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("MEMORY-ALLOCATION-ERROR", ex.err, "broken-list-range remove q[0..INT64_MAX] error code");
+        }
+    }
+
+    spliceClampTest() {
+        list<auto> q = (1, 2);
+        splice q, 9223372036854775807, 0, (3,);
+        assertEq((1, 2, 3), q, "splice at INT64_MAX appends cleanly");
+    }
+}

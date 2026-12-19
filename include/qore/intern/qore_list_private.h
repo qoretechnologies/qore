@@ -561,6 +561,9 @@ struct qore_list_private {
         if (checkValid(xsink)) {
             return -1;
         }
+        if (list->size() > MaxListEntries - length) {
+            return raiseGrowFailure(xsink);
+        }
         reserve(length + list->size());
         ConstListIterator i(list);
         while (i.next()) {
@@ -885,18 +888,35 @@ struct qore_list_private {
         return growOrRaise(num, xsink);
     }
 
-    //! grows the storage for \a num entries as grow() does; memory that cannot be allocated leaves the list unchanged
-    //! and raises MEMORY-ALLOCATION-ERROR in \a xsink (or, with no sink, fails with std::bad_alloc) (qore#7466)
-    DLLLOCAL int growOrRaise(size_t num, ExceptionSink* xsink) {
+    //! Maximum number of entries a list can hold without overflowing byte-size or pointer-difference arithmetic
+    //! (qore#9538)
+    static constexpr size_t MaxListEntries = std::numeric_limits<ptrdiff_t>::max() / sizeof(QoreValue);
+
+    //! Computes the padded capacity for \a num entries, returning false if \a num exceeds @ref MaxListEntries
+    DLLLOCAL static bool computeAllocated(size_t num, size_t& new_alloc) {
+        if (num > MaxListEntries) {
+            return false;
+        }
         size_t d = num >> 2;
-        allocated = num + (d < LIST_PAD ? LIST_PAD : d);
+        size_t pad = d < LIST_PAD ? LIST_PAD : d;
+        new_alloc = (pad > MaxListEntries - num) ? MaxListEntries : (num + pad);
+        return true;
+    }
+
+    //! grows the storage for \a num entries as grow() does; memory that cannot be allocated leaves the list unchanged
+    //! and raises MEMORY-ALLOCATION-ERROR in \a xsink (or, with no sink, fails with std::bad_alloc) (qore#7466, #9538)
+    DLLLOCAL int growOrRaise(size_t num, ExceptionSink* xsink) {
+        size_t new_alloc;
+        if (__builtin_expect(!computeAllocated(num, new_alloc), 0)) {
+            return raiseGrowFailure(xsink);
+        }
         QoreValue* p = static_cast<QoreValue*>(qore_realloc_or_null(static_cast<void*>(entry),
-            sizeof(QoreValue) * allocated));
+            sizeof(QoreValue) * new_alloc));
         if (__builtin_expect(!p, 0)) {
-            allocated = length;
             return raiseGrowFailure(xsink);
         }
         entry = p;
+        allocated = new_alloc;
         sb.sync(sizeof(QoreValue) * allocated);
         return 0;
     }
@@ -1052,7 +1072,11 @@ struct qore_list_private {
         // entries are moved: a std::bad_alloc then leaves this list unchanged and releases the new values and the new
         // list (qore#8468)
         if (n > len) {
-            reserve(length - len + n);
+            size_t add = n - len;
+            if (add > MaxListEntries - length) {
+                qore_throw_bad_alloc();
+            }
+            reserve(length + add);
         }
         ReferenceHolder<QoreListNode> rvh(makeRemovedEntryList(len, extract), nullptr);
         copyWeakSharedEntries(offset, end);
@@ -1114,6 +1138,9 @@ struct qore_list_private {
     //! there depended on the size of the libqore unit (qore#8024)
     DLLLOCAL QORE_INTERN_ALWAYS_INLINE QoreValue& getEntryReference(size_t num) {
         if (num >= length) {
+            if (__builtin_expect(num >= MaxListEntries, 0)) {
+                qore_throw_bad_alloc();
+            }
             resize(num + 1);
         }
         return entry[num];
@@ -1194,19 +1221,19 @@ struct qore_list_private {
 
     //! grows the list's storage to hold \a num entries; memory that cannot be allocated fails the operation with
     //! std::bad_alloc and leaves the list's entries unchanged (the storage was replaced with a null pointer, and the
-    //! next write ended the process; qore#7466)
+    //! next write ended the process; qore#7466, #9538)
     DLLLOCAL void grow(size_t num) {
-        size_t d = num >> 2;
-        allocated = num + (d < LIST_PAD ? LIST_PAD : d);
+        size_t new_alloc;
+        if (__builtin_expect(!computeAllocated(num, new_alloc), 0)) {
+            qore_throw_bad_alloc();
+        }
         QoreValue* p = static_cast<QoreValue*>(qore_realloc_or_null(static_cast<void*>(entry),
-            sizeof(QoreValue) * allocated));
+            sizeof(QoreValue) * new_alloc));
         if (__builtin_expect(!p, 0)) {
-            // the list keeps its storage, which holds at least its entries; the capacity is set only on success, so
-            // that the code that does not fail stays as it was
-            allocated = length;
             qore_throw_bad_alloc();
         }
         entry = p;
+        allocated = new_alloc;
         sb.sync(sizeof(QoreValue) * allocated);
     }
 
