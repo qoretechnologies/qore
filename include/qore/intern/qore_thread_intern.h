@@ -7628,7 +7628,9 @@ DLLLOCAL QoreListNode* get_thread_list(ExceptionSink* xsink);
 //! sandboxed code (qore#6750)
 DLLLOCAL unsigned qore_get_visible_thread_count(ExceptionSink* xsink);
 DLLLOCAL QoreHashNode* getAllCallStacks(ExceptionSink* xsink);
-DLLLOCAL QoreListNode* qore_get_thread_call_stack();
+//! Returns the call stack of the current thread as the calling code sees it (see QoreCallStackLocationView), or
+//! nullptr if an exception was raised in \a xsink (out of memory; qore#9255)
+DLLLOCAL QoreListNode* qore_get_thread_call_stack(ExceptionSink* xsink);
 
 #if defined(HAVE_PTHREAD_GET_STACKSIZE_NP) || (defined(QORE_HAVE_PTHREAD_GETATTR_NP) && defined(HAVE_PTHREAD_ATTR_GETSTACKSIZE))
 #define QORE_HAVE_GET_STACK_SIZE

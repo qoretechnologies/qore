@@ -880,10 +880,22 @@ foreach hash<CallStackInfo> l in (cs) {
 }
     @endcode
 
+    @note code with a restricted view of the process (sandboxed code, tenants, code restricted from external
+    information via @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO", and library code that acts for code
+    restricted from thread information) gets every frame, so that the offsets of the frames are those that
+    @ref Qore::get_caller_program_id() "get_caller_program_id()" uses, but a frame whose call-site location is in code
+    of a %Program that it does not see is given with its location redacted to \c <builtin>:-1, and with a
+    \c programid only if the %Program of the frame's code is visible to it, as in the own thread's call stack of
+    @ref Qore::get_all_thread_call_stacks() "get_all_thread_call_stacks()" (see @ref sandbox_runtime_introspection)
+
     @since %Qore 0.8.13
 */
 list<hash<CallStackInfo>> get_thread_call_stack() [dom=THREAD_CONTROL,THREAD_INFO] {
-    ReferenceHolder<QoreListNode> rv(qore_get_thread_call_stack(), xsink);
+    ReferenceHolder<QoreListNode> rv(qore_get_thread_call_stack(xsink), xsink);
+    if (!rv) {
+        assert(*xsink);
+        return QoreValue();
+    }
     if (runtime_no_external_info()) {
         // the directories of the sources are external information (qore#7507)
         qore_restrict_call_stack_paths_in_place(**rv);
@@ -899,13 +911,17 @@ list<hash<CallStackInfo>> get_thread_call_stack() [dom=THREAD_CONTROL,THREAD_INF
     @return information about the code in the callstack according to the offset argument; if the call stack does not
     have an entry at the given offset, or the offset is negative, @ref NOTHING is returned
 
-    @note before %Qore 3.0, @ref NOTHING was returned for any offset other than \c 0 (issue #7564)
+    @note
+    - before %Qore 3.0, @ref NOTHING was returned for any offset other than \c 0 (issue #7564)
+    - code with a restricted view of the process gets the frame as
+      @ref Qore::get_thread_call_stack() "get_thread_call_stack()" gives it: a call-site location in code of a
+      %Program that it does not see is redacted to \c <builtin>:-1 (see @ref sandbox_runtime_introspection)
 */
 *hash<CallStackInfo> get_parent_caller_location(int offset = 1) [flags=RET_VALUE_ONLY,NAMED_ARGS;dom=THREAD_CONTROL,THREAD_INFO] {
     if (offset < 0) {
         return QoreValue();
     }
-    QoreHashNode* rv = qore_get_parent_caller_location(offset);
+    QoreHashNode* rv = qore_get_parent_caller_location_for_caller(offset, xsink);
     if (rv && runtime_no_external_info()) {
         // the directories of the sources are external information (qore#7507)
         qore_restrict_location_paths(*rv);
