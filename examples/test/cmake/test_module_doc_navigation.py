@@ -190,7 +190,8 @@ Local reference body.
 Local group body.
 */
 ''')
-                (root / 'configure.cmake').write_text(f'''include("{ROOT}/cmake/QoreMacros.cmake")
+                (root / 'configure.cmake').write_text(f'''cmake_minimum_required(VERSION 3.14)
+include("{ROOT}/cmake/QoreMacros.cmake")
 set(CMAKE_SOURCE_DIR "{source}")
 set(CMAKE_BINARY_DIR "{root}")
 set(module_name local)
