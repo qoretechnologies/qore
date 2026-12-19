@@ -325,13 +325,13 @@ ServerSentEventClient sse(\event(), {
           either validation option is configured
         - \c sensitive_headers: a list of names of further headers whose values are credentials, matched without
           regard to case; their values are stripped on cross-origin redirects and redacted in connection error logs
-          and exceptions (since %ServerSentEventClient 1.3)
+          and exceptions (since %ServerSentEventClient 1.4)
         - \c redacted_headers: a list of names of further headers whose values are redacted in logged request
           headers, matched without regard to case, without changing which headers are sent on the wire
-          (since %ServerSentEventClient 1.3)
+          (since %ServerSentEventClient 1.4)
         - \c redacted_value_headers: a list of names of further headers whose credential-derived request values are
           scrubbed wherever echoed in connection error logs and exceptions, without redacting response keys of the
-          same name or changing which headers are sent on the wire (since %ServerSentEventClient 1.3)
+          same name or changing which headers are sent on the wire (since %ServerSentEventClient 1.4)
 
         @throw SSE-ERROR unknown scheme, missing 'url' key in option hash; invalid option value
 
@@ -1196,14 +1196,14 @@ sse.setEventQueue();
     }
 
     #! Returns the lower-case names of the headers declared with the \c redacted_headers option
-    /** @since ServerSentEventClient 1.3
+    /** @since ServerSentEventClient 1.4
     */
     list<string> getRedactedHeaders() {
         return keys redacted_headers;
     }
 
     #! Returns the lower-case names of the headers declared with the \c redacted_value_headers option
-    /** @since ServerSentEventClient 1.3
+    /** @since ServerSentEventClient 1.4
     */
     list<string> getRedactedValueHeaders() {
         return keys redacted_value_headers;

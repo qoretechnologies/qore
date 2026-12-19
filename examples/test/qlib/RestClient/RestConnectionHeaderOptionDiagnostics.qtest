@@ -173,6 +173,23 @@ class CaptureHeadersHandler inherits AbstractHttpRequestHandler {
             });
             return makeResponse(500, yaml_body, {"Content-Type": "text/x-yaml", "X-Echo-Cred": hdr."x-custom" ?? ""});
         }
+        if (hdr.path =~ /^\/?oauth2-echo-fail/) {
+            string auth_hdr = hdr.authorization ?? "";
+            string decoded = "";
+            if (auth_hdr =~ /^Basic\s+(\S+)$/i) {
+                try {
+                    decoded = parse_base64_string_to_string((auth_hdr =~ x/^Basic\s+(\S+)$/i)[0]);
+                } catch () {
+                }
+            }
+            string desc = sprintf("OAUTH2-SENTINEL rejected auth=%s decoded=%s", auth_hdr, decoded);
+            string json_body = sprintf('{"error":"invalid_client","error_description":%y}', desc);
+            return makeResponse(400, json_body, {
+                "Content-Type": "application/json",
+                "X-Echo-Auth": auth_hdr,
+                "X-Echo-Decoded": decoded,
+            });
+        }
         if (hdr.path =~ /^\/?fail-echo-typed/) {
             # a server-produced typed error echoing a credential-derived header value in its description
             string msg = sprintf("invalid credentials: %s / %s / %s",
@@ -337,6 +354,8 @@ public class RestConnectionHeaderOptionDiagnosticsTest inherits QUnit::Test {
             \oauth2LoginFailureDebugLogTest());
         addTestCase("RestDiagnostics scrubs embedded, decoded, mixed-case hex, and JSON-escaped credential echoes",
             \scrubVariantsTest());
+        addTestCase("RestClientIo OAuth2 token error scrubs echoed Basic credentials from body and headers",
+            \restClientIoOAuth2ErrorEchoTest());
 
         set_return_value(main());
     }
@@ -1338,6 +1357,51 @@ public class RestConnectionHeaderOptionDiagnosticsTest inherits QUnit::Test {
         string bin_str = binary_to_string(bin_redacted.body, "UTF-8");
         assertEq(-1, bin_str.find(utf8_secret), "UTF-8 secret in binary body is redacted");
         assertNeq(-1, bin_str.find("<redacted>"), "UTF-8 binary body contains <redacted>");
+
+        # L2: base64url form (replacing '+' -> '-' and '/' -> '_') is scrubbed
+        string b64_src = "?>?>?>b64url-secret";
+        string b64_std = make_base64_string(b64_src);
+        string b64_url = b64_std;
+        b64_url =~ s/\+/-/g;
+        b64_url =~ s/\//_/g;
+        b64_url =~ s/=+$//;
+        assertNeq(b64_std, b64_url, "premise: b64url differs from standard base64");
+        string b64url_redacted = RestDiagnostics::redact("echo=" + b64_url + " end", {"X-Cred": b64_src}, NOTHING,
+            {"x-cred": True});
+        assertEq(-1, b64url_redacted.find(b64_url), "base64url form of secret is redacted");
+        assertNeq(-1, b64url_redacted.find("<redacted>"), "base64url redacted output contains <redacted>");
+    }
+
+    restClientIoOAuth2ErrorEchoTest() {
+        string cid = "oauth2-client-id";
+        string csec = "OAuth2-Super-Secret-9536-Fu3";
+        string basic_b64 = make_base64_string(cid + ":" + csec);
+        *RestClientIo::RestClientIo rcio;
+        on_exit if (rcio) {
+            rcio.close();
+        }
+        try {
+            rcio = new RestClientIo::RestClientIo({
+                "url": sprintf("http://127.0.0.1:%d", port),
+                "oauth2_grant_type": "client_credentials",
+                "oauth2_token_url": sprintf("http://127.0.0.1:%d/oauth2-echo-fail", port),
+                "oauth2_client_id": cid,
+                "oauth2_client_secret": csec,
+                "oauth2_token_use_basic_auth": True,
+            });
+            rcio.restGet("ok");
+            fail("RestClientIo OAuth2 token failure did not throw");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("OAUTH2-ERROR", ex.err, "RestClientIo throws OAUTH2-ERROR on 400 token response");
+            string body_txt = sprintf("%y", ex.arg.body);
+            string hdr_txt = sprintf("%y", ex.arg.headers);
+            assertNeq(-1, body_txt.find("OAUTH2-SENTINEL"),
+                "premise: OAuth2 error body sentinel is present in exception");
+            assertEq(-1, body_txt.find(csec), "RestClientIo OAUTH2-ERROR body does not leak client_secret");
+            assertEq(-1, body_txt.find(basic_b64), "RestClientIo OAUTH2-ERROR body does not leak Basic base64");
+            assertEq(-1, hdr_txt.find(csec), "RestClientIo OAUTH2-ERROR headers do not leak client_secret");
+            assertEq(-1, hdr_txt.find(basic_b64), "RestClientIo OAUTH2-ERROR headers do not leak Basic base64");
+        }
     }
 
 

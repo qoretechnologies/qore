@@ -346,8 +346,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       "RestClient::getRedactedValueHeaders()", the \a value_headers parameter of
       @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()", and
       @ref RestClient::RestRequestContext::signer_header "RestRequestContext::signer_header": echoed
-      credential-derived header values (including embedded, encoded, decoded, case-changed, JSON-escaped, and binary
-      UTF-8 forms) are scrubbed from failed-response exceptions, request information, and error/OAuth2 logs
+      credential-derived header values (including embedded, encoded, decoded, all-upper/all-lower case for secrets of
+      at least 8 characters, JSON-escaped, and binary UTF-8 forms) are scrubbed from failed-response exceptions,
+      request information, and error/OAuth2 logs
       (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>); it requires ConnectionProvider
       3.10
 
@@ -1017,8 +1018,11 @@ public class RestDiagnostics {
 
         @return sanitized diagnostic value, retaining HTTP status and structured metadata: the values of keys that
         are sensitive header names are replaced (outside of message bodies, also those matching
-        @ref SensitiveHeaderPattern), and the values of sensitive and credential-derived request headers are replaced
-        in every string
+        @ref SensitiveHeaderPattern), and the values of sensitive and credential-derived request headers (of at least
+        @ref MinimumEchoedSecretLength characters) are replaced in every string
+
+        @note Values shorter than @ref MinimumEchoedSecretLength (4 characters) are not scrubbed by value to avoid
+        over-redacting common short tokens; short \c key=value sub-values of 4 or more characters are scrubbed.
 
         @since RestClient 2.7 the \a extra parameter, and headers matching @ref SensitiveHeaderPattern are redacted
         @since RestClient 2.13 the \a value_headers parameter
@@ -1515,7 +1519,7 @@ public hashdecl RestRequestContext {
         signature header even when a subclass overrides \c buildResponse() with the 8-parameter signature
         (qore#9536).
 
-        @since RestClient 2.12
+        @since RestClient 2.13
     */
     *string signer_header;
 }
@@ -3334,7 +3338,7 @@ public class RestClient inherits Qore::HTTPClient, Logger::LoggerWrapper, Connec
 
         #! Lower-case names of headers whose values are credential-derived and are scrubbed wherever echoed in
         #! diagnostic strings, error messages, and logs (see the \c redacted_value_headers option; qore#9536)
-        /** @since %RestClient 2.12
+        /** @since %RestClient 2.13
         */
         hash<string, bool> redacted_value_headers = {};
     }
@@ -3579,7 +3583,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
           wire; a REST connection supplies the subset of its redacted header options whose values are
           credential-derived (see @ref ConnectionProvider::AbstractConnection::getCredentialHeaderNames()); a name
           that is not a non-empty string or that contains a control character raises \c SENSITIVE-HEADER-ERROR
-          (since %RestClient 2.12)
+          (since %RestClient 2.13)
         - \c rest_body_auth_error_check: A hash to check all deserialized bodies in 200 OK server responses for
           authentication errors
         - \c sensitive_headers: a list of names of further headers whose values are credentials, matched without regard
@@ -4174,7 +4178,7 @@ rest.addSensitiveHeaders("Qorus-Token");
     #! Returns the names of the headers declared with the \c redacted_value_headers option
     /** @return the lower-case names of the headers declared with the \c redacted_value_headers constructor option
 
-        @since %RestClient 2.12
+        @since %RestClient 2.13
     */
     list<string> getRedactedValueHeaders() {
         return keys redacted_value_headers;
@@ -7502,25 +7506,30 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
     private:internal hash<auto> doOAuth2LoginRequestIntern(string url, hash<auto> login,
             *reference<hash<auto>> info, *string real_url, *RestClient token_client) {
         on_success debug("OAuth2: POST to %y successful", maskDiagnosticUrl(real_url ?? url));
-        # get auth headers
-        *hash<auto> hdr = getOAuth2AuthHeaders();
+        *hash<auto> hdr;
         # the request body (client secret, refresh token, password or authorization code) is not logged, and the
         # request headers, response headers, error description and body excerpt have credentials and echoed
         # credential-derived header values redacted (qore#9272, qore#9536)
         on_error {
             *hash<auto> req_hdrs = info.headers ?? (headers + hdr);
+            *hash<string, bool> extra_sens = sensitive_headers;
+            if (alt_token_signer_header.val()) {
+                extra_sens{alt_token_signer_header.lwr()} = True;
+            }
             debug("OAuth2: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
                 maskDiagnosticUrl(real_url ?? url), $1.err,
-                RestDiagnostics::redact(log_get_masked_exception_desc($1), req_hdrs, sensitive_headers,
+                RestDiagnostics::redact(log_get_masked_exception_desc($1), req_hdrs, extra_sens,
                     redacted_value_headers),
                 info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
-                RestDiagnostics::headers(info.headers, getRequestDiagnosticHeaders()),
-                RestDiagnostics::redact(info."response-uri", req_hdrs, sensitive_headers, redacted_value_headers),
-                RestDiagnostics::redact(info."response-headers-raw", req_hdrs, sensitive_headers,
+                RestDiagnostics::headers(info.headers, getRequestDiagnosticHeaders() + extra_sens),
+                RestDiagnostics::redact(info."response-uri", req_hdrs, extra_sens, redacted_value_headers),
+                RestDiagnostics::redact(info."response-headers-raw", req_hdrs, extra_sens,
                     redacted_value_headers),
-                RestDiagnostics::redact(http_get_masked_excerpt(info."response-body"), req_hdrs, sensitive_headers,
+                RestDiagnostics::redact(http_get_masked_excerpt(info."response-body"), req_hdrs, extra_sens,
                     redacted_value_headers));
         }
+        # get auth headers
+        hdr = getOAuth2AuthHeaders();
         # include signed request header if necessary
         *hash<auto> as;
         if (oauth2_alt_token_url) {

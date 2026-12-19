@@ -178,7 +178,11 @@ sse.observersReady();
     @section serversenteventclient_relnotes ServerSentEventClient Release History
 
     @subsection serversenteventclient_v1_4 Version 1.4
-    - @ref ServerSentEventClient::ServerSentEventConnection "ServerSentEventConnection" passes the connection's
+    - added the \c sensitive_headers, \c redacted_headers, and \c redacted_value_headers options plus
+      @ref ServerSentEventClient::ServerSentEventClient::getRedactedHeaders() "getRedactedHeaders()" and
+      @ref ServerSentEventClient::ServerSentEventClient::getRedactedValueHeaders() "getRedactedValueHeaders()" on
+      @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient";
+      @ref ServerSentEventClient::ServerSentEventConnection "ServerSentEventConnection" passes the connection's
       redacted and credential-derived header names to
       @ref ServerSentEventClient::ServerSentEventClient "ServerSentEventClient" and
       @ref ServerSentEventClient::ServerSentEventClientIo "ServerSentEventClientIo"; the synchronous client's

@@ -2379,7 +2379,7 @@ class MyDataProvider inherits AbstractDataProvider {
         @return the lower-case names of the headers whose values are credential-derived, or @ref nothing if there are
         none
 
-        @since ConnectionProvider 3.8
+        @since ConnectionProvider 3.10
     */
     private *list<string> getCredentialHeaderNames() {
         bool present;
