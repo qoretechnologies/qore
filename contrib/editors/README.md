@@ -10,6 +10,8 @@ qore-setup-editors
 
 Use `--emacs`, `--neovim`, `--vim`, `--helix`, `--kate`, `--zed`, or `--dry-run` to target specific editors or preview changes.
 
+> **Package note**: On Debian/Ubuntu (`libqore-dev`) and Fedora/openSUSE (`qore-devel`), the `tree-sitter-qore` grammar and queries used by Emacs, Neovim, Helix, and Zed are shipped in the development package (not pulled in by `qore-misc-tools`). Classic Vim and KDE Kate work with `qore-misc-tools` alone.
+
 ## Architecture
 
 Qore ships two core building blocks that power all modern editors without duplicating language parsers:

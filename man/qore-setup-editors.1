@@ -11,7 +11,12 @@ detection, syntax highlighting, indentation, and \fBqls\fR (Qore Language Server
 configuration into the current user's editor directories.
 .PP
 By default, it auto-detects installed editors (\fBemacs\fR, \fBnvim\fR, \fBvim\fR,
-and \fBhx\fR) and configures each one idempotently.
+\fBhx\fR, \fBkate\fR, and \fBzed\fR) and configures each one idempotently.
+.PP
+Emacs, Neovim, Helix, and Zed require the bundled \fBtree-sitter-qore\fR grammar
+and queries (packaged in \fBlibqore-dev\fR on Debian/Ubuntu and \fBqore-devel\fR
+on Fedora/openSUSE); Emacs, Neovim, and Helix also require a C compiler (\fBCC\fR).
+Classic Vim and KDE Kate work with \fBqore-misc-tools\fR alone.
 .SH OPTIONS
 .TP
 .B \-\-all

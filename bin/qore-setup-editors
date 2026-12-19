@@ -273,6 +273,10 @@ if [ "$WANT_KATE" -eq 1 ]; then
     if [ "$DRY_RUN" -eq 1 ]; then
         echo "[dry-run] merge ${EDITORS_DIR}/kate/lspclient-settings.json into ${KATE_LSP_CFG}"
     else
+        if ! command -v python3 >/dev/null 2>&1; then
+            echo "qore-setup-editors: python3 is required to update ${KATE_LSP_CFG}" >&2
+            exit 1
+        fi
         mkdir -p "$(dirname "$KATE_LSP_CFG")"
         python3 - "$KATE_LSP_CFG" "${EDITORS_DIR}/kate/lspclient-settings.json" <<'PY'
 import json, os, sys
@@ -287,7 +291,17 @@ if os.path.exists(dest_path):
 else:
     dest = {}
 
-dest.setdefault("servers", {}).update(src.get("servers", {}))
+servers = dest.setdefault("servers", {})
+for name, srv_cfg in src.get("servers", {}).items():
+    existing = servers.get(name)
+    if isinstance(existing, dict) and isinstance(srv_cfg, dict):
+        # Preserve any user-customized keys inside servers.<name>
+        merged = dict(srv_cfg)
+        merged.update(existing)
+        servers[name] = merged
+    else:
+        servers[name] = srv_cfg
+
 with open(dest_path, "w", encoding="utf-8") as f:
     json.dump(dest, f, indent=2)
     f.write("\n")
@@ -298,20 +312,61 @@ PY
     if [ "$DRY_RUN" -eq 1 ]; then
         echo "[dry-run] enable lspclientplugin=true in ${KATERC}"
     else
+        if ! command -v python3 >/dev/null 2>&1; then
+            echo "qore-setup-editors: python3 is required to update ${KATERC}" >&2
+            exit 1
+        fi
+        mkdir -p "$(dirname "$KATERC")"
         python3 - "$KATERC" <<'PY'
-import configparser, os, sys
+import os, re, sys
 
 path = sys.argv[1]
-cfg = configparser.RawConfigParser()
-cfg.optionxform = str
 if os.path.exists(path):
-    cfg.read(path, encoding="utf-8")
-if not cfg.has_section("Plugins"):
-    cfg.add_section("Plugins")
-cfg.set("Plugins", "lspclientplugin", "true")
-os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "r", encoding="utf-8") as f:
+        lines = f.read().splitlines(keepends=True)
+else:
+    lines = []
+
+# Edit [Plugins] in-place while preserving all comments, blank lines, and other sections
+in_plugins = False
+found_section = False
+found_key = False
+insert_idx = None
+
+for idx, line in enumerate(lines):
+    stripped = line.strip()
+    if stripped.startswith("[") and stripped.endswith("]"):
+        if in_plugins and not found_key:
+            insert_idx = idx
+            break
+        if stripped == "[Plugins]":
+            in_plugins = True
+            found_section = True
+        else:
+            in_plugins = False
+    elif in_plugins and re.match(r"^lspclientplugin\s*=", stripped):
+        lines[idx] = "lspclientplugin=true\n"
+        found_key = True
+        break
+
+if not found_key:
+    if found_section:
+        if insert_idx is None:
+            if lines and not lines[-1].endswith("\n"):
+                lines[-1] += "\n"
+            lines.append("lspclientplugin=true\n")
+        else:
+            lines.insert(insert_idx, "lspclientplugin=true\n")
+    else:
+        if lines and not lines[-1].endswith("\n"):
+            lines[-1] += "\n"
+        if lines and lines[-1].strip() != "":
+            lines.append("\n")
+        lines.append("[Plugins]\n")
+        lines.append("lspclientplugin=true\n")
+
 with open(path, "w", encoding="utf-8") as f:
-    cfg.write(f, space_around_delimiters=False)
+    f.writelines(lines)
 PY
     fi
     echo "  Enabled lspclientplugin in ${KATERC}"

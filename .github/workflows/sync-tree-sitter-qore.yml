@@ -13,9 +13,6 @@ on:
       - develop
     paths:
       - 'modules/astparser/grammars/tree-sitter-qore/**'
-  release:
-    types: [published]
-  workflow_dispatch:
 
 concurrency:
   group: sync-tree-sitter-qore
@@ -26,18 +23,19 @@ permissions:
 
 jobs:
   sync:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/develop'
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - name: Checkout qore
         uses: actions/checkout@v4
         with:
+          ref: develop
           fetch-depth: 1
 
       - name: Sync grammar to qoretechnologies/tree-sitter-qore
         env:
           DEPLOY_KEY: ${{ secrets.TREE_SITTER_QORE_DEPLOY_KEY }}
-          RELEASE_TAG: ${{ github.event.release.tag_name }}
         run: |
           set -euo pipefail
 
@@ -78,12 +76,4 @@ jobs:
             echo "Pushed updated grammar to qoretechnologies/tree-sitter-qore"
           else
             echo "No grammar changes to sync"
-          fi
-
-          if [ -n "${RELEASE_TAG}" ]; then
-            if ! git ls-remote --tags origin "refs/tags/${RELEASE_TAG}" | grep -q .; then
-              git tag -a "${RELEASE_TAG}" -m "Mirror of qoretechnologies/qore ${RELEASE_TAG} (${qore_short_sha})"
-              git push origin "refs/tags/${RELEASE_TAG}"
-              echo "Pushed tag ${RELEASE_TAG}"
-            fi
           fi

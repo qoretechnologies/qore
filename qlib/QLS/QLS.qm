@@ -96,13 +96,21 @@ module QLS {
     QLS is installed as the @c qls system command and communicates via JSON-RPC over
     stdin/stdout, making it compatible with any editor that supports the LSP standard.
 
-    For Emacs 29+, Neovim, Classic Vim, Helix, KDE Kate, and Zed, run @c qore-setup-editors
-    to automatically compile and install the @c tree-sitter-qore grammar, highlighting/indentation/folding/textobject
-    queries, filetype detection, and @c qls LSP configuration for your installed editors:
+    Run @c qore-setup-editors to configure detected editors automatically:
+    - Emacs 29+, Neovim, Helix, and KDE Kate: configures filetype detection, syntax highlighting,
+      and @c qls LSP support
+    - Classic Vim: configures filetype detection, syntax highlighting, and indentation (LSP requires
+      a plugin such as @c vim-lsp or @c coc.nvim; see @c <prefix>/share/qore/editors/vim/README.md)
+    - Zed: stages a ready-to-install dev extension in @c ~/.local/share/qore/zed-qore (activate once
+      via @c zed: @c install @c dev @c extension)
 
     @code{.sh}
 qore-setup-editors
     @endcode
+
+    Note that Emacs, Neovim, Helix, and Zed use the bundled @c tree-sitter-qore grammar and queries,
+    which are packaged in @c libqore-dev (Debian/Ubuntu) or @c qore-devel (Fedora/openSUSE);
+    Emacs, Neovim, and Helix also require a C compiler.
 
     Manual setup instructions, plugins, and configurations for Emacs, Neovim, Classic Vim, Helix,
     KDE Kate, Zed, Sublime Text, JetBrains IDEs, and Eclipse IDE are also installed in

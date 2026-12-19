@@ -31,7 +31,8 @@ class QoreSetupEditorsTest inherits QUnit::Test {
         addTestCase("dry-run for every editor", \testDryRun());
         addTestCase("missing directory overrides", \testMissingDirOverrides());
         addTestCase("vim, kate, and zed install and idempotency", \testNonCompiledEditors());
-        addTestCase("tree-sitter query and editor config files", \testEditorArtifacts());
+        addTestCase("kate preserves populated katerc and settings.json", \testKatePreservesExistingConfig());
+        addTestCase("tree-sitter query, permissions, and editor config files", \testEditorArtifacts());
         set_return_value(main());
     }
 
@@ -169,12 +170,89 @@ class QoreSetupEditorsTest inherits QUnit::Test {
         assertEq(vimrc, vimrc2);
     }
 
+    testKatePreservesExistingConfig() {
+        TmpDir tmp("qore-setup-editors-kate-");
+        string cfg_dir = tmp.path + "/config";
+        string lsp_dir = cfg_dir + "/kate/lspclient";
+        mkdir_ex(lsp_dir, 0755, True);
+
+        # Pre-populate katerc with comments, blank lines, unrelated sections, and existing [Plugins]
+        string orig_katerc = "# User Kate configuration comment\n"
+            "[General]\n"
+            "Show Tab Bar=true\n"
+            "\n"
+            "# Keep this comment above Plugins\n"
+            "[Plugins]\n"
+            "externaltoolsplugin=true\n"
+            "lspclientplugin=false\n"
+            "\n"
+            "[KTextEditor Renderer]\n"
+            "Color Theme=Breeze Dark\n";
+        File kf();
+        kf.open2(cfg_dir + "/katerc", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        kf.write(orig_katerc);
+        kf.close();
+
+        # Pre-populate settings.json with another server and a user-customized key inside servers.qore
+        hash<auto> orig_lsp = {
+            "servers": {
+                "clangd": {"command": ("clangd",)},
+                "qore": {
+                    "command": ("/custom/bin/qls",),
+                    "initializationOptions": {"maxFiles": 500},
+                },
+            },
+        };
+        File lf();
+        lf.open2(lsp_dir + "/settings.json", O_CREAT | O_WRONLY | O_TRUNC, 0644);
+        lf.write(make_json(orig_lsp, JGF_ADD_FORMATTING) + "\n");
+        lf.close();
+
+        # Assert preconditions
+        assertRegex("# User Kate configuration comment", ReadOnlyFile::readTextFile(cfg_dir + "/katerc"));
+        assertRegex("lspclientplugin=false", ReadOnlyFile::readTextFile(cfg_dir + "/katerc"));
+
+        hash<auto> res = runScript(("--kate",), {
+            "HOME": tmp.path,
+            "XDG_CONFIG_HOME": cfg_dir,
+            "XDG_DATA_HOME": tmp.path + "/share",
+            "QORE_EDITORS_DIR": editors_dir,
+        });
+        assertEq(0, res.rc, res.output);
+
+        # Verify katerc kept comments, blank lines, unrelated sections, and updated only lspclientplugin
+        string new_katerc = ReadOnlyFile::readTextFile(cfg_dir + "/katerc");
+        assertRegex("# User Kate configuration comment", new_katerc);
+        assertRegex("# Keep this comment above Plugins", new_katerc);
+        assertRegex("Show Tab Bar=true", new_katerc);
+        assertRegex("externaltoolsplugin=true", new_katerc);
+        assertRegex("Color Theme=Breeze Dark", new_katerc);
+        assertRegex("lspclientplugin=true", new_katerc);
+        assertFalse(new_katerc.regex("lspclientplugin=false"));
+
+        # Verify settings.json preserved clangd AND user overrides inside servers.qore while adding missing defaults
+        hash<auto> new_lsp = parse_json(ReadOnlyFile::readTextFile(lsp_dir + "/settings.json"));
+        assertEq(("clangd",), new_lsp.servers.clangd.command);
+        assertEq(("/custom/bin/qls",), new_lsp.servers.qore.command);
+        assertEq(500, new_lsp.servers.qore.initializationOptions.maxFiles);
+        assertEq("^Qore$", new_lsp.servers.qore.highlightingModeRegex);
+    }
+
     testEditorArtifacts() {
         foreach string q in (("highlights.scm", "indents.scm", "folds.scm", "locals.scm", "textobjects.scm")) {
             string path = grammar_dir + "/queries/" + q;
             assertTrue(is_file(path), sprintf("missing query file %s", path));
             assertTrue(ReadOnlyFile::readTextFile(path).length() > 0, sprintf("empty query file %s", path));
         }
+
+        # Executable scripts must keep the execute bit and CMakeLists.txt must preserve source permissions
+        foreach string sh in ((script_path, editors_dir + "/eclipse/build-and-install.sh")) {
+            *hash<StatInfo> st = hstat(sh);
+            assertTrue(exists st, sprintf("missing script %s", sh));
+            assertTrue((st.mode & 0111) != 0, sprintf("script %s is not executable (mode 0%o)", sh, st.mode));
+        }
+        string cmake_txt = ReadOnlyFile::readTextFile(repo_root + "/CMakeLists.txt");
+        assertRegex("install\\(DIRECTORY contrib/editors[^)]*USE_SOURCE_PERMISSIONS\\)", cmake_txt);
 
         # Validate JSON config files parse cleanly
         hash<auto> subl = parse_json(ReadOnlyFile::readTextFile(editors_dir + "/sublime/LSP-qls.sublime-settings"));
