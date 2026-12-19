@@ -45,7 +45,7 @@ public class Observable {
         if (argv) {
             info = registerObserverEventsArgs(info, argv);
         }
-        observer_map{observer.uniqueHash()} = info;
+        observer_map{get_object_unique_hash(observer)} = info;
     }
 
     #! The method registers the given observer
@@ -62,7 +62,7 @@ public class Observable {
         if (argv) {
             info = registerObserverEventsArgs(info, argv);
         }
-        observer_map{observer.uniqueHash()} = info;
+        observer_map{get_object_unique_hash(observer)} = info;
     }
 
     #! The method registers the given observer
@@ -78,7 +78,7 @@ public class Observable {
         if (event_ids) {
             info = registerObserverEventsArgs(info, event_ids);
         }
-        observer_map{observer.uniqueHash()} = info;
+        observer_map{get_object_unique_hash(observer)} = info;
     }
 
     #! The method registers the given observer
@@ -94,7 +94,7 @@ public class Observable {
         if (event_ids) {
             info = registerObserverEventsArgs(info, event_ids);
         }
-        observer_map{observer.uniqueHash()} = info;
+        observer_map{get_object_unique_hash(observer)} = info;
     }
 
     #! The method registers the given observer
@@ -113,7 +113,7 @@ public class Observable {
         if (argv) {
             info = registerObserverEventsArgs(info, argv);
         }
-        observer_map{observer.uniqueHash()} = info;
+        observer_map{get_object_unique_hash(observer)} = info;
     }
 
     #! The method registers the given observer
@@ -132,7 +132,7 @@ public class Observable {
         if (argv) {
             info = registerObserverEventsArgs(info, argv);
         }
-        observer_map{observer.uniqueHash()} = info;
+        observer_map{get_object_unique_hash(observer)} = info;
     }
 
     #! The method registers the given observer
@@ -150,7 +150,7 @@ public class Observable {
         if (event_ids) {
             info = registerObserverEventsArgs(info, event_ids);
         }
-        observer_map{observer.uniqueHash()} = info;
+        observer_map{get_object_unique_hash(observer)} = info;
     }
 
     #! The method registers the given observer
@@ -168,7 +168,7 @@ public class Observable {
         if (event_ids) {
             info = registerObserverEventsArgs(info, event_ids);
         }
-        observer_map{observer.uniqueHash()} = info;
+        observer_map{get_object_unique_hash(observer)} = info;
     }
 
     #! The method deregisters the given observer
@@ -177,7 +177,7 @@ public class Observable {
         @return True if found otherwise False
     */
     bool deregisterObserver(Observer observer) {
-        return exists (remove observer_map{observer.uniqueHash()});
+        return exists (remove observer_map{get_object_unique_hash(observer)});
     }
 
     #! The method deregisters the given observer
@@ -188,7 +188,7 @@ public class Observable {
         @note this variant is meant for observer objects implemented in other languages
     */
     bool deregisterObserver(object observer) {
-        return exists (remove observer_map{observer.uniqueHash()});
+        return exists (remove observer_map{get_object_unique_hash(observer)});
     }
 
     #! Returns @ref True if any observer is registered

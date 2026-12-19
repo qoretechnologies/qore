@@ -2017,6 +2017,12 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       descriptions of the expressions with @ref DataProvider::AbstractDataProvider::getExtraExpressionInfo()
       "AbstractDataProvider::getExtraExpressionInfo()"
       (<a href="https://github.com/qoretechnologies/qore/issues/9497">issue 9497</a>)
+    - @ref DataProvider::Observable "Observable" keys its observers, and the type descriptions, comparisons and soft
+      type conversions key the types they visit, by the identity of the object
+      (@ref Qore::get_object_unique_hash() "get_object_unique_hash()"), not by its \c uniqueHash() method, which the
+      class of an observer or a type can declare: an observer can no longer replace or remove the registration of
+      another, and a type can no longer pass for another one
+      (<a href="https://github.com/qoretechnologies/qore/issues/9517">issue 9517</a>)
 
     @section dataprovider_v3_23 DataProvider v3.23
     - added @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit", which finds the options that hold

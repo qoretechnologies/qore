@@ -854,7 +854,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
     */
     hash<DataTypeInfo> getInputInfo(*bool simple) {
         # to catch recursive fields
-        string uh = self.uniqueHash();
+        string uh = get_object_unique_hash(self);
         bool recursive = rimap{uh} ?? False;
         if (!recursive) {
             rimap{uh} = True;
@@ -875,7 +875,7 @@ public class AbstractDataProviderType inherits Qore::Serializable {
     #! Returns a description of the type as a hash
     hash<DataTypeInfo> getInfo(*bool simple) {
         # to catch recursive fields
-        string uh = self.uniqueHash();
+        string uh = get_object_unique_hash(self);
 
         # while a type graph is described (see DataTypeGraphBuilder), a type with fields or a union type below the
         # type being described is a reference to its description in the graph
@@ -1663,7 +1663,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @since DataProvider 3.8
     */
     static AbstractDataProviderType getSoftTypeShared(AbstractDataProviderType type) {
-        string uh = type.uniqueHash();
+        string uh = get_object_unique_hash(type);
         if (*hash<SoftTypeMemoInfo> cached = smap{uh}) {
             return cached.soft;
         }
@@ -1704,7 +1704,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
     */
     static publishSoftType(AbstractDataProviderType src, AbstractDataProviderType soft) {
         if (sdepth) {
-            smap{src.uniqueHash()} = <SoftTypeMemoInfo>{
+            smap{get_object_unique_hash(src)} = <SoftTypeMemoInfo>{
                 "src": src,
                 "soft": soft,
             };
@@ -1768,7 +1768,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         @since DataProvider 3.0
     */
     auto getExampleValue(*hash<string, bool> emap, *string fname) {
-        string u = self.uniqueHash();
+        string u = get_object_unique_hash(self);
 
         # "emap" is passed by value, so it only tracks types on the current path; a type object shared by more than
         # one parent (i.e. any shared subtype in a type DAG) therefore has its example value rebuilt at every
@@ -2539,7 +2539,7 @@ AbstractDataProviderType restored = AbstractDataProviderType::getFromGraph(graph
         if (!fields) {
             return result;
         }
-        string uid = type.uniqueHash();
+        string uid = get_object_unique_hash(type);
         if (visited{uid}) {
             return result;
         }

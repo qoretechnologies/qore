@@ -1957,7 +1957,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         ServerSentEventHandler::registerNewConnectionIntern(cid, conn);
         if (conn instanceof McpSubscriptionStream) {
             McpSubscriptionStream stream = cast<McpSubscriptionStream>(conn);
-            submap{stream.uniqueHash()} = stream;
+            submap{get_object_unique_hash(stream)} = stream;
             return;
         }
         # Safety net: a subscription stream is claimed in createConnectionIntern(), so a
@@ -1972,7 +1972,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
                 conn.className());
         }
         McpServerConnection mcp_conn = cast<McpServerConnection>(conn);
-        smap{mcp_conn.getSession()}.ssemap{mcp_conn.uniqueHash()} = mcp_conn;
+        smap{mcp_conn.getSession()}.ssemap{get_object_unique_hash(mcp_conn)} = mcp_conn;
     }
 
     #! Called while holding the write lock to remove a terminated connection
@@ -2000,10 +2000,10 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             return;
         }
         if (conn instanceof McpSubscriptionStream) {
-            remove submap{cast<McpSubscriptionStream>(conn).uniqueHash()};
+            remove submap{get_object_unique_hash(conn)};
         } else if (conn instanceof McpServerConnection) {
             McpServerConnection mcp_conn = cast<McpServerConnection>(conn);
-            remove smap{mcp_conn.getSession()}.ssemap{mcp_conn.uniqueHash()};
+            remove smap{mcp_conn.getSession()}.ssemap{get_object_unique_hash(mcp_conn)};
         }
         return conn;
     }
@@ -3562,7 +3562,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
             remove _mcp_tdmap;
             remove _mcp_tdtrunc;
         }
-        string ck = t.uniqueHash() + "-" + name;
+        string ck = get_object_unique_hash(t) + "-" + name;
         if (*hash<auto!> cached = _mcp_tdmap{ck}) {
             return cached.value;
         }
@@ -3580,7 +3580,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
     private *hash<auto> getTypeDescriptionImpl(string name, AbstractDataProviderType t,
             *AbstractDataProvider prov, *hash<string, bool> tmap) {
         if (*hash<string, AbstractDataField> fields = t.getFields()) {
-            string uh = t.uniqueHash();
+            string uh = get_object_unique_hash(t);
             # a type that the input type refers to more than once, including recursively, is described once in the
             # schema's "$defs" and referred to with "$ref"
             if (_mcp_tddefs.counts{uh} > 1) {
@@ -3761,7 +3761,7 @@ hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
     */
     private static countTypeReferences(AbstractDataProviderType t, reference<hash<string, int>> counts) {
         if (t.getFields()) {
-            string uh = t.uniqueHash();
+            string uh = get_object_unique_hash(t);
             if (counts{uh}++) {
                 return;
             }

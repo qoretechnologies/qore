@@ -1652,7 +1652,7 @@ public class A2aServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
     private registerNewConnectionIntern(string cid, ServerSentEventConnection conn) {
         ServerSentEventHandler::registerNewConnectionIntern(cid, conn);
         A2aServerConnection a2a_conn = cast<A2aServerConnection>(conn);
-        smap{a2a_conn.getSession()}.ssemap{conn.uniqueHash()} = a2a_conn;
+        smap{a2a_conn.getSession()}.ssemap{get_object_unique_hash(conn)} = a2a_conn;
     }
 
     #! Sets up JSON-RPC method dispatch for both v0.3 and v1.0 method names
