@@ -250,6 +250,10 @@ resp = rc.restGet("/api/data");
       signed requests now carry the signature header via @ref RestClient::RestRequestContext::signer_header so
       subclasses overriding \c buildResponse() with the 8-parameter signature are still dispatched
       (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
+    - the \c OAUTH2-ERROR exception of a failed token request has the echoed client credentials and secrets of the
+      form of the request (the client secret, refresh token, password, authorization code or client assertion)
+      scrubbed from its body and headers, and a body that is not valid text is kept as binary data instead of
+      raising an encoding error (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
 
     @subsection restclientio_v1_3 Version 1.3
     - added the \c redacted_headers option and @ref RestClientIo::RestClientIo::getRedactedHeaders()
@@ -6574,8 +6578,16 @@ rest.addSensitiveHeaders("Qorus-Token");
             # Check for errors
             if (raw.status_code >= 300) {
                 auto resp_body = raw.body;
+                # a body that is not valid text is kept as binary data: converting it would replace this error with
+                # an encoding error (qore#9536)
                 if (resp_body.typeCode() == NT_BINARY) {
-                    resp_body = resp_body.toString();
+                    try {
+                        string str = resp_body.toString();
+                        if (str.isEncodingValid()) {
+                            resp_body = str;
+                        }
+                    } catch () {
+                    }
                 }
                 if (resp_body.typeCode() == NT_STRING && raw.headers."content-type" =~ /json/i) {
                     try {
@@ -6584,15 +6596,19 @@ rest.addSensitiveHeaders("Qorus-Token");
                         # keep as string
                     }
                 }
-                # scrub echoed OAuth2 token-request credentials (such as the Basic Authorization header and decoded
-                # client_secret) and response URL credentials from the error body and headers (qore#8885, qore#9536)
+                # scrub echoed OAuth2 token-request credentials (the Basic Authorization header with the client
+                # credentials and the secrets of the form: the client secret, refresh token, password, authorization
+                # code or client assertion) and response URL credentials from the error body and headers (qore#8885,
+                # qore#9536)
                 *hash<string, bool> sens = getSensitiveHeaderSet();
                 *hash<string, bool> val_hdrs = getRedactedValueHeaderSet();
+                list<auto> form_secrets = RestClient::RestDiagnostics::getSecretFieldValues(login);
                 throw "OAUTH2-ERROR",
                     sprintf("OAuth2 token request failed with HTTP %d", raw.status_code),
                     {"status_code": raw.status_code,
-                        "body": RestClient::RestDiagnostics::redact(resp_body, hdr, sens, val_hdrs),
-                        "headers": RestClient::RestDiagnostics::redact(raw.headers, hdr, sens, val_hdrs)};
+                        "body": RestClient::RestDiagnostics::redact(resp_body, hdr, sens, val_hdrs, form_secrets),
+                        "headers": RestClient::RestDiagnostics::redact(raw.headers, hdr, sens, val_hdrs,
+                            form_secrets)};
             }
 
             # Parse response body

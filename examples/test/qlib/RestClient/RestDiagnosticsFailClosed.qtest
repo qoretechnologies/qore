@@ -1,0 +1,373 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+# qore#9536: the scrub of echoed credentials never throws (an exception in it would let the original, unscrubbed
+# exception propagate from the on_error blocks of the clients), it finds the credentials in values of any encoding,
+# it scrubs the secrets of the form of an OAuth2 token request and the Basic credential of the user name and password
+# of a client, and it does not replace common short values of credential headers
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires RestClient
+%requires RestClientIo
+%requires DataStreamClient
+%requires json
+
+%exec-class RestDiagnosticsFailClosedTest
+
+# echoes the credentials of a request in an error response
+class EchoCredentialsHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(HttpListenerInterface listener, Socket s, hash<auto> cx, hash<auto> hdr,
+            *data body) {
+        string path = cx.url.path ?? "";
+        # the credential of the Authorization header and the password of a Basic credential, as UTF-8 bytes
+        string echo = "ECHO-SENTINEL auth: " + (hdr.authorization ?? "");
+        if (hdr.authorization =~ /^Basic /) {
+            string pair = parse_base64_string_to_string(hdr.authorization.substr(6), "UTF-8");
+            echo += " pass: " + pair.substr(pair.find(":") + 1);
+        }
+        # the values of a form, raw and decoded
+        if (body) {
+            string form = body.typeCode() == NT_BINARY ? body.toString() : body;
+            echo += " form: " + form;
+            foreach hash<auto> i in (parse_uri_query("?" + form).params.pairIterator()) {
+                echo += sprintf(" %s=%s", i.key, i.value);
+            }
+        }
+        if (path =~ /latin1/) {
+            # a text body in ISO-8859-1
+            return <HttpResponseInfo>{
+                "code": 500,
+                "body": convert_encoding(echo, "ISO-8859-1"),
+                "hdr": {"Content-Type": "text/plain; charset=ISO-8859-1"},
+            };
+        }
+        if (path =~ /token-json/) {
+            return <HttpResponseInfo>{
+                "code": 400,
+                "body": make_json({"error": "invalid_client", "error_description": echo}),
+                "hdr": {"Content-Type": "application/json"},
+            };
+        }
+        # binary data that is not valid UTF-8
+        return <HttpResponseInfo>{
+            "code": path =~ /token/ ? 400 : 500,
+            "body": binary(echo) + parse_hex_string("fffe00"),
+            "hdr": {"Content-Type": "application/octet-stream"},
+        };
+    }
+}
+
+class RestDiagnosticsFailClosedTest inherits QUnit::Test {
+    public {
+        # a password outside of ISO-8859-1
+        const Cyrillic = "пароль-секрет-9536";
+        # a password in ISO-8859-1 that is not ASCII
+        const Latin1 = "Pässwörd-Gëheim-9536";
+    }
+
+    private {
+        HttpServer server;
+        int port;
+    }
+
+    constructor() : Test("RestDiagnosticsFailClosedTest", "1.0") {
+        addTestCase("RestDiagnostics::redact() scrubs and never throws for values in any encoding", \unitTest());
+        addTestCase("short values of credential headers are scrubbed only in a secret field", \shortValueTest());
+        addTestCase("a failed RestClient request scrubs non-Latin-1 credentials", \syncTest());
+        addTestCase("a failed RestClientIo request scrubs non-Latin-1 credentials", \asyncTest());
+        addTestCase("the Basic credential of the user name and password of a client is scrubbed", \userPassTest());
+        addTestCase("the secrets of the form of an OAuth2 token request are scrubbed", \oauth2FormTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("echo", new EchoCredentialsHandler());
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    # the bytes of a value read one character per byte
+    private static string byteView(data d) {
+        return convert_encoding(binary_to_string(binary(d), "ISO-8859-1"), "UTF-8");
+    }
+
+    # the bytes of every string and binary value of a value
+    private static string flat(auto v) {
+        switch (v.typeCode()) {
+            case NT_HASH: return foldl $1 + " " + $2, (map $1.key + "=" + flat($1.value), v.pairIterator()) ?? "";
+            case NT_LIST: return foldl $1 + " " + $2, (map flat($1), v) ?? "";
+            case NT_STRING:
+            case NT_BINARY:
+                return byteView(v);
+        }
+        return exists v ? v.toString() : "";
+    }
+
+    # returns the forms of a secret that are found in a value: as UTF-8, base64, or in the given encodings
+    private static list<string> leaks(auto v, string secret, softlist<string> encs = ()) {
+        string all = flat(v);
+        list<string> rv = ();
+        if (all.find(byteView(secret)) >= 0) {
+            rv += "utf-8";
+        }
+        if (all.find(make_base64_string(secret)) >= 0) {
+            rv += "base64";
+        }
+        foreach string enc in (encs) {
+            try {
+                if (all.find(byteView(convert_encoding(secret, enc))) >= 0) {
+                    rv += enc;
+                }
+            } catch () {
+            }
+        }
+        return rv;
+    }
+
+    unitTest() {
+        foreach string pass in ((Cyrillic, Latin1)) {
+            string token = make_base64_string("alice:" + pass);
+            hash<auto> hdr = {"Authorization": "Basic " + token};
+            string text = "SENTINEL token: " + token + " pass: " + pass + " end";
+            list<auto> subjects = (
+                binary(text),
+                text,
+                binary(text) + parse_hex_string("fffe00"),
+                binary_to_string(binary(text) + parse_hex_string("fffe"), "UTF-8"),
+                {"err": "X", "desc": text, "arg": {"body": binary(text), "response-body-raw": binary(text)}},
+            );
+            foreach string enc in (("ISO-8859-1", "KOI8-R", "WINDOWS-1251", "ISO-8859-5")) {
+                try {
+                    subjects += convert_encoding(text, enc);
+                    # (binary data in an encoding other than UTF-8 or ISO-8859-1 is unknown: a client gives text
+                    # whose encoding it knows as a string)
+                } catch () {
+                    # the encoding cannot represent the password: it is echoed as UTF-8 bytes
+                    string latin1_text = convert_encoding("SENTINEL token: " + token + " end", enc);
+                    subjects += latin1_text + binary_to_string(binary(" pass: " + pass), enc);
+                }
+            }
+            foreach auto subject in (subjects) {
+                string label = sprintf("%s %s", pass, subject.typeCode() == NT_STRING ? subject.encoding()
+                    : subject.type());
+                auto r;
+                try {
+                    r = RestDiagnostics::redact(subject, hdr);
+                } catch (hash<ExceptionInfo> ex) {
+                    fail(sprintf("%s: redact() threw %s: %s", label, ex.err, ex.desc));
+                    continue;
+                }
+                assertEq((), leaks(r, pass, ("ISO-8859-1", "KOI8-R", "WINDOWS-1251", "ISO-8859-5")),
+                    label + ": no form of the password");
+                assertEq(-1, flat(r).find(token), label + ": no Basic credential");
+                if (subject.typeCode() == NT_STRING && !subject.isEncodingValid()) {
+                    # the URL masking of a value outside of a message body replaces a string that is not valid in its
+                    # encoding whole
+                    assertTrue(r =~ /^<masked/ || r =~ /SENTINEL/, label + ": masked whole or other text kept");
+                } else {
+                    assertNeq(-1, flat(r).find("SENTINEL"), label + ": other text is kept");
+                }
+                if (subject.typeCode() == NT_BINARY) {
+                    assertEq(NT_BINARY, r.typeCode(), label + ": binary data stays binary");
+                } else if (subject.typeCode() == NT_STRING && subject.isEncodingValid()) {
+                    assertEq(subject.encoding(), r.encoding(), label + ": the encoding is kept");
+                }
+            }
+        }
+        # a password in ISO-8859-1 is found in a binary body in ISO-8859-1 (qore#9536 F4)
+        {
+            binary b = binary(convert_encoding("SENTINEL " + Latin1, "ISO-8859-1"));
+            auto r = RestDiagnostics::redact(b, {"Authorization": "Basic " + make_base64_string("bob:" + Latin1)});
+            assertEq((), leaks(r, Latin1, "ISO-8859-1"), "Latin-1 password in a Latin-1 binary body");
+        }
+        # secrets that cannot be determined: the value is redacted whole, but for the code of an exception
+        {
+            string bad = binary_to_string(parse_hex_string("426173696320ff41fe42"), "UTF-8");
+            auto r;
+            try {
+                r = RestDiagnostics::redact({"err": "X", "desc": "text", "arg": {"n": 1, "b": binary("data")}},
+                    {"Authorization": bad});
+            } catch (hash<ExceptionInfo> ex) {
+                fail(sprintf("redact() threw %s: %s", ex.err, ex.desc));
+            }
+            assertEq({"err": "X", "desc": "<redacted>", "arg": {"n": 1, "b": binary("<redacted>")}}, r,
+                "a value whose secrets cannot be determined is redacted whole");
+        }
+        # a secret given by value
+        {
+            string r = RestDiagnostics::redact("SENTINEL client_secret=" + Cyrillic, NOTHING, NOTHING, NOTHING,
+                Cyrillic);
+            assertEq("SENTINEL client_secret=<redacted>", r, "a secret given by value");
+        }
+        # the values of the form fields that are secrets
+        assertEq(("s1", "r1", "p1", "c1", "a1"), RestDiagnostics::getSecretFieldValues({
+            "client_id": "id", "client_secret": "s1", "grant_type": "refresh_token", "refresh_token": "r1",
+            "username": "user", "password": "p1", "code": "c1", "client_assertion": "a1", "scope": "read",
+        }), "secret form fields");
+    }
+
+    shortValueTest() {
+        string body = '{"ok": true, "status": "true", "lang": "en-US", "s": "s3ss", "long": "longcookievalue1", '
+            '"pw": "pw12"}';
+        auto r = RestDiagnostics::redact(body, {
+            "Cookie": "consent=true; lang=en-US; session=s3ss; x=longcookievalue1",
+            "Authorization": "Basic " + make_base64_string("alice:pw12"),
+        });
+        assertEq('{"ok": true, "status": "true", "lang": "en-US", "s": "<redacted>", "long": "<redacted>", '
+            '"pw": "<redacted>"}', r, "common short values are kept; secret fields, long values and Basic passwords "
+            "are scrubbed");
+        # a short value after a colon of a header that is not a Basic credential is not a password
+        assertEq("ok true", RestDiagnostics::redact("ok true", {"X-Api-Key": "abc:true"}, NOTHING),
+            "short user:pass part of another header");
+    }
+
+    private checkLeaks(string label, hash<ExceptionInfo> ex, *hash<auto> info, string pass, string token) {
+        string all = flat(ex) + flat(info);
+        assertNeq(-1, all.find("ECHO-SENTINEL"), label + ": premise: the server echoed the request");
+        assertEq((), leaks(ex, pass, "ISO-8859-1"), label + ": no password in the exception");
+        assertEq((), leaks(info, pass, "ISO-8859-1"), label + ": no password in the information");
+        assertEq(-1, all.find(token), label + ": no Basic credential");
+        assertEq(-1, flat(ex).find("ENCODING-CONVERSION-ERROR"), label + ": no encoding error");
+    }
+
+    syncTest() {
+        foreach string pass in ((Cyrillic, Latin1)) {
+            string token = make_base64_string("alice:" + pass);
+            # the server echoes in ISO-8859-1 only a password that it can represent
+            foreach string path in (pass == Latin1 ? ("bin", "latin1") : ("bin",)) {
+                RestClient rc({"url": sprintf("http://127.0.0.1:%d", port), "data": "json",
+                    "headers": {"Authorization": "Basic " + token}});
+                hash<auto> info;
+                try {
+                    rc.get(path, NOTHING, \info);
+                    fail("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    checkLeaks(sprintf("sync %s %s", path, pass), ex, info, pass, token);
+                }
+            }
+        }
+    }
+
+    asyncTest() {
+        foreach string pass in ((Cyrillic, Latin1)) {
+            string token = make_base64_string("alice:" + pass);
+            # the server echoes in ISO-8859-1 only a password that it can represent
+            foreach string path in (pass == Latin1 ? ("bin", "latin1") : ("bin",)) {
+                RestClientIo rc({"url": sprintf("http://127.0.0.1:%d", port), "data": "json",
+                    "headers": {"Authorization": "Basic " + token}});
+                on_exit rc.close();
+                try {
+                    rc.restGet(path);
+                    fail("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    checkLeaks(sprintf("async %s %s", path, pass), ex, NOTHING, pass, token);
+                }
+            }
+        }
+    }
+
+    userPassTest() {
+        foreach string pass in ((Cyrillic, Latin1, "plainpass-9536")) {
+            string token = make_base64_string("alice:" + pass);
+            {
+                RestClient rc({"url": sprintf("http://127.0.0.1:%d", port), "data": "json", "username": "alice",
+                    "password": pass});
+                hash<auto> info;
+                try {
+                    rc.get("bin", NOTHING, \info);
+                    fail("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    checkLeaks("sync user/pass " + pass, ex, info, pass, token);
+                }
+                # a value of a caller is not redacted with the password of the client, which would tell the caller
+                # whether a value is the password
+                assertEq(pass, rc.getSafeDiagnostic(pass), "sync user/pass " + pass + ": no password oracle");
+            }
+            {
+                DataStreamClient dsc({"url": sprintf("http://127.0.0.1:%d", port), "username": "alice",
+                    "password": pass});
+                hash<auto> info;
+                try {
+                    dsc.get("bin", NOTHING, \info);
+                    fail("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    checkLeaks("DataStreamClient user/pass " + pass, ex, info, pass, token);
+                }
+            }
+            {
+                RestClientIo rc({"url": sprintf("http://127.0.0.1:%d", port), "data": "json", "username": "alice",
+                    "password": pass});
+                on_exit rc.close();
+                try {
+                    rc.restGet("bin");
+                    fail("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    checkLeaks("async user/pass " + pass, ex, NOTHING, pass, token);
+                }
+            }
+        }
+    }
+
+    oauth2FormTest() {
+        string csec = "Client-Secret-" + Cyrillic;
+        foreach string path in (("token-json", "token-bin")) {
+            hash<auto> opts = {
+                "url": sprintf("http://127.0.0.1:%d", port),
+                "data": "json",
+                "oauth2_grant_type": "client_credentials",
+                "oauth2_token_url": sprintf("http://127.0.0.1:%d/%s", port, path),
+                "oauth2_client_id": "client-9536",
+                "oauth2_client_secret": csec,
+            };
+            # the client secret in the form (oauth2_token_use_basic_auth is False by default)
+            {
+                # the client gets a token when it is created
+                hash<auto> info;
+                try {
+                    RestClient rc(opts);
+                    rc.get("x", NOTHING, \info);
+                    fail("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    string all = flat(ex) + flat(info);
+                    assertNeq(-1, all.find("ECHO-SENTINEL"), "sync OAuth2 " + path + ": premise: echoed");
+                    assertNeq(-1, all.find("client-9536"), "sync OAuth2 " + path + ": premise: the form is echoed");
+                    assertEq((), leaks(ex, csec), "sync OAuth2 " + path + ": no client secret in the exception");
+                    assertEq((), leaks(info, csec), "sync OAuth2 " + path + ": no client secret in the information");
+                    assertEq(-1, all.find(encode_url(csec, True)), "sync OAuth2 " + path + ": no encoded secret");
+                }
+            }
+            {
+                *RestClientIo rc;
+                on_exit if (rc) {
+                    rc.close();
+                }
+                try {
+                    rc = new RestClientIo(opts);
+                    rc.restGet("x");
+                    fail("no exception");
+                } catch (hash<ExceptionInfo> ex) {
+                    assertEq("OAUTH2-ERROR", ex.err, "async OAuth2 " + path + ": the error of the token request");
+                    string all = flat(ex);
+                    assertNeq(-1, all.find("ECHO-SENTINEL"), "async OAuth2 " + path + ": premise: echoed");
+                    assertNeq(-1, all.find("client-9536"), "async OAuth2 " + path + ": premise: the form is echoed");
+                    assertEq((), leaks(ex, csec), "async OAuth2 " + path + ": no client secret in the exception");
+                    assertEq(-1, all.find(encode_url(csec, True)), "async OAuth2 " + path + ": no encoded secret");
+                }
+            }
+        }
+    }
+}

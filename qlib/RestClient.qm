@@ -351,6 +351,17 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       request information, and error/OAuth2 logs
       (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>); it requires ConnectionProvider
       3.10
+    - @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" does not throw: it finds the secrets in
+      the bytes of a value of any encoding, a value that it cannot scrub is replaced whole, and a value is redacted
+      whole if its secrets cannot be determined; an exception in it let the original exception of a failed request,
+      with the unscrubbed values, propagate; its new \a secret_values parameter and
+      @ref RestClient::RestDiagnostics::getSecretFieldValues() "RestDiagnostics::getSecretFieldValues()" scrub the
+      secrets of the form of an OAuth2 token request (the client secret, refresh token, password, authorization code
+      or client assertion) from its errors and log; the \c Basic credential of the user name and password of a client
+      is scrubbed too; a \c key=value sub-value of a credential header shorter than 8 characters is scrubbed only
+      when its key names a secret (@ref RestClient::RestDiagnostics::SecretFieldPattern "SecretFieldPattern"), so
+      common values such as \c true of a \c Cookie value are kept
+      (<a href="https://github.com/qoretechnologies/qore/issues/9536">issue 9536</a>)
 
     @section restclientv2_12 RestClient v2.12
     - the clients of a REST connection redact in their diagnostics, such as the request debug log, the values of the
@@ -925,6 +936,21 @@ public class RestDiagnostics {
         */
         const MinimumEchoedSecretLength = 4;
 
+        #! Shortest \c key=value or \c user:pass sub-value of a credential header value that is replaced in strings
+        #! when its field is not named as a secret
+        /** A short sub-value, such as \c true in a \c Cookie value of \c "consent=true", is common text that would be
+            replaced throughout a diagnostic; a sub-value of a field whose name matches @ref SecretFieldPattern, and
+            the password of a \c Basic credential, are replaced from @ref MinimumEchoedSecretLength characters.
+
+            @since RestClient 2.13
+        */
+        const MinimumEmbeddedSecretLength = 8;
+
+        #! A \c key=value sub-value whose key matches this pattern, without regard to case, is a secret
+        /** @since RestClient 2.13
+        */
+        const SecretFieldPattern = "(?:pass|pwd|secret|token|key|auth|sess|sid|cred|sig|code|assertion|jwt|ticket)";
+
         #! Header names, in lower case, whose values carry a URL and are masked outside of message bodies
         /** @since RestClient 2.9
         */
@@ -1016,46 +1042,147 @@ public class RestDiagnostics {
         must be replaced wherever echoed in strings or binary data, without redacting response keys of the same name
         (qore#9536)
 
+        @param secret_values further secret values sent with the request, such as the client secret, the refresh
+        token or the password of the form of an OAuth2 token request, which are replaced wherever echoed as the values
+        of credential-derived headers are
+
         @return sanitized diagnostic value, retaining HTTP status and structured metadata: the values of keys that
         are sensitive header names are replaced (outside of message bodies, also those matching
         @ref SensitiveHeaderPattern), and the values of sensitive and credential-derived request headers (of at least
-        @ref MinimumEchoedSecretLength characters) are replaced in every string
+        @ref MinimumEchoedSecretLength characters) are replaced in every string and binary value, whatever its
+        encoding, as are their encoded forms
 
         @note Values shorter than @ref MinimumEchoedSecretLength (4 characters) are not scrubbed by value to avoid
-        over-redacting common short tokens; short \c key=value sub-values of 4 or more characters are scrubbed.
+        over-redacting common short tokens; a \c key=value or \c user:pass sub-value of a header value is scrubbed
+        from @ref MinimumEmbeddedSecretLength (8) characters, or from 4 characters when its key matches
+        @ref SecretFieldPattern or it is the password of a \c Basic credential.
+
+        @note This method does not throw an exception: a string or binary value that cannot be scrubbed is replaced
+        with \c "<redacted>" whole, and if the secrets cannot be determined, every string and binary value but the
+        \c err code of an exception is replaced (qore#9536)
 
         @since RestClient 2.7 the \a extra parameter, and headers matching @ref SensitiveHeaderPattern are redacted
-        @since RestClient 2.13 the \a value_headers parameter
+        @since RestClient 2.13 the \a value_headers and \a secret_values parameters
     */
     static auto redact(auto value, *hash<auto> request_headers, *hash<string, bool> extra,
-            *hash<string, bool> value_headers) {
-        hash<string, bool> seen = {};
-        hash<string, bool> hex_seen = {};
-        foreach hash<auto> item in (request_headers.pairIterator()) {
-            if (!RestDiagnostics::isSensitiveHeader(item.key, extra)
-                    && !(value_headers && value_headers{item.key.lwr()})) {
-                continue;
+            *hash<string, bool> value_headers, *softlist<auto> secret_values) {
+        # an exception in the scrub would leave the original exception, with the unscrubbed values, to propagate
+        # from the on_error blocks that call this method: the value is redacted whole instead (qore#9536)
+        try {
+            hash<string, bool> seen = {};
+            hash<string, bool> hex_seen = {};
+            foreach hash<auto> item in (request_headers.pairIterator()) {
+                if (!RestDiagnostics::isSensitiveHeader(item.key, extra)
+                        && !(value_headers && value_headers{item.key.lwr()})) {
+                    continue;
+                }
+                softlist<auto> parts = item.value;
+                foreach auto part in (parts) {
+                    if (part.typeCode() != NT_STRING || part.length() < MinimumEchoedSecretLength) { continue; }
+                    RestDiagnostics::collectEchoSecrets(\seen, \hex_seen, part);
+                }
             }
-            softlist<auto> parts = item.value;
-            foreach auto part in (parts) {
-                if (part.typeCode() != NT_STRING || part.length() < MinimumEchoedSecretLength) { continue; }
-                RestDiagnostics::collectEchoSecrets(\seen, \hex_seen, part);
+            foreach auto secret in (secret_values) {
+                if (secret.typeCode() == NT_STRING && secret.length() >= MinimumEchoedSecretLength) {
+                    RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, secret);
+                }
+            }
+            return redactIntern(value, RestDiagnostics::getScrubContext(keys seen, keys hex_seen), 0, extra, False);
+        } catch () {
+            return RestDiagnostics::redactAll(value, 0);
+        }
+    }
+
+    #! Returns the values of the fields of a form whose names are secrets
+    /** @param fields the fields of a form, such as that of an OAuth2 token request
+
+        @return the values of the fields whose names match @ref SecretFieldPattern, without regard to case, such as
+        \c client_secret, \c refresh_token, \c password, \c code or \c client_assertion, for the \a secret_values
+        argument of @ref redact()
+
+        @since RestClient 2.13
+    */
+    static list<auto> getSecretFieldValues(*hash<auto> fields) {
+        list<auto> rv = ();
+        foreach hash<auto> item in (fields.pairIterator()) {
+            if (regex(item.key, SecretFieldPattern, RE_Caseless)) {
+                rv += item.value;
             }
         }
-        list<string> secrets = keys seen;
-        # longest first so compound forms (e.g. "Bearer <token>") are replaced before their substrings
-        if (secrets.size() > 1) {
-            secrets = sort(secrets, int sub (string a, string b) {
+        return rv;
+    }
+
+    # returns the forms of the secrets in which they are searched for in the bytes of a value (qore#9536)
+    private static hash<auto> getScrubContext(list<string> secrets, list<string> hex_secrets) {
+        # the bytes of each secret as UTF-8, read one character per byte: they are found in the bytes of a value
+        # whatever its encoding, without an encoding conversion, which could fail
+        hash<string, bool> views = {};
+        # the secrets that are not ASCII, which a value in another encoding than UTF-8 can hold in that encoding
+        list<string> non_ascii = ();
+        foreach string secret in (secrets) {
+            views{RestDiagnostics::byteView(secret)} = True;
+            if (secret.size() != secret.length() || secret.encoding() != "UTF-8") {
+                non_ascii += secret;
+            }
+        }
+        list<string> view_list = RestDiagnostics::longestFirst(keys views);
+        # JSON-escaped forms
+        list<string> json = ();
+        foreach string view in (view_list) {
+            *string pat = RestDiagnostics::buildJsonEscapedSecretRegex(view);
+            if (pat) {
+                json += pat;
+            }
+        }
+        return {
+            "views": view_list,
+            "non_ascii": non_ascii,
+            "hex": RestDiagnostics::longestFirst(hex_secrets),
+            "json": json,
+        };
+    }
+
+    # longest first so compound forms (e.g. "Bearer <token>") are replaced before their substrings
+    private static list<string> longestFirst(list<string> l) {
+        if (l.size() > 1) {
+            l = sort(l, int sub (string a, string b) {
                 return b.length() <=> a.length();
             });
         }
-        list<string> hex_secrets = keys hex_seen;
-        if (hex_secrets.size() > 1) {
-            hex_secrets = sort(hex_secrets, int sub (string a, string b) {
-                return b.length() <=> a.length();
-            });
+        return l;
+    }
+
+    # the bytes of a string or binary value as a UTF-8 string with one character for each byte (the byte read as
+    # ISO-8859-1): any sequence of bytes can be found and replaced in it, and it converts back to the bytes
+    private static string byteView(data v) {
+        return convert_encoding(binary_to_string(binary(v), "ISO-8859-1"), "UTF-8");
+    }
+
+    # redacts every string and binary value but the err code of an exception (qore#9536)
+    private static auto redactAll(auto value, int depth) {
+        switch (value.typeCode()) {
+            case NT_HASH: {
+                if (depth > 32) {
+                    return "<diagnostic nesting omitted>";
+                }
+                hash<auto!> result = {};
+                foreach hash<auto> item in (value.pairIterator()) {
+                    result{item.key} = (item.key == "err" && item.value.typeCode() == NT_STRING)
+                        ? item.value
+                        : RestDiagnostics::redactAll(item.value, depth + 1);
+                }
+                return result;
+            }
+            case NT_LIST: {
+                if (depth > 32) {
+                    return "<diagnostic nesting omitted>";
+                }
+                return map RestDiagnostics::redactAll($1, depth + 1), value;
+            }
+            case NT_STRING: return "<redacted>";
+            case NT_BINARY: return binary("<redacted>");
         }
-        return redactIntern(value, secrets, hex_secrets, 0, extra, False);
+        return value;
     }
 
     #! Collects raw, sub-token, and decoded echo variants of a credential header value (qore#9536)
@@ -1067,6 +1194,18 @@ public class RestDiagnostics {
             string credential = raw_value;
             credential =~ s/^\S+\s+//;
             RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, credential);
+            # the password of a Basic credential ("user:pass" in base64) is a secret whatever its length from the
+            # shortest echoed value
+            if (raw_value =~ /^basic\s/i) {
+                try {
+                    string pair = parse_base64_string_to_string(credential, "utf-8");
+                    int colon = pair.find(":");
+                    if (colon >= 0 && colon < pair.length() - 1) {
+                        RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, pair.substr(colon + 1));
+                    }
+                } catch () {
+                }
+            }
         }
         RestDiagnostics::collectEmbeddedSecrets(\seen, \hex_seen, raw_value);
     }
@@ -1074,23 +1213,26 @@ public class RestDiagnostics {
     #! Extracts embedded credential sub-values (e.g. "pw=<secret>", "user:<pass>") from a header value
     private static collectEmbeddedSecrets(reference<hash<string, bool>> seen, reference<hash<string, bool>> hex_seen,
             string val) {
-        # key=value segments separated by whitespace, ';', ',', or '&'
-        foreach string tok in (val.split(" ")) {
-            foreach string seg in (regex_extract(tok, "([^;,&]+)", RE_Global) ?? ()) {
-                int eq = seg.find("=");
-                if (eq > 0 && eq < seg.length() - 1) {
-                    string rhs = seg.substr(eq + 1);
-                    if (rhs.length() >= 2 && ((rhs[0] == "\"" && rhs[rhs.length() - 1] == "\"")
-                            || (rhs[0] == "'" && rhs[rhs.length() - 1] == "'"))) {
-                        rhs = rhs.substr(1, rhs.length() - 2);
-                    }
+        # key=value segments separated by whitespace, ';', ',', or '&'; a short value is a secret only in a field
+        # named as one: a value such as "true" in "consent=true" would be replaced throughout a diagnostic
+        foreach string seg in (regex_extract(val, "([^;,&[:space:]]+)", RE_Global) ?? ()) {
+            int eq = seg.find("=");
+            if (eq > 0 && eq < seg.length() - 1) {
+                string rhs = seg.substr(eq + 1);
+                if (rhs.length() >= 2 && ((rhs[0] == "\"" && rhs[rhs.length() - 1] == "\"")
+                        || (rhs[0] == "'" && rhs[rhs.length() - 1] == "'"))) {
+                    rhs = rhs.substr(1, rhs.length() - 2);
+                }
+                if (rhs.length() >= MinimumEmbeddedSecretLength
+                        || regex(seg.substr(0, eq), SecretFieldPattern, RE_Caseless)) {
                     RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, rhs);
                 }
             }
         }
-        # user:pass pairs
+        # user:pass pairs (the password of a Basic credential is added by collectEchoSecrets() from the shortest
+        # echoed value)
         int colon = val.find(":");
-        if (colon > 0 && colon < val.length() - 1) {
+        if (colon > 0 && colon < val.length() - MinimumEmbeddedSecretLength) {
             RestDiagnostics::addSecretWithDecoded(\seen, \hex_seen, val.substr(colon + 1));
         }
     }
@@ -1106,8 +1248,13 @@ public class RestDiagnostics {
             seen{secret.upr()} = True;
             seen{secret.lwr()} = True;
         }
-        # percent-encoded forms (both upper-case %XX and lower-case %xx hex digits)
-        foreach string enc in ((encode_url(secret, True), encode_url(secret))) {
+        # percent-encoded forms (both upper-case %XX and lower-case %xx hex digits), and the form-encoded form with '+'
+        # for a space
+        list<string> encs = (encode_url(secret, True), encode_url(secret));
+        if (secret.find(" ") >= 0) {
+            encs += replace(encode_url(secret, True), "%20", "+");
+        }
+        foreach string enc in (encs) {
             if (enc != secret && enc.length() >= MinimumEchoedSecretLength) {
                 seen{enc} = True;
                 if (enc =~ /%[0-9A-F]{2}/) {
@@ -1262,8 +1409,8 @@ public class RestDiagnostics {
         return value;
     }
 
-    private static auto redactIntern(auto value, list<string> secrets, list<string> hex_secrets, int depth,
-            *hash<string, bool> extra, bool in_body, bool in_fields = False) {
+    private static auto redactIntern(auto value, hash<auto> ctx, int depth, *hash<string, bool> extra,
+            bool in_body, bool in_fields = False) {
         if (depth > 32) { return "<diagnostic nesting omitted>"; }
         switch (value.typeCode()) {
             case NT_HASH: {
@@ -1278,7 +1425,7 @@ public class RestDiagnostics {
                         continue;
                     }
                     # a body key is a header in a hash of headers or trailers ("Body: ..."; qore#9392)
-                    auto v = redactIntern(item.value, secrets, hex_secrets, depth + 1, extra,
+                    auto v = redactIntern(item.value, ctx, depth + 1, extra,
                         in_body || (!in_fields && BodyKeys{lkey}), !in_body && regex(lkey, FieldHashKeyPattern));
                     # a header that carries a URL, as a Location header can carry one with credentials (qore#8885)
                     if (!in_body && UrlHeaders{lkey}) {
@@ -1291,37 +1438,68 @@ public class RestDiagnostics {
                 }
                 return result;
             }
-            case NT_LIST: return map redactIntern($1, secrets, hex_secrets, depth + 1, extra, in_body, in_fields), value;
+            case NT_LIST: return map redactIntern($1, ctx, depth + 1, extra, in_body, in_fields), value;
             case NT_STRING: case NT_BINARY: {
-                bool binary_value = value.typeCode() == NT_BINARY;
-                string result = binary_value ? binary_to_string(value, "ISO-8859-1") : value;
-                foreach string secret in (secrets) {
-                    result = replace(result, secret, "<redacted>");
-                    # a non-ASCII UTF-8 secret in a binary body read as ISO-8859-1 has raw UTF-8 byte values (qore#9536)
-                    if (binary_value && secret.size() != secret.length()) {
-                        result = replace(result, binary_to_string(binary(secret), "ISO-8859-1"), "<redacted>");
-                    }
+                # a value that cannot be scrubbed is replaced whole: the scrub never lets it through (qore#9536)
+                try {
+                    return RestDiagnostics::scrubData(value, ctx, in_body);
+                } catch () {
+                    return value.typeCode() == NT_BINARY ? binary("<redacted>") : "<redacted>";
                 }
-                foreach string hsecret in (hex_secrets) {
-                    result = regex_subst(result, hsecret, "<redacted>", RE_Caseless | RE_Global);
-                }
-                if (result.find("\\") >= 0) {
-                    foreach string secret in (secrets) {
-                        *string pat = RestDiagnostics::buildJsonEscapedSecretRegex(secret);
-                        if (pat) {
-                            result = regex_subst(result, pat, "<redacted>", RE_Global);
-                        }
-                    }
-                }
-                # outside of message bodies, which are the caller's data, the user information of a URL anywhere in a
-                # value, as in a header that is not a URL header (qore#9392)
-                if (!in_body) {
-                    result = http_mask_text_url_user_info(result);
-                }
-                return binary_value ? binary(result) : result;
             }
         }
         return value;
+    }
+
+    # replaces the secrets in the bytes of a string or binary value, in any encoding (qore#9536)
+    private static data scrubData(data value, hash<auto> ctx, bool in_body) {
+        bool binary_value = value.typeCode() == NT_BINARY;
+        *string enc = binary_value ? NOTHING : value.encoding();
+        # the secrets are found in the bytes of the value: a secret that the encoding of the value cannot represent
+        # is found as UTF-8 bytes, as in a binary body, and replacing it needs no encoding conversion
+        list<string> views = ctx.views;
+        # in a string in another encoding than UTF-8, a secret that is not ASCII is also found in that encoding, and in
+        # a binary value also in ISO-8859-1
+        string conv_enc = enc ?? "ISO-8859-1";
+        if (conv_enc != "UTF-8" && ctx.non_ascii) {
+            foreach string secret in (ctx.non_ascii) {
+                try {
+                    views += RestDiagnostics::byteView(convert_encoding(secret, conv_enc));
+                } catch () {
+                    # the encoding of the value cannot represent the secret
+                }
+            }
+            views = RestDiagnostics::longestFirst(views);
+        }
+        string orig = RestDiagnostics::byteView(value);
+        string work = orig;
+        foreach string view in (views) {
+            work = replace(work, view, "<redacted>");
+        }
+        foreach string hsecret in (ctx.hex) {
+            work = regex_subst(work, hsecret, "<redacted>", RE_Caseless | RE_Global);
+        }
+        if (work.find("\\") >= 0) {
+            foreach string pat in (ctx.json) {
+                work = regex_subst(work, pat, "<redacted>", RE_Global);
+            }
+        }
+        if (binary_value) {
+            # outside of message bodies, the user information of a URL anywhere in a value (qore#9392)
+            if (!in_body) {
+                work = http_mask_text_url_user_info(work);
+            }
+            return work == orig ? value : binary(convert_encoding(work, "ISO-8859-1"));
+        }
+        string result = work == orig
+            ? value
+            : binary_to_string(binary(convert_encoding(work, "ISO-8859-1")), enc);
+        # outside of message bodies, which are the caller's data, the user information of a URL anywhere in a value,
+        # as in a header that is not a URL header (qore#9392)
+        if (!in_body) {
+            result = http_mask_text_url_user_info(result);
+        }
+        return result;
     }
 
     #! Masks secret URL path segments in a path with a URL path mask callback
@@ -4378,6 +4556,39 @@ rest.addSensitiveHeaders("Qorus-Token");
     */
     auto getSafeDiagnostic(auto value, *hash<auto> request_headers) {
         return RestDiagnostics::redact(value, request_headers, sensitive_headers, redacted_value_headers);
+    }
+
+    #! Returns request headers with the \c Basic credential of the user name and password of this client
+    /** @param hdr the request headers
+
+        @return \a hdr with an \c Authorization header with the \c Basic credential of the user name and password of
+        this client (of its URL or of the \c username and \c password options) if it has a user name and \a hdr has
+        no \c Authorization header, as the client sends it: a server can echo it, or the password, in an error; for
+        the request headers of @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" (qore#9536)
+
+        @note this method does not throw exceptions; it is called in exception handlers
+
+        @note use it to redact only what the server returned for a request; @ref getSafeDiagnostic() does not use it
+
+        @since %RestClient 2.13
+    */
+    private *hash<auto> getEchoRequestHeaders(*hash<auto> hdr) {
+        try {
+            foreach string key in (keys hdr) {
+                if (key.lwr() == "authorization") {
+                    return hdr;
+                }
+            }
+            # the credentials themselves, not their copies for a caller, which a sandbox can refuse
+            *string user = HTTPClient::getUsername();
+            if (!exists user) {
+                return hdr;
+            }
+            *string pass = HTTPClient::getPassword();
+            return hdr + {"Authorization": "Basic " + make_base64_string(user + ":" + (pass ?? ""))};
+        } catch () {
+            return hdr;
+        }
     }
 
     #! replaces default headers
@@ -7507,11 +7718,15 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             *reference<hash<auto>> info, *string real_url, *RestClient token_client) {
         on_success debug("OAuth2: POST to %y successful", maskDiagnosticUrl(real_url ?? url));
         *hash<auto> hdr;
-        # the request body (client secret, refresh token, password or authorization code) is not logged, and the
-        # request headers, response headers, error description and body excerpt have credentials and echoed
-        # credential-derived header values redacted (qore#9272, qore#9536)
+        # the secrets of the form of the request (client secret, refresh token, password, authorization code or
+        # client assertion), which a token endpoint can echo in an error (qore#9536)
+        list<auto> form_secrets = RestDiagnostics::getSecretFieldValues(login);
+        # the request body is not logged, and the request headers, response headers, error description and body
+        # excerpt have credentials, echoed credential-derived header values and echoed form secrets redacted
+        # (qore#9272, qore#9536)
         on_error {
-            *hash<auto> req_hdrs = info.headers ?? (headers + hdr);
+            # the headers of the request as sent: the send path has redacted those of the information already
+            *hash<auto> req_hdrs = getEchoRequestHeaders(headers + hdr);
             *hash<string, bool> extra_sens = sensitive_headers;
             if (alt_token_signer_header.val()) {
                 extra_sens{alt_token_signer_header.lwr()} = True;
@@ -7519,14 +7734,24 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             debug("OAuth2: POST to %y failed: %s: %s request: %y headers: %y response: %y headers: %y body: %y",
                 maskDiagnosticUrl(real_url ?? url), $1.err,
                 RestDiagnostics::redact(log_get_masked_exception_desc($1), req_hdrs, extra_sens,
-                    redacted_value_headers),
+                    redacted_value_headers, form_secrets),
                 info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
                 RestDiagnostics::headers(info.headers, getRequestDiagnosticHeaders() + extra_sens),
-                RestDiagnostics::redact(info."response-uri", req_hdrs, extra_sens, redacted_value_headers),
+                RestDiagnostics::redact(info."response-uri", req_hdrs, extra_sens, redacted_value_headers,
+                    form_secrets),
                 RestDiagnostics::redact(info."response-headers-raw", req_hdrs, extra_sens,
-                    redacted_value_headers),
+                    redacted_value_headers, form_secrets),
                 RestDiagnostics::redact(http_get_masked_excerpt(info."response-body"), req_hdrs, extra_sens,
-                    redacted_value_headers));
+                    redacted_value_headers, form_secrets));
+            # the exception and the information of the request, which the send path redacted for the request
+            # headers, have the echoed form secrets redacted too
+            if (form_secrets) {
+                hash<auto> safe = RestDiagnostics::redact($1, req_hdrs, extra_sens, redacted_value_headers,
+                    form_secrets);
+                info = RestDiagnostics::redact(info, req_hdrs, extra_sens, redacted_value_headers, form_secrets);
+                set_masked_chain(safe.next);
+                rethrow safe.err, safe.desc, safe.arg;
+            }
         }
         # get auth headers
         hdr = getOAuth2AuthHeaders();
@@ -7801,8 +8026,10 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             diag{shdr.lwr()} = True;
         }
         on_error {
-            hash<auto> safe = RestDiagnostics::redact($1, hdr, sens, redacted_value_headers);
-            info = RestDiagnostics::redact(info, hdr, sens, redacted_value_headers);
+            # the Basic credential of the user name and password that the client sends is a request header too
+            *hash<auto> echo_hdr = getEchoRequestHeaders(hdr);
+            hash<auto> safe = RestDiagnostics::redact($1, echo_hdr, sens, redacted_value_headers);
+            info = RestDiagnostics::redact(info, echo_hdr, sens, redacted_value_headers);
             # the request headers of the information also have the values of the headers declared with the
             # redacted_headers option redacted, which are redacted only there (qore#8748)
             if ((redacted_headers || redacted_value_headers) && info.headers) {
@@ -7883,15 +8110,16 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             } catch (hash<ExceptionInfo> ex) {
                 # the values of the sensitive and credential-derived request headers are removed, and credentials
                 # of other shapes, such as tokens in a URL query or a response body, are masked (qore#9272, qore#9536)
+                *hash<auto> echo_hdr = getEchoRequestHeaders(hdr);
                 string redacted_desc = log_get_masked_exception_desc({
-                    "desc": RestDiagnostics::redact(ex.desc, hdr, sens, redacted_value_headers),
+                    "desc": RestDiagnostics::redact(ex.desc, echo_hdr, sens, redacted_value_headers),
                 });
                 if (url_path_mask && redacted_desc.val()) {
                     redacted_desc = maskDiagnosticText(redacted_desc);
                 }
                 error("RestClient sent: %y received: %y err: %s: %s",
                     info."request-uri".val() ? maskDiagnosticRequestUri(info."request-uri") : info."request-uri",
-                    RestDiagnostics::redact(info."response-uri", hdr, sens, redacted_value_headers),
+                    RestDiagnostics::redact(info."response-uri", echo_hdr, sens, redacted_value_headers),
                     ex.err, redacted_desc);
                 info."response-code" = info."response-headers".status_code;
                 if (negotiate_retry && info."response-code" == 401
