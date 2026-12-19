@@ -38,6 +38,7 @@
 %requires HttpServer
 %requires HttpClientIo
 
+%requires ../../../TestConnectionCount.qm
 %include ../TestConnectProxy.qc
 
 %exec-class HttpClientHttpsProxyTest

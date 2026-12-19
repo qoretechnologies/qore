@@ -7,6 +7,7 @@
 %enable-all-warnings
 
 %include ../../qore/classes/FtpServer.qc
+%requires ../../TestConnectionCount.qm
 %include ../../qore/classes/TestConnectProxy.qc
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
@@ -341,7 +342,7 @@ public class QgetTest inherits QUnit::Test {
     }
 
     deprecatedOptions() {
-        TestConnectProxy proxy();
+        TestConnectProxy proxy(NOTHING, NOTHING, NOTHING, NOTHING, False, True);
         on_exit proxy.shutdown();
         TmpDir tmp("qget-test-");
         hash<auto> result = runQget(tmp.path, sprintf("-P http://127.0.0.1:%d -o p.txt %s", proxy.getPort(),
