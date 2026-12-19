@@ -99,6 +99,8 @@ class ProviderIndexDiagnosticsTest inherits QUnit::Test {
             \optionTypeTest());
         addTestCase("an index that cannot be read is an error record without the path or the description",
             \indexReadFailedTest());
+        addTestCase("a provider load failure is reported in the build thread", \providerLoadTest());
+        addTestCase("a provider load failure is returned by a worker", \workerProviderLoadTest());
         addTestCase("a build returns the failed apps and actions without the errors of the providers",
             \buildDiagnosticsTest());
         addTestCase("a build whose discovery is blocked returns its diagnostics with the exception",
@@ -918,6 +920,53 @@ class ProviderIndexDiagnosticsTest inherits QUnit::Test {
             getOptions(apps, 0, 0)));
         assertThrows("INVALID-ARGUMENT", \ProviderIndex::createDataProviderIndex(), (NOTHING, tmp.path,
             getOptions(apps, 0, MaxDiagnosticsLimit + 1)));
+    }
+
+    providerLoadTest() {
+        checkProviderLoad(0);
+    }
+
+    workerProviderLoadTest() {
+        if (!ProviderIndexUtil::hasMessagePack()) {
+            testSkip("no MessagePack support");
+        }
+%ifdef NoProcess
+        testSkip("no process module 2.2 or later");
+%endif
+        checkProviderLoad(1);
+    }
+
+    private checkProviderLoad(int workers) {
+        on_exit restoreEnv();
+        TmpDir tmp("provider-index-diagnostics-");
+        setIndexDir(tmp.path);
+        setEnv("QORE_DATA_PROVIDERS", normalize_dir(get_script_dir()) + "/" + FixtureDir
+            + "/ProviderIndexMissingMapFixture.qm");
+        setEnv("QORE_PROVIDER_INDEX_DIAG_FIXTURE_MODULE", normalize_dir(get_script_dir()) + "/" + FixtureDir
+            + "/ProviderIndexLookupFixture.qm");
+        DataProvider::setGlobalLogger(logger);
+        on_exit DataProvider::setGlobalLogger(NOTHING);
+        hash<ProviderIndexInspectionInfo> inspection = ProviderIndex::inspect(auto sub () {
+            return ProviderIndex::createDataProviderIndex(NOTHING, tmp.path, getOptions(NOTHING, workers));
+        }, 2);
+        assertNothing(inspection.exception);
+        hash<auto> build = inspection.result;
+        if (workers) {
+            assertEq(0, build.summary.workers[0].exit_code);
+        }
+        hash<ProviderIndexDiagnosticsInfo> d = build.diagnostics;
+        list<string> records = ProviderIndexDiagnosticsTest::keysOf(d);
+        assertTrue(inlist("module-load-failed|||QoreTestMissingProviderModule", records));
+        assertTrue(inlist("request-type-failed|||", records));
+        assertTrue(inlist("action-options-failed|LookupApp|lookup|", records));
+        assertEq(1, (select d.records, $1.reason == ProviderIndexDiagnosticReason::ModuleLoadFailed).size());
+        hash<ProviderIndexDiagnosticInfo> record = getRecord(d, ProviderIndexDiagnosticReason::ModuleLoadFailed);
+        assertEq(ProviderIndexDiagnosticSeverity::Error, record.severity);
+        assertEq(DiagnosticReasons."module-load-failed".text, record.text);
+        assertEq(2, inspection.diagnostics.records.size());
+        assertTrue(inspection.diagnostics.truncated);
+        assertEq(d.total, inspection.diagnostics.total);
+        checkNoLeak(d, (tmp.path, "cannot load", "LookupPrivateMarker", "ProviderIndexMissingMapFixture.qm"));
     }
 
     blockedBuildTest() {

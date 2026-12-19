@@ -4385,6 +4385,7 @@ if (provider.supportsRequestObservation()) {
             try {
                 rt = getRequestTypeWithData(req);
             } catch (hash<ExceptionInfo> ex) {
+                DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::RequestTypeFailed);
                 logCaughtError("%s (%s): failed to get the request type for data of type %y; using the request "
                     "type without the data: %s", getName(), self.className(), req.fullType(),
                     get_exception_string(ex));
@@ -4394,6 +4395,7 @@ if (provider.supportsRequestObservation()) {
                 return DataProviderActionCatalog::getActionOptionFromFields(fields);
             }
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::RequestTypeFailed);
             logCaughtError("%s (%s): failed to get the request type for data of type %y; no action options can be "
                 "returned: %s", getName(), self.className(), req.fullType(), get_exception_string(ex));
         }
@@ -4639,6 +4641,8 @@ if (provider.supportsRequestObservation()) {
         try {
             return tryGetActionOptionsWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of action %s/%s with options %y; no action options "
                 "can be returned: %s", getName(), self.className(), action.app, action.action, keys options,
                 get_exception_string(ex));
@@ -4663,6 +4667,8 @@ if (provider.supportsRequestObservation()) {
             checkObservable();
             return tryGetActionOptionsForEventWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of event action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
                 keys options, get_exception_string(ex));
@@ -4687,6 +4693,8 @@ if (provider.supportsRequestObservation()) {
             checkRequest();
             return tryGetActionOptionsForRequestWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of request action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
                 keys options, get_exception_string(ex));
@@ -4711,6 +4719,8 @@ if (provider.supportsRequestObservation()) {
             checkMessages();
             return tryGetActionOptionsForMessageWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of message action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
                 keys options, get_exception_string(ex));
@@ -4735,6 +4745,8 @@ if (provider.supportsRequestObservation()) {
             checkRead();
             return tryGetActionOptionsForSearchWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of search action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
                 keys options, get_exception_string(ex));
@@ -4759,6 +4771,8 @@ if (provider.supportsRequestObservation()) {
             checkCreate();
             return tryGetActionOptionsForCreateWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of create action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
                 keys options, get_exception_string(ex));
@@ -4783,6 +4797,8 @@ if (provider.supportsRequestObservation()) {
             checkUpsert();
             return tryGetActionOptionsForUpsertWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of upsert action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
                 keys options, get_exception_string(ex));
@@ -4805,6 +4821,8 @@ if (provider.supportsRequestObservation()) {
             checkUpdate();
             return tryGetActionOptionsForUpdateWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of update action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
                 keys options, get_exception_string(ex));
@@ -4829,6 +4847,8 @@ if (provider.supportsRequestObservation()) {
             checkDelete();
             return tryGetActionOptionsForDeleteWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of delete action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
                 keys options, get_exception_string(ex));
@@ -4853,6 +4873,8 @@ if (provider.supportsRequestObservation()) {
             checkPipelineProcessor();
             return tryGetActionOptionsForPipelineProcessorWithOptionsImpl(action, options);
         } catch (hash<ExceptionInfo> ex) {
+            DataProviderIndexDiagnostics::report(ProviderIndexDiagnosticReason::ActionOptionsFailed,
+                NOTHING, action.app, action.action);
             logCaughtError("%s (%s): failed to get the options of pipeline processor action %s/%s with options %y; no "
                 "action options can be returned: %s", getName(), self.className(), action.app, action.action,
                 keys options, get_exception_string(ex));
