@@ -1156,9 +1156,12 @@ public class CSTTranslator {
             if (exists typeNode) {
                 result.typeName = {"name": extractText(typeNode)};
             }
-            # Only a name with an optional value is formatted; a declarator with constructor arguments or a
-            # member path is emitted as written
-            if (!exists nameNode || declarator.children.size() != (exists valueNode ? 2 : 1)) {
+            # A name with an optional value or with constructor arguments is formatted; a declarator with a member
+            # path is emitted as written
+            *hash<auto> argList = findType(declarator, "argument_list");
+            if (exists nameNode && exists argList && declarator.children.size() == 2) {
+                result.ctorArgs = translateArgumentList(argList);
+            } else if (!exists nameNode || declarator.children.size() != (exists valueNode ? 2 : 1)) {
                 result.verbatim = True;
             } else if (exists valueNode) {
                 result.assignOp = extractBinaryOp(declarator, nameNode, valueNode);
@@ -3125,6 +3128,27 @@ public class CSTTranslator {
                     "op": mapCompoundAssignOp(op),
                     "left": declExpr,
                     "right": translateExpression(valueNode),
+                    "loc": node.loc,
+                };
+            }
+            # an object declared with constructor arguments (Type name(args)) is formatted as a call whose target is
+            # the declaration
+            *hash<auto> argList = findType(declarator, "argument_list");
+            if (exists argList && exists nameNode && !isConst && declarator.children.size() == 2) {
+                hash<auto> declLoc = nameNode.loc;
+                if (exists typeNode) {
+                    declLoc.start_line = typeNode.loc.start_line;
+                    declLoc.start_column = typeNode.loc.start_column;
+                }
+                return {
+                    "nodetype": ANT_Expression,
+                    "kind": AEK_Call,
+                    "target": {
+                        "nodetype": ANT_Expression,
+                        "kind": AEK_Decl,
+                        "loc": declLoc,
+                    },
+                    "args": translateArgumentList(argList),
                     "loc": node.loc,
                 };
             }

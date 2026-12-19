@@ -135,10 +135,12 @@ public class SourceEmitter {
         if (atLineStart && buf =~ /\n$/) {
             chomp buf;
             buf += " " + text + "\n";
+            # the line still ends with its line break
+            consecutiveBlankLines = 1;
         } else {
             emit(" " + text);
+            consecutiveBlankLines = 0;
         }
-        consecutiveBlankLines = 0;
     }
 
     #! Emit a newline
@@ -147,6 +149,24 @@ public class SourceEmitter {
         needsIndent = True;
         atLineStart = True;
         ++consecutiveBlankLines;
+    }
+
+    #! Emits a blank line that separates two items as the source does
+    /** Nothing is emitted at the start of the output, after a blank line, or after a line that opens a block or a
+        list, which a blank line does not separate from the item that follows it
+    */
+    separate() {
+        if (buf.empty() || consecutiveBlankLines != 1) {
+            return;
+        }
+        # the last line, without the line break that ends it
+        int end = buf.length() - 1;
+        int start = buf.rfind("\n", end - 1);
+        string last = trim(buf.substr(start + 1, end - start - 1));
+        if (last =~ /[{(\[]$/) {
+            return;
+        }
+        newline();
     }
 
     #! Emit a blank line (only if not already after a blank line)

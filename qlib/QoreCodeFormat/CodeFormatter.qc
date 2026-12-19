@@ -383,6 +383,11 @@ public class CodeFormatter {
         #! Index tracking which comments have been emitted
         int nextCommentIdx = 0;
 
+        #! The comments emitted in the text of an expression (between the elements of a literal), by position
+        /** The emitters that emit comments in source order skip them
+        */
+        hash<string, bool> exprComments;
+
         #! Whether we're currently inside a class declaration
         bool inClassContext = False;
     }
@@ -396,6 +401,7 @@ public class CodeFormatter {
     string format(string source) {
         emitter.reset();
         nextCommentIdx = 0;
+        exprComments = {};
         inClassContext = False;
 
         # Parse the source
@@ -711,7 +717,7 @@ public class CodeFormatter {
                 break;
             }
             # comment columns are 1-based
-            if (c.loc.firstLine == endLine1 && c.loc.firstCol - 1 >= loc.end_column) {
+            if (c.loc.firstLine == endLine1 && c.loc.firstCol - 1 >= loc.end_column && !exprComments{commentKey(c)}) {
                 emitter.appendToLastLine(getCommentText(c));
             }
             ++nextCommentIdx;
@@ -749,8 +755,22 @@ public class CodeFormatter {
         return text;
     }
 
+    #! Returns True if the source line before the given 1-based line is blank
+    /** One blank line is kept where the source has one or more blank lines between two items (statements,
+        declarations, comments)
+    */
+    private bool blankBeforeLine1(int line1) {
+        return line1 >= 2 && line1 - 2 < sourceLines.size() && trim(sourceLines[line1 - 2]) == "";
+    }
+
     #! Emit a single comment
     private emitComment(hash<CommentInfo> c) {
+        if (exprComments{commentKey(c)}) {
+            return;
+        }
+        if (blankBeforeLine1(c.loc.firstLine)) {
+            emitter.separate();
+        }
         string text = getCommentText(c);
         if (c.kind == ACK_Line || c.kind == ACK_DocLine) {
             emitter.emitLine(text);
@@ -768,6 +788,9 @@ public class CodeFormatter {
 
     #! Emit an AST node
     private emitNode(hash<auto> node) {
+        if (exists node.loc && blankBeforeLine1(findRealStartLine1(node))) {
+            emitter.separate();
+        }
         switch (node.nodetype) {
             case ANT_Declaration:
                 emitDeclaration(node);
@@ -923,6 +946,7 @@ public class CodeFormatter {
     */
     private emitExprLine(string prefix, *hash<auto> exprNode, string suffix) {
         string exprStr = emitExpressionStr(exprNode);
+        markEmittedComments(exprNode, exprStr);
         string fullLine = prefix + exprStr + suffix;
         int lineLen = currentIndentWidth() + fullLine.size();
 
@@ -1512,6 +1536,24 @@ public class CodeFormatter {
         }
         if (exists node.typeName && exists node.typeName.name && node.typeName.name != "") {
             line += node.typeName.name + " ";
+        }
+        if (exists node.ctorArgs) {
+            # an object declared with constructor arguments: its name and arguments are formatted as a call
+            hash<auto> call = {
+                "nodetype": ANT_Expression,
+                "kind": AEK_Call,
+                "target": {
+                    "nodetype": ANT_Expression,
+                    "kind": AEK_Name,
+                    "name": {"name": name},
+                },
+                "args": node.ctorArgs,
+            };
+            emitExprLine(line, call, ";");
+            if (exists node.loc) {
+                skipNodeComments(node.loc);
+            }
+            return;
         }
         line += name;
         if (!exists node.value) {
@@ -2461,32 +2503,200 @@ public class CodeFormatter {
             return "()";
         }
 
-        list<string> items = ();
-        for (int i = 0; i < node.elements.size(); ++i) {
-            items += emitExpressionStr(node.elements[i]);
-        }
-        string result = items.join(", ");
-        if (node.trailingComma) {
-            result += ",";
-        }
+        # a single-element list keeps its trailing comma on one line, as it makes the parentheses a list
+        return emitLiteralElements(node, "(", ")", node.trailingComma);
+    }
 
-        # Short lists on one line
-        if (result.size() < 80) {
-            return "(" + result + ")";
+    #! Returns True if the expression is a hash or list literal with at least one element
+    /** A hashdecl hash and a hash element are such a literal when their hash or value is
+    */
+    private static bool isNonEmptyLiteral(*hash<auto> node) {
+        if (!exists node) {
+            return False;
         }
+        switch (node.kind) {
+            case AEK_List:
+            case AEK_Hash:
+                return exists node.elements && node.elements.size() > 0;
+            case AEK_HashdeclHash:
+                return isNonEmptyLiteral(node{"hash"});
+            case AEK_HashElement:
+                return isNonEmptyLiteral(node.value);
+        }
+        return False;
+    }
 
-        # Long lists multi-line — indent items to preserve nested structure
-        list<string> indentedItems = ();
-        foreach string item in (items) {
-            list<string> lines = item.split("\n");
-            string indented = SourceEmitter::INDENT_STR + lines[0];
-            for (int j = 1; j < lines.size(); ++j) {
-                indented += "\n" + SourceEmitter::INDENT_STR + lines[j];
+    #! Returns True if the 0-based position (line, col) is at or after the start and before the end position
+    private static bool posInRange(int line, int col, int startLine, int startCol, int endLine, int endCol) {
+        return (line > startLine || (line == startLine && col >= startCol))
+            && (line < endLine || (line == endLine && col < endCol));
+    }
+
+    #! Returns the comments between the elements of a hash or list literal
+    /** @return a hash with \c leading (a list of comment texts for each element: the comments before it),
+        \c trailing (the comment that follows each element on the line that it ends on, or \c NOTHING) and \c tail
+        (the comments after the last element); \c NOTHING if the literal has no such comments, or if an element has
+        no location
+    */
+    private *hash<auto> getLiteralComments(hash<auto> node) {
+        if (!exists node.loc || !allComments) {
+            return;
+        }
+        list<hash<auto>> elems = node.elements;
+        foreach hash<auto> e in (elems) {
+            if (!exists e.loc) {
+                return;
             }
-            indentedItems += indented;
         }
-        # a multi-line list always ends with a trailing comma
-        return "(\n" + indentedItems.join(",\n") + ",\n)";
+        list<list<string>> leading = map (), elems;
+        list<*string> trailing = map NOTHING, elems;
+        list<string> tail = ();
+        list<string> commentKeys = ();
+        foreach hash<CommentInfo> c in (allComments) {
+            # comment lines and columns are 1-based
+            int line = c.loc.firstLine - 1;
+            int col = c.loc.firstCol - 1;
+            if (!posInRange(line, col, node.loc.start_line, node.loc.start_column, node.loc.end_line,
+                    node.loc.end_column)) {
+                continue;
+            }
+            # the gap that the comment is in: before the element i, or after the last one (i == elems.size())
+            int i = 0;
+            while (i < elems.size() && !posInRange(line, col, node.loc.start_line, node.loc.start_column,
+                    elems[i].loc.start_line, elems[i].loc.start_column)) {
+                if (posInRange(line, col, elems[i].loc.start_line, elems[i].loc.start_column,
+                        elems[i].loc.end_line, elems[i].loc.end_column)) {
+                    # in an element: it is emitted with the element, or not at all
+                    i = -1;
+                    break;
+                }
+                ++i;
+            }
+            if (i < 0) {
+                continue;
+            }
+            commentKeys += commentKey(c);
+            string text = getCommentText(c);
+            # a comment on the line that the element before it ends on follows that element
+            if (i > 0 && line == elems[i - 1].loc.end_line && !exists trailing[i - 1]
+                    && c.loc.lastLine == c.loc.firstLine) {
+                trailing[i - 1] = text;
+            } else if (i < elems.size()) {
+                leading[i] += text;
+            } else {
+                tail += text;
+            }
+        }
+        if (!commentKeys) {
+            return;
+        }
+        return {
+            "leading": leading,
+            "trailing": trailing,
+            "tail": tail,
+            "keys": commentKeys,
+        };
+    }
+
+    #! Marks the comments in an expression's range that its emitted text holds (in text kept as written, such as a
+    #! closure) as emitted
+    /** Otherwise the comments in the condition of a statement with a block would be emitted again before the first
+        statement of the block
+    */
+    private markEmittedComments(*hash<auto> node, string text) {
+        if (!exists node.loc || !allComments || text !~ /#|\/\*/) {
+            return;
+        }
+        foreach hash<CommentInfo> c in (allComments) {
+            # comment lines and columns are 1-based
+            int line = c.loc.firstLine - 1;
+            int col = c.loc.firstCol - 1;
+            if (line > node.loc.end_line) {
+                break;
+            }
+            if (posInRange(line, col, node.loc.start_line, node.loc.start_column, node.loc.end_line,
+                    node.loc.end_column) && (text.find(c.text) >= 0 || text.find(getCommentText(c)) >= 0)) {
+                exprComments{commentKey(c)} = True;
+            }
+        }
+    }
+
+    #! Returns the key of a comment in @ref exprComments
+    private static string commentKey(hash<CommentInfo> c) {
+        return sprintf("%d:%d", c.loc.firstLine, c.loc.firstCol);
+    }
+
+    #! Returns the lines of a comment in a literal laid out with one element per line, indented once
+    private static string indentLiteralComment(string text) {
+        list<string> lines = text.split("\n");
+        string rv = SourceEmitter::INDENT_STR + lines[0];
+        for (int i = 1; i < lines.size(); ++i) {
+            rv += "\n" + SourceEmitter::INDENT_STR + " " + trim(lines[i]);
+        }
+        return rv;
+    }
+
+    #! Emits a hash or list literal with its elements
+    /** The literal is laid out with one element per line, with its opening delimiter at the end of the line that it
+        starts on, a comma after every element and its closing delimiter on a line of its own, when:
+        - it does not fit on a line,
+        - it has more than one element and one of them is a non-empty hash or list literal, or
+        - there are comments between its elements; they are kept on lines of their own before the element that
+          follows them, or after the element that ends on their line
+
+        Otherwise it is emitted on one line.
+
+        @param node the literal, with at least one element
+        @param open the opening delimiter
+        @param close the closing delimiter
+        @param trailingComma True if a literal on one line ends with a comma
+    */
+    private string emitLiteralElements(hash<auto> node, string open, string close, bool trailingComma) {
+        list<string> items = map emitExpressionStr($1), node.elements;
+        *hash<auto> comments = getLiteralComments(node);
+        bool nested;
+        if (items.size() > 1) {
+            foreach hash<auto> e in (node.elements) {
+                if (isNonEmptyLiteral(e)) {
+                    nested = True;
+                    break;
+                }
+            }
+        }
+        string result = items.join(", ") + (trailingComma ? "," : "");
+        if (!comments && !nested && result.size() < 80 && result !~ /\n/) {
+            return open + result + close;
+        }
+
+        # one element per line; all lines of each element are indented, which keeps nested structure
+        if (comments) {
+            # they are emitted here, and not again before the statement that follows
+            map exprComments{$1} = True, comments.keys;
+        }
+        string rv = open + "\n";
+        foreach string item in (items) {
+            if (comments) {
+                foreach string text in (comments.leading[$#]) {
+                    rv += indentLiteralComment(text) + "\n";
+                }
+            }
+            list<string> lines = item.split("\n");
+            rv += SourceEmitter::INDENT_STR + lines[0];
+            for (int j = 1; j < lines.size(); ++j) {
+                rv += "\n" + SourceEmitter::INDENT_STR + lines[j];
+            }
+            rv += ",";
+            if (comments && exists comments.trailing[$#]) {
+                rv += " " + comments.trailing[$#];
+            }
+            rv += "\n";
+        }
+        if (comments) {
+            foreach string text in (comments.tail) {
+                rv += indentLiteralComment(text) + "\n";
+            }
+        }
+        return rv + close;
     }
 
     #! Emit hash expression
@@ -2500,27 +2710,7 @@ public class CodeFormatter {
             return open + close;
         }
 
-        list<string> items = ();
-        for (int i = 0; i < node.elements.size(); ++i) {
-            items += emitExpressionStr(node.elements[i]);
-        }
-        string result = items.join(", ");
-
-        if (result.size() < 80) {
-            return open + result + close;
-        }
-
-        # Indent all lines of each item to preserve nested structure
-        list<string> indentedItems = ();
-        foreach string item in (items) {
-            list<string> lines = item.split("\n");
-            string indented = SourceEmitter::INDENT_STR + lines[0];
-            for (int j = 1; j < lines.size(); ++j) {
-                indented += "\n" + SourceEmitter::INDENT_STR + lines[j];
-            }
-            indentedItems += indented;
-        }
-        return open + "\n" + indentedItems.join(",\n") + ",\n" + close;
+        return emitLiteralElements(node, open, close, False);
     }
 
     #! Emit hash element expression

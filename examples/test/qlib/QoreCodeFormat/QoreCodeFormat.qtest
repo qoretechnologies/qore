@@ -87,6 +87,10 @@ class QoreCodeFormatTest inherits QUnit::Test {
         addTestCase("wrapped generic parameters", \testWrappedGenericParameters());
         addTestCase("deprecated with a message", \testDeprecatedMessage());
         addTestCase("@override method modifier", \testOverrideModifier());
+        addTestCase("literal layout", \testLiteralLayout());
+        addTestCase("comments in literals", \testLiteralComments());
+        addTestCase("blank lines", \testBlankLines());
+        addTestCase("declarations with constructor arguments", \testConstructorArgDeclarations());
 
         set_return_value(main());
     }
@@ -2355,6 +2359,267 @@ class Sub inherits Base {
         assertEq(result, fmt2.format(result), "@override formatting is idempotent");
         Program p(PO_NEW_STYLE);
         p.parse(result, "override-format-test");
+    }
+
+    #! Formats the source, checks the result and that formatting it again changes nothing and that it parses
+    private checkFormat(string label, string src, string expected) {
+        string result = (new QoreCodeFormat::CodeFormatter()).format(src);
+        assertEq(expected, result, label);
+        assertEq(result, (new QoreCodeFormat::CodeFormatter()).format(result), label + " is idempotent");
+        Program p(PO_NEW_STYLE | PO_NO_TOP_LEVEL_STATEMENTS);
+        # the sources declare variables and call constructors at the top level, so only the parse is checked
+        p.replaceParseOptions(PO_NEW_STYLE);
+        p.parsePending(result, label);
+        p.parseRollback();
+    }
+
+    testLiteralLayout() {
+        # a literal with more than one element, one of them a non-empty hash or list, has one element per line, also
+        # when it fits on a line (qore#9528)
+        checkFormat("hash with a nested hash", "%modern
+hash<auto> h = {\"type\": \"pii\", \"severity\": \"critical\",
+    \"params\": {\"action\": \"redact\"}};
+", "%modern
+hash<auto> h = {
+    \"type\": \"pii\",
+    \"severity\": \"critical\",
+    \"params\": {\"action\": \"redact\"},
+};
+");
+        checkFormat("list of hashdecl hashes in a call", "%modern
+hashdecl Cfg {
+    string type;
+    *hash<auto> params;
+}
+code f = sub (list<auto> l) {};
+f((<Cfg>{\"type\": \"pii\", \"params\": {\"action\": \"redact\"}},
+    <Cfg>{\"type\": \"output_format\", \"params\": {\"max_length\": 200}}));
+", "%modern
+hashdecl Cfg {
+    string type;
+    *hash<auto> params;
+}
+code f = sub(list<auto> l) {};
+f((
+    <Cfg>{
+        \"type\": \"pii\",
+        \"params\": {\"action\": \"redact\"},
+    },
+    <Cfg>{
+        \"type\": \"output_format\",
+        \"params\": {\"max_length\": 200},
+    },
+));
+");
+        checkFormat("list of lists", "%modern
+list<auto> l = ((1, 2), (3, 4));
+", "%modern
+list<auto> l = (
+    (1, 2),
+    (3, 4),
+);
+");
+        # negative cases: these stay on one line
+        checkFormat("flat literals", "%modern
+hash<auto> h = {\"a\": 1, \"b\": (), \"c\": {}};
+list<auto> l = (1, \"two\", 3.0);
+list<auto> l1 = (1,);
+hash<auto> h1 = {\"a\": {\"b\": 1, \"c\": 2}};
+list<auto> l2 = ((1, 2),);
+", "%modern
+hash<auto> h = {\"a\": 1, \"b\": (), \"c\": {}};
+list<auto> l = (1, \"two\", 3.0);
+list<auto> l1 = (1,);
+hash<auto> h1 = {\"a\": {\"b\": 1, \"c\": 2}};
+list<auto> l2 = ((1, 2),);
+");
+        # a literal laid out over lines in the source but without nesting is joined when it fits
+        checkFormat("flat literal over lines", "%modern
+hash<auto> h = {
+    \"a\": 1,
+    \"b\": 2,
+};
+", "%modern
+hash<auto> h = {\"a\": 1, \"b\": 2};
+");
+    }
+
+    testLiteralComments() {
+        # the comments between the elements of a literal are kept (qore#9528): before an element, after an element
+        # on its line, and after the last one
+        checkFormat("comments in a hash", "%modern
+hash<auto> h = {\"a\": 1, # one
+    # before b
+    \"b\": 2,
+    /* block */ \"c\": 3,
+    # the end
+};
+", "%modern
+hash<auto> h = {
+    \"a\": 1, # one
+    # before b
+    \"b\": 2,
+    /* block */
+    \"c\": 3,
+    # the end
+};
+");
+        checkFormat("comments in nested literals", "%modern
+list<auto> l = (
+    {
+        \"a\": 1,
+        # no b
+        \"c\": (\"x\",
+            # not y
+            \"z\"),
+    },
+);
+", "%modern
+list<auto> l = (
+    {
+        \"a\": 1,
+        # no b
+        \"c\": (
+            \"x\",
+            # not y
+            \"z\",
+        ),
+    },
+);
+");
+        # a comment in a literal in a condition is not emitted again before the first statement of the block
+        checkFormat("comment in a literal in a condition", "%modern
+sub f(code c) {
+    if (!c({\"a\": 1,
+        # about b
+        \"b\": 2,
+    })) {
+        return;
+    }
+}
+", "%modern
+sub f(code c) {
+    if (!c({
+        \"a\": 1,
+        # about b
+        \"b\": 2,
+    })) {
+        return;
+    }
+}
+");
+        # nor is a comment in a closure in a condition, which is emitted as written
+        checkFormat("comment in a closure in a condition", "%modern
+sub f(code c) {
+    if (!c(sub () {
+        # about x
+        int x = 1;
+    })) {
+        return;
+    }
+}
+", "%modern
+sub f(code c) {
+    if (!c(sub() {
+        # about x
+        int x = 1;
+    })) {
+        return;
+    }
+}
+");
+        # a comment inside an element stays with the element, which is kept as written (map with a comment)
+        string src = "%modern
+list<auto> l = ((map $1 + # add one
+    1, (1, 2)), 3);
+";
+        string result = (new QoreCodeFormat::CodeFormatter()).format(src);
+        assertEq(1, (result =~ x/(# add one)/g).size(), "a comment in an element is emitted once");
+    }
+
+    testBlankLines() {
+        # one blank line where the source has one or more, none at the start of a block (qore#9528)
+        checkFormat("blank lines", "%modern
+sub f() {
+
+    int a = 1;
+
+    int b = 2;
+    # about c
+
+
+    int c = 3;
+
+}
+
+int x = 1;
+
+
+# about y
+int y = 2;
+", "%modern
+sub f() {
+    int a = 1;
+
+    int b = 2;
+    # about c
+
+    int c = 3;
+}
+
+int x = 1;
+
+# about y
+int y = 2;
+");
+        # a comment after code on its line does not count as a line of its own
+        checkFormat("blank line after a trailing comment", "%modern
+int x = 1; # one
+
+int y = 2;
+", "%modern
+int x = 1; # one
+
+int y = 2;
+");
+    }
+
+    testConstructorArgDeclarations() {
+        # the arguments of an object declared with constructor arguments are formatted (qore#9528)
+        checkFormat("constructor arguments", "%modern
+class Foo {
+    constructor(auto a, auto b) {}
+}
+Foo g1(1,
+   2);
+our Foo g2({\"a\": 1, \"b\": {\"c\": 2}}, 3);
+sub f() {
+    Foo l1(  1,2  );
+    my Foo l2((\"a\",
+        \"b\"), {});
+    Foo l3({\"a\": (1, 2), \"b\": 3}, 4);
+}
+", "%modern
+class Foo {
+    constructor(auto a, auto b) {
+    }
+}
+Foo g1(1, 2);
+
+our Foo g2({
+    \"a\": 1,
+    \"b\": {\"c\": 2},
+}, 3);
+
+sub f() {
+    Foo l1(1, 2);
+    my Foo l2((\"a\", \"b\"), {});
+    Foo l3({
+        \"a\": (1, 2),
+        \"b\": 3,
+    }, 4);
+}
+");
     }
 
     private assertRegex(string label, string pattern, string text) {
