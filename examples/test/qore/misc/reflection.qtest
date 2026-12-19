@@ -249,6 +249,7 @@ class ReflectionTest inherits QUnit::Test {
         addTestCase("generic reflection tests", \genericReflectionTests());
         addTestCase("pgm tests", \pgmTests());
         addTestCase("issue 3145", \issue3145Test());
+        addTestCase("unknown method lookup errors", \unknownMethodLookupTest());
         addTestCase("issue 3141", \issue3141Test());
         addTestCase("issue 3035", \issue3035Test());
         addTestCase("reflection tests", \reflectionTests());
@@ -2681,8 +2682,24 @@ class ReflectionTest inherits QUnit::Test {
         assertEq("public", i.access_string);
         assertEq("c", i.method.getName());
         assertEq("Test", i.method.getClass().getName());
+    }
 
+    unknownMethodLookupTest() {
+        Class c("Test");
+        assertThrows("UNKNOWN-METHOD", \c.getMethod(), "invalid");
+        assertThrows("UNKNOWN-METHOD", \c.getNormalMethod(), "invalid");
+        assertThrows("UNKNOWN-METHOD", \c.getStaticMethod(), "invalid");
         assertThrows("UNKNOWN-METHOD", \c.findMethod(), "invalid");
+        assertThrows("UNKNOWN-METHOD", \c.findNormalMethod(), "invalid");
+        assertThrows("UNKNOWN-METHOD", \c.findStaticMethod(), "invalid");
+
+        # Variant lookup reports a missing method before matching any argument types.
+        assertThrows("METHOD-ERROR", \c.getVariant(), "invalid");
+        assertThrows("METHOD-ERROR", \c.getVariantArgs(), ("invalid", NOTHING));
+        assertThrows("METHOD-ERROR", \c.getNormalVariant(), "invalid");
+        assertThrows("METHOD-ERROR", \c.getNormalVariantArgs(), ("invalid", NOTHING));
+        assertThrows("METHOD-ERROR", \c.getStaticVariant(), "invalid");
+        assertThrows("METHOD-ERROR", \c.getStaticVariantArgs(), ("invalid", NOTHING));
     }
 
     issue3035Test() {
