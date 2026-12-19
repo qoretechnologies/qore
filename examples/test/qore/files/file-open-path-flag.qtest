@@ -38,6 +38,12 @@ string sub run(code c) {
 string sub open_flags(string path, int flags) {
     return run(sub () { File f(); f.open2(path, flags); });
 }
+bool sub readable(string path) {
+    return is_readable(path);
+}
+bool sub writeable(string path) {
+    return is_writeable(path);
+}
 string sub open_unnamed(string dir, int flags) {
     return run(sub () { File f(); f.openUnnamed(dir, 0600, flags); });
 }
@@ -53,6 +59,7 @@ string sub open_unnamed(string dir, int flags) {
         addTestCase("the policy checks the access mode of flags with O_PATH", \pathPolicyTest());
         addTestCase("the policy refuses the access mode 3 (O_WRONLY|O_RDWR)", \accessMode3Test());
         addTestCase("O_TRUNC is ignored with O_PATH under a policy, as without one", \pathTruncTest());
+        addTestCase("a descriptor name is readable and writeable as the access of its file", \aliasAccessTest());
         addTestCase("the flags of an unnamed file are the access mode only", \unnamedFlagsTest());
         addTestCase("O_ACCMODE", \accmodeTest());
         set_return_value(main());
@@ -143,8 +150,24 @@ string sub open_unnamed(string dir, int flags) {
         # policy
         assertEq("FILE-OPEN2-ERROR", sandbox.callFunction("open_flags", all + DirSep + "f", mode3),
             "rule for both directions");
-        assertEq("FILE-OPEN2-ERROR", sandbox.callFunction("open_flags", all + DirSep + "f", mode3 | O_TRUNC),
+        # the refused open does not truncate: the file has content, and keeps it
+        string keep = all + DirSep + "keep";
+        {
+            File w();
+            w.open2(keep, O_CREAT | O_WRONLY | O_TRUNC);
+            w.write("content");
+        }
+        assertEq(7, hstat(keep).size, "the file before");
+        assertEq("FILE-OPEN2-ERROR", sandbox.callFunction("open_flags", keep, mode3 | O_TRUNC),
             "rule for both directions with O_TRUNC");
+        assertEq(7, hstat(keep).size, "a refused open with O_TRUNC does not truncate the file");
+        {
+            File r();
+            r.open2(keep, O_RDONLY);
+            assertEq("content", r.readLine(), "a refused open with O_TRUNC keeps the content");
+        }
+        assertEq("FILE-OPEN2-ERROR", sandbox.callFunction("open_flags", all + DirSep + "f", mode3 | O_TRUNC),
+            "rule for both directions with O_TRUNC, empty file");
         assertEq("ok", sandbox.callFunction("open_flags", all + DirSep + "f", O_RDWR), "the access mode O_RDWR");
         assertEq("ok", sandbox.callFunction("open_flags", all + DirSep + "f", O_RDONLY), "the access mode O_RDONLY");
         assertEq("ok", sandbox.callFunction("open_flags", all + DirSep + "f", O_WRONLY), "the access mode O_WRONLY");
@@ -183,6 +206,65 @@ string sub open_unnamed(string dir, int flags) {
         # without O_PATH the file is truncated under the policy, as without it
         sandbox.callFunction("open_flags", f, O_WRONLY | O_TRUNC);
         assertEq(0, hstat(f).size, "truncated without O_PATH");
+    }
+
+    aliasAccessTest() {
+        if (PlatformOS != "Linux") {
+            testSkip("the access of a descriptor alias is checked by its open flags on Linux");
+        }
+        if (getuid() == 0) {
+            testSkip("the access of a file is not limited for the superuser");
+        }
+        # under a policy the access of a name in /dev/fd is that of its file.  On Linux /dev/fd is a link and the name
+        # is resolved to the file, so the file's own permission bits decide (the check of the open flags of a descriptor
+        # alias, which q_sandbox_pinned_access() makes where /dev/fd is not a link, is reached on macOS only: see
+        # aliasTest() of qore/security/sandbox-name-queries-pinned.qtest, and its access mode 3 never occurs there, as
+        # the alias is opened afresh with O_RDONLY or O_WRONLY).  A file that only one direction is allowed on tells
+        # the two apart (qore#8865)
+        string adir = dir + DirSep + "alias";
+        mkdir(adir);
+        string rfile = adir + DirSep + "r";
+        string wfile = adir + DirSep + "w";
+        map (new File()).open2($1[0], O_CREAT | O_WRONLY, $1[1]), ((rfile, 0400), (wfile, 0200));
+        SandboxManager manager();
+        manager.setFilesystemDefaultPolicy(False);
+        manager.addFilesystemAllowedPath(adir, QSEC_ALL);
+        Program sandbox(PO_NEW_STYLE);
+        sandbox.setSandboxManager(manager);
+        sandbox.parse(SandboxCode, "sandbox");
+
+        File r();
+        r.open2(rfile, O_RDONLY);
+        File w();
+        w.open2(wfile, O_WRONLY);
+        *string rfd = findDescriptor(rfile);
+        *string wfd = findDescriptor(wfile);
+        if (!rfd || !wfd) {
+            testSkip("the descriptors of the open files are not found in /dev/fd");
+        }
+        string ra = "/dev/fd/" + rfd;
+        string wa = "/dev/fd/" + wfd;
+        assertTrue(sandbox.callFunction("readable", ra), "a read-only file: readable");
+        assertFalse(sandbox.callFunction("writeable", ra), "a read-only file: not writeable");
+        assertFalse(sandbox.callFunction("readable", wa), "a write-only file: not readable");
+        assertTrue(sandbox.callFunction("writeable", wa), "a write-only file: writeable");
+    }
+
+    #! the descriptor number of an open regular file in /dev/fd, identified by its inode
+    private *string findDescriptor(string file) {
+        int inode = hstat(file).inode;
+        Dir fds();
+        fds.chdir("/dev/fd");
+        foreach string name in (fds.list()) {
+            try {
+                hash<StatInfo> h = hstat("/dev/fd/" + name);
+                if (h.inode == inode && h.type == "REGULAR") {
+                    return name;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # a descriptor of the directory listing itself or one that is closed meanwhile
+            }
+        }
     }
 
     unnamedFlagsTest() {
