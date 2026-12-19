@@ -445,6 +445,13 @@ sub escape(string path) {
             # a path with words without a separator in it, up to the last word with one
             ("cannot open " + d + "/My Secret Dir/f.dat: denied", "cannot open f.dat: denied"),
             ("cannot open " + d + "/My Secret Dir/f.dat now", "cannot open f.dat now"),
+            # directory names with brackets, in a path with spaces and without one
+            ("cannot open C:\\Program Files (x86)\\" + host_name + "\\secret.ini", "cannot open secret.ini"),
+            ("cannot open " + d + "/My App (v2)/conf/k.key: denied", "cannot open k.key: denied"),
+            ("cannot open " + d + "/app[2]/k.key", "cannot open k.key"),
+            # a bracket that ends a path
+            ("(see " + h + ")", "(see secret.dat)"),
+            ("[" + h + "] failed", "[secret.dat] failed"),
             # a home directory with a user name
             ("home ~alice/" + host_name + "/y.txt", "home y.txt"),
             # URLs that name a file: no authority, a UNIX socket, percent-encoded separators
@@ -725,6 +732,10 @@ sub escape(string path) {
             ex = p.callFunction("catch_queue", HostPathRaiser::failed_queue(host_file));
             assertEq("HOST-QUEUE-ERROR", ex.err, m.key);
             assertEq("cannot open secret.dat", ex.desc, m.key + " queue");
+            # a copy of the queue keeps the origin of its error
+            ex = p.callFunction("catch_queue", HostPathRaiser::failed_queue(host_file).copy());
+            assertEq("HOST-QUEUE-ERROR", ex.err, m.key + " queue copy");
+            assertEq("cannot open secret.dat", ex.desc, m.key + " queue copy");
             # library code that catches the error for the borrower gets the full text
             ex = p.callFunction("catch_library_future", HostPathRaiser::rejected_future(host_file));
             assertEq("cannot open " + host_file, ex.desc, m.key + " library promise");

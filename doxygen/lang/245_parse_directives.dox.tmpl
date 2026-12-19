@@ -1970,12 +1970,16 @@ ArrayList l();
       root or an allowed path of its @ref sandbox_filesystem "file-system policy" (and not below a denied path), or in
       its temporary directory (@ref Qore::Program::setTempDir() "Program::setTempDir()"); the comparison is made with
       the path as written, with \c "." and \c ".." folded, without accessing the file system.  A path is a word of the
-      text that starts with \c "/", \c "~/", a drive letter and \c ":\\" or \c ":/", or \c "\\\\", at the start of the
-      text or after any character but an ASCII letter or digit, \c "_", \c "." or \c "~" (every byte that is not ASCII
-      is one, ex: Unicode quotation marks, spaces and dashes), and that ends before a space or one of <tt>' " ) ] } > ,
-      ;</tt>, without a \c "." or \c ":" at its end; it goes on over a space to the next word if that word contains a
-      separator and does not start a path of its own (\c "/Library/Application Support/x"); the path of a \c file: URL
-      is one, while the paths of other URLs are kept.  The exceptions that the code raises itself, also in the builtins
+      text that starts with \c "/", \c "~/" or \c "~user/", a drive letter and \c ":\\" or \c ":/", or \c "\\\\", at
+      the start of the text or after any character but an ASCII letter or digit, \c "_", \c "." or \c "~" (every byte
+      that is not ASCII is one, ex: Unicode quotation marks, spaces and dashes), and that ends before a space or one of
+      <tt>' " ) ] } > , ;</tt> (but a \c ")" or \c "]" followed by a separator, as in \c "Program Files (x86)\\x"),
+      without a \c "." or \c ":" at its end; it goes on over the words that follow it, each after one space, up to the
+      last of them that contains a separator, if none starts a path of its own (\c "/Library/Application Support/x",
+      \c "/srv/My Secret Dir/x"), so that a sentence after a path whose last word has a separator is taken as a part of
+      it.  The path of a \c file: URL and of a URL with no authority (\c "sqlite:///srv/x.db") is one, also when its
+      separators are percent-encoded, as is a \c "socket=" authority (\c "http://socket=%2Fsrv%2Fh.sock/x"), while the
+      paths of other URLs are kept.  The exceptions that the code raises itself, also in the builtins
       that it calls (ex: the denial of its own access to a path that it gives), keep their text, as do the errors of a
       module that the code loads from its own files, which is its code; trusted module code that runs for this code gets
       every exception with its full text in its own catch blocks.  An exception keeps its origin when it is raised

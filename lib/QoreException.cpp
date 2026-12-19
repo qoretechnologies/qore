@@ -614,8 +614,17 @@ static bool host_path_scheme_char(char c) {
 }
 
 //! the end of the token that begins at \a i: the first terminator
+/** A \c ")" or \c "]" that a separator follows is in the token: a directory name with brackets
+    (\c "C:\\Program Files (x86)\\x", \c "/opt/app (v2)/x")
+*/
 static size_t host_path_token_end(const char* p, size_t n, size_t i) {
-    while (i < n && !host_path_terminator(p[i])) {
+    while (i < n) {
+        char c = p[i];
+        if (host_path_terminator(c)) {
+            if ((c != ')' && c != ']') || i + 1 >= n || (p[i + 1] != '/' && p[i + 1] != '\\')) {
+                break;
+            }
+        }
         ++i;
     }
     return i;
@@ -782,12 +791,14 @@ private:
         their end (the end of a sentence, \c "path: reason"):
         - \c "/" followed by another character of the token: a POSIX path, the only kind that can be the receiving
           code's own
-        - the path of a \c file: URL (\c "file:///x" gives \c "file://x"); the paths of other URLs are kept
-        - \c "~/": a path in a home directory
+        - the path of a \c file: URL (\c "file:///x" gives \c "file://x") and of a URL with no authority, also with
+          percent-encoded separators, and a \c "socket=" authority; the paths of other URLs are kept
+        - \c "~/" or \c "~user/": a path in a home directory
         - a drive letter followed by \c ":\\" or \c ":/", and \c "\\\\" (UNC)
 
-        A path goes on over a space to the next word if that word has a separator and does not begin a path of its own
-        (the spaces of \c "/Library/Application Support/x")
+        A path goes on over the words that follow it, each after one space, up to the last of them that has a
+        separator, if none begins a path of its own (the spaces of \c "/Library/Application Support/x"); a \c ")" or
+        \c "]" followed by a separator is in its word (host_path_token_end())
     */
     DLLLOCAL QoreStringNode* scrubIntern(const char* p, size_t n, const QoreEncoding* enc) {
         std::string out;
