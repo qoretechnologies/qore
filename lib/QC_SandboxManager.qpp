@@ -2691,6 +2691,41 @@ static code SandboxManager::createSystemPolicyCall(code call) [dom=UNCONTROLLED_
     return qore_bind_sandbox_call(call, true, xsink);
 }
 
+//! Creates a system-policy capability that also relieves its own Program's code of domains of the caller's restrictions
+/** As createSystemPolicyCall(code), and the code of the %Program that creates the capability, while it runs directly in
+    the capability, is relieved of the declared domains: a domain that the caller's sandbox or inherited parse options
+    refuse is not refused to that code (qore#8624).  A fixed operation of trusted code, such as a parser of untrusted
+    bytes that uses a class of a module that needs uncontrolled APIs, can then be offered to restricted code.
+
+    The relief is declared by the site; nothing is implied:
+    - it applies only to code of the %Program that created the capability, running in the capability; never to a
+      callback, closure or object that the caller supplies and that runs inside it, to a thread that the operation
+      starts, or to other code
+    - the creating code must not be restricted (as for createSystemPolicyCall(code)), @p call must be a plain callback
+      of the creating %Program, and that %Program must itself be allowed every declared domain
+
+    @param call a plain callback of the creating %Program; see createSystemPolicyCall(code)
+    @param domains the domains to relieve, a combination of \c Qore::DOM_FILESYSTEM,
+    \c Qore::DOM_NETWORK and \c Qore::DOM_EXTERNAL_PROCESS; any other value, or 0, is an error
+
+    @return a capability for the fixed callback
+
+    @throw SANDBOX-CAPABILITY-ERROR the creating code is restricted, @p call is not a plain callback of the creating
+    %Program, the creating %Program is itself restricted from a declared domain, or @p domains is not a valid
+    combination
+    @see design/module-sandboxing-audit-guide.md
+    @since %Qore 3.0
+*/
+static code SandboxManager::createSystemPolicyCall(code call, int domains) [dom=UNCONTROLLED_API; flags=RET_VALUE_ONLY] {
+    const int64 valid = QDOM_UNCONTROLLED_API | QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS;
+    if (!domains || (domains & ~valid)) {
+        xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "the domains of a system-policy capability must be a "
+            "non-empty combination of QDOM_UNCONTROLLED_API, QDOM_FILESYSTEM, QDOM_NETWORK and QDOM_EXTERNAL_PROCESS");
+        return QoreValue();
+    }
+    return qore_bind_sandbox_call(call, true, xsink, domains);
+}
+
 //! Creates a capability that builds shared state for every caller as trusted code, also for a sandboxed caller
 /** A %Program that code creates, or that code commits code in, keeps the sandbox that governs that code, which then
     governs the %Program's code wherever it runs (see @ref sandbox_program_capability): this includes trusted code

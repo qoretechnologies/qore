@@ -3942,6 +3942,9 @@ public:
             if (*xsink) {
                 return QoreValue();
             }
+            if (refuseReliefCode(*evaluated, xsink)) {
+                return QoreValue();
+            }
             // a trusted build's barrier hides the caller; it never hides the current Program, which is the Program
             // that created the capability once it has been entered, so that Program's sandbox governs the build
             std::optional<QoreModuleInitSandboxBarrierHelper> build_barrier;
@@ -3950,6 +3953,12 @@ public:
                 return QoreValue();
             }
             ProgramThreadCountContextHelper registration_context(xsink, trusted_program, true);
+            if (*xsink) {
+                return QoreValue();
+            }
+            // the restriction classes that the capability declared for its own Program's code (qore#8624): recorded
+            // after that Program is entered, so only code that runs directly in it is relieved
+            QoreCapabilityReliefHelper relief_frame(trusted_program, relief_classes, xsink);
             if (*xsink) {
                 return QoreValue();
             }
@@ -3969,10 +3978,12 @@ public:
 
     //! a binding: \a trusted for a capability (SandboxManager::createSystemPolicyCall()), \a build for a trusted
     //! build capability as well (SandboxManager::createTrustedBuildCall())
-    SandboxBoundCallReference(const ResolvedCallReferenceNode* callback, bool trusted, bool build = false)
+    SandboxBoundCallReference(const ResolvedCallReferenceNode* callback, bool trusted, bool build = false,
+            int64 relief_classes = 0)
             : callback(const_cast<ResolvedCallReferenceNode*>(callback)), trusted(trusted), build(build),
-                trusted_program(trusted ? ::getProgram() : nullptr) {
+                relief_classes(relief_classes), trusted_program(trusted ? ::getProgram() : nullptr) {
         assert(!build || trusted);
+        assert(!relief_classes || (trusted && !build));
         callback->ref();
         if (trusted_program) {
             trusted_program->depRef();
@@ -3992,6 +4003,9 @@ public:
             if (*xsink) {
                 return QoreValue();
             }
+            if (refuseReliefCode(*evaluated, xsink)) {
+                return QoreValue();
+            }
             // a trusted build's barrier hides the caller; it never hides the current Program, which is the Program
             // that created the capability once it has been entered, so that Program's sandbox governs the build
             std::optional<QoreModuleInitSandboxBarrierHelper> build_barrier;
@@ -4000,6 +4014,12 @@ public:
                 return QoreValue();
             }
             ProgramThreadCountContextHelper registration_context(xsink, trusted_program, true);
+            if (*xsink) {
+                return QoreValue();
+            }
+            // the restriction classes that the capability declared for its own Program's code (qore#8624): recorded
+            // after that Program is entered, so only code that runs directly in it is relieved
+            QoreCapabilityReliefHelper relief_frame(trusted_program, relief_classes, xsink);
             if (*xsink) {
                 return QoreValue();
             }
@@ -4027,6 +4047,9 @@ public:
             if (*xsink) {
                 return QoreValue();
             }
+            if (refuseReliefCode(*evaluated, xsink)) {
+                return QoreValue();
+            }
             // a trusted build's barrier hides the caller; it never hides the current Program, which is the Program
             // that created the capability once it has been entered, so that Program's sandbox governs the build
             std::optional<QoreModuleInitSandboxBarrierHelper> build_barrier;
@@ -4035,6 +4058,12 @@ public:
                 return QoreValue();
             }
             ProgramThreadCountContextHelper registration_context(xsink, trusted_program, true);
+            if (*xsink) {
+                return QoreValue();
+            }
+            // the restriction classes that the capability declared for its own Program's code (qore#8624): recorded
+            // after that Program is entered, so only code that runs directly in it is relieved
+            QoreCapabilityReliefHelper relief_frame(trusted_program, relief_classes, xsink);
             if (*xsink) {
                 return QoreValue();
             }
@@ -4054,6 +4083,67 @@ public:
     const ResolvedCallReferenceNode* getSandboxBoundCallback() const override { return callback; }
     bool isTrusted() const { return trusted; }
     bool isBuild() const { return build; }
+    int64 getReliefClasses() const { return relief_classes; }
+
+    //! true unless \a v is plain data: a value of a type that cannot run code (nothing, null, a boolean, integer,
+    //! float, number, string, date or binary), or a list or hash that holds only such values; every other type (a call
+    //! reference, a closure, an object, a reference, and any type that this function does not know) is code to the
+    //! declared relief and is refused (fail closed, also past a bounded depth)
+    static bool reliefHoldsCode(const QoreValue& v, unsigned depth = 0) {
+        if (depth > 32) {
+            return true;
+        }
+        switch (v.getType()) {
+            case NT_NOTHING:
+            case NT_NULL:
+            case NT_BOOLEAN:
+            case NT_INT:
+            case NT_FLOAT:
+            case NT_NUMBER:
+            case NT_STRING:
+            case NT_DATE:
+            case NT_BINARY:
+                return false;
+            case NT_LIST: {
+                ConstListIterator li(v.get<const QoreListNode>());
+                while (li.next()) {
+                    if (reliefHoldsCode(li.getValue(), depth + 1)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            case NT_HASH: {
+                ConstHashIterator hi(v.get<const QoreHashNode>());
+                while (hi.next()) {
+                    if (reliefHoldsCode(hi.get(), depth + 1)) {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            default:
+                return true;
+        }
+    }
+
+    //! raises an exception and returns true if the arguments of a call of a capability with a declared relief hold
+    //! code (qore#8624): the relief covers the capability's own code, and code that the caller passes in, even one that
+    //! the capability's Program made, would run with it
+    bool refuseReliefCode(const QoreListNode* args, ExceptionSink* xsink) const {
+        if (!relief_classes || !args) {
+            return false;
+        }
+        ConstListIterator li(args);
+        while (li.next()) {
+            if (reliefHoldsCode(li.getValue())) {
+                xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "a system-policy capability with a declared relief "
+                    "takes plain data arguments only (no callable, object or reference)");
+                return true;
+            }
+        }
+        return false;
+    }
 
 protected:
     bool derefImpl(ExceptionSink* xsink) override {
@@ -4070,6 +4160,8 @@ private:
     const bool trusted;
     //! a trusted build: the callback runs under a construction barrier (see SandboxManager::createTrustedBuildCall())
     const bool build;
+    //! the restriction classes that the capability relieves its own Program's code of (qore#8624)
+    const int64 relief_classes;
     QoreProgram* const trusted_program;
 
     //! Establishes the construction barrier of a trusted build, if this is one
@@ -4134,14 +4226,14 @@ static bool qore_call_reference_attest_tagged(const ResolvedCallReferenceNode* r
 }
 
 static ResolvedCallReferenceNode* qore_bind_sandbox_call_intern(const ResolvedCallReferenceNode* callback,
-        bool trusted, ExceptionSink* xsink, bool& attest);
+        bool trusted, ExceptionSink* xsink, bool& attest, int64 relief_classes);
 
 ResolvedCallReferenceNode* qore_bind_sandbox_call(const ResolvedCallReferenceNode* callback, bool trusted,
-        ExceptionSink* xsink) {
+        ExceptionSink* xsink, int64 relief_classes) {
     // the host attestation's tag of the callback or of a binding that is unwrapped stays with the result
     // (qore#8257): a binding never launders a callback that untrusted code supplied or that the host marked
     bool attest = false;
-    ReferenceHolder<ResolvedCallReferenceNode> rv(qore_bind_sandbox_call_intern(callback, trusted, xsink, attest),
+    ReferenceHolder<ResolvedCallReferenceNode> rv(qore_bind_sandbox_call_intern(callback, trusted, xsink, attest, relief_classes),
         xsink);
     if (!rv || !attest || qore_call_reference_attest_tagged(*rv)) {
         return rv.release();
@@ -4178,8 +4270,26 @@ bool qore_call_reference_is_attest_untrusted(const ResolvedCallReferenceNode* re
 }
 
 static ResolvedCallReferenceNode* qore_bind_sandbox_call_intern(const ResolvedCallReferenceNode* callback,
-        bool trusted, ExceptionSink* xsink, bool& attest) {
+        bool trusted, ExceptionSink* xsink, bool& attest, int64 relief_classes) {
     attest = qore_call_reference_attest_tagged(callback);
+    if (relief_classes) {
+        assert(trusted);
+        // the declared relief applies to the code of the Program that creates the capability, running directly in it:
+        // the callback must be a plain callback of that Program (not a bound callback, a capability, or the code of
+        // another Program), and the Program itself must be allowed every class that it declares (qore#8624)
+        QoreProgram* pgm = ::getProgram();
+        if (!pgm || callback->getProgram() != pgm || qore_get_sandbox_bound_callback(callback)) {
+            xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "a system-policy callback with a declared relief must be "
+                "a plain callback of the code that creates the capability, not a bound callback, a capability or the "
+                "code of another Program");
+            return nullptr;
+        }
+        if (qore_program_private::getParseOptions(*pgm).getLo() & relief_classes) {
+            xsink->raiseException("SANDBOX-CAPABILITY-ERROR", "the Program that creates the capability is itself "
+                "restricted from a domain that the capability declares");
+            return nullptr;
+        }
+    }
     if (trusted) {
         // a capability is registered by trusted code only: restricted code, whatever policy barrier is active, fails
         // closed; code that a trusted (governed) sandbox governs is trusted (qore#7737)
@@ -4223,7 +4333,7 @@ static ResolvedCallReferenceNode* qore_bind_sandbox_call_intern(const ResolvedCa
             return new SandboxBoundCallReference(bound->getCallback(), false);
         }
     }
-    return new SandboxBoundCallReference(callback, trusted);
+    return new SandboxBoundCallReference(callback, trusted, false, relief_classes);
 }
 
 namespace {

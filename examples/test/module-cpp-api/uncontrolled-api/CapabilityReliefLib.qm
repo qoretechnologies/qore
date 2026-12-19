@@ -1,0 +1,105 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# A library module that does NOT declare the uncontrolled-API domain and offers fixed operations to restricted callers
+# through system-policy capabilities with a declared relief (qore#8624); see capability-domain-relief.qtest
+
+%modern
+
+%requires uncontrolledprobe
+
+module CapabilityReliefLib {
+    version = "1.0";
+    desc = "test library module with system-policy capabilities that declare a relief";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+class CapabilityReliefImpl {
+    private:internal {
+        # created at module initialization, before any caller runs
+        static code cap_plain = SandboxManager::createSystemPolicyCall(\CapabilityReliefImpl::probe());
+        static code cap_fs = SandboxManager::createSystemPolicyCall(\CapabilityReliefImpl::probe(), DOM_FILESYSTEM);
+        static code cap_ua = SandboxManager::createSystemPolicyCall(\CapabilityReliefImpl::probe(), DOM_UNCONTROLLED_API);
+        static code cap_fixed = SandboxManager::createSystemPolicyCall(\CapabilityReliefImpl::probe_fixed());
+        static code cap_fixed_ua = SandboxManager::createSystemPolicyCall(\CapabilityReliefImpl::probe_fixed(),
+            DOM_UNCONTROLLED_API);
+        static code cap_net = SandboxManager::createSystemPolicyCall(\CapabilityReliefImpl::probe(), DOM_NETWORK);
+        static code cap_cb = SandboxManager::createSystemPolicyCall(\CapabilityReliefImpl::run_callback(),
+            DOM_UNCONTROLLED_API);
+        static code cap_data = SandboxManager::createSystemPolicyCall(\CapabilityReliefImpl::run_data(),
+            DOM_UNCONTROLLED_API);
+        static code cap_stored = SandboxManager::createSystemPolicyCall(\CapabilityReliefImpl::run_stored(),
+            DOM_UNCONTROLLED_API);
+
+        #! a callback that the caller registered earlier (as an event handler is)
+        static *code stored_cb;
+    }
+
+    #! the fixed operation: an uncontrolled API of a module that enforces no class, resolved at run time
+    static auto probe() {
+        object o = create_object("UncontrolledProbe::Probe");
+        return o.value();
+    }
+
+    #! the same operation with the class and its method fixed at parse time
+    static auto probe_fixed() {
+        UncontrolledProbe::Probe o();
+        return o.value();
+    }
+
+    static auto call_fixed() { code c = cap_fixed; return c(); }
+    static auto call_fixed_ua() { code c = cap_fixed_ua; return c(); }
+    static auto call_plain() { code c = cap_plain; return c(); }
+    static auto call_fs() { code c = cap_fs; return c(); }
+    static auto call_ua() { code c = cap_ua; return c(); }
+    static auto call_net() { code c = cap_net; return c(); }
+    static auto call_cb(code cb) { code c = cap_cb; return c(cb); }
+    static auto call_data(auto v) { code c = cap_data; return c(v); }
+    static auto call_stored() { code c = cap_stored; return c(); }
+    static store(code cb) { stored_cb = cb; }
+
+    #! runs the callback that the caller registered earlier, inside the capability
+    static auto run_stored() {
+        code cb = stored_cb;
+        return cb();
+    }
+
+    #! takes data only: the value is not used, the operation is the relieved probe
+    static auto run_data(auto v) {
+        return probe();
+    }
+
+    #! runs the callback of the caller inside the capability
+    static auto run_callback(code cb) {
+        return cb();
+    }
+}
+
+#! the operation outside any capability: refused for a caller restricted from the file system
+public auto sub capability_relief_direct() { return CapabilityReliefImpl::probe(); }
+#! the operation in a capability that declares nothing
+public auto sub capability_relief_plain() { return CapabilityReliefImpl::call_plain(); }
+#! the operation in a capability that declares the file-system domain
+public auto sub capability_relief_fs() { return CapabilityReliefImpl::call_fs(); }
+public auto sub capability_relief_fixed() { return CapabilityReliefImpl::call_fixed(); }
+public auto sub capability_relief_fixed_ua() { return CapabilityReliefImpl::call_fixed_ua(); }
+public auto sub capability_relief_ua() { return CapabilityReliefImpl::call_ua(); }
+#! the operation in a capability that declares another domain
+public auto sub capability_relief_net() { return CapabilityReliefImpl::call_net(); }
+#! a callback of the caller inside a capability that declares the file-system domain
+public auto sub capability_relief_callback(code cb) { return CapabilityReliefImpl::call_cb(cb); }
+#! the operation in a capability with a declared relief that takes a value
+public auto sub capability_relief_data(auto v) { return CapabilityReliefImpl::call_data(v); }
+#! a callable that this module made: code of the capability's own Program
+public code sub capability_relief_getref() { return \CapabilityReliefImpl::probe(); }
+#! a closure that this module made
+public code sub capability_relief_getclosure() { return auto sub () { return CapabilityReliefImpl::probe(); }; }
+#! an object of a class of this module
+public object sub capability_relief_getobj() { return new CapabilityReliefImpl(); }
+#! registers a callback of the caller, which a later call of the capability runs
+public sub capability_relief_store(code cb) { CapabilityReliefImpl::store(cb); }
+#! runs the registered callback inside a capability that declares the uncontrolled-API domain
+public auto sub capability_relief_run_stored() { return CapabilityReliefImpl::call_stored(); }

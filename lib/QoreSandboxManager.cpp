@@ -9929,7 +9929,9 @@ public:
             // the code of a library module trusted with uncontrolled APIs is trusted with the classes that it takes
             // from its own Program, as for the checks of the builtins (see qore_uncontrolled_api_implied_denied())
             if (code) {
-                code &= ~qore_uncontrolled_api_library_relief(getProgram());
+                // (not the relief that a capability declared: the snapshot is for an operation that runs later, which
+                // the capability does not relieve (qore#8624))
+                code &= ~qore_uncontrolled_api_library_relief(getProgram(), false);
             }
             caller = qore_caller_restricted_classes(false);
             lent_to = qore_caller_restricted_classes(true);

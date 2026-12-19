@@ -536,6 +536,50 @@ authenticate();
     around direct native implementations. Foreign runtime I/O that does not use Qore's policy checks remains outside
     this mechanism; provenance is execution context, not data taint tracking.
 
+    @subsection sandbox_capability_domain_relief Declaring the Domains of a System-Policy Capability
+
+    A capability of @ref Qore::SandboxManager::createSystemPolicyCall() masks the sandbox policy of its caller, but the
+    code that it runs still has the restrictions that its caller's parse options impose on module code, such as
+    \c PO_NO_UNCONTROLLED_APIS. A library whose fixed operation needs a class or function of the uncontrolled-API
+    domain (for example the classes of a language-runtime module) for any caller declares that domain with the
+    two-argument form:
+
+    @code{.py}
+# Trusted initialization, in a library that declares UNCONTROLLED_API:
+code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCONTROLLED_API);
+    @endcode
+
+    The second argument is an explicit mask of @ref Qore::DOM_UNCONTROLLED_API, @ref Qore::DOM_FILESYSTEM,
+    @ref Qore::DOM_NETWORK and @ref Qore::DOM_EXTERNAL_PROCESS; nothing is implied, and an empty mask or any other bit
+    raises \c SANDBOX-CAPABILITY-ERROR. The relief:
+
+    - applies only to the code of the library's own Program that runs in the capability, on the thread that calls it.
+      A callback, closure or object of another Program, and the library's own code that such a callback calls, get
+      none; neither do the threads and asynchronous tasks that the operation starts, nor a snapshot of the caller's
+      restrictions that the operation takes for later
+    - takes plain data arguments only: a call reference, closure, object or reference anywhere in the arguments (also
+      nested in a list or a hash) raises \c SANDBOX-CAPABILITY-ERROR, as code of the library's own Program that the
+      caller passes back in would otherwise run with the relief; pass data, and let the capability's code decide what
+      runs
+    - is for the code path of the capability as a whole: it is applied to every code of the library's own Program that
+      runs in the capability, so a capability must never run a callable, an object or a name that its caller could
+      have chosen, even one of the library's own code that an entry point handed out or stored for the caller (for
+      example a callback that the caller registered earlier, or a function named by a string argument)
+    - is declared per capability and cannot be widened later: the callback must be a function, static method or closure
+      of the creating Program (not a bound callback or another capability), and the creating Program must itself be
+      allowed every declared domain
+    - lifts only the restriction that module code takes from its caller; it grants no real domain. The file-system and
+      network policies of the library's own Program and of the sandbox that governs the call still apply, and the domains
+      that a restricted creator locked are never relieved
+
+    @ref Qore::Option::HAVE_SYSTEM_POLICY_CALL_RELIEF tells whether the form exists, for code that must also parse on an
+    older Qore.
+
+    While any system-policy capability runs, a call whose variant was fixed when the code was parsed is checked against
+    the restrictions of the caller as a call resolved at run time is, so a capability that declares nothing is refused a
+    fixed uncontrolled-API call and a run-time one alike (qore#8495); a capability of a library that needs the operation
+    declares the domain.
+
     @subsection sandbox_private_access Classes Declared by Sandboxed Code and the Private Declarations of Trusted Classes
 
     A class that sandboxed code declares can inherit a class that trusted code declares, such as a class of a library

@@ -1796,6 +1796,39 @@ DLLLOCAL bool qore_lent_method_fast_call_needs_frame(const QoreProgram* caller_p
 */
 DLLLOCAL int qore_push_lent_program_record(ThreadData* t, QoreProgram* target, ExceptionSink* xsink);
 
+//! true while a system-policy capability runs on the thread (see QoreCapabilityReliefHelper)
+DLLLOCAL bool qore_capability_active();
+
+//! returns the restriction classes that a capability declared for the code of \a code_pgm that runs now (qore#8624)
+/** Non-zero only inside a capability with a declared relief (SandboxManager::createSystemPolicyCall() with the
+    domains), for code of the Program that created it that runs directly in it
+*/
+DLLLOCAL int64 qore_capability_relief(const QoreProgram* code_pgm);
+
+//! records that a capability relieves the code of \a pgm of the restriction classes \a classes while it runs
+class QoreCapabilityReliefHelper {
+public:
+    DLLLOCAL QoreCapabilityReliefHelper(const QoreProgram* pgm, int64 classes, ExceptionSink* xsink) {
+        // every capability has a frame: the one of a capability without a relief records that the call is made in one
+        init(pgm, classes, xsink);
+    }
+
+    DLLLOCAL ~QoreCapabilityReliefHelper() {
+        if (td) {
+            pop();
+        }
+    }
+
+    QoreCapabilityReliefHelper(const QoreCapabilityReliefHelper&) = delete;
+    QoreCapabilityReliefHelper& operator=(const QoreCapabilityReliefHelper&) = delete;
+
+private:
+    ThreadData* td = nullptr;
+
+    DLLLOCAL void init(const QoreProgram* pgm, int64 classes, ExceptionSink* xsink);
+    DLLLOCAL void pop();
+};
+
 class QoreLentProgramInfoHelper {
 public:
     DLLLOCAL QoreLentProgramInfoHelper(QoreProgram* target, ExceptionSink* xsink) {
@@ -5250,7 +5283,7 @@ DLLLOCAL bool qore_program_trusts_uncontrolled_apis(const QoreProgram* pgm);
     file-system and network classes, which module code takes from its own Program); 0 for any other Program, and for
     code that another Program compiled (qore#7202)
 */
-DLLLOCAL int64 qore_uncontrolled_api_library_relief(const QoreProgram* code_pgm);
+DLLLOCAL int64 qore_uncontrolled_api_library_relief(const QoreProgram* code_pgm, bool with_capability = true);
 
 //! returns the names of the restriction classes in \a classes, for an error message (qore#7832)
 DLLLOCAL std::string qore_uncontrolled_api_class_desc(int64 classes);
