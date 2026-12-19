@@ -1,0 +1,413 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TLS handshakes of HTTP, REST, WebSocket and JSON-RPC/YAML-RPC connections that verify their servers with per-connection CA certificates (OpenSSL)
+# test-loopback: localhost - the TLS servers listen on both loopback addresses with the same port, and the clients connect to 127.0.0.1
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires WebSocketUtil
+%requires WebSocketHandler
+%requires WebSocketClient
+%requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires JsonRpcConnection
+%requires YamlRpcClient
+%requires ../../CaTrustOptionsFixture.qm
+%requires ../../ServiceTlsTestPki.qm
+
+%exec-class CaTrustOptionsHttpTest
+
+class EchoWsConnection inherits WebSocketHandler::WebSocketConnection {
+    constructor(WebSocketHandler::WebSocketHandler handler) : WebSocketConnection(handler) {}
+    gotMessage(string msg) { send(msg); }
+}
+
+class EchoWsHandler inherits WebSocketHandler::WebSocketHandler {
+    WebSocketHandler::WebSocketConnection getConnectionImpl(hash<auto> cx, hash<auto> hdr, string cid) {
+        return new EchoWsConnection(self);
+    }
+}
+
+class OkHandler inherits AbstractHttpRequestHandler {
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "{}", {"Content-Type": MimeTypeJson});
+    }
+}
+
+#! A TLS server with three listeners: a server certificate of the good CA, one of the good CA for another host
+#! name, and one of another CA
+class CaTrustServer {
+    public {
+        #! the ports of the listeners
+        hash<string, int> port;
+    }
+
+    private {
+        HttpServer server;
+    }
+
+    constructor(CaTrustOptionsFixture::CaTrustPkis pkis, AbstractHttpRequestHandler handler) {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("ca-trust-options", LoggerLevel::getLevelError()),
+        });
+        server.setDefaultHandler("h", handler);
+        port.good = ServiceTlsTestPki::add_loopback_listeners(server, {
+            "cert": new SSLCertificate(pkis.good.localhost_cert), "key": new SSLPrivateKey(pkis.good.localhost_key),
+        });
+        port.wrong_host = ServiceTlsTestPki::add_loopback_listeners(server, {
+            "cert": new SSLCertificate(pkis.good.other_cert), "key": new SSLPrivateKey(pkis.good.other_key),
+        });
+        port.other_ca = ServiceTlsTestPki::add_loopback_listeners(server, {
+            "cert": new SSLCertificate(pkis.other.localhost_cert), "key": new SSLPrivateKey(pkis.other.localhost_key),
+        });
+    }
+
+    destructor() {
+        server.stop();
+    }
+
+    string url(string name, string scheme = "https") {
+        return sprintf("%s://127.0.0.1:%d", scheme, port{name});
+    }
+}
+
+class CaTrustOptionsHttpTest inherits QUnit::Test {
+    private {
+        *CaTrustOptionsFixture::CaTrustPkis pkis;
+        *CaTrustServer http;
+        *CaTrustServer ws;
+        #! the clients: name -> closure(string url, hash<auto> options) that raises an exception if the call fails
+        hash<string, code> clients;
+    }
+
+    constructor() : QUnit::Test("CaTrustOptionsHttp", "1.0") {
+        addTestCase("the right CA is accepted", \rightCa());
+        addTestCase("another CA is refused", \anotherCa());
+        addTestCase("a wrong host name is refused", \wrongHost());
+        addTestCase("empty values count as not set", \emptyValues());
+        addTestCase("the CA data and the CA file give the same result", \dataAndFile());
+        addTestCase("both options are combined", \bothOptions());
+        addTestCase("only the given CAs are trusted, not the system's", \notTheSystemStore());
+        addTestCase("a non-CA certificate does not verify the server", \nonCaCertificate());
+        addTestCase("invalid options are refused", \invalidOptions());
+        addTestCase("a missing file is refused", \missingFile());
+        addTestCase("the schemes list the options", \schemeOptions());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        if (CaTrustOptionsFixture::CaTrustPkis::unavailable()) {
+            return;
+        }
+        pkis = new CaTrustOptionsFixture::CaTrustPkis();
+        http = new CaTrustServer(pkis, new OkHandler());
+        ws = new CaTrustServer(pkis, new EchoWsHandler());
+
+        clients."HttpConnection::get()" = sub (string url, hash<auto> opts) {
+            HttpConnection conn("http-ca", "", url, {"enabled": True}, {"http_version": "1.1"} + opts);
+            HTTPClient hc = conn.get(False);
+            on_exit hc.disconnect();
+            hc.get("/");
+        };
+        clients."HttpConnection::getAsync()" = sub (string url, hash<auto> opts) {
+            HttpConnection conn("http-ca", "", url, {}, opts);
+            HttpClientIo::HttpClientConnectionManager mgr = conn.getAsync(False);
+            on_exit mgr.closeAll();
+            hash<auto> rv = mgr.request(url, "GET", "/");
+            if (rv.status_code != 200) {
+                throw "TEST-ERROR", sprintf("unexpected response: %y", rv.status_code);
+            }
+        };
+        clients."RestConnection::get()" = sub (string url, hash<auto> opts) {
+            RestConnection conn("rest-ca", "", url, {}, {"http_version": "1.1"} + opts);
+            RestClient rc = conn.get(False);
+            on_exit rc.disconnect();
+            rc.get("/");
+        };
+        clients."RestConnection::getAsync()" = sub (string url, hash<auto> opts) {
+            RestConnection conn("rest-ca", "", url, {}, {"http_version": "1.1"} + opts);
+            RestClientIo rc = conn.getAsync(False);
+            rc.restDoRequest("GET", "/");
+        };
+        clients."JsonRpcConnection::get()" = sub (string url, hash<auto> opts) {
+            JsonRpcConnection conn("jsonrpc-ca", "", url, {}, opts);
+            auto c = conn.get(True);
+        };
+        clients."YamlRpcConnection::get()" = sub (string url, hash<auto> opts) {
+            YamlRpcConnection conn("yamlrpc-ca", "", url, {}, opts);
+            auto c = conn.get(True);
+        };
+    }
+
+    globalTearDown() {
+        delete http;
+        delete ws;
+        delete pkis;
+    }
+
+    setUp() {
+        if (!pkis) {
+            testSkip(CaTrustOptionsFixture::CaTrustPkis::unavailable() ?? "no PKI");
+        }
+    }
+
+    #! Returns the error of a call of a client, or @ref nothing
+    private *string callClient(string name, string url, hash<auto> opts) {
+        try {
+            clients{name}(url, opts);
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! Returns the error of a WebSocket connection, or @ref nothing
+    private *string webSocket(string url, hash<auto> opts, bool connection) {
+        string wsurl = replace(url, "https://", "wss://");
+        try {
+            if (connection) {
+                WebSocketConnectionObject conn("ws-ca", "", wsurl, {}, {"connect_timeout": 10s, "timeout": 20s,
+                    "http_version": "1.1"} + opts);
+                WebSocketClient ws = conn.get(True);
+                ws.disconnect();
+            } else {
+                if (opts.ssl_ca_file =~ /\$\{/) {
+                    # the environment variables are substituted by the connections, not by the client
+                    return;
+                }
+                # the client takes the options too
+                WebSocketClient wsc(sub (*data msg) {}, {"url": wsurl, "connect_timeout": 10s, "timeout": 20s,
+                    "max_request_retries": 0, "http_version": "1.1"} + opts);
+                on_exit wsc.disconnect();
+                wsc.connect();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err + ": " + ex.desc;
+        }
+    }
+
+    #! Returns the errors of all the clients for the given server and options: client name -> error or nothing
+    private hash<string, *string> all(string server, hash<auto> opts) {
+        hash<string, *string> rv;
+        foreach string name in (keys clients) {
+            rv{name} = callClient(name, http.url(server), opts);
+        }
+        rv."WebSocketConnectionObject::get()" = webSocket(ws.url(server), opts, True);
+        rv."WebSocketClient" = webSocket(ws.url(server), opts, False);
+        return rv;
+    }
+
+    private checkAccepted(string what, hash<auto> opts, string server = "good") {
+        foreach hash<auto> i in (all(server, opts).pairIterator()) {
+            assertNothing(i.value, sprintf("%s: %s", what, i.key));
+        }
+    }
+
+    private checkRefused(string what, hash<auto> opts, string server, string regex = "(?i)verif|certificate") {
+        foreach hash<auto> i in (all(server, opts).pairIterator()) {
+            assertRegex(regex, i.value ?? "ACCEPTED", sprintf("%s: %s", what, i.key));
+        }
+    }
+
+    rightCa() {
+        checkAccepted("ssl_ca_file", {"ssl_ca_file": pkis.good_file});
+        checkAccepted("ssl_ca_cert_data (PEM)", {"ssl_ca_cert_data": pkis.good.ca_pem});
+        checkAccepted("ssl_ca_cert_data (DER)", {"ssl_ca_cert_data": new SSLCertificate(pkis.good.ca_pem).getDER()});
+        checkAccepted("ssl_ca_cert_data (PEM as binary)", {"ssl_ca_cert_data": pkis.good.ca_pem.toBinary()});
+        # processed like ssl_cert_path: a location of a scheme and environment variables
+        checkAccepted("ssl_ca_file (file://)", {"ssl_ca_file": "file://" + pkis.good_file});
+        # (the environment that the options see is the one of the process start: the temporary directory)
+        if (ENV.TMPDIR && pkis.good_file.find(ENV.TMPDIR) == 0) {
+            checkAccepted("ssl_ca_file (environment)", {"ssl_ca_file": "${TMPDIR}"
+                + pkis.good_file.substr(ENV.TMPDIR.length())});
+        }
+        # the trust implies the verification, also when it is given
+        checkAccepted("ssl_verify_cert True", {"ssl_ca_file": pkis.good_file, "ssl_verify_cert": True});
+    }
+
+    anotherCa() {
+        # the server's certificate is of the good CA: a client that trusts another CA refuses it
+        checkRefused("ssl_ca_file", {"ssl_ca_file": pkis.other.ca_file}, "good");
+        checkRefused("ssl_ca_cert_data", {"ssl_ca_cert_data": pkis.other.ca_pem}, "good");
+        # the server's certificate is of another CA
+        checkRefused("ssl_ca_file", {"ssl_ca_file": pkis.good_file}, "other_ca");
+        checkRefused("ssl_ca_cert_data", {"ssl_ca_cert_data": pkis.good.ca_pem}, "other_ca");
+        # the control: that CA verifies its own server
+        checkAccepted("the other CA verifies its server", {"ssl_ca_cert_data": pkis.other.ca_pem}, "other_ca");
+    }
+
+    wrongHost() {
+        # the certificate is issued by the trusted CA for other.invalid: the host name 127.0.0.1 is refused
+        checkRefused("ssl_ca_file", {"ssl_ca_file": pkis.good_file}, "wrong_host");
+        checkRefused("ssl_ca_cert_data", {"ssl_ca_cert_data": pkis.good.ca_pem}, "wrong_host");
+        # the trust turns the verification on, and does not turn the host name verification off
+        checkRefused("both", {"ssl_ca_file": pkis.good_file, "ssl_ca_cert_data": pkis.good.ca_pem}, "wrong_host");
+    }
+
+    emptyValues() {
+        # an empty value is not set: the client verifies with the system's CA certificates and refuses the server
+        checkRefused("both empty", {"ssl_ca_file": "", "ssl_ca_cert_data": ""}, "good");
+        checkRefused("empty file", {"ssl_ca_file": ""}, "good");
+        checkRefused("empty data", {"ssl_ca_cert_data": ""}, "good");
+        checkRefused("empty binary data", {"ssl_ca_cert_data": binary()}, "good");
+        # an empty value beside a value of the other option does not change its result
+        checkAccepted("empty file, data", {"ssl_ca_file": "", "ssl_ca_cert_data": pkis.good.ca_pem});
+        checkAccepted("file, empty data", {"ssl_ca_file": pkis.good_file, "ssl_ca_cert_data": ""});
+    }
+
+    dataAndFile() {
+        foreach string server in ("good", "wrong_host", "other_ca") {
+            foreach hash<auto> ca in ({"ca": pkis.good, "name": "good"}, {"ca": pkis.other, "name": "other"}) {
+                hash<string, *string> f = all(server, {"ssl_ca_file": ca.ca.ca_file});
+                hash<string, *string> d = all(server, {"ssl_ca_cert_data": ca.ca.ca_pem});
+                foreach string name in (keys f) {
+                    assertEq(!f{name}, !d{name}, sprintf("%s CA, %s server: %s: the file gives %y, the data %y",
+                        ca.name, server, name, f{name}, d{name}));
+                }
+            }
+        }
+    }
+
+    bothOptions() {
+        # the certificates of both options verify the server: the good CA in the data, the other one in the file
+        checkAccepted("good in data, other in file", {"ssl_ca_file": pkis.other.ca_file,
+            "ssl_ca_cert_data": pkis.good.ca_pem}, "good");
+        checkAccepted("good in file, other in data", {"ssl_ca_file": pkis.good_file,
+            "ssl_ca_cert_data": pkis.other.ca_pem}, "good");
+        checkAccepted("good in data, other in file: the other server", {"ssl_ca_file": pkis.other.ca_file,
+            "ssl_ca_cert_data": pkis.good.ca_pem}, "other_ca");
+        # a file with both CAs, and another CA in the data
+        checkAccepted("one file with two CAs", {"ssl_ca_file": pkis.both_file}, "other_ca");
+        checkRefused("a file with two CAs, a wrong host", {"ssl_ca_file": pkis.both_file}, "wrong_host");
+        # the options cannot be combined with the others that give the trust
+        foreach string other in (("ssl_ca_path", "ssl_trust_store")) {
+            hash<auto> opts = {"ssl_ca_cert_data": pkis.good.ca_pem,
+                other: other == "ssl_ca_path" ? pkis.good.ca_path : pkis.good.trustStore()};
+            assertThrows("CONNECTION-OPTION-ERROR", other, sub () {
+                new HttpConnection("c", "", http.url("good"), {}, opts);
+            });
+        }
+    }
+
+    notTheSystemStore() {
+        # the system's trust is the good CA: a client with another CA does not trust it in addition
+        ServiceTlsTestPki::SslCertFileScope sys(pkis.good_file);
+        # control: without the options, the system's trust verifies the server
+        checkAccepted("system trust", {}, "good");
+        checkRefused("another CA only", {"ssl_ca_cert_data": pkis.other.ca_pem}, "good");
+        checkRefused("another CA file only", {"ssl_ca_file": pkis.other.ca_file}, "good");
+        # the CA of the options verifies a server that the system's trust does not
+        checkAccepted("the CA of the data", {"ssl_ca_cert_data": pkis.other.ca_pem}, "other_ca");
+        # an empty value is not set: the system's trust applies
+        checkAccepted("an empty value and the system's trust", {"ssl_ca_file": "", "ssl_ca_cert_data": ""}, "good");
+    }
+
+    nonCaCertificate() {
+        # the certificate of the server is no CA: it does not verify the server, though it is a valid certificate
+        # (the options accept any certificate, as a trust store does; OpenSSL decides at the handshake)
+        checkRefused("leaf of the server as ssl_ca_cert_data", {"ssl_ca_cert_data": pkis.good.localhost_cert}, "good");
+        string leaf = pkis.write(pkis.dir + "/leaf.pem", pkis.good.localhost_cert);
+        checkRefused("leaf of the server as ssl_ca_file", {"ssl_ca_file": leaf}, "good");
+    }
+
+    invalidOptions() {
+        string secret = "SENTINEL-not-a-certificate-8969";
+        foreach auto v in ("junk", secret, pkis.good.rsa_key, binary("junk"), "-----BEGIN CERTIFICATE-----\nAAAA\n"
+                "-----END CERTIFICATE-----\n", "-----BEGIN CERTIFICATE-----\nnot base64 !!\n") {
+            string what = v.type() == "string" ? v.substr(0, 20) : v.type();
+            # at creation, with the name of the option and without the content
+            *hash<ExceptionInfo> ex;
+            try {
+                new HttpConnection("c", "", http.url("good"), {}, {"ssl_ca_cert_data": v});
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            assertEq("CONNECTION-OPTION-ERROR", ex.err, what);
+            assertRegex("ssl_ca_cert_data", ex.desc ?? "", what);
+            assertEq(-1, (ex.desc ?? "").find("SENTINEL"), what);
+            assertEq(-1, (ex.desc ?? "").find("PRIVATE KEY"), what);
+        }
+        # the private key of the CA is named as such
+        assertThrows("CONNECTION-OPTION-ERROR", "private key", sub () {
+            new RestConnection("c", "", http.url("good"), {}, {"ssl_ca_cert_data": pkis.good.rsa_key});
+        });
+        # wrong types
+        foreach auto v in (1, 1.5, True, ("a",), {"a": 1}) {
+            assertThrows("CONNECTION-OPTION-ERROR", "ssl_ca_cert_data", sub () {
+                new HttpConnection("c", "", http.url("good"), {}, {"ssl_ca_cert_data": v});
+            });
+        }
+        # the file of a REST connection that is not a certificate is refused when it is created
+        assertThrows("CONNECTION-OPTION-ERROR", "ssl_ca_file", sub () {
+            new RestConnection("c", "", http.url("good"), {}, {"ssl_ca_file": pkis.junk_file});
+        });
+        assertThrows("CONNECTION-OPTION-ERROR", "private key", sub () {
+            new RestConnection("c", "", http.url("good"), {}, {"ssl_ca_file": pkis.key_file});
+        });
+        # a file or a location of a scheme with no certificate (a location that is read by the client's options)
+        foreach string f in (pkis.junk_file, pkis.key_file, pkis.empty_file) {
+            string what = basename(f);
+            *string err = callClient("HttpConnection::get()", http.url("good"), {"ssl_ca_file": "file://" + f,
+                "ssl_ca_cert_data": pkis.good.ca_pem});
+            assertRegex("ssl_ca_file", err ?? "ACCEPTED", what);
+            assertEq(-1, (err ?? "").find(f), what + ": the path is not given");
+        }
+    }
+
+    missingFile() {
+        string missing = pkis.dir + "/missing/ca.pem";
+        # a path: the client fails; a location of a scheme or with data: the option is read and the failure is named
+        foreach hash<auto> o in (({"ssl_ca_file": missing}, {"ssl_ca_file": "file://" + missing},
+                {"ssl_ca_file": missing, "ssl_ca_cert_data": pkis.good.ca_pem},
+                {"ssl_ca_file": "file://" + missing, "ssl_ca_cert_data": pkis.good.ca_pem})) {
+            # a plain path is the client's own option: the client fails with the error of its TLS setup; a location
+            # or a path given with the data is read with the option, whose error names it
+            string expected = (o.size() == 1 && o.ssl_ca_file == missing)
+                ? "SOCKET-SSL-ERROR|SSL_CTX_load_verify_locations"
+                : "ssl_ca_file";
+            int start = clock_getmicros_monotonic();
+            foreach hash<auto> i in (all("good", o).pairIterator()) {
+                assertTrue(exists i.value, sprintf("%y: %s", o, i.key));
+                assertRegex(expected, i.value ?? "", sprintf("%y: %s: the error of the TLS setup or the option", o,
+                    i.key));
+                assertEq(-1, (i.value ?? "").find(pkis.dir), sprintf("%y: %s: the path is not given", o, i.key));
+            }
+            # every client fails at once, not after its connect timeout (qore#8969)
+            assertLt(10000000, clock_getmicros_monotonic() - start, sprintf("%y: the clients fail at once", o));
+        }
+    }
+
+    schemeOptions() {
+        hash<auto> options = HttpConnection::ConnectionScheme.options;
+        assertEq("data", options.ssl_ca_cert_data.type);
+        assertEq("file-as-string", options.ssl_ca_file.type);
+        assertTrue(options.ssl_ca_file.subst_env_vars);
+        assertTrue(options.ssl_ca_file.freeform);
+        assertTrue(inlist("ssl_ca_file", AbstractConnection::FilePathOptions));
+        foreach hash<auto> c in (
+                {"n": "http", "o": HttpConnection::ConnectionScheme.options},
+                {"n": "rest", "o": RestConnection::ConnectionScheme.options},
+                {"n": "websocket", "o": WebSocketConnectionObject::ConnectionScheme.options},
+                {"n": "jsonrpc", "o": JsonRpcConnection::ConnectionScheme.options},
+                {"n": "yamlrpc", "o": YamlRpcConnection::ConnectionScheme.options},
+            ) {
+            foreach string opt in ("ssl_ca_file", "ssl_ca_cert_data") {
+                assertTrue(c.o.hasKey(opt), c.n + ": " + opt);
+            }
+        }
+        # the data is not shown as a secret: CA certificates are public
+        assertFalse(options.ssl_ca_cert_data.sensitive ?? False);
+    }
+}

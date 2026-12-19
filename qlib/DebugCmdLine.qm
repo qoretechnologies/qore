@@ -3952,6 +3952,11 @@ Commands can be shortened while they stay unique, such as \"br cr 10\" for \"bre
 
                 case DebugEventCmd::Welcome:
                     return tc.info(sprintf("Connected to the debug server %y", data.result));
+
+                # the end of the code of a program run is not shown: the end of its thread and of the program are
+                # (qore#9438)
+                case DebugEventCmd::Exit:
+                    return NOTHING;
             }
             return sprintf("%Y", data);
         }

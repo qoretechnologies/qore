@@ -77,11 +77,16 @@ QoreDataFrameRowMask* QoreDataFrameRowMask::intersect(const QoreDataFrameRowMask
     }
 
     std::vector<uint8_t> result(mask.size());
-    for (size_t i = 0; i < mask.size(); ++i) {
-        if (i && !(i % 100) && qore_check_cancel(xsink, "intersecting DataFrame row masks")) {
-            return nullptr;
-        }
-        result[i] = mask[i] && other.mask[i];
+    const uint8_t* b = other.mask.data();
+    const uint8_t* a = mask.data();
+    uint8_t* r = result.data();
+    if (!forDataFrameRowBlocks(static_cast<int64_t>(mask.size()), xsink, "intersecting DataFrame row masks",
+            [&](int64_t begin, int64_t end) {
+                for (int64_t i = begin; i < end; ++i) {
+                    r[i] = a[i] && b[i];
+                }
+            })) {
+        return nullptr;
     }
     return new QoreDataFrameRowMask(std::move(result));
 }
@@ -93,11 +98,16 @@ QoreDataFrameRowMask* QoreDataFrameRowMask::unionWith(const QoreDataFrameRowMask
     }
 
     std::vector<uint8_t> result(mask.size());
-    for (size_t i = 0; i < mask.size(); ++i) {
-        if (i && !(i % 100) && qore_check_cancel(xsink, "combining DataFrame row masks")) {
-            return nullptr;
-        }
-        result[i] = mask[i] || other.mask[i];
+    const uint8_t* b = other.mask.data();
+    const uint8_t* a = mask.data();
+    uint8_t* r = result.data();
+    if (!forDataFrameRowBlocks(static_cast<int64_t>(mask.size()), xsink, "combining DataFrame row masks",
+            [&](int64_t begin, int64_t end) {
+                for (int64_t i = begin; i < end; ++i) {
+                    r[i] = a[i] || b[i];
+                }
+            })) {
+        return nullptr;
     }
     return new QoreDataFrameRowMask(std::move(result));
 }
@@ -109,22 +119,31 @@ QoreDataFrameRowMask* QoreDataFrameRowMask::symmetricDifference(const QoreDataFr
     }
 
     std::vector<uint8_t> result(mask.size());
-    for (size_t i = 0; i < mask.size(); ++i) {
-        if (i && !(i % 100) && qore_check_cancel(xsink, "combining DataFrame row masks")) {
-            return nullptr;
-        }
-        result[i] = static_cast<bool>(mask[i]) != static_cast<bool>(other.mask[i]);
+    const uint8_t* b = other.mask.data();
+    const uint8_t* a = mask.data();
+    uint8_t* r = result.data();
+    if (!forDataFrameRowBlocks(static_cast<int64_t>(mask.size()), xsink, "combining DataFrame row masks",
+            [&](int64_t begin, int64_t end) {
+                for (int64_t i = begin; i < end; ++i) {
+                    r[i] = static_cast<bool>(a[i]) != static_cast<bool>(b[i]);
+                }
+            })) {
+        return nullptr;
     }
     return new QoreDataFrameRowMask(std::move(result));
 }
 
 QoreDataFrameRowMask* QoreDataFrameRowMask::invert(ExceptionSink* xsink) const {
     std::vector<uint8_t> result(mask.size());
-    for (size_t i = 0; i < mask.size(); ++i) {
-        if (i && !(i % 100) && qore_check_cancel(xsink, "inverting DataFrame row mask")) {
-            return nullptr;
-        }
-        result[i] = !mask[i];
+    const uint8_t* a = mask.data();
+    uint8_t* r = result.data();
+    if (!forDataFrameRowBlocks(static_cast<int64_t>(mask.size()), xsink, "inverting DataFrame row mask",
+            [&](int64_t begin, int64_t end) {
+                for (int64_t i = begin; i < end; ++i) {
+                    r[i] = !a[i];
+                }
+            })) {
+        return nullptr;
     }
     return new QoreDataFrameRowMask(std::move(result));
 }

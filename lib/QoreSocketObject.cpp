@@ -6963,6 +6963,25 @@ void qore_socket_object_private::dbgForceSslReadRefused() {
     qore_socket_private::get(*priv->socket)->dbg_force_ssl_read_refused.store(true, std::memory_order_release);
 }
 
+void qore_socket_object_private::dbgForceAcceptError(int err) {
+    qore_socket_private::get(*priv->socket)->dbg_accept_errno.store(err, std::memory_order_release);
+}
+
+void qore_socket_object_private::dbgForceAcceptSetupError(int count) {
+    qore_socket_private::get(*priv->socket)->dbg_accept_setup_failures.store(count, std::memory_order_release);
+}
+
+bool qore_socket_object_private::dbgTakeAcceptSetupError() {
+    std::atomic<int>& failures = qore_socket_private::get(*priv->socket)->dbg_accept_setup_failures;
+    int n = failures.load(std::memory_order_acquire);
+    while (n > 0) {
+        if (failures.compare_exchange_weak(n, n - 1, std::memory_order_acq_rel)) {
+            return true;
+        }
+    }
+    return false;
+}
+
 void qore_socket_object_private::dbgForceStagedWriteFailure() {
     qore_socket_private::get(*priv->socket)->dbg_force_staged_write_failure.store(true, std::memory_order_release);
 }

@@ -622,6 +622,9 @@ struct qore_ftp_private {
     */
     mutable QoreThreadLock values_m;
     QoreSocket control, data;
+    // A stream callback can read these strings while its caller holds m. Writers take m first,
+    // then url_lock. Readers copying a single field take only url_lock. Never call out under it.
+    mutable QoreThreadLock url_lock;
     char* host = nullptr,
         *user = nullptr,
         *pass = nullptr,
@@ -721,18 +724,7 @@ struct qore_ftp_private {
 
     DLLLOCAL ~qore_ftp_private() {
         assert(!ctrl_op_obj);
-        if (host) {
-            free(host);
-        }
-        if (user) {
-            free(user);
-        }
-        if (pass) {
-            free(pass);
-        }
-        if (url_path) {
-            free(url_path);
-        }
+        freeUrlFields();
         ExceptionSink xsink;
         clearStoredEventQueue(&xsink);
         clearStoredDataEventQueue(&xsink);
@@ -879,7 +871,14 @@ struct qore_ftp_private {
         return family;
     }
 
-    // private unlocked
+    // Called only at destruction or immediately before replacing all four fields.
+    DLLLOCAL void freeUrlFields() {
+        free(user);
+        free(pass);
+        free(host);
+        free(url_path);
+    }
+
     DLLLOCAL void setURLIntern(const QoreString* url_arg, ExceptionSink* xsink) {
         // a URL in an encoding whose delimiters are other bytes (EBCDIC, UTF-16) is parsed as text in UTF-8, as its
         // bytes would be read as a host name holding the user information, which the errors of the connection give;
@@ -936,13 +935,12 @@ struct qore_ftp_private {
             }
         }
 
-        // set username
+        // A rejected URL must leave the previous settings intact.
+        AutoLocker fields(url_lock);
+        freeUrlFields();
         user = url.take_username();
-        // set password
         pass = url.take_password();
-        // set host
         host = url.take_host();
-        // set URL path
         url_path = url.take_path();
         // set port
         port = url.getPort() ? url.getPort() : DEFAULT_FTP_CONTROL_PORT;
@@ -2334,8 +2332,29 @@ struct qore_ftp_private {
     }
 };
 
-const char* QoreFtpClientClass::getUrlPath() const {
-    return qore_ftp_private::get(*this)->url_path;
+// Copy under the setter's lock so a concurrent replacement cannot free the source during the copy.
+QoreStringNode* QoreFtpClientClass::copyUrlPath() const {
+    auto* p = qore_ftp_private::get(*this);
+    AutoLocker al(p->url_lock);
+    return p->url_path ? new QoreStringNode(p->url_path) : nullptr;
+}
+
+QoreStringNode* QoreFtpClientClass::copyUserName() const {
+    auto* p = qore_ftp_private::get(*this);
+    AutoLocker al(p->url_lock);
+    return p->user ? new QoreStringNode(p->user) : nullptr;
+}
+
+QoreStringNode* QoreFtpClientClass::copyPassword() const {
+    auto* p = qore_ftp_private::get(*this);
+    AutoLocker al(p->url_lock);
+    return p->pass ? new QoreStringNode(p->pass) : nullptr;
+}
+
+QoreStringNode* QoreFtpClientClass::copyHostName() const {
+    auto* p = qore_ftp_private::get(*this);
+    AutoLocker al(p->url_lock);
+    return p->host ? new QoreStringNode(p->host) : nullptr;
 }
 
 QoreFtpClient::QoreFtpClient(const QoreString* url, ExceptionSink* xsink) : priv(new qore_ftp_private(url, xsink)) {
@@ -2925,15 +2944,16 @@ QoreStringNode* QoreFtpClient::getURL() const {
         url->concat('@');
     }
     if (priv->host) {
-        // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645)
-        bool brackets = qore_url_host_needs_brackets(priv->host, strlen(priv->host));
-        if (brackets) {
-            url->concat('[');
-        }
-        url->concat(priv->host);
-        if (brackets) {
-            url->concat(']');
-        }
+        // an IPv6 address literal is given in brackets (RFC 3986 section 3.2.2; qore#8645), with its zone after the
+        // RFC 6874 delimiter "%25", as the URL parser reads it, also for an IPv6 host in brackets, such as a
+        // "socket=" host in brackets (qore#8789); the URL parser and FtpClient::setHostName() refuse an IPv6 address
+        // with a zone that no URL can carry, but other hosts are written as given and not all of them are read back
+        // from the URL (ex: the path of a "socket=" host or a host with a port); a host set with the C++ API
+        // (setHostName()) is not checked, and the writer gives a URL that the parser refuses for an IPv6 address with
+        // such a zone
+        std::string host;
+        q_url_append_host_value(host, priv->host, strlen(priv->host));
+        url->concat(host.c_str(), host.size());
     }
     if (priv->port)
         url->sprintf(":%d", priv->port);
@@ -2946,6 +2966,7 @@ void QoreFtpClient::setPort(int p) {
 
 void QoreFtpClient::setUserName(const char* u) {
     AutoLocker al(priv->m);
+    AutoLocker fields(priv->url_lock);
     if (priv->user)
         free(priv->user);
     priv->user = u ? strdup(u) : 0;
@@ -2953,6 +2974,7 @@ void QoreFtpClient::setUserName(const char* u) {
 
 void QoreFtpClient::setPassword(const char* p) {
     AutoLocker al(priv->m);
+    AutoLocker fields(priv->url_lock);
     if (priv->pass)
         free(priv->pass);
     priv->pass = p ? strdup(p) : 0;
@@ -2960,6 +2982,7 @@ void QoreFtpClient::setPassword(const char* p) {
 
 void QoreFtpClient::setHostName(const char* h) {
     AutoLocker al(priv->m);
+    AutoLocker fields(priv->url_lock);
     if (priv->host)
         free(priv->host);
     priv->host = h ? strdup(h) : 0;

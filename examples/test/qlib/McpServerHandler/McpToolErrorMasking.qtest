@@ -1,0 +1,330 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires Logger
+%requires Mime
+%requires DataProvider
+%requires JsonRpcHandler
+%requires McpServerHandler
+%requires DebugMcpServer
+%exec-class McpToolErrorMaskingTest
+
+#! the error of the application code; all values are fake
+const LeakErr = "HTTP-CLIENT-RECEIVE-ERROR";
+const LeakDesc = "GET https://svc-user:FAKE-PASS-1111@api.invalid/v1?access_token=FAKE-TOKEN-2222 failed at "
+    "internal-host-FAKE-3333.invalid";
+const LeakArg = {"response-body": "{\"token\": \"FAKE-TOKEN-4444\"}"};
+#! the part of every fake value
+const Fake = "FAKE-";
+#! the description that the hook of the application gives
+const AppDesc = "the application's own text";
+
+#! A handler whose tools, resource and prompt fail with sensitive text
+class LeakHandler inherits McpServerHandler {
+    public {
+        #! the IDs of the modern tasks that reached a terminal state
+        Queue done();
+    }
+
+    constructor(LoggerInterface logger) : McpServerHandler(logger, new PermissiveAuthenticator()) {
+        registerTool("leak", "fails", NOTHING, \leak());
+        registerTool("leak_task", "fails as a task", NOTHING, \leak(), NOTHING,
+            {"execution": {"taskSupport": "required"}}, NOTHING);
+        registerResource("file:///leak.txt", "leak", "fails", "text/plain",
+            string sub (hash<auto> cx, string uri) { LeakHandler::leak(); });
+        registerPrompt("leak_prompt", "fails", NOTHING, list<hash<auto>> sub (hash<auto> cx, *hash<auto> args) {
+            LeakHandler::leak();
+        });
+    }
+
+    static nothing leak(*hash<auto> args) {
+        throw LeakErr, LeakDesc, LeakArg;
+    }
+
+    private setModernTaskResult(string taskId, string status, *hash<auto> result, *hash<auto> error_info) {
+        McpServerHandler::setModernTaskResult(taskId, status, result, error_info);
+        done.push(taskId);
+    }
+}
+
+#! An application that returns its own text for the errors of its code
+class DetailHandler inherits LeakHandler {
+    constructor(LoggerInterface logger) : LeakHandler(logger) {
+        registerTool("hook_fails", "the hook fails for its error", NOTHING, sub (*hash<auto> args) {
+            throw "HOOK-FAILS", LeakDesc;
+        });
+    }
+
+    hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
+        if (ex.err == "HOOK-FAILS") {
+            throw "FORMAT-ERROR", LeakDesc;
+        }
+        hash<ExceptionInfo> rv = ex;
+        rv.desc = AppDesc;
+        # the argument is given unless the hook removes it
+        remove rv.arg;
+        return rv;
+    }
+}
+
+public class McpToolErrorMaskingTest inherits QUnit::Test {
+    public {
+        const Version = McpClient::McpVersion::V2026_07_28;
+        const LegacyVersion = McpClient::McpVersion::V2025_11_25;
+
+        const BaseMeta = {
+            McpClient::MCP_MetaProtocolVersion: Version,
+            McpClient::MCP_MetaClientInfo: {"name": "MaskTestClient", "version": "1.0"},
+            McpClient::MCP_MetaClientCapabilities: {
+                "extensions": {McpClient::MCP_ExtensionTasks: {}},
+            },
+        };
+    }
+
+    private {
+        Logger logger;
+        LeakHandler handler;
+        DetailHandler detail_handler;
+        list<HttpServer> servers = ();
+        string url;
+        string detail_url;
+    }
+
+    constructor() : Test("McpToolErrorMaskingTest", "1.0") {
+        addTestCase("default hook test", \defaultHookTest());
+        addTestCase("tool error test", \toolErrorTest());
+        addTestCase("task mode test", \taskModeTest());
+        addTestCase("JSON-RPC error test", \jsonRpcErrorTest());
+        addTestCase("hook override test", \hookOverrideTest());
+        addTestCase("debugger tool error test", \debuggerToolErrorTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        logger = new Logger("tool-error-test", LoggerLevel::getLevelFatal());
+        handler = new LeakHandler(logger);
+        detail_handler = new DetailHandler(logger);
+        url = startServer(handler);
+        detail_url = startServer(detail_handler);
+    }
+
+    globalTearDown() {
+        foreach HttpServer http in (servers) {
+            http.stop();
+        }
+        servers = ();
+    }
+
+    #! the default hook keeps the error code and masks the description and the argument
+    defaultHookTest() {
+        hash<ExceptionInfo> ex;
+        try {
+            LeakHandler::leak();
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        hash<ExceptionInfo> rv = handler.formatToolError(ex);
+        assertEq(LeakErr, rv.err, "the error code is kept");
+        assertEq(McpServerHandler::ToolErrorMaskedDesc, rv.desc, "the description is masked");
+        assertNothing(rv.arg, "the argument is masked");
+        # an integer argument is a JSON-RPC error code, not text
+        ex.arg = JsonRpcHandler::JRE_InvalidParams;
+        assertEq(JsonRpcHandler::JRE_InvalidParams, handler.formatToolError(ex).arg,
+            "an integer argument (a JSON-RPC error code) is kept");
+    }
+
+    #! a synchronous tool error, in both protocol eras
+    toolErrorTest() {
+        hash<auto> r = post(url, "tools/call", {"name": "leak"});
+        assertNoFake(r, "modern tools/call");
+        assertTrue(r.body.result.isError, "the tool error is a tool result");
+        hash<auto> err = parse_json(r.body.result.content[0].text);
+        assertEq({"err": LeakErr, "desc": McpServerHandler::ToolErrorMaskedDesc}, err,
+            "the client gets the error code and the masked description");
+
+        string session = legacyInit();
+        r = legacyPost("tools/call", {"name": "leak"}, session);
+        assertNoFake(r, "legacy tools/call");
+        err = parse_json(r.body.result.content[0].text);
+        assertEq({"err": LeakErr, "desc": McpServerHandler::ToolErrorMaskedDesc}, err,
+            "the legacy client gets the error code and the masked description");
+
+        # the handler's own errors are not errors of application code: they keep their text
+        r = legacyPost("tools/call", {"name": "no_such_tool"}, session);
+        assertRegex("Tool [^ ]*no_such_tool[^ ]* is unknown", r.raw, "an unknown tool is named");
+        r = post(url, "prompts/get", {"name": "no_such_prompt"});
+        assertRegex("Prompt [^ ]*no_such_prompt[^ ]* is unknown", r.raw, "an unknown prompt is named");
+    }
+
+    #! the error of a tool that runs as a task
+    taskModeTest() {
+        hash<auto> r = post(url, "tools/call", {"name": "leak_task"});
+        string task_id = r.body.result.task.taskId;
+        waitFor(handler.done, task_id);
+        r = post(url, "tasks/get", {"taskId": task_id});
+        assertNoFake(r, "modern tasks/get of a failed task");
+        assertEq("failed", r.body.result.status, "the task failed");
+        assertEq(sprintf("%s: %s", LeakErr, McpServerHandler::ToolErrorMaskedDesc), r.body.result.error.message,
+            "the failed task gives the error code and the masked description");
+
+        string session = legacyInit();
+        r = legacyPost("tools/call", {"name": "leak", "task": {}}, session);
+        task_id = r.body.result.task.taskId;
+        r = legacyPost("tasks/result", {"taskId": task_id}, session);
+        assertNoFake(r, "legacy tasks/result of a failed task");
+        assertRegex("MCP-TASK-FAILED", r.body.error.message, "the legacy task failed");
+        assertRegex(LeakErr, r.body.error.message, "the legacy task error gives the error code");
+        assertRegex(McpServerHandler::ToolErrorMaskedDesc, r.body.error.message,
+            "the legacy task error gives the masked description");
+    }
+
+    #! the errors of resource readers and prompt handlers are JSON-RPC error responses
+    jsonRpcErrorTest() {
+        hash<auto> r = post(url, "resources/read", {"uri": "file:///leak.txt"});
+        assertNoFake(r, "modern resources/read");
+        assertEq(JsonRpcHandler::JRE_InternalError, r.body.error.code, "resources/read: the error code");
+        assertEq(sprintf("%s: %s", LeakErr, McpServerHandler::ToolErrorMaskedDesc), r.body.error.message,
+            "resources/read: the error code and the masked description");
+
+        r = post(url, "prompts/get", {"name": "leak_prompt"});
+        assertNoFake(r, "modern prompts/get");
+        assertEq(sprintf("MCP-PROMPT-ERROR: %s: %s", LeakErr, McpServerHandler::ToolErrorMaskedDesc),
+            r.body.error.message, "prompts/get: the error code and the masked description");
+
+        string session = legacyInit();
+        r = legacyPost("resources/read", {"uri": "file:///leak.txt"}, session);
+        assertNoFake(r, "legacy resources/read");
+        assertRegex(LeakErr, r.body.error.message, "legacy resources/read: the error code");
+        r = legacyPost("prompts/get", {"name": "leak_prompt"}, session);
+        assertNoFake(r, "legacy prompts/get");
+        assertRegex(LeakErr, r.body.error.message, "legacy prompts/get: the error code");
+    }
+
+    #! an application returns its own text, and a failing hook fails closed
+    hookOverrideTest() {
+        string expected = AppDesc;
+        hash<auto> r = post(detail_url, "tools/call", {"name": "leak"});
+        assertEq({"err": LeakErr, "desc": expected}, parse_json(r.body.result.content[0].text),
+            "a tool error gives the text of the hook");
+
+        r = post(detail_url, "tools/call", {"name": "leak_task"});
+        string task_id = r.body.result.task.taskId;
+        waitFor(detail_handler.done, task_id);
+        r = post(detail_url, "tasks/get", {"taskId": task_id});
+        assertEq(LeakErr + ": " + expected, r.body.result.error.message, "a task error gives the text of the hook");
+
+        r = post(detail_url, "resources/read", {"uri": "file:///leak.txt"});
+        assertEq(LeakErr + ": " + expected, r.body.error.message, "a JSON-RPC error gives the text of the hook");
+
+        r = post(detail_url, "tools/call", {"name": "hook_fails"});
+        assertNoFake(r, "a failing hook");
+        assertEq({"err": "HOOK-FAILS", "desc": McpServerHandler::ToolErrorMaskedDesc},
+            parse_json(r.body.result.content[0].text), "a failing hook gives the masked error");
+    }
+
+    #! the debugger gives the descriptions of the errors of its tools, without their credentials
+    debuggerToolErrorTest() {
+        DebugMcpServer srv(logger, new PermissiveAuthenticator(), {"allow_launch": False});
+        on_exit srv.endSession();
+        hash<ExceptionInfo> ex;
+        try {
+            LeakHandler::leak();
+        } catch (hash<ExceptionInfo> ex0) {
+            ex = ex0;
+        }
+        hash<ExceptionInfo> rv = srv.formatToolError(ex);
+        assertEq(LeakErr, rv.err, "the debugger keeps the error code");
+        assertEq(-1, rv.desc.find("FAKE-PASS"), "the debugger masks the user information of a URL");
+        assertEq(-1, rv.desc.find("FAKE-TOKEN"), "the debugger masks a token in a URL");
+        assertRegex("api\\.invalid", rv.desc, "the debugger gives the description");
+        assertNothing(rv.arg, "the debugger does not give the argument");
+    }
+
+    #! asserts that no fake secret reached the client
+    private assertNoFake(hash<auto> r, string what) {
+        assertEq(-1, r.raw.find(Fake), what + ": the response has none of the sensitive text");
+    }
+
+    #! waits until the handler reports the given task
+    private waitFor(Queue q, string task_id) {
+        while (True) {
+            # a timeout fails the test with QUEUE-TIMEOUT
+            if (q.get(30000) == task_id) {
+                return;
+            }
+        }
+    }
+
+    private string startServer(McpServerHandler h) {
+        HttpServer http(<HttpServerOptionInfo>{"logger": logger});
+        servers += http;
+        http.setHandler("mcp", "", MimeTypeJson, h);
+        http.setDefaultHandler("mcp", h);
+        int port = http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        return sprintf("http://localhost:%d", port);
+    }
+
+    private hash<auto> post(string to, string method, *hash<auto> params) {
+        hash<auto> p = (params ?? {}) + {"_meta": BaseMeta};
+        hash<auto> hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+            McpClient::McpProtocolVersionHeader: Version,
+            McpClient::McpMethodHeader: method,
+        };
+        if (*string name = McpClient::mcp_name_header_value(method, p)) {
+            hdr{McpClient::McpNameHeader} = McpClient::mcp_encode_header_value(name);
+        }
+        return send(to, {"jsonrpc": "2.0", "method": method, "params": p, "id": 1}, hdr);
+    }
+
+    private string legacyInit() {
+        hash<auto> r = legacyPost("initialize", {
+            "protocolVersion": LegacyVersion,
+            "capabilities": {},
+            "clientInfo": {"name": "legacy", "version": "1.0"},
+        });
+        if (!r.session) {
+            throw "TEST-ERROR", sprintf("no session: %y", r.status);
+        }
+        return r.session;
+    }
+
+    private hash<auto> legacyPost(string method, *hash<auto> params, *string session) {
+        hash<auto> hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+        };
+        if (session) {
+            hdr{McpClient::McpSessionHeader} = session;
+        }
+        return send(url, {"jsonrpc": "2.0", "method": method, "params": params ?? {}, "id": 1}, hdr);
+    }
+
+    private hash<auto> send(string to, hash<auto> req, hash<auto> hdr) {
+        HTTPClient hc({"url": to});
+        on_exit hc.disconnect();
+        hash<auto> resp;
+        try {
+            resp = hc.send(make_json(req), "POST", "/", hdr, False);
+        } catch (hash<ExceptionInfo> ex) {
+            resp = ex.arg;
+        }
+        string raw = resp.body.typeCode() == NT_STRING ? resp.body : "";
+        return {
+            "status": resp.status_code,
+            "session": resp."mcp-session-id",
+            "raw": raw,
+            "body": raw.val() ? parse_json(raw) : NOTHING,
+        };
+    }
+}

@@ -280,8 +280,6 @@ class ExecModeMarkerTest(unittest.TestCase):
         #   binary started without an execution mode
         # - AOTGuardedMethodEntryReturnKind (#6860): its checks run qcc in child processes started without an execution
         #   mode
-        # - HttpServerRecvGrowFailure (#7417): the server whose read fails runs in a child process of the qore
-        #   interpreter in the default mode, under a limit of its address space
         # - HttpServerControllerCallbackError (#7698): each server whose controller callback raises runs in a child
         #   process of the qore interpreter started without an execution mode, whose output the test checks
         # - HttpServerHandlerPoolDeletedControllerTask (#7011): a case of HttpServerHandlerPoolOutlivesController runs
@@ -346,6 +344,7 @@ class ExecModeMarkerTest(unittest.TestCase):
         # - ProviderIndexUtilRestrictedReadNotKept (#9153): its checks run in child processes of the qore interpreter
         #   started without an execution mode, whose module path makes ProviderIndexUtil library code
         self.assertEqual(sorted(["examples/test/ir/AOTConstantImportStale.qtest",
+                                 "examples/test/ir/AOTEnumMemberIdentity.qtest",
                                  "examples/test/qore/classes/ThreadPool/task-cancel-callback-process.qtest",
                                  "examples/test/qore/classes/ThreadPool/worker-start-failure.qtest",
                                  "examples/test/qore/functions/openssl-missing-provider.qtest",
@@ -431,6 +430,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qore/functions/user-functional-domains/qlib-restricted-callers.qtest",
                                  "examples/test/qore/functions/user-functional-domains/module-domains-process-info.qtest",
                                  "examples/test/qore/functions/user-functional-domains/module-own-options.qtest",
+                                 "examples/test/qore/functions/user-functional-domains/closure-host-code.qtest",
                                  "examples/test/qore/functions/user-functional-domains/library-aot-dependency-choice.qtest",
                                  "examples/test/qore/functions/user-functional-domains/UtilDomains-1.qtest",
                                  "examples/test/qore/functions/user-functional-domains/UtilDomains-2.qtest",
@@ -448,7 +448,6 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "examples/test/qlib/HttpClientIo/ConnectionManagerTeardown.qtest",
                                  "examples/test/qlib/RestSchemaActions/RestSchemaImportTool.qtest",
                                  "examples/test/qlib/HttpClientIo/ModuleCleanupCancel.qtest",
-                                 "examples/test/qlib/HttpServer/HttpServerRecvGrowFailure.qtest",
                                  "examples/test/qlib/HttpServer/HttpServerControllerCallbackError.qtest",
                                  "examples/test/qlib/HttpServer/HttpServerHandlerPoolDeletedControllerTask.qtest",
                                  "examples/test/qlib/ConnectionProvider/NamedConnectionCreation.qtest",
@@ -491,6 +490,7 @@ class ExecModeMarkerTest(unittest.TestCase):
                                  "modules/tokenizer/test/short-string-access.qtest",
                                  "examples/test/qore/misc/module-init-frames.qtest",
                                  "examples/test/qore/misc/library-module-trust/library-module-trust.qtest",
+                                 "examples/test/qore/misc/example-programs-parse.qtest",
                                  "examples/test/qore/misc/command-line/long-options.qtest",
                                  "examples/test/qore/misc/backquote-closed-std-descriptors.qtest",
                                  "examples/test/qore/misc/teardown-statics-at-exit/teardown-statics-at-exit.qtest",

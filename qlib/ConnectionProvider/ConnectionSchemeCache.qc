@@ -1029,20 +1029,56 @@ public class ConnectionSchemeCache {
     }
 
     #! Publishes a candidate while the connection-scheme snapshot remains stable
-    /** The callback runs with scheme registration excluded. ProviderIndex nests its catalog-qualified publication
+    /** For trusted code, the callback runs with scheme registration excluded, after the revision of the registry
+        (getRegistryRevision()) has been checked: it runs with the lock of the registry held, so no scheme can be
+        registered, deregistered or looked up until it returns.  ProviderIndex nests its catalog-qualified publication
         inside this boundary, following the established scheme-registry to data-provider-catalog lock order.
+
+        For restricted or sandboxed code, the callback runs without the lock of the registry, so that it cannot stop
+        the scheme lookups and registrations of the other threads of the process while it runs
+        (<a href="https://github.com/qoretechnologies/qore/issues/9320">issue 9320</a>).  This applies to the callers
+        that deregisterScheme() refuses (code restricted with @ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL"
+        or from the \c PROCESS_CONTROL functional domain, as decided by
+        @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()") and to code that any
+        sandbox governs (@ref Qore::SandboxManager::isSandboxed() "SandboxManager::isSandboxed()"), also a trusted
+        (governed) sandbox that allows uncontrolled APIs, and to a publisher whose own code is of a Program that a
+        restricting sandbox governs (also one that sandboxed code created)
+        (@ref Qore::SandboxManager::isCodeFromRestrictedProgram() "SandboxManager::isCodeFromRestrictedProgram()"),
+        also when trusted code relays it.  A publisher that trusted code gives runs with the lock held otherwise, also
+        one that the host got from a Program that is restricted without a sandbox: the host decides which code it runs
+        there.  For such a caller or publisher:
+        - the revision is checked before the callback runs, and again after it returns;
+        - if the registry changed in the meantime, \c CONNECTION-SCHEME-SNAPSHOT-STALE is raised and the callback's
+          result is discarded; what the publisher did is not undone;
+        - so the caller does not get the exclusion of registration while its callback runs, only the guarantee that
+          the registry had the given revision before and after it.
+
+        When the calling thread already holds the lock of the registry (a call made in the callback of a call of this
+        method by trusted code, for example), the lock is not released, and the callback runs with it held as for
+        trusted code.
 
         @param revision exact revision captured immediately before copying scheme state
         @param publisher publication callback
 
         @return the callback result
 
-        @throw CONNECTION-SCHEME-SNAPSHOT-STALE if the registry changed after \a revision was captured
+        @throw CONNECTION-SCHEME-SNAPSHOT-STALE if the registry changed after \a revision was captured, or, for
+        restricted or sandboxed code, if it changed while the callback ran
 
         @since ConnectionProvider 3.1
     */
     static auto publishStableRegistrySnapshot(int revision,
             code<auto()> publisher) {
+        # the callback of restricted or sandboxed code never runs with the lock of the registry held (qore#9320): the
+        # callers that deregisterScheme() refuses, code that any sandbox governs, also a trusted (governed) one, and a
+        # publisher whose own code a restricting sandbox governs
+        if (!lck.lockOwner() && (SandboxManager::isSandboxed() || ConnectionSchemeCache::runUnlocked(publisher))) {
+            ConnectionSchemeCache::checkSnapshotRevision(revision, False);
+            auto rv = publisher();
+            ConnectionSchemeCache::checkSnapshotRevision(revision, True);
+            return rv;
+        }
+
         bool needs_lock = !lck.lockOwner();
         if (needs_lock) {
             lck.lock();
@@ -1050,15 +1086,62 @@ public class ConnectionSchemeCache {
         on_exit if (needs_lock && lck.lockOwner()) {
             lck.unlock();
         }
+        ConnectionSchemeCache::checkRevisionLocked(revision, False);
+        return publisher();
+    }
+
+    #! Returns @ref True if the callback of a caller must run without the lock of the registry (qore#9320)
+    /** It must when the caller is restricted from process control (as with
+        @ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL", decided by
+        @ref Qore::SandboxManager::isCallerRestricted() "SandboxManager::isCallerRestricted()", which looks past the
+        code of modules to the code that called them), or when the code of the callback is of a Program that a
+        restricting sandbox governs (also one that sandboxed code created)
+        (@ref Qore::SandboxManager::isCodeFromRestrictedProgram() "SandboxManager::isCodeFromRestrictedProgram()"),
+        also when trusted code relays it
+
+        @param callback the callback, if any
+    */
+    private:internal static bool runUnlocked(*code callback) {
+        return SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)
+            || (callback && SandboxManager::isCodeFromRestrictedProgram(callback));
+    }
+
+    #! Raises CONNECTION-SCHEME-SNAPSHOT-STALE if the registry's revision is not \a revision; takes the lock to check
+    /** The lock of the registry is held only while the revision is compared
+
+        @param revision the revision that the caller captured
+        @param after @ref True if the check is made after the publisher of publishStableRegistrySnapshot() ran
+            without the lock of the registry
+
+        @throw CONNECTION-SCHEME-SNAPSHOT-STALE the registry changed
+    */
+    private:internal static checkSnapshotRevision(int revision, bool after) {
+        lck.lock();
+        on_exit if (lck.lockOwner()) {
+            lck.unlock();
+        }
+        ConnectionSchemeCache::checkRevisionLocked(revision, after);
+    }
+
+    #! Raises CONNECTION-SCHEME-SNAPSHOT-STALE if the registry's revision is not \a revision; the lock must be held
+    /** @param revision the revision that the caller captured
+        @param after @ref True if the check is made after the publisher of publishStableRegistrySnapshot() ran
+            without the lock of the registry
+
+        @throw CONNECTION-SCHEME-SNAPSHOT-STALE the registry changed
+    */
+    private:internal static checkRevisionLocked(int revision, bool after) {
+        @assert(lck.lockOwner());
         if (revision != registry_revision) {
             throw "CONNECTION-SCHEME-SNAPSHOT-STALE", sprintf(
-                "connection scheme registry changed from revision %d to %d while the authoritative snapshot was "
-                    "copied", revision, registry_revision), {
+                "connection scheme registry changed from revision %d to %d while %s", revision, registry_revision,
+                after
+                    ? "the publisher of a restricted or sandboxed caller ran"
+                    : "the authoritative snapshot was copied"), {
                 "snapshot_revision": revision,
                 "current_revision": registry_revision,
             };
         }
-        return publisher();
     }
 
     # process-wide registry getter (qore#8245)
@@ -1275,9 +1358,11 @@ public class ConnectionSchemeCache {
         initPending()) and may load the modules that trusted code wrote into it, as far as the policies of the sandbox
         allow; one that fails or returns without registering the scheme for a sandboxed caller stays pending
 
-        @note for code that is sandboxed or acts for sandboxed code, which cannot register schemes in the
-        process-wide registry, \a scheme_loader is called without the lock of the registry held, so that it cannot
-        block the other callers of the registry, and the scheme that it returns is not registered
+        @note for code that is sandboxed or acts for sandboxed code, and for code restricted from process control (as
+        with @ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL"), which cannot register schemes in the
+        process-wide registry, and for a \a scheme_loader whose own code a restricting sandbox governs, also when
+        trusted code gives it (qore#9320), \a scheme_loader is called without the lock of the registry held, so that
+        it cannot block the other callers of the registry, and the scheme that it returns is not registered
     */
     static *hash<ConnectionSchemeInfo> getSchemeImpl(string scheme, bool throw_exception, *code scheme_loader) {
         # we have to grab the write lock if there is a scheme_loader
@@ -1347,8 +1432,11 @@ public class ConnectionSchemeCache {
         if (scheme_loader) {
             # the loader of a sandboxed caller gives the scheme to that caller only: the process-wide registry keeps
             # the schemes of trusted code (qore#6747); any manager: the loader builds the entry on the caller's thread
-            # (qore#7838)
-            if (Priv::_trusted_scheme_init || DataProvider::mayRegisterShared()) {
+            # (qore#7838); the loader of a caller restricted from process control, which cannot register schemes,
+            # and a loader whose own code is restricted run as a sandboxed caller's: without the lock of the registry,
+            # and their schemes are not registered (qore#9320)
+            if (Priv::_trusted_scheme_init || (DataProvider::mayRegisterShared()
+                    && !ConnectionSchemeCache::runUnlocked(scheme_loader))) {
                 if (rv = scheme_loader(scheme)) {
                     # an initialization of the scheme whose run a change of the scheme ended registers nothing for it
                     # (qore#9062)

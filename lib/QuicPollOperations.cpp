@@ -109,6 +109,33 @@ static int64_t quic_econnrefused_grace_ns() {
     return QUIC_ECONNREFUSED_GRACE_NS;
 }
 
+#ifdef DEBUG
+//! Test hook: QORE_QUIC_TEST_INJECT_ECONNREFUSED refuses the first read of a QUIC client handshake (DEBUG builds)
+/** When the variable is set (to any value), the first read of the handshake of each QUIC client connection attempt,
+    and of the handshake of an operation that connects a single address, reports an ICMP refusal (ECONNREFUSED)
+    instead of reading the socket, which arms the grace period of the refusal (see quic_econnrefused_grace_ns()) as a
+    refusal of the peer's port would; the datagrams of the peer stay queued on the socket for the next read.  With
+    QORE_QUIC_TEST_ECONNREFUSED_GRACE_MS=0 a test then makes the next pass of a handshake whose peer has answered start
+    after the end of the grace period, without depending on the timing of ICMP messages.  Read for every read until
+    it has refused one, because tests scope the variable to one case in a shared test process.
+
+    @param injected the flag of the handshake; set when the read is refused
+
+    @return true if the read is refused
+*/
+static bool quic_test_inject_refusal(bool& injected) {
+    if (injected) {
+        return false;
+    }
+    QoreEnvironmentValue holder("QORE_QUIC_TEST_INJECT_ECONNREFUSED");
+    if (!holder.c_str()) {
+        return false;
+    }
+    injected = true;
+    return true;
+}
+#endif
+
 static int quic_input_stream_pollable_descriptor(InputStream* is, const char* err, ExceptionSink* xsink) {
     if (!is->supportsNonBlockingIo()) {
         return -1;
@@ -803,6 +830,34 @@ static int quic_client_recv_packet(QuicSession& session, int fd, uint8_t* buf, s
     return 0;
 }
 
+//! Reads the datagrams queued on the connected UDP socket of a QUIC client handshake whose grace period after an ICMP
+//! refusal has ended
+/** A pass that starts after the end of the grace period reads before it fails the handshake: the peer can have
+    answered before the pass, which a busy I/O thread can start late.  Unlike the reading of a pass, a refusal does not
+    end the reading: its error is cleared when it is read, and the datagrams that the peer sent are queued behind it.
+
+    @return 1 if a datagram was received and given to the session, 0 if none was, -1 on error
+*/
+static int quic_client_recv_after_refusal_grace(QuicSession& session, int fd, uint8_t* buf, size_t buflen,
+        struct sockaddr_storage& local_addr, socklen_t local_addrlen, ExceptionSink* xsink) {
+    bool any = false;
+    while (true) {
+        bool refused = false;
+        bool received = false;
+        int rc = quic_client_recv_packet(session, fd, buf, buflen, local_addr, local_addrlen, refused, received,
+            xsink);
+        if (rc < 0) {
+            return -1;
+        }
+        if (received) {
+            any = true;
+        }
+        if (rc == SOCK_POLLIN && !refused) {
+            return any ? 1 : 0;
+        }
+    }
+}
+
 //! Sends a CONNECTION_CLOSE on the connected UDP socket of a QUIC client session that is given up, best effort
 /** The peer learns at once that the connection is given up (RFC 9000 section 10.2), instead of keeping it until its
     handshake or idle timeout; nothing is sent for a session already closed
@@ -1231,21 +1286,42 @@ int SocketQuicClientPollOperation::startAttempt(const SocketResolvedAddrInfo& ai
 
 int SocketQuicClientPollOperation::serviceAttempt(QuicConnectAttempt& a, ExceptionSink* xsink) {
     int64_t now = static_cast<int64_t>(QuicSession::timestamp());
-    if (a.econnrefused_deadline_ns && now >= a.econnrefused_deadline_ns) {
-        xsink->raiseException("QUIC-CONNECT-REFUSED",
-            "QUIC handshake target %s:%u refused datagrams (ICMP port unreachable) and did not recover within %lld "
-            "ms; peer UDP port appears closed", qore_msg_text(host.c_str()).c_str(), static_cast<unsigned>(port_),
-            (long long)(a.econnrefused_grace_ns / 1000000LL));
-        return -1;
-    }
-
     ngtcp2_tstamp next_expiry;
-    int rv = quic_client_send_packets(*a.session, a.fd, pkt_batch_, a.test_datagram_seq, next_expiry, xsink);
-    if (rv < 0) {
-        return -1;
+    int rv;
+    if (a.econnrefused_deadline_ns && now >= a.econnrefused_deadline_ns) {
+        // the grace period of an ICMP refusal has ended: the attempt fails only if no datagram of the peer arrived
+        // before this pass (see quic_client_recv_after_refusal_grace())
+        int rrv = quic_client_recv_after_refusal_grace(*a.session, a.fd, recv_buf_, sizeof(recv_buf_), a.local_addr,
+            a.local_addrlen, xsink);
+        if (rrv < 0) {
+            return -1;
+        }
+        if (!rrv) {
+            xsink->raiseException("QUIC-CONNECT-REFUSED",
+                "QUIC handshake target %s:%u refused datagrams (ICMP port unreachable) and did not recover within "
+                "%lld ms; peer UDP port appears closed", qore_msg_text(host.c_str()).c_str(),
+                static_cast<unsigned>(port_), (long long)(a.econnrefused_grace_ns / 1000000LL));
+            return -1;
+        }
+        // the peer answers: the refusal is forgotten; nothing is sent before the datagrams read are checked below,
+        // as in a pass that receives them
+        a.refused = false;
+        a.econnrefused_deadline_ns = 0;
+    } else {
+        rv = quic_client_send_packets(*a.session, a.fd, pkt_batch_, a.test_datagram_seq, next_expiry, xsink);
+        if (rv < 0) {
+            return -1;
+        }
     }
     while (true) {
         bool received = false;
+#ifdef DEBUG
+        // test hook: see quic_test_inject_refusal()
+        if (quic_test_inject_refusal(a.test_refusal_injected)) {
+            a.refused = true;
+            break;
+        }
+#endif
         int rrv = quic_client_recv_packet(*a.session, a.fd, recv_buf_, sizeof(recv_buf_), a.local_addr,
             a.local_addrlen, a.refused, received, xsink);
         if (rrv < 0) {
@@ -1728,18 +1804,33 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
 
     // Fast-fail a handshake whose peer has signalled ICMP port-unreachable
     // and not recovered within the grace window — see
-    // @ref econnrefused_deadline_ns_ for the rate-limit rationale.
+    // @ref econnrefused_deadline_ns_ for the rate-limit rationale.  The
+    // datagrams that arrived before this pass are read first: the handshake
+    // fails only if the peer sent none (see
+    // quic_client_recv_after_refusal_grace()).
     if (econnrefused_deadline_ns_ > 0
         && (qcs_state == QCS::HANDSHAKE_SEND || qcs_state == QCS::HANDSHAKE_RECV)
         && QuicSession::timestamp() >= econnrefused_deadline_ns_) {
-        qcs_state = QCS::CLOSED;
-        xsink->raiseException("QUIC-CONNECT-REFUSED",
-            "QUIC handshake target %s:%u refused datagrams (ICMP port "
-            "unreachable) and did not recover within %lld ms; peer UDP port "
-            "appears closed",
-            qore_msg_text(host.c_str()).c_str(), static_cast<unsigned>(port_),
-            (long long)(econnrefused_grace_ns_ / 1000000LL));
-        return nullptr;
+        int rc = quic_client_recv_after_refusal_grace(*quic_session,
+            qore_socket_ops(sock->priv->socket).getDescriptor(), recv_buf_, sizeof(recv_buf_), local_addr_,
+            local_addrlen_, xsink);
+        if (rc < 0) {
+            return nullptr;
+        }
+        if (!rc) {
+            qcs_state = QCS::CLOSED;
+            xsink->raiseException("QUIC-CONNECT-REFUSED",
+                "QUIC handshake target %s:%u refused datagrams (ICMP port "
+                "unreachable) and did not recover within %lld ms; peer UDP port "
+                "appears closed",
+                qore_msg_text(host.c_str()).c_str(), static_cast<unsigned>(port_),
+                (long long)(econnrefused_grace_ns_ / 1000000LL));
+            return nullptr;
+        }
+        // the peer answers: the datagrams read are checked in the receive
+        // state, which sends nothing before it has checked them
+        econnrefused_deadline_ns_ = 0;
+        qcs_state = QCS::HANDSHAKE_RECV;
     }
 
     while (true) {
@@ -1779,6 +1870,17 @@ QoreHashNode* SocketQuicClientPollOperation::continuePoll(ExceptionSink* xsink) 
             case QCS::HANDSHAKE_RECV: {
                 // Drain all available handshake datagrams
                 while (true) {
+#ifdef DEBUG
+                    // test hook: see quic_test_inject_refusal(); the refusal arms the grace period as in
+                    // recvAndProcessPacket()
+                    if (quic_test_inject_refusal(test_refusal_injected_)) {
+                        if (econnrefused_deadline_ns_ == 0) {
+                            econnrefused_grace_ns_ = quic_econnrefused_grace_ns();
+                            econnrefused_deadline_ns_ = QuicSession::timestamp() + econnrefused_grace_ns_;
+                        }
+                        break;
+                    }
+#endif
                     int rv = recvAndProcessPacket(xsink);
                     if (*xsink) {
                         return nullptr;

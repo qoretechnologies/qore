@@ -2528,8 +2528,10 @@ MACRO (QORE_BINARY_MODULE_INTERN2 _module_name _version _install_suffix _mod_suf
     # namespace whatever -fvisibility is, and a call of one from the module is otherwise bound at run time to the
     # first definition in the global scope, where the libraries that qore depends on come before the module: libLLVM,
     # built without exceptions, has instances of std::regex whose errors call abort(), so an invalid regular
-    # expression in a JSON schema ended the process.  Linux only, as for libqore: on Mach-O, a module's references to
-    # its own symbols are bound when it is linked; see design/libqore-symbol-binding.md
+    # expression in a JSON schema ended the process.  Linux only: on macOS dyld coalesces exported weak definitions
+    # across images, but libc++ hides most functions of its templates and the libLLVM checked (MacPorts LLVM 22)
+    # exports no std::regex symbols.  -DQORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS=0 links the modules without the option;
+    # a module built with older macros keeps its exposure until it is rebuilt; see design/libqore-symbol-binding.md
     if (NOT DEFINED QORE_MODULE_HAVE_BSYMBOLIC_FUNCTIONS)
         if (CMAKE_SYSTEM_NAME STREQUAL "Linux" AND (CMAKE_CXX_COMPILER_ID STREQUAL "GNU"
                 OR CMAKE_CXX_COMPILER_ID MATCHES "Clang"))
@@ -4310,12 +4312,15 @@ FUNCTION (QORE_FINALIZE_CATALOG_INSTALL)
         endforeach()
         file(WRITE "${_qore_catalog_new_manifest}" "${_qore_catalog_manifest_body}")
 
-        # DESTDIR and relative-root handling as elsewhere in this file
+        # DESTDIR and relative-root handling as elsewhere in this file; the manifest is listed in install_manifest.txt
+        # without DESTDIR, as file(INSTALL) lists what it installs (qore#9464)
         if (IS_ABSOLUTE "${_qore_catalog_root}")
             set(_qore_catalog_root_expr "\$ENV{DESTDIR}${_qore_catalog_root}")
+            set(_qore_catalog_listed_root "${_qore_catalog_root}")
         else()
             set(_qore_catalog_root_expr
                 "\$ENV{DESTDIR}\${CMAKE_INSTALL_PREFIX}/${_qore_catalog_root}")
+            set(_qore_catalog_listed_root "\${CMAKE_INSTALL_PREFIX}/${_qore_catalog_root}")
         endif()
 
         # The obsolete flat layout can only exist below a Qore-managed catalog
@@ -4346,6 +4351,8 @@ FUNCTION (QORE_FINALIZE_CATALOG_INSTALL)
 set(QORE_CATALOG_ROOT \"${_qore_catalog_root_expr}\")
 set(QORE_CATALOG_MANIFEST
     \"\${QORE_CATALOG_ROOT}/.qore-catalog-manifests/${_qore_catalog_project_key}.manifest\")
+set(QORE_CATALOG_MANIFEST_LISTED
+    \"${_qore_catalog_listed_root}/.qore-catalog-manifests/${_qore_catalog_project_key}.manifest\")
 set(QORE_CATALOG_NEW_MANIFEST \"${_qore_catalog_new_manifest}\")
 set(QORE_CATALOG_OWNERS \"${_qore_catalog_owners}\")
 set(QORE_CATALOG_SWEEP_FLAT ${_qore_catalog_sweep_flat})

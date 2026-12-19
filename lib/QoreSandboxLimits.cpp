@@ -1419,6 +1419,32 @@ bool QoreSandboxBudgetStack::hasStackBudget() const {
     return false;
 }
 
+// sets cap to limit if limit is tighter (0 = no limit)
+static void qore_sandbox_tighten_cap(int64& cap, int64 limit) {
+    if (limit > 0 && (cap <= 0 || limit < cap)) {
+        cap = limit;
+    }
+}
+
+void QoreSandboxBudgetStack::tightenLimitCaps(int64& wall_time_ms, int64& cpu_time_ms, int64& stack_bytes,
+        int64& memory_bytes) const {
+    for (const Frame& frame : frames) {
+        if (const QoreSandboxCallBudget* budget = frame.budget) {
+            qore_sandbox_tighten_cap(wall_time_ms, budget->limit_ms);
+            qore_sandbox_tighten_cap(cpu_time_ms, budget->cpu_limit_ms);
+            qore_sandbox_tighten_cap(stack_bytes, budget->stack_bytes);
+            qore_sandbox_tighten_cap(memory_bytes, budget->memory_limit);
+        }
+    }
+    // a call whose limits could not be recorded enforces them by failing (see lose()); they cap as well
+    if (lost_owner) {
+        qore_sandbox_tighten_cap(wall_time_ms, lost_limit_ms);
+        qore_sandbox_tighten_cap(cpu_time_ms, lost_cpu_limit_ms);
+        qore_sandbox_tighten_cap(stack_bytes, lost_stack_bytes);
+        qore_sandbox_tighten_cap(memory_bytes, lost_memory_limit);
+    }
+}
+
 int64 QoreSandboxBudgetStack::findStackLimit(size_t limit) const {
     for (const Frame& frame : frames) {
         if (frame.applied_stack_limit && frame.applied_stack_limit == limit) {

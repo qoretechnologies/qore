@@ -386,8 +386,10 @@ qore --exec-mode=tiered --jit-ir-threshold=50 --jit-jit-threshold=500 script.qr
     On Windows, a MinGW import-library link can omit the COFF weak external reference to
     \c qore_rt_object_param_mark even when the \c libqore DLL exports it. A dynamically linked AOT
     executable may therefore always call \c qore_rt_object_slot_replace to mark object parameters.
-    This fallback preserves program behavior but misses the faster marking operation. Verification
-    with the native Windows loader is pending.
+    The same applies to \c qore_rt_take_param_raw_aot, which a standard entry that calls its fast entry
+    uses to move the value of a parameter of no type; without it, the value is loaded and moved with
+    \c qore_rt_load_local_raw_aot and \c qore_rt_take_param_aot. These fallbacks preserve program
+    behavior but miss the faster operations. Verification with the native Windows loader is pending.
 
     Unlike direct script execution with \c qore, a generated AOT executable
     dispatches a named Qore entry function. The default entry is \c main(); use

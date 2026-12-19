@@ -1,0 +1,402 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - SSE event and reconnect threads, HTTP streaming connections and their shutdown
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires ../../TestConnectionCount.qm
+%requires Logger
+%requires Mime
+%requires HttpServerUtil
+%requires HttpServer
+%requires ServerSentEventHandler
+%requires ServerSentEventClient
+
+%exec-class ServerSentEventClientDisconnectCleanupTest
+
+#! Minimal producer-close host for deterministic host-initiated run close tests
+class CleanupTestHost {
+    private {
+        Mutex m();
+        Condition cond();
+        hash<string, hash<auto>> runs = {};
+        int next_id = 0;
+    }
+
+    code register(code<nothing()> request_close) {
+        int id;
+        {
+            AutoLock al(m);
+            id = ++next_id;
+            runs{id} = {
+                "request_close": request_close,
+                "completed": False,
+            };
+            cond.broadcast();
+        }
+        CleanupTestHost host = self;
+        return sub () {
+            host.complete(id);
+        };
+    }
+
+    complete(int id) {
+        AutoLock al(m);
+        if (runs{id}) {
+            runs{id}.completed = True;
+            cond.broadcast();
+        }
+    }
+
+    hash<auto> caps() {
+        return {"register_producer_close": \register()};
+    }
+
+    requestCloseAll() {
+        list<code<nothing()>> cbs = ();
+        {
+            AutoLock al(m);
+            foreach string k in (keys runs) {
+                if (!runs{k}.completed) {
+                    cbs += runs{k}.request_close;
+                }
+            }
+        }
+        map $1(), cbs;
+    }
+
+    bool waitAllCompleted(timeout dur = 10s) {
+        date deadline = microseconds(clock_get_monotonic_us()) + dur;
+        AutoLock al(m);
+        while (True) {
+            bool all_done = runs.size() > 0;
+            foreach string k in (keys runs) {
+                if (!runs{k}.completed) {
+                    all_done = False;
+                    break;
+                }
+            }
+            if (all_done) {
+                return True;
+            }
+            date rem = deadline - microseconds(clock_get_monotonic_us());
+            if (rem <= 0ms) {
+                return False;
+            }
+            cond.wait(m, rem);
+        }
+    }
+}
+
+#! Observer that records connected, data, and closed events on Queues without fixed sleeps
+class CleanupObserver inherits Observer {
+    public {
+        Queue connected_q();
+        Queue event_q();
+        Queue closed_q();
+        *code<nothing(hash<auto>)> on_event;
+    }
+
+    constructor(*code<nothing(hash<auto>)> on_event) {
+        self.on_event = on_event;
+    }
+
+    update(string event_id, hash<auto> data_) {
+        if (event_id == EVENT_SSE_CONNECTED) {
+            connected_q.push(True);
+        } else if (event_id == EVENT_SSE_DATA) {
+            if (on_event) {
+                on_event(data_);
+            }
+            event_q.push(data_);
+        } else if (event_id == EVENT_SSE_CLOSED) {
+            closed_q.push(True);
+        }
+    }
+}
+
+#! Subclass that opens the underlying HTTPClient without starting an event thread (tid == 0)
+class IdleOpenHttpClientSseClient inherits ServerSentEventClient {
+    constructor(hash<auto> opts) : ServerSentEventClient(opts) {
+    }
+
+    openHttpClientOnly(int fake_cid) {
+        hc.connect();
+        cid = fake_cid;
+    }
+
+    int getTid() {
+        AutoLock al(m);
+        return tid ?? 0;
+    }
+}
+
+class ServerSentEventClientDisconnectCleanupTest inherits QUnit::Test {
+    public {
+        const HangGuard = 10s;
+        const ServerCleanupGuard = 5s;
+        Logger logger;
+    }
+
+    constructor() : Test("ServerSentEventClientDisconnectCleanupTest", "1.0") {
+        logger = new Logger("test", LoggerLevel::getLevelError());
+
+        addTestCase("host ProducerClose closes underlying HTTPClient and deregisters on server",
+            \hostCloseClosesConnectionTest());
+        addTestCase("disconnect() from event callback closes underlying HTTPClient and deregisters on server",
+            \callbackDisconnectClosesConnectionTest());
+        addTestCase("disconnect() with cleared tid closes open HTTPClient and resets cid",
+            \disconnectWithClearedTidClosesOpenHttpClientTest());
+        addTestCase("large payload disconnect closes connection and second disconnect is idempotent",
+            \largePayloadDisconnectAndIdempotentSecondDisconnectTest());
+        addTestCase("reconnect() closes prior connection so server does not retain stale cid",
+            \reconnectClosesPriorConnectionTest());
+
+        set_return_value(main());
+    }
+
+    private hash<auto> createServer() {
+        # Disable heartbeat (0) so a leaked open client socket cannot be masked by the 20s heartbeat
+        ServerSentEventHandler sse({
+            "logger": logger,
+            "heartbeat": 0,
+        });
+        HttpServer http(<HttpServerOptionInfo>{
+            "logger": logger,
+            "debug": True,
+        });
+        # Only this server's clients reach the counted handler, even after port reuse.
+        string route = "/" + TestConnectionCount::makeToken();
+        http.setHandler("sse-handler", route, NOTHING, sse);
+        int port = http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        return {
+            "http": http,
+            "sse": sse,
+            "port": port,
+            "route": route,
+        };
+    }
+
+    private stopServer(hash<auto> srv) {
+        try {
+            srv.http.stop();
+        } catch () {
+        }
+    }
+
+    private bool waitForConnectionCount(ServerSentEventHandler sse, int expected, timeout dur = ServerCleanupGuard) {
+        date deadline = microseconds(clock_get_monotonic_us()) + dur;
+        while (sse.getConnectionIds().size() != expected) {
+            if (microseconds(clock_get_monotonic_us()) >= deadline) {
+                return False;
+            }
+            usleep(10ms);
+        }
+        return True;
+    }
+
+    private *string waitForNewCid(ServerSentEventHandler sse, string old_cid, timeout dur = HangGuard) {
+        date deadline = microseconds(clock_get_monotonic_us()) + dur;
+        while (True) {
+            foreach string cid in (sse.getConnectionIds()) {
+                if (cid != old_cid) {
+                    return cid;
+                }
+            }
+            if (microseconds(clock_get_monotonic_us()) >= deadline) {
+                return NOTHING;
+            }
+            usleep(10ms);
+        }
+    }
+
+    hostCloseClosesConnectionTest() {
+        hash<auto> srv = createServer();
+        on_exit stopServer(srv);
+
+        CleanupTestHost host();
+        CleanupObserver obs();
+        ServerSentEventClient client;
+        {
+            ThreadCapabilityScope scope(host.caps());
+            client = new ServerSentEventClient({
+                "url": "sse://127.0.0.1:" + srv.port + srv.route,
+                "logger": logger,
+            });
+        }
+        on_exit client.disconnect();
+        client.registerObserver(obs);
+        client.observersReady();
+
+        assertTrue(obs.connected_q.get(HangGuard), "client connected");
+        assertTrue(waitForConnectionCount(srv.sse, 1), "server registered client");
+        assertTrue(client.isOpen(), "precondition: client.isOpen() is True while connected");
+
+        srv.sse.sendAll(<SseMessageInfo>{"event": "ping", "data": "hello", "id": 1});
+        hash<auto> ev = obs.event_q.get(HangGuard);
+        assertEq("hello", ev.data, "received initial SSE event");
+
+        # Close via host ProducerClose (stops event thread through eventLoopShutdown() without client.disconnect())
+        host.requestCloseAll();
+        assertTrue(host.waitAllCompleted(HangGuard), "host run completed");
+
+        # Keep client alive in scope: eventLoopShutdown() must have closed the underlying HTTPClient conn_mgr
+        assertFalse(client.isOpen(), "client.isOpen() must be False after host close while client is still alive");
+        assertTrue(waitForConnectionCount(srv.sse, 0),
+            sprintf("server must deregister closed SSE client promptly without heartbeat (remaining cids: %y)",
+                srv.sse.getConnectionIds()));
+    }
+
+    callbackDisconnectClosesConnectionTest() {
+        hash<auto> srv = createServer();
+        on_exit stopServer(srv);
+
+        ServerSentEventClient client({
+            "url": "sse://127.0.0.1:" + srv.port + srv.route,
+            "logger": logger,
+        });
+        on_exit client.disconnect();
+
+        Counter cb_called(1);
+        CleanupObserver obs(sub (hash<auto> data_) {
+            client.disconnect();
+            if (cb_called.getCount()) {
+                cb_called.dec();
+            }
+        });
+        client.registerObserver(obs);
+        client.observersReady();
+
+        assertTrue(obs.connected_q.get(HangGuard), "client connected");
+        assertTrue(waitForConnectionCount(srv.sse, 1), "server registered client");
+        assertTrue(client.isOpen(), "precondition: client.isOpen() is True");
+
+        srv.sse.sendAll(<SseMessageInfo>{"event": "stop", "data": "bye", "id": 1});
+        assertEq(0, cb_called.waitForZero(HangGuard), "observer callback invoked disconnect()");
+        assertTrue(obs.closed_q.get(HangGuard), "observer received EVENT_SSE_CLOSED");
+
+        # Wait bounded for eventLoopShutdown() to finish closing hc after EVENT_SSE_CLOSED
+        date deadline = microseconds(clock_get_monotonic_us()) + ServerCleanupGuard;
+        while (client.isOpen() && microseconds(clock_get_monotonic_us()) < deadline) {
+            usleep(10ms);
+        }
+        assertFalse(client.isOpen(),
+            "client.isOpen() must be False after callback disconnect() while client is still alive");
+        assertTrue(waitForConnectionCount(srv.sse, 0),
+            sprintf("server must deregister callback-disconnected SSE client promptly (remaining cids: %y)",
+                srv.sse.getConnectionIds()));
+    }
+
+    disconnectWithClearedTidClosesOpenHttpClientTest() {
+        Socket listener();
+        # This client opens TCP only, without sending an SSE request.
+        string node = TestConnectionCount::loopbackAddress();
+        listener.bindINET(node, 0, True);
+        listener.listen();
+        int port = listener.getSocketInfo().port;
+        on_exit listener.close();
+
+        Queue accepted();
+        background sub () {
+            try {
+                *Socket peer = TestConnectionCount::acceptOwn(listener, HangGuard);
+                accepted.push(peer);
+            } catch (hash<ExceptionInfo> ex) {
+                accepted.push(ex);
+            }
+        }();
+
+        IdleOpenHttpClientSseClient client({
+            "url": "sse://" + node + ":" + port,
+            "logger": logger,
+        });
+        on_exit client.disconnect();
+
+        client.openHttpClientOnly(42);
+        auto peer_res = accepted.get(HangGuard);
+        assertTrue(peer_res instanceof Socket, "precondition: peer accepted TCP connection");
+        Socket peer = peer_res;
+        on_exit peer.close();
+
+        assertEq(0, client.getTid(), "precondition: event thread tid is 0");
+        assertTrue(client.isOpen(), "precondition: HTTPClient is open while tid == 0");
+        assertEq(42, client.getConnectionInfo().cid, "precondition: cid is set");
+
+        client.disconnect();
+        assertFalse(client.isOpen(), "disconnect() with tid == 0 must close open HTTPClient");
+        assertEq(-1, client.getConnectionInfo().cid, "disconnect() with tid == 0 must reset cid to -1");
+
+        # Peer must observe EOF promptly
+        assertThrows("SOCKET-CLOSED", \peer.recv(), (1, ServerCleanupGuard), "peer must see immediate EOF after disconnect()");
+    }
+
+    largePayloadDisconnectAndIdempotentSecondDisconnectTest() {
+        hash<auto> srv = createServer();
+        on_exit stopServer(srv);
+
+        CleanupObserver obs();
+        ServerSentEventClient client({
+            "url": "sse://127.0.0.1:" + srv.port + srv.route,
+            "logger": logger,
+        });
+        on_exit client.disconnect();
+        client.registerObserver(obs);
+        client.observersReady();
+
+        assertTrue(obs.connected_q.get(HangGuard), "client connected");
+        assertTrue(waitForConnectionCount(srv.sse, 1), "server registered client");
+
+        string payload = strmul("D", 32768);
+        srv.sse.sendAll(<SseMessageInfo>{"event": "large", "data": payload, "id": 1});
+        hash<auto> ev = obs.event_q.get(HangGuard);
+        assertEq(32768, ev.data.size(), "received 32KB SSE event");
+
+        client.disconnect();
+        assertFalse(client.isOpen(), "client.isOpen() must be False after disconnect()");
+        assertTrue(waitForConnectionCount(srv.sse, 0),
+            sprintf("server must deregister client after large payload disconnect (remaining cids: %y)",
+                srv.sse.getConnectionIds()));
+
+        # Second disconnect (as in on_exit cleanup) must be idempotent
+        client.disconnect();
+        assertFalse(client.isOpen(), "client remains closed after second disconnect()");
+    }
+
+    reconnectClosesPriorConnectionTest() {
+        hash<auto> srv = createServer();
+        on_exit stopServer(srv);
+
+        CleanupObserver obs();
+        ServerSentEventClient client({
+            "url": "sse://127.0.0.1:" + srv.port + srv.route,
+            "logger": logger,
+            "reconnect": True,
+        });
+        on_exit client.disconnect();
+        client.registerObserver(obs);
+        client.observersReady();
+
+        assertTrue(obs.connected_q.get(HangGuard), "initial client connected");
+        assertTrue(waitForConnectionCount(srv.sse, 1), "server registered initial connection");
+        string old_cid = srv.sse.getConnectionIds()[0];
+        assertTrue(client.isOpen(), "precondition: initial client is open");
+
+        assertTrue(client.reconnect(), "reconnect() initiated");
+        *string new_cid = waitForNewCid(srv.sse, old_cid, HangGuard);
+        assertTrue(exists new_cid, "new SSE connection registered after reconnect()");
+
+        # Old connection must be deregistered promptly (only new_cid remains)
+        assertTrue(waitForConnectionCount(srv.sse, 1),
+            sprintf("prior SSE connection %y must be deregistered after reconnect (cids: %y)",
+                old_cid, srv.sse.getConnectionIds()));
+        assertEq((new_cid,), srv.sse.getConnectionIds(), "only the reconnected cid remains registered");
+
+        client.disconnect();
+        assertFalse(client.isOpen(), "client closed after final disconnect()");
+        assertTrue(waitForConnectionCount(srv.sse, 0), "server deregistered reconnected client");
+    }
+}

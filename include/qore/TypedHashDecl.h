@@ -224,6 +224,20 @@ public:
     */
     DLLEXPORT static uint64_t getRuntimeCount();
 
+    //! returns the number of runtime hashdecls that exist now and that code of the given Program created
+    /** The Program that creates a runtime hashdecl is the one that runs the code calling createRuntime(); a hashdecl
+        created by a thread that runs no Program counts for none.  A hashdecl counts for its creator while it lives,
+        also after that Program is deleted.  It has a name of its own, as a second overload of getRuntimeCount() would
+        make a pointer to the function ambiguous.
+
+        @param pgm the Program, or nullptr for none
+
+        @return the count of the Program (0 for nullptr)
+
+        @since %Qore 3.0 (qore#8764)
+    */
+    DLLEXPORT static uint64_t getProgramRuntimeCount(const QoreProgram* pgm);
+
     //! adds a member to a hashdecl created at runtime from field metadata; the hashdecl keeps the declarations that
     //! the type refers to for as long as it lives (qore#2152)
     /** @param name the name of the member, which must not be empty or a member already
@@ -278,10 +292,10 @@ public:
     /** Unlike getProgram(), the returned %Program is retained: its object stays allocated until the caller releases
         the reference with QoreProgram::depDeref(), also when the %Program is deleted in another thread meanwhile.  The
         reference is taken under the lock that is held while the namespace is destroyed, so the %Program cannot be
-        freed between the lookup and the reference.  This holds for a %Program that destroys its namespaces before its
-        last dependency reference is released, as one does that is cleared (QoreProgram::deref(ExceptionSink*),
-        QoreProgram::waitForTerminationAndDeref()); a %Program released with QoreProgram::deref() without being
-        cleared keeps its namespaces (qore#8902).
+        freed between the lookup and the reference: the namespaces of a %Program hold a dependency reference to it until
+        they are destroyed, when it is cleared (QoreProgram::deref(ExceptionSink*),
+        QoreProgram::waitForTerminationAndDeref()); a %Program released with QoreProgram::deref() without being cleared
+        keeps its namespaces, and stays allocated with them.
 
         @return the owning %Program with a dependency reference that the caller must release with
         QoreProgram::depDeref(), or @c nullptr (and no reference) for a declaration in the static system namespace,

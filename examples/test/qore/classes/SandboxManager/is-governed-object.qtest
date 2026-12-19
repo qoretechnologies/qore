@@ -1,0 +1,408 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires reflection
+
+%exec-class IsGovernedObjectTest
+
+#! An object of the host's own class
+class Local {
+    public {
+        *object held;
+    }
+
+    constructor(*object held) {
+        self.held = held;
+    }
+}
+
+#! Creates an object of the host's class: host code that the caller's code calls
+Local sub host_make() {
+    return new Local();
+}
+
+#! Verifies SandboxManager::isGovernedObject() (qore#9328)
+/** The method tells whether an object itself was created while a sandbox governed the code that created it, from what
+    the object recorded at its creation only: not its members, nor the Program of its class; it fails closed.
+
+    The expected values:
+    |!Case|!Expected
+    |an object created by host code|False
+    |an object created by sandboxed code (also of the host's class)|True
+    |an object created by host code that sandboxed code called (the sandbox governs that code)|True
+    |an object created in a callback of sandboxed code that the host calls later|True
+    |an object created in a thread that sandboxed code started (its code or host code)|True
+    |an object of a class of a sandboxed Program, created before the Program was sandboxed|False
+    |an object of a class of a sandboxed Program that host code constructs with reflection (enters that Program)|True
+    |a host object that holds a sandboxed Program or a governed object (not recursive)|False
+    |a host object that a governed object holds|False
+    |an object created in a detached call|True
+    |a copy that sandboxed code made of a host object|True
+    |a copy that host code made of a governed object|True
+    |an object created by a destructor while its Program is deleted (still governed by its manager)|True
+    |an object created by the code of a sandboxed Program that no manager governs (its manager was removed)|True
+    |a host object transferred to a sandbox|True
+    |an object created by code with parse restrictions and no sandbox|False
+*/
+class IsGovernedObjectTest inherits QUnit::Test {
+    public {
+        const Source = "%new-style
+%require-types
+%strict-args
+
+class Made {
+    public {
+        *object held;
+    }
+
+    constructor(*object held) {
+        self.held = held;
+    }
+
+    Made makeOther() {
+        return new Made();
+    }
+
+    destructor() {
+        # gives the caller the objects that the destructor creates: of a class of its own Program, of the host's
+        # class (created by host code that it calls) and of a builtin class
+        if (held instanceof Queue) {
+            Queue q = cast<Queue>(held);
+            q.push(new Plain());
+            q.push(host_make());
+            q.push(new Queue());
+        }
+    }
+}
+
+class Plain {
+}
+
+our *Made keep;
+
+Made sub make() {
+    return new Made();
+}
+
+Made sub make_holding(object o) {
+    return new Made(o);
+}
+
+nothing sub keep(Queue q) {
+    keep = new Made(q);
+}
+
+object sub make_with(code factory) {
+    return factory();
+}
+
+object sub make_host() {
+    return host_make();
+}
+
+code sub make_callback() {
+    return object sub () { return new Made(); };
+}
+
+object sub make_in_thread() {
+    Queue q();
+    background q.push(new Made());
+    return q.get();
+}
+
+object sub make_queue() {
+    return new Queue();
+}
+
+object sub make_with_in_thread(code factory) {
+    Queue q();
+    background q.push(factory());
+    return q.get();
+}
+
+object sub copy_it(object o) {
+    return o.copy();
+}
+
+bool sub check(object o) {
+    return SandboxManager::isGovernedObject(o);
+}
+
+auto sub check_type(object o) {
+    return SandboxManager::isGovernedObject(o).typeCode();
+}
+
+bool sub check_own() {
+    return SandboxManager::isGovernedObject(new Made());
+}
+";
+
+        const DetachedSource = "%new-style
+%require-types
+%strict-args
+
+object sub make_detached(code factory) {
+    return SandboxManager::callDetached(factory);
+}
+";
+    }
+
+    constructor() : Test("SandboxManager::isGovernedObject()", "1.0", \ARGV) {
+        addTestCase("the feature constant", \constantTest());
+        addTestCase("objects of the host", \hostTest());
+        addTestCase("objects of sandboxed code", \sandboxedTest());
+        addTestCase("host code that sandboxed code calls", \hostCalledTest());
+        addTestCase("callbacks of sandboxed code", \callbackTest());
+        addTestCase("threads that sandboxed code starts", \threadTest());
+        addTestCase("a class of a sandboxed Program, created by the host", \sandboxedClassTest());
+        addTestCase("not recursive", \notRecursiveTest());
+        addTestCase("fails closed: a detached call", \detachedTest());
+        addTestCase("fails closed: copies", \copyTest());
+        addTestCase("objects that destructors create while a Program is deleted", \teardownTest());
+        addTestCase("fails closed: sandboxed code that no manager governs", \unmanagedTest());
+        addTestCase("fails closed: an object owned by a sandbox", \ownerTest());
+        addTestCase("parse restrictions without a sandbox", \parseRestrictionTest());
+        addTestCase("callers that a sandbox governs", \callerTest());
+        set_return_value(main());
+    }
+
+    constantTest() {
+        assertEq(True, Option::HAVE_SANDBOX_GOVERNED_OBJECT_QUERY);
+        bool defined;
+%ifdef HAVE_SANDBOX_GOVERNED_OBJECT_QUERY
+        defined = True;
+%endif
+        assertTrue(defined, "the parse define");
+    }
+
+    hostTest() {
+        assertFalse(SandboxManager::isGovernedObject(new Local()), "an object of the host's class");
+        assertFalse(SandboxManager::isGovernedObject(new Queue()), "an object of a builtin class");
+        # an object of a trusted Program's class that its code created
+        Program t(PO_NO_CHILD_PO_RESTRICTIONS);
+        t.importFunction("host_make");
+        t.parse(Source, "trusted");
+        assertFalse(SandboxManager::isGovernedObject(t.callFunction("make")), "an object of a trusted Program");
+    }
+
+    sandboxedTest() {
+        Program p = getSandboxed();
+        object o = p.callFunction("make");
+        assertTrue(SandboxManager::isGovernedObject(o), "an object of a sandboxed Program");
+        # an object of the host's class that sandboxed code created
+        assertTrue(SandboxManager::isGovernedObject(p.callFunction("make_with", object sub () { return new Local(); })),
+            "an object of the host's class");
+        # an object of a builtin class
+        assertTrue(SandboxManager::isGovernedObject(p.callFunction("make_with", object sub () { return new Queue(); })),
+            "an object of a builtin class");
+        # an object that the code of a governed object creates
+        assertTrue(SandboxManager::isGovernedObject(o.makeOther()), "an object that a governed object's code created");
+        # the result is a bool and nothing more: the same for different sandboxes
+        Program p2 = getSandboxed();
+        assertEq(SandboxManager::isGovernedObject(o),
+            SandboxManager::isGovernedObject(p2.callFunction("make")), "another sandbox");
+    }
+
+    hostCalledTest() {
+        # host code that sandboxed code calls runs governed by the caller's sandbox: what it creates keeps that sandbox
+        Program p = getSandboxed();
+        assertTrue(SandboxManager::isGovernedObject(p.callFunction("make_host")), "an imported host function");
+        assertTrue(SandboxManager::isGovernedObject(p.callFunction("make_with", object sub () { return new Local(); })),
+            "a host closure");
+        # the same host code called by the host itself
+        assertFalse(SandboxManager::isGovernedObject(host_make()), "called by the host");
+    }
+
+    callbackTest() {
+        # a closure of sandboxed code that the host calls later, outside of any call of the sandboxed code
+        Program p = getSandboxed();
+        code cb = p.callFunction("make_callback");
+        assertTrue(SandboxManager::isGovernedObject(cb()), "a callback of sandboxed code");
+        # also in a thread of the host
+        Queue q();
+        background q.push(cb());
+        assertTrue(SandboxManager::isGovernedObject(q.get()), "a callback of sandboxed code in a host thread");
+    }
+
+    threadTest() {
+        Program p = getSandboxed();
+        assertTrue(SandboxManager::isGovernedObject(p.callFunction("make_in_thread")),
+            "sandboxed code in a thread that it started");
+        assertTrue(SandboxManager::isGovernedObject(p.callFunction("make_with_in_thread", object sub () {
+            return new Local();
+        })), "host code in a thread that sandboxed code started");
+    }
+
+    sandboxedClassTest() {
+        # an object of a Program's class that host code created through the Program before a sandbox was set for it
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.importFunction("host_make");
+        p.parse(Source, "class");
+        object o = p.callFunction("make");
+        SandboxManager sm();
+        p.setSandboxManager(sm);
+        assertTrue(SandboxManager::isFromSandboxedProgram(o), "its class is a sandboxed Program's");
+        assertFalse(SandboxManager::isGovernedObject(o), "created when no sandbox governed its creation");
+        # created with the reflection API by host code: the construction enters the class's Program, whose sandbox
+        # governs it
+        assertTrue(SandboxManager::isGovernedObject(Class::getClass(o).newObject()),
+            "constructed in the sandboxed Program by reflection");
+    }
+
+    notRecursiveTest() {
+        Program p = getSandboxed();
+        # a host object that holds a sandboxed Program
+        Local holder(p);
+        assertFalse(SandboxManager::isGovernedObject(holder), "a host object that holds a sandboxed Program");
+        assertFalse(SandboxManager::isGovernedObject(p), "the Program object, which the host created");
+        # and one that holds an object that sandboxed code created
+        Local holder2(p.callFunction("make"));
+        assertTrue(SandboxManager::isGovernedObject(holder2.held), "its member");
+        assertFalse(SandboxManager::isGovernedObject(holder2), "a host object that holds a governed object");
+        # a governed object that holds a host object
+        object m = p.callFunction("make_holding", new Local());
+        assertTrue(SandboxManager::isGovernedObject(m), "a governed object");
+        assertFalse(SandboxManager::isGovernedObject(m.held), "the host object that it holds");
+    }
+
+    detachedTest() {
+        # code that a trusted sandbox governs creates an object in a detached call, which records none of the sandboxes
+        # that governed its creation
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.setSandboxManager(sm);
+        p.parse(DetachedSource, "detached");
+        object o = p.callFunction("make_detached", object sub () { return new Local(); });
+        assertTrue(SandboxManager::isGovernedObject(o), "an object created in a detached call");
+        # the host's own detached call: no sandbox governs it
+        object hd = SandboxManager::callDetached(object sub () { return new Local(); });
+        assertFalse(SandboxManager::isGovernedObject(hd),
+            "a detached call of the host");
+    }
+
+    copyTest() {
+        Program p = getSandboxed();
+        # a copy that sandboxed code makes of a host object has the source's provenance
+        Local l();
+        assertTrue(SandboxManager::isGovernedObject(p.callFunction("copy_it", l)), "a copy by sandboxed code");
+        # a copy that host code makes of a governed object
+        object m = p.callFunction("make");
+        assertTrue(SandboxManager::isGovernedObject(m.copy()), "a copy of a governed object");
+        # a copy of a copy
+        assertTrue(SandboxManager::isGovernedObject(p.callFunction("copy_it", l).copy()), "a copy of a copy");
+        # a copy that the host makes of its own object
+        assertFalse(SandboxManager::isGovernedObject(l.copy()), "a copy of a host object by the host");
+    }
+
+    teardownTest() {
+        # an object of a Program's class, created before the Program was sandboxed, records no provenance; its
+        # destructor, which runs when the Program is deleted, is still governed by the Program's sandbox
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.importFunction("host_make");
+        p.parse(Source, "unmanaged");
+        Queue q();
+        p.callFunction("keep", q);
+        SandboxManager sm();
+        p.setSandboxManager(sm);
+        delete p;
+        assertEq(3, q.size(), "the destructor ran");
+        # (the Program is deleted: no method of an object of its class can be called)
+        assertTrue(SandboxManager::isGovernedObject(q.get()), "an object of its own class");
+        Local l = q.get();
+        assertTrue(SandboxManager::isGovernedObject(l), "an object that host code that it called created");
+        assertTrue(SandboxManager::isGovernedObject(l.copy()), "a copy of it by the host");
+        assertTrue(SandboxManager::isGovernedObject(q.get()), "an object of a builtin class");
+
+        # the same without a sandbox: the host's
+        p = new Program(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.importFunction("host_make");
+        p.parse(Source, "never-sandboxed");
+        p.callFunction("keep", q);
+        delete p;
+        assertEq(3, q.size(), "the destructor ran");
+        assertFalse(SandboxManager::isGovernedObject(q.get()), "an object of its own class, never sandboxed");
+        assertFalse(SandboxManager::isGovernedObject(q.get()), "an object of the host's class, never sandboxed");
+        assertFalse(SandboxManager::isGovernedObject(q.get()), "an object of a builtin class, never sandboxed");
+    }
+
+    unmanagedTest() {
+        # a Program sandboxed by its flag only: a manager was set for it and removed with the C++ API, so its code is
+        # sandboxed code that no manager governs, and records no provenance; what it creates is still not the host's
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.importFunction("host_make");
+        p.parse(Source, "flag-only");
+        try {
+            call_function("dbg_make_program_flag_only", p);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err == "NO-FUNCTION" || ex.err == "UNDEFINED-FUNCTION-CALL") {
+                testSkip("dbg_make_program_flag_only() is only available in debug builds");
+            }
+            rethrow;
+        }
+        assertTrue(SandboxManager::isGovernedObject(p.callFunction("make")), "an object of its own class");
+        Local l = p.callFunction("make_host");
+        assertTrue(SandboxManager::isGovernedObject(l), "an object that host code that it called created");
+        assertTrue(SandboxManager::isGovernedObject(l.copy()), "a copy of it by the host");
+        assertTrue(SandboxManager::isGovernedObject(p.callFunction("make_queue")), "an object of a builtin class");
+        # the host's own objects are still the host's
+        assertFalse(SandboxManager::isGovernedObject(host_make()), "an object of the host");
+    }
+
+    ownerTest() {
+        # a host object that the host transfers to a Program of a tenant, whose code may then change it
+        SandboxManager sm();
+        sm.setEnforcementLevel(QSEL_TENANT_ISOLATION);
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.importFunction("host_make");
+        p.setSandboxManager(sm);
+        p.parse(Source, "owner");
+        Local l();
+        assertFalse(SandboxManager::isGovernedObject(l), "before the transfer");
+        SandboxManager::transferObjectToProgram(l, p);
+        assertTrue(SandboxManager::isGovernedObject(l), "after the transfer");
+    }
+
+    parseRestrictionTest() {
+        # code with functional-domain restrictions of its own but no sandbox
+        Program r(PO_NO_FILESYSTEM | PO_NO_NETWORK);
+        r.importFunction("host_make");
+        r.parse(Source, "restricted");
+        assertFalse(SandboxManager::isGovernedObject(r.callFunction("make")), "an object of the restricted code");
+        assertFalse(r.callFunction("check_own"), "the restricted code may call it");
+    }
+
+    callerTest() {
+        # sandboxed (restricted) code may call it, and gets the same answers as the host
+        Program p = getSandboxed();
+        assertTrue(p.callFunction("check_own"), "its own object");
+        assertFalse(p.callFunction("check", new Local()), "a host object");
+        assertTrue(p.callFunction("check", p.callFunction("make")), "an object of sandboxed code");
+        assertEq(NT_BOOLEAN, p.callFunction("check_type", new Local()), "a bool only");
+        # code that a trusted sandbox governs
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        Program t(PO_NO_CHILD_PO_RESTRICTIONS);
+        t.importFunction("host_make");
+        t.setSandboxManager(sm);
+        t.parse(Source, "trusted-sandbox");
+        assertTrue(t.callFunction("check_own"), "its own object");
+        assertFalse(t.callFunction("check", new Local()), "a host object");
+    }
+
+    private static Program getSandboxed() {
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        p.importFunction("host_make");
+        SandboxManager sm();
+        p.setSandboxManager(sm);
+        p.parse(Source, "sandboxed");
+        return p;
+    }
+}

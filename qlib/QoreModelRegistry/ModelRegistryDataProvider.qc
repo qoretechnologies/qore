@@ -419,6 +419,8 @@ public class ModelRegistryDataProvider inherits AbstractDataProvider {
             },
             "datasource": <DataProviderOptionInfo>{
                 "display_name": "Datasource",
+                # a connection string holds the password of the database (qore#9297)
+                "sensitive": True,
                 "short_desc": "Database datasource for database backend",
                 "type": AbstractDataProviderTypeMap."any",
                 "desc": "An AbstractDatasource object for database storage; "

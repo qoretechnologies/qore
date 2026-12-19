@@ -1676,6 +1676,10 @@ void TypedHashDecl::addMember(const char* name, const QoreTypeInfo* memberTypeIn
 
 std::atomic<uint64_t> qore_runtime_hashdecl_count{0};
 
+std::shared_ptr<std::atomic<uint64_t>> qore_program_runtime_hashdecl_counter(QoreProgram* pgm) {
+    return pgm ? qore_program_private::get(*pgm)->getRuntimeHashDeclCounter() : nullptr;
+}
+
 int TypedHashDecl::addRuntimeMember(const char* name, const QoreTypeInfo* memberTypeInfo, ExceptionSink* xsink) {
     return priv->addRuntimeMember(name, memberTypeInfo, xsink);
 }
@@ -1699,6 +1703,13 @@ bool TypedHashDecl::isRuntime() const {
 
 uint64_t TypedHashDecl::getRuntimeCount() {
     return qore_runtime_hashdecl_count;
+}
+
+uint64_t TypedHashDecl::getProgramRuntimeCount(const QoreProgram* pgm) {
+    if (!pgm) {
+        return 0;
+    }
+    return *qore_program_private::get(*const_cast<QoreProgram*>(pgm))->getRuntimeHashDeclCounter();
 }
 
 void TypedHashDecl::ref() const {
@@ -1749,10 +1760,10 @@ QoreProgram* TypedHashDecl::getProgram() const {
 }
 
 QoreProgram* TypedHashDecl::getProgramDepRef() const {
-    // the reference is taken under the lock that the namespace's destruction takes: a Program destroys its namespaces
-    // (qore_program_private::del()) before its last dependency reference can be released, so a Program found here has
-    // not been freed and cannot be until the caller releases the reference (qore#8591); a Program released with the
-    // deref() that does not clear it keeps its namespaces and is not covered (qore#8902)
+    // the reference is taken under the lock that the namespace's destruction takes: the namespaces of a Program hold a
+    // dependency reference to it until qore_program_private::del() has destroyed them (qore#8902), so a Program found
+    // here has not been freed and cannot be until the caller releases the reference (qore#8591); a Program released
+    // with the deref() that does not clear it keeps its namespaces and stays allocated
     QoreProgram* pgm = nullptr;
     priv->withNamespaceLocked([&pgm](const qore_ns_private& n) {
         pgm = n.getProgram();

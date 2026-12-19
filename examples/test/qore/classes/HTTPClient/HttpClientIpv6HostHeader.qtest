@@ -162,7 +162,8 @@ class HttpClientIpv6HostHeaderTest inherits QUnit::Test {
         hash<string, string> cases = {
             "::1": "[::1]",
             "2001:db8::1": "[2001:db8::1]",
-            "fe80::1%eth0": "[fe80::1%eth0]",
+            # the zone follows the RFC 6874 delimiter "%25" (qore#8789)
+            "fe80::1%eth0": "[fe80::1%25eth0]",
             "::ffff:192.0.2.1": "[::ffff:192.0.2.1]",
             "[::1]": "[::1]",
             # the host list of a URL with several hosts is not an address literal

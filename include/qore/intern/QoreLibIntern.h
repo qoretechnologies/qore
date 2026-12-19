@@ -1892,15 +1892,6 @@ DLLLOCAL int q_fstatvfs(const char* filepath, struct statvfs* buf);
 DLLLOCAL int q_pipe_cloexec(int fds[2]);
 #endif
 
-//! the fopen() mode flag that makes the stream's descriptor close-on-exec atomically, where the C library has it
-//! (glibc, musl, FreeBSD: \c "e"), or an empty string; append it to the mode:
-//! <tt>fopen(path, "r" QORE_FOPEN_CLOEXEC)</tt> (qore#8641)
-#if defined(__linux__) || defined(__FreeBSD__)
-#define QORE_FOPEN_CLOEXEC "e"
-#else
-#define QORE_FOPEN_CLOEXEC ""
-#endif
-
 //! Helps dereference values outside of locks
 class SafeDerefHelper {
 public:
@@ -2579,6 +2570,13 @@ DLLLOCAL void qore_dbg_file_redirect_lock_wait(const void* lock, bool waiting);
 DLLLOCAL void qore_dbg_file_redirect_locked(const void* lock);
 #endif
 
+//! Handles writes to inherited Program destinations before taking a standard File's lock.
+DLLLOCAL bool qore_program_inherited_output(int fd, size_t len, ExceptionSink* xsink);
+
+//! Routes a standard write to the calling Program. A null buffer tests whether flush() has work to do.
+/** Returns false only for ordinary process output. A refused write never falls back to the process descriptor. */
+DLLLOCAL bool qore_program_output(int fd, const void* data, size_t len, ExceptionSink* xsink);
+
 //! Writes all of the data to the descriptor, waiting for room after EAGAIN (see qore_fd_wait_ready())
 /** @return 0 if all of the data was written, -1 with \c errno set for an error, or @ref QORE_POLL_CANCELLED if an
     exception has been raised in @p xsink
@@ -3013,9 +3011,10 @@ enum q_http_name_rule_e : unsigned char {
     //! a name is an ASCII HTTP token, and a pseudo-header field name is refused as one that an HTTP/1.1 message cannot
     //! have (the HTTP/1.1 writers of Socket, which write every field as given; see q_check_http_field_name())
     QHNR_TOKEN = 1,
-    //! a name is an ASCII HTTP token, but for one that starts with \c ":", which is left to the writer (the HTTP/1.1
-    //! writer does not send a pseudo-header field, and an HTTP/2 or HTTP/3 session checks it)
-    QHNR_TOKEN_SKIP_PSEUDO = 2,
+    //! a name is an ASCII HTTP token, and a pseudo-header field name is refused as one that the client sets itself
+    //! (HTTPClient, on every protocol: the method, target, authority and scheme of a request come from its own
+    //! arguments and URL, and the protocol of an extended CONNECT from the call's protocol argument; qore#9195)
+    QHNR_TOKEN_NO_PSEUDO = 2,
 };
 
 //! checks the names and string values of HTTP headers to be sent
@@ -3875,6 +3874,13 @@ DLLLOCAL int64 qore_parse_options_denied_domains(const QoreParseOptions& po, int
 //! qore#9125); its subclasses inherit them
 DLLLOCAL void qore_class_set_delete_domain(QoreClass& cls, int64 dom);
 
+class QoreReflectionCaller;
+
+//! returns the functional domains of \a dom that the calling code of a reflection API or the target Program does not
+//! allow (see QoreReflectionCaller::allowsDomain()), for the errors that name them (qore#152)
+DLLLOCAL int64 qore_reflection_denied_domains(const QoreReflectionCaller& caller, int64 dom,
+        const QoreProgram* target);
+
 //! The parse options that code must be parsed with to be run by IR, JIT or tiered execution or compiled by qcc
 /** This is \c PO_MODERN: \c PO_ALLOW_BARE_REFS | \c PO_ASSUME_LOCAL (together \c PO_NEW_STYLE) | \c PO_REQUIRE_TYPES |
     \c PO_STRICT_ARGS | \c PO_STRONG_ENCAPSULATION.  \c PO_MODERN also implies the extended option
@@ -3981,11 +3987,93 @@ DLLLOCAL QoreStringNode* q_url_text_to_encoding(const std::string& utf8, const Q
 */
 DLLLOCAL bool q_url_legacy_password_differs(const std::string& url);
 
+//! The result of q_url_parse_ip_literal()
+enum class QoreUrlIpLiteral {
+    //! an IPv6 address, optionally with a zone
+    Ok,
+    //! not an IPv6 address, or a raw zone that is empty or has a ':'
+    NotIpLiteral,
+    //! an IPv6 address with an invalid zone: one that is not one or more unreserved characters
+    InvalidZone,
+};
+
+//! Parses the text in the brackets of a URL host: an IPv6 address, optionally followed by a zone (qore#8789)
+/** The zone follows the first '%'.  When that '%' is followed by "25", it is the RFC 6874 delimiter, and the zone
+    after it is percent-decoded ("%" and two hexadecimal digits); otherwise the zone is taken verbatim.  Either way the
+    zone must be one or more unreserved characters (RFC 3986 section 2.3: letters, digits, '-', '.', '_' and '~'),
+    which q_url_append_uri_host() writes back as they are.  A raw zone that is empty or has a ':' makes the text no
+    IPv6 address (qore#8827).  A raw zone that starts with "25" (the numeric zone 251 as "%251") is read with the
+    RFC 6874 delimiter: the zone "25" is given as "%2525".
+
+    @param p the text in the brackets
+    @param len the length of the text
+    @param host if not null and the text is valid, set to the host: the address, followed by '%' and the decoded zone
+    if there is one ("fe80::1%eth0" for "fe80::1%25eth0" and for "fe80::1%eth0")
+
+    @return QoreUrlIpLiteral::Ok if the text is valid
+*/
+DLLLOCAL QoreUrlIpLiteral q_url_parse_ip_literal(const char* p, size_t len, std::string* host = nullptr);
+
 //! Returns true if the text in the brackets of a URL host is an IPv6 address, optionally followed by a zone
-/** The zone follows the first '%', must not be empty, and is taken verbatim ("fe80::1%eth0", or "fe80::1%25eth0"
-    with the RFC 6874 delimiter) (qore#8827)
+/** The same as q_url_parse_ip_literal() returning QoreUrlIpLiteral::Ok (qore#8827, qore#8789)
 */
 DLLLOCAL bool q_url_is_ip_literal(const char* p, size_t len);
+
+//! Appends a host as it is written in the authority of a URL (RFC 3986 section 3.2.2, RFC 6874; qore#8789)
+/** A host that does not start with '[' and whose text before any '%' is an IPv6 address is enclosed in brackets; its
+    zone, which the host gives after a single '%' ("fe80::1%eth0"), follows the RFC 6874 delimiter "%25"
+    ("[fe80::1%25eth0]"), so that q_url_parse_ip_literal() gives the host back; any other host (also a host list
+    such as "h1:1,h2") is appended as given.  A zone that is not one or more unreserved characters, which the parser
+    never gives, is written after "%25" with its bytes that are not unreserved percent-encoded, which the parser
+    refuses, and false is returned; so is a host with a NUL character before any '%', which is appended as given.  For a URL
+    only: the Host header, the ":authority" pseudo-header and the authority-form of a CONNECT request are written with
+    qore_append_url_host() (qore_url_authority.h).
+
+    @param out the string to append to
+    @param host the host
+    @param len the length of the host
+
+    @return true if the host is written so that the parser gives it back, false if it has an invalid zone
+*/
+DLLLOCAL bool q_url_append_uri_host(std::string& out, const char* host, size_t len);
+
+//! Appends a host value in brackets as it is written in the authority of a URL (qore#8789)
+/** A host value that the URL parser gives in brackets (with QURL_KEEP_BRACKETS, or for a "socket=" host in
+    brackets) has the address and its decoded zone after a single '%' ("[fe80::1%eth0]"); its brackets are taken off
+    and the inner text is written with q_url_append_uri_host(), which writes the zone after the RFC 6874 delimiter
+    "%25" ("[fe80::1%25eth0]").  This is done only for a single value "[inner]" with more than 2 bytes that ends with
+    ']' and does not start with "[[", whose inner text q_url_append_uri_host() accepts and encloses in brackets (an
+    IPv6 address with an optional valid zone); nothing is appended for any other value.
+
+    @param out the string to append to
+    @param host the host value
+    @param len the length of the host value
+
+    @return true if the host value was appended, false if it is no IPv6 host value in brackets and nothing was
+    appended
+*/
+DLLLOCAL bool q_url_append_bracketed_host_value(std::string& out, const char* host, size_t len);
+
+//! Appends a host value as the URL writers write it in the authority of a URL (qore#8789)
+/** An IPv6 host value in brackets is written with q_url_append_bracketed_host_value(); any other host value is
+    written with q_url_append_uri_host().  Used by the URL writers of the HTTP and FTP clients.
+
+    @param out the string to append to
+    @param host the host value
+    @param len the length of the host value
+*/
+DLLLOCAL void q_url_append_host_value(std::string& out, const char* host, size_t len);
+
+//! Returns true if a host cannot be written in a URL that gives it back: an IPv6 address with a zone that is not one
+//! or more unreserved characters, or a host with a NUL character before any '%' (see q_url_append_uri_host())
+DLLLOCAL bool q_url_host_has_invalid_zone(const char* host, size_t len);
+
+//! The message of the exception for a host that q_url_host_has_invalid_zone() refuses (qore#8789)
+DLLLOCAL extern const char q_url_invalid_host_zone_text[];
+
+//! The message of the PARSE-URL-ERROR exception for an IPv6 address with an invalid zone (qore#8789)
+DLLLOCAL extern const char q_url_invalid_zone_text[];
+
 
 //! Returns true if the authority of a URL ends at or before the '@' that release 2.2.1 took for the end of its user
 //! information

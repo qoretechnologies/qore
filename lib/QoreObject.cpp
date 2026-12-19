@@ -198,7 +198,7 @@ qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc,
     QoreSandboxContext* undetached = nullptr;
     std::unique_ptr<QoreSandboxContext> provenance(qore_capture_sandbox_provenance(code_pgm,
         code_pgm && qc->spansPrograms(), &capability_origin, &undetached, restrictions_seen && !code_pgm && qc->sys,
-        &lent_state));
+        &lent_state, &created_unmanaged_sandboxed));
     //printd(5, "qore_object_private::qore_object_private() this: %p obj: %p '%s'\n", this, obj, oc->getName());
 #ifdef QORE_DEBUG_OBJ_REFS
     printd(QORE_DEBUG_OBJ_REFS, "qore_object_private::qore_object_private() this: %p obj: %p pgm: %p class: %s "
@@ -4495,6 +4495,11 @@ void qore_object_private::setCopyProvenance(const qore_object_private& source) {
             }
         }
     }
+    // a copy of an object that the code of a sandboxed Program that no manager governed created is not the host's own
+    // either: it has the source's provenance, which records nothing then (qore#9328)
+    if (source.created_unmanaged_sandboxed) {
+        created_unmanaged_sandboxed = true;
+    }
     QoreSandboxContext* src = source.sandbox_provenance;
     QoreSandboxContext* src_owner = source.getSandboxOwner();
     // the restrictions of the code that copies an object of a builtin class, recorded when the copy was created (see
@@ -5187,10 +5192,14 @@ int qore_object_private::checkMemberForDataWatch(const char* member, ExceptionSi
             return -1;
         }
         bool caller_refused = false;
-        if (!caller.allowsDomain(theclass->getDomain(), opgm, &caller_refused)) {
+        int64 dom = theclass->getDomain();
+        if (!caller.allowsDomain(dom, opgm, &caller_refused)) {
+            // the error names the domains of the class that are refused, and the options that refuse them (qore#152)
+            int64 denied = qore_reflection_denied_domains(caller, dom, opgm);
             xsink->raiseException("REFLECTION-ACCESS-ERROR", "%s sandboxing restrictions do not allow access to the "
-                "members of the '%s' class", caller_refused ? "current Program" : "the class's Program's",
-                theclass->getName());
+                "members of the '%s' class; functional domain: %s", caller_refused ? "current Program"
+                : "the class's Program's", theclass->getName(),
+                qore_describe_source_domains(denied ? denied : dom).c_str());
             return -1;
         }
         const QoreMemberInfo* info = cls->members.find(member);

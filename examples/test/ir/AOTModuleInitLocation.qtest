@@ -1,0 +1,138 @@
+#!/usr/bin/env qore
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestInterpreter.qm
+%requires FsUtil
+%requires ../ExecModeHarness.qm
+%exec-class AOTModuleInitLocationTest
+
+#! The init closure of an AOT-compiled module leaves no runtime location behind
+/** The compiled body of a module's init closure sets the thread's runtime location as it runs; the loader restores
+    its own afterwards, as the interpreter does after each statement, so the constructor of the %exec-class class that
+    the program runs next from native code (QoreProgram::runClass()) has no caller location in the module (it was
+    reported at the init closure's last statement, which ended every QUnit failure location chain with a frame of the
+    AOT Util module)
+*/
+class AOTModuleInitLocationTest inherits QUnit::Test {
+    private {
+        string qore_bin = executablePath(TestInterpreter::qore_interpreter());
+        string lib_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        #! bounds each command so that a hang fails the test instead of stalling the run
+        string timeout_prefix = timeoutPrefix(90);
+    }
+    constructor() : Test("AOT module init closure location", "1.0", \ARGV) {
+        addTestCase("the caller of the exec-class constructor after loading a source module", \source());
+        addTestCase("the caller of the exec-class constructor after loading a compiled module", \compiled());
+        set_return_value(main());
+    }
+    private static string quote(string value) {
+        return "'" + join("'\\''", split("'", value)) + "'";
+    }
+    private static string executablePath(string name) {
+        if (name.regex("/")) {
+            return realpath(name);
+        }
+        foreach string directory in (split(":", ENV.PATH ?? "")) {
+            string path = (directory ? directory : ".") + "/" + name;
+            if (is_executable(path)) {
+                return realpath(path);
+            }
+        }
+        throw "TEST-SETUP-ERROR", "cannot locate Qore executable " + name;
+    }
+    #! A command prefix that kills what follows after \a seconds, or an empty string when there is none
+    /** GNU coreutils \c timeout is not part of macOS; MacPorts and Homebrew install it as \c gtimeout.  Perl's
+        \c alarm is the last resort.  \c QORE_TIMEOUT_EXECUTABLE overrides the search.
+    */
+    private static string timeoutPrefix(int seconds) {
+        string cmd = ENV.QORE_TIMEOUT_EXECUTABLE ?? trim(backquote(
+            "command -v timeout 2>/dev/null || command -v gtimeout 2>/dev/null || true"));
+        if (cmd) {
+            return sprintf("%s %d ", quote(cmd), seconds);
+        }
+        string perl = trim(backquote("command -v perl 2>/dev/null || true"));
+        if (perl) {
+            return sprintf("%s -e 'alarm shift; exec @ARGV' %d ", quote(perl), seconds);
+        }
+        return "";
+    }
+    private static write(string path, string value) {
+        File file();
+        file.open2(path, O_WRONLY | O_CREAT | O_TRUNC);
+        on_exit file.close();
+        file.write(value);
+    }
+    #! runs a command; one that runs qore with an execution mode runs through ExecModeHarness
+    private string run(list<string> args) {
+        string command = timeout_prefix + "env LD_LIBRARY_PATH=" + quote(lib_dir)
+            + " QORE_LIBDIR=" + quote(lib_dir) + " " + (map quote($1), args).join(" ");
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command);
+        if (r.mode) {
+            ExecModeHarness::check_native(r);
+        }
+        assertEq(0, r.rc, r.out);
+        assertFalse(r.out.regex("(?i)warning[: ]"), r.out);
+        return r.out;
+    }
+    private static fixture(string dir, string suffix) {
+        write(dir + "/InitLocationFixture.qm", Module);
+        write(dir + "/run.qr", "%requires ./InitLocationFixture." + suffix + "\n" + Driver);
+    }
+    private source() {
+        TmpDir dir("qore-init-location-source-");
+        fixture(dir.path, "qm");
+        foreach string mode in ("ast", "ir", "jit", "tiered") {
+            assertEq(Expected, run((qore_bin, "-b", "--enable-debug", "--exec-mode=" + mode,
+                dir.path + "/run.qr")), mode);
+        }
+    }
+    private compiled() {
+        foreach string level in ("-O0", "-O3") {
+            TmpDir dir("qore-init-location-aot-");
+            fixture(dir.path, "qmod");
+            string qcc_bin = TestInterpreter::require_qcc_compiler();
+            run((qcc_bin, level, "--strip-source", "-m", dir.path + "/InitLocationFixture.qm",
+                "-o", dir.path + "/InitLocationFixture.qmod"));
+            foreach string mode in ("ast", "ir", "jit", "tiered") {
+                assertEq(Expected, run((qore_bin, "-b", "--enable-debug", "--exec-mode=" + mode,
+                    dir.path + "/run.qr")), level + " " + mode);
+            }
+        }
+    }
+    private {
+        #! the module ran its init closure, and the constructor's caller is the native code that runs the class
+        const string Expected = "initialized: True\nconstructor called at <builtin>:-1\n";
+        const string Module = "%modern
+module InitLocationFixture {
+    version = \"1.0\";
+    desc = \"AOT module init closure location regression fixture\";
+    author = \"Qore Technologies, s.r.o.\";
+    license = \"MIT\";
+    init = sub () { InitLocationFixture::setup(); };
+}
+public namespace InitLocationFixture {
+    our bool initialized;
+    sub setup() {
+        initialized = True;
+    }
+    public bool sub initialized() {
+        return initialized;
+    }
+}
+";
+        const string Driver = "%exec-class Main
+class Main {
+    constructor() {
+        printf(\"initialized: %y\\n\", InitLocationFixture::initialized());
+        # the frame of this constructor: its caller's location
+        hash<auto> frame = get_thread_call_stack()[1];
+        printf(\"constructor called at %s:%d\\n\", frame.file, frame.line);
+    }
+}
+";
+    }
+}

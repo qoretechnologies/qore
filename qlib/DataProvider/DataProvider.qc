@@ -1189,6 +1189,126 @@ list<hash<auto>> factories = map $1, (map DataProvider::tryGetFactoryInfoAsData(
         return DataProviderSandboxState::mayRegisterShared();
     }
 
+    #! Runs the build of a process-wide cache whose content depends only on library code, as library code for any caller
+    /** A module that keeps the data types that it builds for every caller in a process-wide (static) cache, and
+        freezes them (see AbstractDataProviderType::freeze()), builds them in a call that the first caller made: for a
+        caller that a sandbox governs, the types and fields built belong to that caller's tenant (qore#8966), which
+        @ref AbstractDataProviderType::freeze() "freeze()" refuses to share, so a domain tenant's call never fills the
+        cache, and the module cannot be used by domain tenants until code that no sandbox governs fills it first
+        (qore#8971).  This method runs the build as library code instead, so that the caller's sandbox neither owns
+        nor records itself in what the cache keeps, and every caller gets the same shared types, whichever caller
+        needed them first.
+
+        The rule (qore#8245): a cache whose content depends only on the code of the library, with no input from the
+        caller (constants, the module's own metadata, a document that trusted code published), is built here.  What the
+        caller supplies (a schema, a type, options, a connection or its data) never is: library code would act on the
+        caller's data with no sandbox, and the types are the caller's, not every caller's; they are built for the
+        caller (see AbstractDataProviderType::runTenantTypeBuild() for the schema modules).  The callback validates
+        its arguments against the module's own data, builds into local variables, and publishes the result in one
+        store under a lock that it takes, keeping the value that another thread stored first, so that a failed build
+        or a lost race leaves no partial cache.
+
+        For a caller that no sandbox governs and that is not restricted, \a build runs directly.  Otherwise the
+        build runs through \a capability, a capability that the module created when it was initialized with
+        @ref Qore::SandboxManager::createTrustedBuildCall() "SandboxManager::createTrustedBuildCall()", the only way
+        for code that a sandbox with an isolation domain governs, or restricted code, to run a build as library code;
+        its callback is \a build.  Without a capability, a caller that a trusted sandbox without an isolation domain
+        governs runs \a build in @ref Qore::SandboxManager::callDetached() "SandboxManager::callDetached()", which
+        refuses restricted code and code that a sandbox with an isolation domain governs.  For such a caller without
+        a capability the build fails with \c DATA-PROVIDER-LIBRARY-BUILD-ERROR, which names \a capability_error (the
+        reason that the module could not create the capability), if the module gives one; otherwise \a build runs as
+        the caller's code, and fails closed there (as before).  The module must therefore record why
+        its capability could not be created (it can fail if the code that loaded the module first cannot create
+        one), and not hide it.
+
+        A build that the caller can start for many keys (a module whose library-only key space is large, such as the
+        APIs of a catalog) keeps what it builds for the life of the process, and the memory is charged to no caller
+        (see @ref Qore::SandboxManager::createTrustedBuildCall() "createTrustedBuildCall()"): the module bounds the key
+        space by its own data (the callback accepts only keys of that data), so the total is bounded by it, not by
+        the callers.
+
+        @param capability the capability that the module created for \a build, or @ref nothing
+        @param build the build, a callback of the module's own code, which takes no code or object of the caller
+        @param args the arguments for \a build; library data only, looked up by \a build in the module's own data
+        @param capability_error why the module could not create \a capability, if it could not; @ref nothing if it
+        did or if the module does not record it
+
+        @return the value that \a build returns
+
+        @throw DATA-PROVIDER-LIBRARY-BUILD-ERROR the caller can run the build only through a capability, which the
+        module could not create (the message names \a capability_error)
+
+        @since DataProvider 3.22
+
+        @par Example:
+        @code{.py}
+class MyProvider {
+    private:internal {
+        # created when the module is initialized, before any caller's code runs; the reason is kept if it fails
+        static *string build_error;
+        static *code type_build = MyProvider::initBuild(\MyProvider::buildType());
+        static hash<string, AbstractDataProviderType> types;
+        static Mutex lck();
+        const Names = ("a", "b");
+    }
+
+    static AbstractDataProviderType getType(string name) {
+        return types{name} ?? cast<AbstractDataProviderType>(DataProvider::runLibraryBuild(type_build,
+            \MyProvider::buildType(), (name,), build_error));
+    }
+
+    private:internal static *code initBuild(code callback) {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall", callback);
+        } catch (hash<ExceptionInfo> ex) {
+            build_error = sprintf("%s: %s", ex.err, ex.desc);
+        }
+    }
+
+    private:internal static AbstractDataProviderType buildType(string name) {
+        # the only input is the name, which is checked against the module's own data
+        if (!inlist(name, Names)) {
+            throw "MY-ERROR", sprintf("unknown type %y", name);
+        }
+        AutoLock al(lck);
+        # the first value stored is kept
+        return types{name} ?? (types{name} = MyProvider::makeFrozenType(name));
+    }
+}
+        @endcode
+    */
+    static auto runLibraryBuild(*code capability, code build, *softlist<auto> args, *string capability_error) {
+        bool governed = SandboxManager::isSandboxed();
+        bool restricted = SandboxManager::isRestricted();
+        if (!governed && !restricted) {
+            return call_function_args(build, args);
+        }
+        if (capability) {
+            return call_function_args(capability, args);
+        }
+        if (governed && !restricted) {
+            # SandboxManager::callDetached() refuses code that a sandbox with an isolation domain governs, and a
+            # sandbox that more than one domain governs: it fails closed
+            bool domain = True;
+            try {
+                domain = boolean(SandboxManager::getCallerIsolationDomain());
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err != "SANDBOX-ISOLATION-ERROR") {
+                    rethrow;
+                }
+            }
+            if (!domain) {
+                return SandboxManager::callDetached(build, args);
+            }
+        }
+        if (capability_error) {
+            throw "DATA-PROVIDER-LIBRARY-BUILD-ERROR", sprintf("the build cannot run as library code for a caller that "
+                "a sandbox with an isolation domain governs, or for restricted code, as the module could not create "
+                "its build capability: %s", capability_error);
+        }
+        return call_function_args(build, args);
+    }
+
     # process-wide registry getter (qore#8245)
     #! Returns the data provider cache
     /** The cache is process-wide: sandboxed code cannot change it (see checkSharedRegistration())
@@ -2297,11 +2417,27 @@ if (action.data_provider_info) {
     }
 
     #! Checks for static initialization
-    /** @since DataProvider 3.0
+    /** Runs the static initializers registered with registerStaticInitializer() that have not run yet.  They are the
+        code of the modules that registered them, which create state that every later caller uses: a caller that a
+        sandbox governs, also a trusted (governed) one, or that may not change a process-wide registry
+        (DataProviderSandboxState::mayRegisterShared(), which fails closed) does not run them on its own thread, where
+        what they create would record its sandbox; the catalog worker, which no sandbox governs, runs them while it
+        waits (see DataProviderActionCatalog::runStaticInitOnWorker()).  Such a caller on a thread that runs the
+        initializers already leaves those registered meanwhile for the next check.
+
+        @throw DATA-PROVIDER-LAZY-INIT-ERROR a caller that may not run the initializers is loading a module, or has no
+        catalog worker to run them
+        @throw DATA-PROVIDER-LAZY-WORKER-STOPPED the catalog worker ended before it ran the initializers
+        @throw SHARED-INIT-CYCLE a catalog worker waits, directly or through others, for the calling thread
+
+        @since DataProvider 3.0
     */
     static checkStaticInit() {
         if (ilist) {
-            DataProvider::checkStaticInitIntern();
+            # the initializers do not run on the thread of a caller that a sandbox governs (qore#8831)
+            if (!DataProviderActionCatalog::runStaticInitOnWorker()) {
+                DataProvider::checkStaticInitIntern();
+            }
         }
     }
 
@@ -2333,6 +2469,11 @@ if (action.data_provider_info) {
             # restored ahead of any registered in the meantime, so they are run by the next check instead of being
             # lost
             list<code> l = remove ilist;
+            # code that a sandbox governs that the initializers call does not wait for the catalog worker, which
+            # would wait for this thread (see DataProviderActionCatalog::runStaticInitOnWorker())
+            *bool running = Priv::_static_init_running;
+            Priv::_static_init_running = True;
+            on_exit Priv::_static_init_running = running;
             int i = 0;
             on_error {
                 # the list has no value after it has been removed
@@ -2348,10 +2489,10 @@ if (action.data_provider_info) {
     /** Runs and removes every shutdown handler registered with registerShutdownHandler(); for the host's code, before
         the process exits
 
-        @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs, also a trusted (governed) sandbox, cannot shut
-        down the services: they are shared by every caller of the process, and the handlers are the host's code
-        @throw DATA-PROVIDER-CALLBACK-ERROR code that is restricted or acts for restricted code and that no sandbox
-        governs (such as a method of a class that restricted code declared) cannot shut down the services
+        @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs, also a trusted (governed) sandbox, and code that
+        acts for it (such as a method of a class that sandboxed code declared, or host code that sandboxed code calls)
+        cannot shut down the services: they are shared by every caller of the process, and the handlers are the host's
+        code (Qore::SandboxManager::isProcessWideRegistrationAllowed(), which fails closed)
 
         @since DataProvider 3.0
     */
@@ -2392,10 +2533,21 @@ if (action.data_provider_info) {
 
         @return True if the handler was deregistered, False if not (no such key)
 
+        @throw SANDBOX-REGISTRATION-ERROR code that a sandbox governs, also a trusted (governed) sandbox, and code that
+        acts for it cannot deregister a handler, as it cannot shut down the services (see shutdown()): the registry of
+        the handlers is shared by every caller of the process, and a handler that it removed would not run when the
+        host shuts the services down
+
+        @note code that a trusted (governed) sandbox governs can register a handler that records no sandbox (see
+        registerShutdownHandler()), but cannot deregister it: only the host removes a handler, also one that such code
+        registered; the key stays taken until then
+
         @since DataProvider 3.0
     */
     static bool deregisterShutdownHandler(string key) [dom=PROCESS_CONTROL] {
-        # process-wide: it changes what the module does for every caller, of other tenants and of trusted code
+        # process-wide: it changes what the module does for every caller, of other tenants and of trusted code; the
+        # same rule as shutdown() (qore#8831)
+        SandboxManager::checkProcessWideRegistration("deregister a data provider shutdown handler");
         DataProvider::checkNotRestricted("deregister a shutdown handler", NOTHING);
         return exists (remove smap{key});
     }

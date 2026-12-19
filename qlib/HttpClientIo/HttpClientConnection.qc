@@ -122,6 +122,10 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             (see @ref HttpClientConnectionManager::pinConnection()).  Used to keep a
             connection-scoped persistent transaction (HTTP/1.1) on exactly one socket. */
         bool leased = False;
+
+        #! True once a request was submitted on the connection (qore#9143)
+        /** See @ref markRequestCarried(); a single member, read and written without the connection's lock */
+        bool carried_request = False;
     }
 
     private:internal {
@@ -420,7 +424,7 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
     checkRequestBody(string method, *hash<auto> headers, *data body, bool body_streaming = False) {
         check_http_request_headers(headers, getProtocol() == "h1", body, body_streaming);
         if (!allow_get_body) {
-            check_http_request_body(method, headers, body, body_streaming);
+            check_http_request_body(method, body, body_streaming);
         }
     }
 
@@ -595,6 +599,29 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         return connection_id;
     }
 
+    #! Records that a request was submitted on the connection (qore#9143)
+    /** Called by @ref HttpClientStreamHandle when its request is submitted, outside of the locks of the stream and
+        of the connection
+
+        @note Internal API
+
+        @since HttpClientIo 1.4
+    */
+    markRequestCarried() {
+        carried_request = True;
+    }
+
+    #! Returns @ref True if a request was submitted on the connection
+    /** A connection that only connected (as the one that a @ref HttpClientRequestPollOperation connects before it
+        takes a stream for its request) carried none: the server cannot have ended it after it served requests, as
+        it recycles connections (see @ref HttpClientConnectionManager::isRecycledConnectionFailure())
+
+        @since HttpClientIo 1.4
+    */
+    bool hasCarriedRequest() {
+        return carried_request;
+    }
+
     #! Returns the last activity timestamp
     date getLastActivity() {
         AutoLock al(lock);
@@ -664,19 +691,45 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
 
     #! Raises the error of a request that cannot be submitted because the connection is not ready
     /** If the connection ended, the error of its end (see @ref raiseIfEndedOnSubmit()), otherwise
-        \c HTTPCLIENT-STATE-ERROR
+        \c HTTPCLIENT-STATE-ERROR, whose argument has \c request_sent set to @ref False: nothing was sent, and the request
+        can be sent again on another connection (qore#9143)
 
         @throw HTTPCLIENT-STATE-ERROR the connection is not ready
     */
     private throwNotReadyForSubmit() {
         raiseIfEndedOnSubmit();
-        throw "HTTPCLIENT-STATE-ERROR", sprintf("connection not ready: state=%y", self.getConnectionState());
+        throw "HTTPCLIENT-STATE-ERROR", sprintf("connection not ready: state=%y", self.getConnectionState()),
+            {"request_sent": False};
     }
 
     #! Raises the error of the connection's end if a request could not be submitted because the connection ended
     /** This implementation raises nothing: see @ref Http3ClientConnection::raiseIfEndedOnSubmit() (qore#9137)
     */
     private raiseIfEndedOnSubmit() {
+    }
+
+    #! Records why the connection is closed with its connection manager and closes it, for the code of this module
+    #! (qore#9155)
+    /** The reason is recorded with the connection and the connection is marked closed first, so that the pool gives
+        it to no request from then on, and its first reason is this one; then its manager records the close, and then
+        the connection is closed, also if the record fails.  The cancellation of the thread is deferred meanwhile, as
+        the record takes a lock, which is a cancellation point (see
+        @ref HttpClientConnectionManager::closeOutsidePool()).  Reserved for the code of this module (see
+        HttpClientIoSocketAccess::closeWithReason())
+
+        @param access the token of the module
+        @param reason why the connection is closed
+
+        @since HttpClientIo 1.2
+    */
+    final closeWithReasonFor(object access, string reason) {
+        HttpClientIoSocketAccess::check(access);
+        defer_thread_cancel(sub () {
+            on_exit close();
+            setCloseReason(reason);
+            self.setClosed();
+            recordCloseWithManager(reason);
+        });
     }
 
     #! Records why the connection is closed with its connection manager, if any, before the connection closes it
@@ -927,6 +980,10 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
         passed as the exception argument so callers can dispatch on the real
         protocol-level error code (e.g. \c HTTP2-ALPN-ERROR) instead of parsing
         it back out of the description string
+        @throw HTTPCLIENT-STATE-ERROR the server started to close the connection (an HTTP/2 or HTTP/3 \c GOAWAY)
+        before the request could use it: the connection takes no new request; the argument has \c request_sent set
+        to @ref False, as the request was not sent, and the connection manager sends it again on another connection,
+        as when the connection drains right before the request is submitted (qore#9143)
         @throw SOCKET-SSL-ERROR certificate verification failed; the original reason is preserved and the refusal
         is not retried as a transient connection failure
         @throw NETWORK-ACCESS-DENIED the @ref sandboxing "sandbox" denies the connection or the bind of its socket;
@@ -955,6 +1012,15 @@ public class HttpClientConnection inherits HttpClientConnectionBase {
             }
             throw "HTTPCLIENT-CONNECT-ERROR", sprintf("connection closed: %s: %s", err.err, err.desc ?? "unknown"),
                 err;
+        }
+        # a connection that the server started to close (GOAWAY) takes no new stream (RFC 9113 section 6.8, RFC 9114
+        # section 5.2): the request that waited for it was not sent, and is sent again on another connection; before,
+        # the wait returned at once and the request failed with a timeout that was never reached (qore#9143)
+        if (!ready && self.getConnectionState() == HttpClientConnectionState::Draining) {
+            # not a connection error: the connection works, and the request does not fall back to another protocol
+            throw "HTTPCLIENT-STATE-ERROR", sprintf("connection %d to %s:%d is draining (the server ended it with "
+                "GOAWAY) before the request could use it; the request was not sent", connection_id,
+                url_info.host ?? "<unknown>", url_info.port ?? 0), {"request_sent": False};
         }
 
         return ready;
@@ -1081,24 +1147,36 @@ public class HttpClientConnectionView {
     }
 
     #! Returns @ref True if the view can still be used
-    /** @return @ref False if the view is the one of restricted code and its request has ended, so that the connection
-        may be serving other requests
+    /** @return @ref False if the view is the one of restricted code and its stream does not hold the connection any
+        more: its request has ended, or the stream gave up its reservation of the connection before it sent a request
+        (its wait for the connection expired, its start failed, or it was cancelled; qore#9155), so that the
+        connection may be serving other requests
     */
     bool isActive() {
-        if (!restricted || !HttpClientIoSocketAccess::streamEnded(stream)) {
+        if (!restricted || (!HttpClientIoSocketAccess::streamEnded(stream)
+                && !HttpClientIoSocketAccess::streamReleasedUnsent(stream))) {
             return True;
         }
         return exists caller_pgm_id && HttpClientIoSocketAccess::isTakenBy(conn, caller_pgm_id);
     }
 
     #! Throws an exception if the view cannot be used any more
-    /** @throw PERMISSION-DENIED the view is the one of restricted code, and its request has ended
+    /** @throw PERMISSION-DENIED the view is the one of restricted code, and its stream does not hold the connection
+        any more (see @ref isActive())
     */
     private checkActive() {
         if (!isActive()) {
             throw "PERMISSION-DENIED", "the request that gave this view of a HTTP connection its connection has "
-                "ended: code that a sandbox restricts acts on the pooled connection of a connection manager that it "
-                "does not own only for its own request";
+                "ended, or it gave up the connection before it was sent: code that a sandbox restricts acts on the "
+                "pooled connection of a connection manager that it does not own only for its own request";
+        }
+    }
+
+    #! Raises \c PERMISSION-DENIED if restricted code names a stream other than the one of its own request (qore#9155)
+    private checkOwnStream(int stream_id, string what) {
+        if (restricted && stream_id != stream.getStreamId()) {
+            throw "PERMISSION-DENIED", sprintf("code that a sandbox restricts %s only the stream of its own request on "
+                "the pooled connection of a connection manager that it does not own", what);
         }
     }
 
@@ -1113,7 +1191,8 @@ public class HttpClientConnectionView {
     }
 
     #! Returns @ref True if the connection is ready for requests
-    /** @throw PERMISSION-DENIED the view is the one of restricted code, and its request has ended
+    /** @throw PERMISSION-DENIED the view is the one of restricted code, and its stream does not hold the connection
+        any more (see @ref isActive())
     */
     bool isReady() {
         checkActive();
@@ -1121,7 +1200,8 @@ public class HttpClientConnectionView {
     }
 
     #! Waits for the connection to become ready; see @ref HttpClientConnection::waitForReady()
-    /** @throw PERMISSION-DENIED the view is the one of restricted code, and its request has ended
+    /** @throw PERMISSION-DENIED the view is the one of restricted code, and its stream does not hold the connection
+        any more (see @ref isActive())
     */
     bool waitForReady(timeout timeout_ms = 30s) {
         checkActive();
@@ -1129,7 +1209,8 @@ public class HttpClientConnectionView {
     }
 
     #! Closes the connection
-    /** @throw PERMISSION-DENIED the view is the one of restricted code, and its request has ended
+    /** @throw PERMISSION-DENIED the view is the one of restricted code, and its stream does not hold the connection
+        any more (see @ref isActive())
     */
     close() {
         checkActive();
@@ -1139,8 +1220,8 @@ public class HttpClientConnectionView {
     #! Cancels a stream of the connection; see @ref HttpClientConnection::cancelRequest()
     /** @param stream_id the ID of the stream; restricted code can cancel only the stream of its own request
 
-        @throw PERMISSION-DENIED the view is the one of restricted code, and its request has ended, or it names another
-        request's stream
+        @throw PERMISSION-DENIED the view is the one of restricted code, and its stream does not hold the connection
+        any more (see @ref isActive()), or it names another request's stream
     */
     cancelRequest(int stream_id) {
         checkActive();
@@ -1152,7 +1233,8 @@ public class HttpClientConnectionView {
     }
 
     #! Flushes the data that the connection has not sent yet; see @ref HttpClientConnection::flushPendingWrites()
-    /** @throw PERMISSION-DENIED the view is the one of restricted code, and its request has ended
+    /** @throw PERMISSION-DENIED the view is the one of restricted code, and its stream does not hold the connection
+        any more (see @ref isActive())
     */
     flushPendingWrites() {
         checkActive();
@@ -1160,7 +1242,8 @@ public class HttpClientConnectionView {
     }
 
     #! Wakes the I/O of the connection to send pending data; see @ref HttpClientConnection::notifyPendingData()
-    /** @throw PERMISSION-DENIED the view is the one of restricted code, and its request has ended
+    /** @throw PERMISSION-DENIED the view is the one of restricted code, and its stream does not hold the connection
+        any more (see @ref isActive())
     */
     notifyPendingData() {
         checkActive();
@@ -1187,10 +1270,12 @@ public class HttpClientConnectionView {
     /** @param stream_id the ID of the stream
         @param queue the queue that receives the stream's data
 
-        @throw PERMISSION-DENIED the view is the one of restricted code, and its request has ended
+        @throw PERMISSION-DENIED the view is the one of restricted code, and its stream does not hold the connection
+        any more (see @ref isActive()), or it names another request's stream
     */
     bool registerStreamQueue(int stream_id, Queue queue) {
         checkActive();
+        checkOwnStream(stream_id, "registers a queue for");
         if (!(conn instanceof Http2ClientConnection)) {
             return False;
         }
@@ -1202,10 +1287,12 @@ public class HttpClientConnectionView {
     /** @param stream_id the ID of the stream
         @param listener the object that is notified when the stream's data arrives
 
-        @throw PERMISSION-DENIED the view is the one of restricted code, and its request has ended
+        @throw PERMISSION-DENIED the view is the one of restricted code, and its stream does not hold the connection
+        any more (see @ref isActive()), or it names another request's stream
     */
     bool registerStreamListener(int stream_id, object listener) {
         checkActive();
+        checkOwnStream(stream_id, "registers a listener for");
         if (!(conn instanceof Http2ClientConnection)) {
             return False;
         }
@@ -1218,10 +1305,12 @@ public class HttpClientConnectionView {
     /** @param stream_id the ID of the stream
         @param listener the object that is notified when the stream's data arrives
 
-        @throw PERMISSION-DENIED the view is the one of restricted code, and its request has ended
+        @throw PERMISSION-DENIED the view is the one of restricted code, and its stream does not hold the connection
+        any more (see @ref isActive()), or it names another request's stream
     */
     bool registerStreamNotifyAndListener(int stream_id, object listener) {
         checkActive();
+        checkOwnStream(stream_id, "registers a listener for");
         if (!(conn instanceof Http3ClientConnection)) {
             return False;
         }

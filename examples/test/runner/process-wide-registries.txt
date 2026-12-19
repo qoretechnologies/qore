@@ -102,6 +102,7 @@ entry handed-out-live:c+code lib/ql_misc.qpp set_app_registry app-registry
 entry handed-out-live:b+code lib/ql_misc.qpp set_async_io_logger async-io-logger
 entry handed-out-live:c+code lib/ql_misc.qpp set_module_option module-options
 entry data-only lib/ql_misc.qpp set_module_parse_option_mask module-parse-option-mask
+gate - lib/ql_misc.qpp set_return_value
 entry never-handed-out+code lib/ql_misc.qpp set_signal_handler signal-handlers
 gate - lib/ql_thread.qpp defer_thread_cancel
 entry data-only lib/ql_thread.qpp set_default_thread_stack_size
@@ -129,6 +130,7 @@ gate - lib/thread.cpp qore_host_code_sandboxed_app_id
 gate - lib/thread.cpp qore_receiver_caller_is_restricted
 gate - lib/thread.cpp qore_receiver_caller_is_sandboxed
 gate - lib/thread.cpp qore_sandbox_call_governed_intern
+gate - lib/thread.cpp qore_sandbox_limit_caps
 gate - lib/thread.cpp qore_scope_creator_is_restricted
 gate - lib/thread.cpp qore_thread_sandboxed_entered_since
 gate - lib/thread.cpp qore_walk_call_chain
@@ -206,6 +208,8 @@ gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerDatagramBidi
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerDatagramFireAndForget
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerServerStream
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerUnary
+gate - qlib/Connect/ConnectServerDatagramStream.qc ConnectServerDatagramStream::checkRestrictedSend
+gate - qlib/Connect/ConnectServerStream.qc ConnectServerStream::checkRestrictedSend
 gate - qlib/Connect/GrpcProtocolAdapter.qc GrpcProtocolAdapter::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerClientDomains  # the connection's own domains, which its callers pass
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerMayReceiveConnection
@@ -237,6 +241,7 @@ getter handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc C
 getter handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::getSchemeEx
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::getSchemeImpl
 reader - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::publishStableRegistrySnapshot
+gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runUnlocked
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::registerPendingScheme
 entry handed-out-live:d+code qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::registerScheme
 gate - qlib/ConnectionProvider/ConnectionSchemeCache.qc ConnectionSchemeCache::runInit
@@ -291,6 +296,7 @@ entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::regi
 entry handed-out-live:a qlib/DataProvider/DataProvider.qc DataProvider::registerType data-provider-types
 entry data-only qlib/DataProvider/DataProvider.qc DataProvider::removeOptions data-provider-options
 entry never-handed-out+code qlib/DataProvider/DataProvider.qc DataProvider::restoreStaticInitialization data-provider-static-init
+gate - qlib/DataProvider/DataProvider.qc DataProvider::runLibraryBuild
 entry data-only qlib/DataProvider/DataProvider.qc DataProvider::setAutoConfig data-provider-options
 entry handed-out-live:f+code qlib/DataProvider/DataProvider.qc DataProvider::setGlobalLogger data-provider-logger
 entry handed-out-live:f+code qlib/DataProvider/DataProvider.qc DataProvider::setModuleHostHooks data-provider-host-hooks
@@ -316,6 +322,7 @@ entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataP
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::clearSchemeLookupCallback scheme-lookup-callback
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::collectDiscoveryExpectedInventory discovery  # needs the session that beginDiscovery() gave its caller
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deliverCatalogChanges
+entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterApp
 entry handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterAppFileApi app-file-apis
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterDiscoveryInventoryProvider discovery-inventory-providers
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::deregisterDynamicApp
@@ -334,13 +341,23 @@ getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc Dat
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getAppActionEx
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getAppEx
 getter handed-out-live:d qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getAppFileApi app-file-apis
+reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getCatalogRevision
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getDataProviderForAction
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getDiscoveryInventoryFailures
 reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getInitializationFailures
 getter handed-out-live:f+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getLazyValue lazy-values
+reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getOutputTypeFailures
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getPresentationContributionsForModule
+reader - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::getUnattemptedOutputTypes
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initAllLazyActions
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initAllPending
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initApp
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initAppAction
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initDiscoveryLazyActions
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initMatchingApps
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::initPending
 helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::isGoverned
+helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::mayPublishBuiltValue
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::lazyWorkerMain
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::makeLazyCall
 unchecked data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::markDiscoveryInventoryChanged discovery-revisions  # a registered source's name is enough to invalidate the snapshots and tokens (qore#8245)
@@ -356,7 +373,9 @@ entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc Data
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerPendingAppAction
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::removeCatalogChangeListener catalog-change-listeners
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::reportDiscoveryFailure discovery  # needs the session that beginDiscovery() gave its caller
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::resolveOutputTypes
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runInitNow
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runStaticInitOnWorker
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::runWithCatalogLock
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::sealDiscovery discovery  # needs the session that beginDiscovery() gave its caller
 getter handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::searchActionRegex
@@ -371,8 +390,10 @@ entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataP
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::setGenericApiCallActionBuilder generic-api-call-builder
 entry data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::setMaxLazyWorkers lazy-action-workers
 entry never-handed-out+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::setSchemeLookupCallback scheme-lookup-callback
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::unlockCatalog
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForInitWait
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForLazyInitsQueued
+gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::waitForOutputTypeWaits
 entry never-handed-out+code qlib/DataProvider/DataProviderPipeline.qc DataProviderPipeline::setTestHooks
 entry data-only qlib/DataProvider/DataProviderRetryUtil.qc DataProviderRetryUtil::setTransportRetryDelayUnit
 gate - qlib/DataProvider/DataProviderSandboxCheck.qc DataProviderSandboxCheck::check
@@ -387,6 +408,7 @@ gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::m
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::markRegistration
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::markSharedValue
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::marksSharedValue
+helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayPublishShared
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterShared
 helper - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::mayRegisterSharedValue
 gate - qlib/DataProvider/DataProviderSandboxState.qc DataProviderSandboxState::openFactoryScope
@@ -466,6 +488,7 @@ entry never-handed-out+code qlib/FireworksDataProvider/FireworksDataProvider.qc 
 entry never-handed-out+code qlib/FsUtil.qm dbg_set_create_no_replace_hook
 entry data-only qlib/GcpAuth.qm clearTokenCache
 entry never-handed-out+code qlib/GeminiDataProvider/GeminiDataProvider.qc GeminiDataProvider::registerChild
+entry never-handed-out+code qlib/GmailDataProvider/GmailMessageWatchDataProvider.qc GmailMessageWatchDataProvider::setEventTypeBuildHook
 entry never-handed-out+code qlib/GoogleCalendarDataProvider/GoogleCalendarDataProvider.qc GoogleCalendarDataProvider::deregisterChild
 entry never-handed-out+code qlib/GoogleCalendarDataProvider/GoogleCalendarDataProvider.qc GoogleCalendarDataProvider::registerChild
 entry never-handed-out+code qlib/GoogleCloudStorageDataProvider/GoogleCloudStorageDataProvider.qc GoogleCloudStorageDataProvider::registerChild
@@ -494,6 +517,7 @@ entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc Htt
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetSingleCreationHook
 entry data-only qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetSingleSlotWaitMs http-client-single-slot-wait
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::getBindingProof
+entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeReadyCheckHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeSubmitHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetReadWaitHook
 gate - qlib/HttpServer.qm Http1HandlerSocket::abortConnection
@@ -713,6 +737,7 @@ entry handed-out-live:f qlib/SqlUtil/SqlUtil.qm TableCache::put
 getter handed-out-live:f qlib/SqlUtil/SqlUtil.qm sqlutil_get_cached_table TableCache
 getter handed-out-live:f+code qlib/SqlUtil/SqlUtil.qm sqlutil_get_table_resolver table-resolver
 gate - qlib/SqlUtil/SqlUtil.qm sqlutil_caller_lacks_host_data_access
+gate - qlib/SqlUtil/SqlUtil.qm sqlutil_caller_may_get_host_datasource
 gate - qlib/SqlUtil/SqlUtil.qm sqlutil_caller_may_give_sql
 gate - qlib/SqlUtil/SqlUtil.qm sqlutil_caller_may_give_sql_intern
 helper - qlib/SqlUtil/SqlUtil.qm sqlutil_check_lending_caller

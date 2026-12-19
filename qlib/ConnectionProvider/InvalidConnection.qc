@@ -100,6 +100,19 @@ public class InvalidConnection inherits AbstractConnection {
         orig_opts = config.opts;
     }
 
+    #! Returns the options that the connection shows: none
+    /** The options of an invalid connection are those of a connection that could not be created, whose declarations,
+        which say which options are sensitive, are not known; so no option is shown (qore#9297); getInfo() with the
+        \c with_passwords option gives them
+
+        @param opts the options
+
+        @return no options
+    */
+    private *hash<auto> getSafeOptions(*hash<auto> opts) {
+        return NOTHING;
+    }
+
     #! Parse the URL to a hash
     /** @param url a string with url
         @return hash untyped, depends on the parsing method

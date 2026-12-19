@@ -487,6 +487,9 @@ protected:
     // true while a thread is attaching this module's children; other threads wait for it to complete so
     // that a module load only returns once its children have been registered
     bool children_attaching = false;
+    // the thread attaching this module's children while children_attaching is true, for the wait-for graph
+    // (qore#8919)
+    int children_attaching_tid = 0;
 
     // true if the module is library code; see isTrusted()
     bool trusted = false;
@@ -1542,15 +1545,18 @@ private:
     module_load_map_t module_load_map;
     // number of threads waiting on module_load_cond
     int module_load_waiting = 0;
-    // wait-for graph for cross-thread module-load cycle detection: waiter TID -> owner TID it blocks on
-    std::map<int, int> module_wait_for;
-
-    // Registers a wait-for edge (caller_tid -> owner_tid) and walks the graph; if it leads back to the
-    // caller, raises CIRCULAR-MODULE-DEPENDENCY and returns true (caller must NOT wait).  Otherwise
-    // commits the edge and returns false.  Must be called with mutex held.
-    DLLLOCAL bool checkModuleLoadCycle(const char* feature, int owner_tid, ExceptionSink& xsink);
-    // Removes any wait-for edge owned by the given TID.  Must be called with mutex held.
+    // Registers a wait-for edge (caller_tid -> owner_tid) in the wait-for graph that the waits for lazy shared values
+    // share (qore#8919, see QoreWaitGraph.h) and walks the graph; if it leads back to the caller, raises
+    // CIRCULAR-MODULE-DEPENDENCY for a cycle of module loads only, or SHARED-INIT-CYCLE for one that also passes
+    // through a build of a lazy shared value, and returns true (caller must NOT wait).  Otherwise commits the edge and returns false.  The key identifies what is waited for (the load's
+    // entry, or the module whose children are attached), whose end ends the wait (endModuleLoadWaits(),
+    // ~ChildAttachHelper()).  Must be called with mutex held.
+    DLLLOCAL bool checkModuleLoadCycle(const char* feature, int owner_tid, const void* key, ExceptionSink& xsink);
+    // Removes any wait-for edge owned by the given TID.
     DLLLOCAL void clearModuleLoadWaitEdge(int tid);
+    // Ends the waits of the threads waiting for the load of the entry, which has left MLS_INITIALIZING: they wait for
+    // no thread until they run again.  Must be called with mutex held, before the waiters are woken.
+    DLLLOCAL void endModuleLoadWaits(const ModuleLoadEntry& e);
 
 protected:
     //! mutex for atomicity

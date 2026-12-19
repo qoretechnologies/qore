@@ -145,6 +145,70 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         throw "COPY-ERROR", "Http3ClientStreamHandle objects cannot be copied";
     }
 
+    #! Returns @ref True: an HTTP/3 connection is always secured with TLS 1.3 (QUIC)
+    /** @throw PERMISSION-DENIED see @ref HttpClientStreamHandle::isSecure()
+
+        @since HttpClientIo 1.2 (qore#9155)
+    */
+    bool isSecure() {
+        return readTlsInfo(auto sub () { return True; });
+    }
+
+    #! Returns the name of the TLS cipher of the QUIC session of the connection
+    /** @throw PERMISSION-DENIED see @ref HttpClientStreamHandle::getSSLCipherName()
+        @throw TLS-EXPORTER-ERROR the QUIC session of the connection is not open
+
+        @since HttpClientIo 1.2 (qore#9155)
+    */
+    *string getSSLCipherName() {
+        return readTlsInfo(auto sub () {
+            return getQuicSocketIntern().getQuicSSLCipherName(getQuicSessionIdIntern());
+        });
+    }
+
+    #! Returns the TLS protocol version of the QUIC session of the connection
+    /** @throw PERMISSION-DENIED see @ref HttpClientStreamHandle::getSSLCipherVersion()
+        @throw TLS-EXPORTER-ERROR the QUIC session of the connection is not open
+
+        @since HttpClientIo 1.2 (qore#9155)
+    */
+    *string getSSLCipherVersion() {
+        return readTlsInfo(auto sub () {
+            return getQuicSocketIntern().getQuicSSLCipherVersion(getQuicSessionIdIntern());
+        });
+    }
+
+    #! Returns an exporter value of the QUIC session of the connection
+    /** As @ref Qore::Socket::getQuicTlsExporter() "Socket::getQuicTlsExporter()" gives it for the session; see
+        @ref HttpClientStreamHandle::getTlsExporter()
+
+        @throw TLS-EXPORTER-ERROR the QUIC session of the connection is not open, or its handshake is not complete
+        @throw PERMISSION-DENIED see @ref HttpClientStreamHandle::getTlsExporter()
+
+        @since HttpClientIo 1.2 (qore#9155)
+    */
+    binary getTlsExporter(string label, int length, *binary ctx) {
+        return readTlsInfo(auto sub () {
+            return getQuicSocketIntern().getQuicTlsExporter(getQuicSessionIdIntern(), label, length, ctx);
+        });
+    }
+
+    #! Returns the socket of the connection for the read-only accessors of this class; never given out
+    private:internal Socket getQuicSocketIntern() {
+        return HttpClientIoSocketAccess::socketOf(h3conn.getPollOperation());
+    }
+
+    #! Returns the ID of the QUIC session of the connection
+    /** @throw TLS-EXPORTER-ERROR the connection has no open QUIC session
+    */
+    private:internal int getQuicSessionIdIntern() {
+        int sid = h3conn.getSessionId();
+        if (sid <= 0) {
+            throw "TLS-EXPORTER-ERROR", "the QUIC session of the HTTP/3 connection of the stream is not open";
+        }
+        return sid;
+    }
+
     #! Protocol-specific async request submission — returns {stream_id, future}
     /** The Future is resolved by a C++ PromiseAction on the I/O thread.
         No user code runs on the I/O thread.
@@ -266,9 +330,10 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
                 }
                 releaseReservationIfHeld();
                 throw "HTTPCLIENT-NOT-READY",
-                    "connection is not ready for async streaming request";
+                    "connection is not ready for async streaming request", getNotReadyArg();
             }
             timeout ready_wait = getReadyWait();
+            int wait_start = clock_get_monotonic_us();
             # resets the streaming state of the request when its wait for the connection ends it
             code reset = sub () {
                 AutoLock al(lock);
@@ -289,7 +354,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             if (!ready) {
                 reset();
                 # the reservation is released; the connection keeps connecting for other waiters (#6429, #6430)
-                throwConnectWaitExpired(ready_wait);
+                throwConnectWaitExpired(ready_wait, wait_start);
             }
         }
 
@@ -308,6 +373,8 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
 
         log(LoggerLevel::DEBUG, "starting streaming request: %s %s", method, http_client_diagnostic_target(path));
 
+        # test hook (a debug build of the library only; see HttpClientStreamHandle::dbgSetBeforeSubmitHook())
+        callBeforeSubmitHookIfSet();
         bool cancelled;
         try {
             # Submit the streaming request — register the data_channel as the
@@ -367,6 +434,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
         # Wait for connection to become ready if not already
         if (!conn.isReady()) {
             timeout ready_wait = getReadyWait();
+            int wait_start = clock_get_monotonic_us();
             # resets the streaming state of the request when its wait for the connection ends it
             code reset = sub () {
                 AutoLock al(lock);
@@ -385,7 +453,7 @@ public class Http3ClientStreamHandle inherits HttpClientStreamHandle {
             if (!ready) {
                 reset();
                 # the reservation is released; the connection keeps connecting for other waiters (#6429, #6430)
-                throwConnectWaitExpired(ready_wait);
+                throwConnectWaitExpired(ready_wait, wait_start);
             }
         }
 

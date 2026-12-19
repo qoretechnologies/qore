@@ -67,7 +67,8 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
         option, which bounds every request of the manager), \c timeout (in milliseconds), and \c encoding_passthru
 
         @throw LOCATION-ERROR \a client is neither an \c HTTPClient nor a connection manager, or no URL was given
-        for a connection manager
+        for a connection manager; \c error_passthru, \c redirect_passthru or \c encoding_passthru is
+        not a boolean value (see @ref filelocationhandler_bool_options)
 
         @note When bound, the location is a URI path on the client's target rather than a URL, and the handler
         neither changes nor closes the client
@@ -112,11 +113,15 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
         bound_mgr = client;
         hash<UrlInfo> url_info = parse_url(url);
         # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+        # the bool request options are read only as boolean values, as the options of a location (qore#8909)
         bound_info = HttpIoSupport::getRequestInfo(url, <HttpIoRequestInfo>{
             "headers": opts.headers ?? {},
-            "error_passthru": opts.error_passthru.toBool(),
-            "redirect_passthru": opts.redirect_passthru.toBool(),
-            "encoding_passthru": opts.encoding_passthru.toBool(),
+            "error_passthru": exists opts.error_passthru
+                && location_bool_option(url, "error_passthru", opts.error_passthru),
+            "redirect_passthru": exists opts.redirect_passthru
+                && location_bool_option(url, "redirect_passthru", opts.redirect_passthru),
+            "encoding_passthru": exists opts.encoding_passthru
+                && location_bool_option(url, "encoding_passthru", opts.encoding_passthru),
             "max_redirects": opts.max_redirects ?? HttpIoSupport::DefaultMaxRedirects,
             "timeout": opts.timeout ?? client.getRequestTimeout(),
         }, decode_url_userinfo(url_info.username), decode_url_userinfo(url_info.password, True));
@@ -750,11 +755,15 @@ class FileLocationHandlerHttp inherits AbstractFileLocationHandler {
                     AbstractFileLocationHandler::removeUserInfo(url));
             }
             # the user information of a URL is percent-decoded (RFC 3986 section 3.2.1; qore#9200)
+            # the bool options are read only as boolean values (qore#8909)
             info = HttpIoSupport::getRequestInfo(url, <HttpIoRequestInfo>{
                 "headers": {},
-                "error_passthru": opts.error_passthru.toBool(),
-                "redirect_passthru": opts.redirect_passthru.toBool(),
-                "encoding_passthru": opts.encoding_passthru.toBool(),
+                "error_passthru": exists opts.error_passthru
+                    && location_bool_option(url, "error_passthru", opts.error_passthru),
+                "redirect_passthru": exists opts.redirect_passthru
+                    && location_bool_option(url, "redirect_passthru", opts.redirect_passthru),
+                "encoding_passthru": exists opts.encoding_passthru
+                    && location_bool_option(url, "encoding_passthru", opts.encoding_passthru),
                 "max_redirects": HttpIoSupport::DefaultMaxRedirects,
                 "timeout": opts.timeout ?? HttpIoSupport::DefaultTimeout,
                 "mgr_opts": opts{"connect_timeout", "timeout", "http_version", "proxy", "ssl_verify_cert",

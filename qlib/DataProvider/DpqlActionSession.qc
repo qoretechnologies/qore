@@ -859,6 +859,8 @@ public class DpqlActionSession {
             case DPQL_TOK_HASH: return "constant";
             case DPQL_TOK_OP_EQ: return "operator";
             case DPQL_TOK_OP_NE: return "operator";
+            case DPQL_TOK_OP_STRICT_EQ: return "operator";
+            case DPQL_TOK_OP_STRICT_NE: return "operator";
             case DPQL_TOK_OP_LT: return "operator";
             case DPQL_TOK_OP_LE: return "operator";
             case DPQL_TOK_OP_GT: return "operator";

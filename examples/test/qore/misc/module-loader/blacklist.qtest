@@ -11,6 +11,7 @@
 class BlacklistTest inherits QUnit::Test {
     constructor() : Test("BlacklistTest", "1.0") {
         addTestCase("Blacklist Test", \test());
+        addTestCase("qore_add_module_to_blacklist_ex() return value", \exReturnTest());
 
         set_return_value(main());
     }
@@ -20,6 +21,43 @@ class BlacklistTest inherits QUnit::Test {
         testModule("RestClient");
 
         assertThrows("BLACKLIST-ERROR", \qore_add_module_to_blacklist_ex(), "QUnit");
+    }
+
+    # qore_add_module_to_blacklist_ex() returns 0 when the module is in the blacklist (issue #9318); the module name is
+    # one that no other test of this process loads or blacklists
+    exReturnTest() {
+        string mod = "BlacklistExReturnIssue9318";
+        auto rc = qore_add_module_to_blacklist_ex(mod, "issue 9318");
+        assertEq(0, rc);
+        assertEq("integer", rc.type());
+
+        # already in the blacklist: no error, and the same value
+        rc = qore_add_module_to_blacklist_ex(name: mod, message: "issue 9318 again");
+        assertEq(0, rc);
+
+        # the declared return type holds in a typed assignment
+        int i = -1;
+        try {
+            i = qore_add_module_to_blacklist_ex(mod);
+        } catch (hash<ExceptionInfo> ex) {
+            fail(sprintf("%s: %s", ex.err, ex.desc));
+        }
+        assertEq(0, i);
+
+        # the module is refused with the first message
+        assertThrows("LOAD-MODULE-ERROR", "issue 9318$", \load_module(), mod);
+        # qore_add_module_to_blacklist() reports the duplicate
+        assertEq(-2, qore_add_module_to_blacklist(mod));
+
+        # an error raises an exception and returns no value
+        rc = 1;
+        try {
+            rc = qore_add_module_to_blacklist_ex("QUnit");
+            fail("no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("BLACKLIST-ERROR", ex.err);
+        }
+        assertEq(1, rc);
     }
 
     private testModule(string mod) {

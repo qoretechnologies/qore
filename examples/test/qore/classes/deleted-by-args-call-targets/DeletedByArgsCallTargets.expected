@@ -10,7 +10,7 @@ member closure, named argument, deleted by an argument: OBJECT-ALREADY-DELETED: 
 member closure, named argument, not deleted: "named closure 1"
 methodGate, untyped, deleted by an argument: OBJECT-ALREADY-DELETED: cannot call GateClass::methodGate() on an object that has already been deleted
 methodGate, typed, deleted by an argument: OBJECT-ALREADY-DELETED: cannot call GateClass::methodGate() on an object that has already been deleted
-methodGate, subclass, deleted by an argument: METHOD-DOES-NOT-EXIST: no method GateChild::anything() has been defined and no pseudo-method <object>::anything() is available (class lang: Qore)
+methodGate, subclass, deleted by an argument: OBJECT-ALREADY-DELETED: cannot call GateClass::methodGate() on an object that has already been deleted
 methodGate, deleted by a closure argument: OBJECT-ALREADY-DELETED: cannot call GateClass::methodGate() on an object that has already been deleted
 methodGate, arguments that it does not accept, deleted by an argument: OBJECT-ALREADY-DELETED: cannot call StrictGate::methodGate() on an object that has already been deleted
 methodGate, member that is not code, deleted by an argument: OBJECT-ALREADY-DELETED: cannot call GateMember::methodGate() on an object that has already been deleted

@@ -475,7 +475,45 @@ public class DeclOwnerLifetimeTest inherits QUnit::Test {
             assertTrue(call_function("dbg_class_has_callable_method", mo, "m"), "callable " + i);
             assertTrue(call_function("dbg_class_find_callable_static_method", mo, "sm"), "static " + i);
             assertEq(3, call_static_method("DeclOwnerMod::DeclOwnerModClass", "sm", 1, 2), "call_static_method " + i);
+            assertEq(5, call_static_method_args("DeclOwnerMod::DeclOwnerModClass", "sm", (2, 3)),
+                "call_static_method_args " + i);
             assertEq(1, mo.m(), "m " + i);
+        }
+        # enterNamespace() on a user-module class from another Program must take runtime_ns_lock (point 4)
+        # rather than a lock-free module-lifetime shortcut (delUser() Phase 2 frees RootNS before pins release; qore#8706 A1)
+        {
+            call_function("dbg_hold_decl_ns_loaded", mo, 4, 0);
+            on_exit call_function("dbg_release_decl_ns_loaded");
+            Counter done(1);
+            bool found = False;
+            background sub () {
+                on_exit done.dec();
+                found = call_function("dbg_class_find_callable_static_method", mo, "sm");
+            }();
+            assertTrue(call_function("dbg_wait_decl_ns_loaded_held", Timeout),
+                "module class enterNamespace() takes runtime_ns_lock (point 4)");
+            assertTrue(call_function("dbg_release_decl_ns_loaded"), "release held module reader");
+            done.waitForZero();
+            assertTrue(found, "find_callable_static_method succeeded after point 4 hold");
+        }
+        # negative cross-Program static dispatch cases must cleanly release the lookup entry
+        assertThrows("UNKNOWN-METHOD", \call_static_method(), ("DeclOwnerMod::DeclOwnerModClass", "no_such_static"));
+        assertThrows("METHOD-IS-PRIVATE", \call_static_method(), ("DeclOwnerMod::DeclOwnerModClass", "psm", 1));
+        assertEq(7, call_static_method("DeclOwnerMod::DeclOwnerModClass", "sm", 3, 4),
+            "call_static_method after negative lookups");
+        # local subclass in another Program inheriting a module static method
+        {
+            Program child(PO_NEW_STYLE);
+            child.loadModule("DeclOwnerMod");
+            child.parse("
+class LocalSub inherits DeclOwnerMod::DeclOwnerModClass {
+    static int localSm(int a) { return a + 10; }
+}
+int sub callInherited() { return call_static_method(\"LocalSub\", \"sm\", 4, 5); }
+int sub callOwn() { return call_static_method(\"LocalSub\", \"localSm\", 4); }
+", "local-sub");
+            assertEq(9, child.callFunction("callInherited"), "inherited module static method via call_static_method");
+            assertEq(14, child.callFunction("callOwn"), "own static method via call_static_method");
         }
         assertEq(Live, call_function("dbg_decl_owner_info", "object", mo, ""));
         # on the I/O thread of the async I/O controller, which is in no Program; a timer that never fires starts it
@@ -501,12 +539,13 @@ call_function(\"dbg_stop_module_uncounted_entries_async\");
 bool stopped = call_function(\"dbg_wait_module_uncounted_stopped\", " + Timeout + ");
 bool after = call_function(\"dbg_class_has_callable_method\", mo, \"m\");
 bool sfound = call_function(\"dbg_class_find_callable_static_method\", mo, \"sm\");
+int scall = call_static_method(\"DeclOwnerMod::DeclOwnerModClass\", \"sm\", 1, 2);
 int call = mo.m();
 bool alive = call_function(\"dbg_decl_owner_info\", \"object\", mo, \"\").same_program;
-printf(\"before=%y stopped=%y after=%y static=%y call=%y alive=%y\\n\", before, stopped, after, sfound, call, alive);
+printf(\"before=%y stopped=%y after=%y static=%y scall=%y call=%y alive=%y\\n\", before, stopped, after, sfound, scall, call, alive);
 ");
         assertEq("0", r.rc, sprintf("the child exits normally: %s", r.output));
-        assertRegex("before=True stopped=True after=True static=True call=1 alive=True", r.output,
+        assertRegex("before=True stopped=True after=True static=True scall=3 call=1 alive=True", r.output,
             sprintf("the lookups find the methods after the entries without the thread count stopped: %s",
             r.output));
     }

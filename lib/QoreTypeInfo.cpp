@@ -10712,6 +10712,9 @@ bool QoreTypeSpec::acceptInputImpl(ExceptionSink* xsink, const QoreTypeInfo& typ
                 //printd(5, "cr: %p '%s' == %p '%s': %d\n", uTi(), QoreTypeInfo::getName(uTi()), ti, QoreTypeInfo::getName(ti), QoreTypeInfo::outputSuperSetOf(ti, uTi()));
                 // first check types before instantiating reference
                 if (QoreTypeInfo::outputSuperSetOf(ti, uTi())) {
+                    // a reference argument whose class context applies only in its class's own code is checked as a
+                    // use outside it: the check runs before the callee's code (qore#8736)
+                    QoreReferenceParamBindHelper param_bind(param_num >= 0 && lvalue_ref::get(r)->cls_own_use_only);
                     // a variable of the reference's type whose value the assignment below would leave as it is is
                     // not read and assigned (qore#7264); -1: the exception that resolving the reference raises, as
                     // for the error described below

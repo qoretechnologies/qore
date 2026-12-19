@@ -67,6 +67,40 @@ public:
     */
     std::atomic<int> replace_manager_before_hop{-1};
 
+    //! A URL that the next request of an HTTPClient sets on its client right after it copied the client's URL, set by
+    //! dbg_http_client_set_url_after_snapshot(); empty: none (qore#9291)
+    /** The request must go on with the copy: a request that read the client's URL again afterwards would combine the
+        target of the old URL with the credentials of the new one, as when another thread calls setURL() meanwhile
+    */
+    std::string set_url_after_snapshot;
+    //! Protects \a set_url_after_snapshot
+    QoreThreadLock set_url_lock;
+
+    //! Takes the armed URL (empty if none)
+    DLLLOCAL std::string takeSetUrlAfterSnapshot() {
+        AutoLocker al(set_url_lock);
+        std::string rv;
+        rv.swap(set_url_after_snapshot);
+        return rv;
+    }
+
+    //! A proxy URL (with its credentials) that the next request of an HTTPClient sets on its client right after it
+    //! copied the client's URL and proxy URL, set by dbg_http_client_set_proxy_after_snapshot(); empty: none
+    //! (qore#9291)
+    /** The request must go on with the copy: a request that read the client's proxy again afterwards would combine
+        the target of the old proxy with the credentials of the new one, as when another thread calls setProxyURL()
+        meanwhile
+    */
+    std::string set_proxy_after_snapshot;
+
+    //! Takes the armed proxy URL (empty if none)
+    DLLLOCAL std::string takeSetProxyAfterSnapshot() {
+        AutoLocker al(set_url_lock);
+        std::string rv;
+        rv.swap(set_proxy_after_snapshot);
+        return rv;
+    }
+
     //! The streaming batch set by dbg_http2_client_streaming_batch(); 0: the batch of the operation
     std::atomic<int> streaming_batch{0};
 

@@ -15,6 +15,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires HttpClientIo
 
@@ -156,7 +157,13 @@ class BoundaryServer {
         while (!stopped) {
             *Socket s;
             try {
-                s = tls ? listener.acceptSSL(Timeout) : listener.accept(Timeout);
+                s = listener.accept(Timeout);
+                if (s && TestConnectionCount::rejectForeign(s)) {
+                    continue;
+                }
+                if (s && tls) {
+                    s.upgradeServerToSSL(Timeout);
+                }
             } catch (hash<ExceptionInfo> ex) {
                 # the listener was closed by stop()
                 break;

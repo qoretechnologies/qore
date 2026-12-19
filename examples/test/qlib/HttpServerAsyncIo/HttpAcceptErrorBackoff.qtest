@@ -19,6 +19,10 @@ class HttpAcceptErrorBackoffTest inherits QUnit::Test {
         addTestCase("an accept operation that completes ends the series", \successTest());
         addTestCase("listeners are independent", \independentTest());
         addTestCase("a forgotten listener starts a new series", \forgetTest());
+        addTestCase("the failure of an accepted connection ends a listener error series", \peerTest());
+        addTestCase("failures before a connection is accepted are listener errors", \listenerTest());
+        addTestCase("listener errors interleaved with accepted connections", \interleaveTest());
+        addTestCase("the end of a series affects only its listener", \recoveryTest());
         set_return_value(main());
     }
 
@@ -106,5 +110,82 @@ class HttpAcceptErrorBackoffTest inherits QUnit::Test {
         assertEq(0, b.error("l"), "a series after forget() starts again");
         # forgetting an unknown listener is harmless
         b.forget("unknown");
+    }
+
+    #! A failure of an operation that accepted a connection ends a delayed series, also of the listener's errors
+    peerTest() {
+        HttpAcceptErrorBackoff b();
+        bool ended = True;
+        assertEq(0, b.recordFailure("a", False, \ended));
+        assertFalse(ended, "a single listener error is no delayed series");
+        assertEq(100, b.recordFailure("a", False, \ended));
+        assertFalse(ended);
+        assertEq(2, b.getErrors("a"));
+
+        assertEq(0, b.recordFailure("a", True, \ended), "an accepted connection is not delayed");
+        assertTrue(ended, "it ends the delayed series");
+        assertEq(0, b.getErrors("a"));
+
+        assertEq(0, b.recordFailure("a", True, \ended));
+        assertFalse(ended, "the end is reported once");
+        assertEq(0, b.getErrors("a"));
+
+        # the next listener error starts a new series: retried at once
+        assertEq(0, b.recordFailure("a", False, \ended));
+        assertFalse(ended);
+        assertEq(1, b.getErrors("a"));
+    }
+
+    #! Failures of operations that accepted no connection are errors of the listener, whatever their exception
+    listenerTest() {
+        HttpAcceptErrorBackoff b();
+        foreach int expected in (0, 100, 200, 400, 800, 1600, 3200, 5000, 5000) {
+            bool ended = True;
+            assertEq(expected, b.recordFailure("a", False, \ended), sprintf("error %d", $# + 1));
+            assertFalse(ended);
+            assertEq($# + 1, b.getErrors("a"));
+        }
+    }
+
+    #! A listener that runs out of descriptors, accepts a connection whose peer then fails, and runs out again
+    /** (qore#9470 S1): the accepted connection ends the series, so the next listener error is retried at once and
+        the one after it starts the delays again from the first one
+    */
+    interleaveTest() {
+        HttpAcceptErrorBackoff b();
+        # (connection accepted, expected delay, expected end of a delayed series, expected count)
+        list<list<auto>> steps = (
+            (False, 0, False, 1),
+            (False, 100, False, 2),
+            (False, 200, False, 3),
+            (True, 0, True, 0),
+            (False, 0, False, 1),
+            (False, 100, False, 2),
+            (True, 0, True, 0),
+            (True, 0, False, 0),
+            (False, 0, False, 1),
+        );
+        foreach list<auto> step in (steps) {
+            bool ended = !step[2];
+            assertEq(step[1], b.recordFailure("a", step[0], \ended), sprintf("step %d delay", $#));
+            assertEq(step[2], ended, sprintf("step %d end", $#));
+            assertEq(step[3], b.getErrors("a"), sprintf("step %d count", $#));
+        }
+    }
+
+    #! The end of a series affects only its own listener
+    recoveryTest() {
+        HttpAcceptErrorBackoff b();
+        bool ended;
+        b.recordFailure("b", False, \ended);
+        b.recordFailure("b", False, \ended);
+        b.recordFailure("a", False, \ended);
+        b.recordFailure("a", False, \ended);
+        assertEq(0, b.recordFailure("a", True, \ended));
+        assertTrue(ended);
+        assertEq(0, b.getErrors("a"));
+        assertEq(2, b.getErrors("b"), "the other listener's series continues");
+        assertEq(200, b.recordFailure("b", False, \ended));
+        assertFalse(ended);
     }
 }

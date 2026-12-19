@@ -1,0 +1,229 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# @file CaTrustOptionsFixture.qm local CAs and TLS servers for the tests of the CA trust options of connections
+
+/*  CaTrustOptionsFixture.qm Copyright 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+%requires ./TestConnectionCount.qm
+%requires Util
+%requires FsUtil
+%requires ./ServiceTlsTestPki.qm
+
+module CaTrustOptionsFixture {
+    version = "1.0";
+    desc = "local CAs and TLS servers for the tests of the CA trust options of connections (qore#8969)";
+    author = "Qore Technologies, s.r.o.";
+    url = "https://qore.org";
+    license = "MIT";
+}
+
+/** The tests of the \c ssl_ca_file and \c ssl_ca_cert_data connection options create two disposable CAs
+    (@ref ServiceTlsTestPki::ServiceTlsPki "ServiceTlsPki", in a directory of their own, with the openssl
+    executable): the CA that a client trusts (\c good), and another CA (\c other).  Three server certificates are
+    used:
+    - \c good.localhost_cert: of the good CA, for \c 127.0.0.1 and \c localhost: accepted with the good CA
+    - \c good.other_cert: of the good CA, for \c other.invalid only: a wrong host name for \c 127.0.0.1
+    - \c other.localhost_cert: of the other CA, for \c 127.0.0.1 and \c localhost: refused with the good CA
+*/
+public namespace CaTrustOptionsFixture {
+#! The two disposable CAs of a test
+public class CaTrustPkis {
+    public {
+        #! The CA that a client trusts, and the certificates that it issued
+        ServiceTlsTestPki::ServiceTlsPki good;
+        #! Another CA, and the certificates that it issued
+        ServiceTlsTestPki::ServiceTlsPki other;
+        #! The directory of the files of the test
+        string dir;
+        #! A file with the good CA and the other CA certificates
+        string both_file;
+        #! A file with the PEM of the good CA, in a directory with a space in its name
+        string good_file;
+        #! A file that holds the private key of the good CA (not a certificate)
+        string key_file;
+        #! A file that holds no PEM
+        string junk_file;
+        #! An empty file
+        string empty_file;
+    }
+
+    private {
+        TmpDir tmp;
+    }
+
+    #! Returns why the CAs cannot be created, or @ref nothing if they can
+    static *string unavailable() {
+        return ServiceTlsTestPki::ServiceTlsPki::unavailable();
+    }
+
+    #! Creates the CAs and the files of the test
+    constructor() {
+        tmp = new TmpDir("ca-trust-options-");
+        dir = tmp.path;
+        string good_dir = dir + "/good";
+        string other_dir = dir + "/other";
+        mkdir(good_dir, 0700);
+        mkdir(other_dir, 0700);
+        good = new ServiceTlsTestPki::ServiceTlsPki(good_dir);
+        other = new ServiceTlsTestPki::ServiceTlsPki(other_dir);
+        both_file = dir + "/both.pem";
+        write(both_file, good.ca_pem + other.ca_pem);
+        good_file = good.ca_file;
+        key_file = dir + "/ca-key.pem";
+        write(key_file, good.rsa_key);
+        junk_file = dir + "/junk.pem";
+        write(junk_file, "this is not a certificate\n");
+        empty_file = dir + "/empty.pem";
+        write(empty_file, "");
+    }
+
+    #! Writes a file of the test
+    string write(string path, string text) {
+        File f();
+        f.open2(path, O_CREAT | O_TRUNC | O_WRONLY, 0600);
+        f.write(text);
+        f.close();
+        return path;
+    }
+}
+
+#! A TLS server that sends a line after the handshake, to test the TLS handshake of a protocol client
+/** The server accepts connections on \c 127.0.0.1 and a port that the system picks, completes the TLS handshake
+    with the certificate that it is given, sends its banner and closes the connection: a client that verifies the
+    certificate of the server gets as far as the banner (and then fails in its protocol, or not), and one that
+    refuses the certificate fails in the TLS handshake.  \c handshakes counts the handshakes that succeeded.
+*/
+public class TlsBannerServer {
+    public {
+        #! The port of the server
+        int port;
+    }
+
+    private {
+        Socket listener();
+        string cert;
+        string key;
+        string banner;
+        bool stopping;
+        Counter done(1);
+        int ok_handshakes;
+        Mutex m();
+        Condition cond();
+    }
+
+    #! Starts the server
+    /** @param cert the certificate of the server (PEM)
+        @param key the private key of the certificate (PEM)
+        @param banner the text that the server sends after the handshake
+    */
+    constructor(string cert, string key, string banner = "") {
+        self.cert = cert;
+        self.key = key;
+        self.banner = banner;
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        port = listener.getSocketInfo().port;
+        background run();
+    }
+
+    #! Stops the server and waits for its thread
+    /** The accept loop holds a reference to the object, so the server is stopped with this method, not with its
+        destructor
+    */
+    stop() {
+        if (stopping) {
+            return;
+        }
+        stopping = True;
+        # wakes the accept
+        try {
+            Socket s();
+            s.connect(sprintf("127.0.0.1:%d", port), 5s);
+            s.close();
+        } catch () {
+        }
+        done.waitForZero();
+        listener.close();
+    }
+
+    #! Waits until the server has completed the given number of TLS handshakes
+    /** @param n the number of handshakes
+        @param timeout_ms the longest time to wait, in milliseconds
+
+        @return True if the server has completed at least \a n handshakes
+    */
+    bool waitForHandshakes(int n, int timeout_ms = 10000) {
+        AutoLock al(m);
+        while (ok_handshakes < n) {
+            if (cond.wait(m, timeout_ms)) {
+                # timed out
+                return ok_handshakes >= n;
+            }
+        }
+        return True;
+    }
+
+    #! Returns the number of TLS handshakes that the server completed
+    int getHandshakes() {
+        AutoLock al(m);
+        return ok_handshakes;
+    }
+
+    private run() {
+        on_exit done.dec();
+        while (!stopping) {
+            Socket client;
+            try {
+                client = listener.accept();
+            } catch (hash<ExceptionInfo> ex) {
+                return;
+            }
+            if (stopping) {
+                client.close();
+                return;
+            }
+            if (TestConnectionCount::rejectForeign(client)) {
+                continue;
+            }
+            try {
+                client.setCertificate(cert);
+                client.setPrivateKey(key);
+                client.upgradeServerToSSL(10s);
+                {
+                    AutoLock al(m);
+                    ++ok_handshakes;
+                    cond.broadcast();
+                }
+                if (banner) {
+                    client.send(banner);
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # a client that refuses the certificate ends the handshake
+            }
+            try {
+                client.close();
+            } catch () {
+            }
+        }
+    }
+}
+}

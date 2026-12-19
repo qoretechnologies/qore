@@ -2940,7 +2940,7 @@ printf("%s;\n", sql);
         @param pkname the name of the new primary key constraint
         @param cols a single column name or a list of columns that make up the primary key
         @param opt a hash of options for the new primary key; each driver may implement its own options; for common options, see @ref SqlUtil::AbstractTable::ConstraintOptions
-        @param sql an optional reference to a string to retrieve the SQL used to modify the table (only executed if the table is already in the database)
+        @param sql an optional reference to a string to retrieve the SQL used to modify the table (only executed if the table is already in the database); the reference is set to an empty string for a table that is not in the database if the database cannot add a primary key to an existing table (ex: SQLite), as the key is then created with the table by create()
 
         @return an AbstractPrimaryKey object corresponding to the primary key created
 
@@ -3017,7 +3017,14 @@ printf("%s;\n", sql);
     }
 
     private AbstractPrimaryKey addPrimaryKeyUnlocked(string pkname, softlist cols, *hash<auto> opt, *reference<string> sql) {
-        AbstractPrimaryKey pk = addPrimaryKeyUnlockedIntern(pkname, cols, opt, \sql);
+        # a table that is not in the database gets the key with create(): the SQL to add it to an existing table is
+        # only given, not executed, so it is not written for a database that cannot add one, and the caller's
+        # variable gets an empty string, not the SQL of an earlier call (qore#9421)
+        bool generate_sql = inDb || canAddPrimaryKeyToExistingTableImpl();
+        AbstractPrimaryKey pk = addPrimaryKeyUnlockedIntern(pkname, cols, opt, \sql, generate_sql);
+        if (!generate_sql) {
+            sql = "";
+        }
         execSql(sql);
         setPrimaryKeyUnlocked(pk);
         return pk;
@@ -3767,7 +3774,7 @@ printf("%s;\n", sql);
         @param table the name of the other table that the constraint targets
         @param tcols a single column name or a list of columns in the foreign table or @ref nothing meaning that the column names are the same as in the local table; if column names are given the same number of columns must be given in the local and foreign tables
         @param opt a hash of options for the new foreign constraint; each driver may implement its own options; for common options, see @ref SqlUtil::AbstractTable::ForeignConstraintOptions
-        @param sql an optional reference to a string to retrieve the SQL used to modify the table (only executed if the table is already in the database)
+        @param sql an optional reference to a string to retrieve the SQL used to modify the table (only executed if the table is already in the database); the reference is set to an empty string for a table that is not in the database if the database cannot add a foreign constraint to an existing table (ex: SQLite), as the constraint is then created with the table by create()
 
         @return an AbstractForeignConstraint object corresponding to the foreign constraint created
 
@@ -3982,7 +3989,15 @@ printf("%s;\n", sql);
         # target's description and the database is changed, and again for the target that the constraint names
         # (qore#8947)
         checkCallerMayChangeCachedTarget(opt.table_cache, table, "addForeignConstraint", True);
-        AbstractForeignConstraint fk = addForeignConstraintUnlockedIntern(cname, cols, table, tcols, opt, \sql);
+        # a table that is not in the database gets the constraint with create(): the SQL to add it to an existing
+        # table is only given, not executed, so it is not written for a database that cannot add one, and the
+        # caller's variable gets an empty string, not the SQL of an earlier call (qore#9421)
+        bool generate_sql = inDb || canAddForeignConstraintToExistingTableImpl();
+        AbstractForeignConstraint fk = addForeignConstraintUnlockedIntern(cname, cols, table, tcols, opt, \sql,
+            generate_sql);
+        if (!generate_sql) {
+            sql = "";
+        }
         checkCallerMayChangeCachedTarget(opt.table_cache, fk.target.table, "addForeignConstraint", True);
         execSql(sql);
         setForeignConstraintIntern(cname, fk, opt.table_cache, "addForeignConstraint", True);
@@ -5103,6 +5118,21 @@ table.dropColumn("notes_2");
             sqlutil_check_database_restricted_access(owner, SandboxManager::getImmediateCaller(),
                 SandboxManager::getCallerProgramId());
         }
+        # preserve the pre-existing callerMayUseConnection() guard from getDropAllConstraintsAndIndexesOnColumnSql()
+        # before calling the unlocked helper (qore#8777)
+        checkCallerMayChangeObject("dropColumn", True);
+
+        bool ddl_executed = False;
+        code sc = sub (string str) {
+            ddl_executed = True;
+            ds.execRaw(str);
+        };
+        hash<auto> opt = {
+            "sql_callback": sc,
+            "sql_callback_executed": True,
+        };
+        validateOptionsIntern("OPTION-ERROR", getAlignTableOptions(), \opt);
+
         l.lock();
         on_exit l.unlock();
         getColumnsUnlocked();
@@ -5111,19 +5141,136 @@ table.dropColumn("notes_2");
             throw "COLUMN-ERROR", sprintf("%s column %y: no such column (valid columns: %y)", getDesc(), cname,
                 columns.keys());
 
-        code sc;
-        if (inDb) {
-            sc = sub (string str) {
-                ds.execRaw(str);
-            };
+        # load all dependency containers before staging removals so lazy loading cannot perturb the snapshot
+        getAllConstraintsUnlocked();
+        getIndexesUnlocked();
+
+        # snapshot original containers (exact identities and key order; Qore hashes are copy-on-write)
+        *AbstractPrimaryKey saved_pk;
+        if (exists primaryKey) {
+            saved_pk @= primaryKey;
+        }
+        *Constraints saved_constraints;
+        if (exists constraints) {
+            saved_constraints @= constraints;
+            constraints @= new Constraints(saved_constraints.getHash());
+        }
+        *ForeignConstraints saved_fks;
+        if (exists foreignConstraints) {
+            saved_fks @= foreignConstraints;
+            foreignConstraints @= new ForeignConstraints(saved_fks.getHash());
+        }
+        *Indexes saved_indexes;
+        if (exists indexes) {
+            saved_indexes @= indexes;
+            indexes @= new Indexes(saved_indexes.getHash());
         }
 
-        # if there are any indexes or constraints on this column, remove them from the table first
-        lsql = getDropAllConstraintsAndIndexesOnColumnSql(cname, ("sql_callback": sc, "sql_callback_executed": True));
+        if (!inDb) {
+            delete opt.sql_callback;
+        }
 
-        # drop column from table if the table already exists in the DB
-        execSql(lsql += columns{cname}.getDropSql(getSqlName()));
+        bool ddl_transactional = inDb && partitionDdlIsTransactionalImpl()
+            && !(ds instanceof Datasource && cast<Datasource>(ds).getAutoCommit());
+        bool commit_attempted = False;
+        bool committed = False;
+
+        try {
+            # collect and (if inDb) execute dependent drops once via sc; linked-index deduplication runs verbatim
+            # on the staging containers
+            list<auto> dep_sql = getDropAllConstraintsAndIndexesOnColumnSqlUnlocked(cname, opt);
+            softlist<string> col_sql = columns{cname}.getDropSql(getSqlName());
+            list<auto> full_sql = dep_sql + col_sql;
+
+            # assign lsql before commit so a reference assignment error rolls back cleanly under the same owner
+            lsql = full_sql;
+
+            if (inDb) {
+                # execute only the column drop SQL once (dependent statements were already executed by sc)
+                foreach string stmt in (col_sql) {
+                    ddl_executed = True;
+                    ds.execRaw(stmt);
+                }
+                commit_attempted = True;
+                ds.commit();
+                committed = True;
+            } else {
+                manual = True;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            if (!committed) {
+                if (inDb && ddl_executed && !commit_attempted) {
+                    bool rollback_ok = False;
+                    try {
+                        ds.rollback();
+                        rollback_ok = True;
+                    } catch (hash<ExceptionInfo> rex) {
+                        # rollback failed; treat database state as unknown below and rethrow original error
+                    }
+                    if (rollback_ok && ddl_transactional) {
+                        restoreDropColumnMetadataUnlocked(saved_pk, saved_constraints, saved_fks, saved_indexes);
+                    } else if (!manual) {
+                        invalidateDropColumnMetadataUnlocked();
+                    } else {
+                        restoreDropColumnMetadataUnlocked(saved_pk, saved_constraints, saved_fks, saved_indexes);
+                    }
+                } else if (inDb && commit_attempted) {
+                    # ambiguous commit outcome: invalidate database-derived cache so the next access reloads from DB
+                    if (!manual) {
+                        invalidateDropColumnMetadataUnlocked();
+                    } else {
+                        restoreDropColumnMetadataUnlocked(saved_pk, saved_constraints, saved_fks, saved_indexes);
+                    }
+                } else {
+                    # offline or failure before any DDL ran: restore exact original metadata
+                    restoreDropColumnMetadataUnlocked(saved_pk, saved_constraints, saved_fks, saved_indexes);
+                }
+            }
+            rethrow;
+        }
+
         return columns.take(cname);
+    }
+
+    private:internal restoreDropColumnMetadataUnlocked(*AbstractPrimaryKey saved_pk, *Constraints saved_constraints,
+            *ForeignConstraints saved_fks, *Indexes saved_indexes) {
+        if (exists saved_pk) {
+            primaryKey @= saved_pk;
+        } else {
+            remove primaryKey;
+        }
+        if (exists saved_constraints) {
+            constraints @= saved_constraints;
+        } else {
+            remove constraints;
+        }
+        if (exists saved_fks) {
+            foreignConstraints @= saved_fks;
+        } else {
+            remove foreignConstraints;
+        }
+        if (exists saved_indexes) {
+            indexes @= saved_indexes;
+        } else {
+            remove indexes;
+        }
+    }
+
+    private:internal invalidateDropColumnMetadataUnlocked() {
+        # detach database-derived metadata without deleting containers that callers may still hold references to
+        remove upsert_key_casts;
+        has_check_description = False;
+        remove columns;
+        remove primaryKey;
+        remove foreignConstraints;
+        remove constraints;
+        remove indexes;
+        remove triggers;
+        remove partitionStrategy;
+        remove partitions;
+        partitionStrategyLoaded = False;
+        partitionsLoaded = False;
+        clearImpl();
     }
 
     #! returns the SQL that can be used to drop a column from the table
@@ -16093,6 +16240,28 @@ list<auto> l = table.getAlignSql(table2);
         @since SqlUtil 3.11.0
     */
     private bool foreignConstraintsDependOnKeysImpl() {
+        return True;
+    }
+
+    #! returns @ref True "True" if the database can add a primary key to an existing table
+    /** If not, addPrimaryKey() on a table that is not in the database adds the key to the table's description only,
+        to be created with the table by create(), and gives an empty string as its SQL; the default implementation
+        returns @ref True "True"
+
+        @since SqlUtil 3.13.0
+    */
+    private bool canAddPrimaryKeyToExistingTableImpl() {
+        return True;
+    }
+
+    #! returns @ref True "True" if the database can add a foreign constraint to an existing table
+    /** If not, addForeignConstraint() on a table that is not in the database adds the constraint to the table's
+        description only, to be created with the table by create(), and gives an empty string as its SQL; the
+        default implementation returns @ref True "True"
+
+        @since SqlUtil 3.13.0
+    */
+    private bool canAddForeignConstraintToExistingTableImpl() {
         return True;
     }
 

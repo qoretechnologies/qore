@@ -10,6 +10,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires ../../TestSocketDir.qm
 %requires FsUtil
@@ -2963,11 +2964,9 @@ sub quic_connect_bound(string host, int port, Socket s) {
         # an allowed destination reaches the proxy, which closes the connection here
         Counter accepted(1);
         background sub () {
-            on_exit accepted.dec();
-            *Socket s = proxy.accept(20s);
-            if (s) {
-                s.close();
-            }
+            Socket s = TestConnectionCount::acceptOwn(proxy, 20s);
+            s.close();
+            accepted.dec();
         }();
         try {
             p.callFunction("proxied_get", "http://127.0.0.1:9/", proxy_url);

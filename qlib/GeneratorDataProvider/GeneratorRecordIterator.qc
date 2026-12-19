@@ -46,6 +46,17 @@ public const DefaultFields = (
 #! Record iterator that generates configurable test records in-memory
 public class GeneratorRecordIterator inherits DataProvider::AbstractDataProviderRecordIterator<hash<auto>> {
     private:internal {
+        #! the multiplier of the seeded generator's 48-bit LCG (the one of POSIX drand48())
+        const PrngMultiplier = 0x5deece66d;
+        #! the high 24 bits of the multiplier
+        const PrngMultiplierHi = 0x5de;
+        #! the low 24 bits of the multiplier
+        const PrngMultiplierLo = 0xece66d;
+        #! the increment of the seeded generator's LCG
+        const PrngIncrement = 0xb;
+        #! the mask of the seeded generator's 48-bit state
+        const PrngMask = 0xffffffffffff;
+
         #! Total records to generate
         int count;
 
@@ -96,9 +107,9 @@ public class GeneratorRecordIterator inherits DataProvider::AbstractDataProvider
         self.base_date = base_date ?? now_us();
 
         if (exists seed) {
-            # initialize local PRNG state from seed; uses a simple LCG to avoid
-            # polluting the global RNG state via srand()
-            prng_state = seed;
+            # initialize the local PRNG state from the seed (scrambled with the multiplier, which spreads small
+            # seeds over the state); a generator of its own does not change the global RNG state, as srand() would
+            prng_state = (seed ^ PrngMultiplier) & PrngMask;
         }
 
         # Build record type from field definitions
@@ -133,14 +144,23 @@ public class GeneratorRecordIterator inherits DataProvider::AbstractDataProvider
     }
 
     #! Returns the next pseudo-random non-negative int
-    /** When a seed was provided, uses a local linear congruential generator (LCG) that does not
-        touch the global RNG state.  Otherwise falls back to the global rand().
+    /** When a seed was provided, uses a local 48-bit linear congruential generator (LCG) with the parameters of
+        POSIX \c drand48() that does not touch the global RNG state; its value is taken from the high 31 bits of the
+        state, as the low bits of an LCG have short periods (the lowest bit of the state alternates on every call),
+        and the low bits of the value, which are used for small ranges (<tt>% 2</tt> for a \c bool), are mixed with
+        its high bits (qore#9483).  Otherwise falls back to the global rand().
     */
     private int nextRand() {
         if (exists prng_state) {
-            # LCG parameters from Numerical Recipes
-            prng_state = (prng_state * 1664525 + 1013904223) & 0x7fffffff;
-            return prng_state;
+            # state * multiplier mod 2^48, computed from 24-bit halves so that no product exceeds 63 bits
+            int lo = prng_state & 0xffffff;
+            int hi = prng_state >> 24;
+            int cross = (hi * PrngMultiplierLo + lo * PrngMultiplierHi) & 0xffffff;
+            prng_state = (lo * PrngMultiplierLo + (cross << 24) + PrngIncrement) & PrngMask;
+            # the high 31 bits of the state; xorshift folds their high half into their low half (a bijection, so the
+            # values stay uniformly distributed)
+            int rv = prng_state >> 17;
+            return rv ^ (rv >> 16);
         }
         return rand();
     }

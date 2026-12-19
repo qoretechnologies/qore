@@ -1,0 +1,398 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# test-platform: macos - local loopback Socket 4-tuple, socket-object, accept, and connection-ID matching
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires QUnit
+%requires ../TestConnectionCount.qm
+%requires ../TestInterpreter.qm
+
+%exec-class TestConnectionCountTest
+
+#! Deterministic unit and local-socket tests for TestConnectionCount.qm (qore#9166)
+class TestConnectionCountTest inherits QUnit::Test {
+    private {
+        const HangGuard = 10s;
+    }
+
+    constructor() : QUnit::Test("TestConnectionCountTest", "1.0", \ARGV) {
+        addTestCase("endpointKey and 4-tuple connectionKey normalization", \endpointKeyTest());
+        addTestCase("matching ignores foreign connections and detects missing own", \matchingConnectionsTest());
+        addTestCase("closed client and closed server sockets", \closedSocketsTest());
+        addTestCase("socket object identity detects closed-but-retained entries", \socketObjectIdentityTest());
+        addTestCase("acceptMatching rejects unrelated peer queued ahead of client", \acceptMatchingTest());
+        addTestCase("non-socket and empty connection maps", \nonSocketEntriesTest());
+        addTestCase("filterOwnIds and countOwnIds", \ownIdsTest());
+        addTestCase("reject a foreign TCP connection ahead of our client", \foreignAcceptTest());
+        addTestCase("closed TCP client is no longer attributable", \closedBeforeAcceptTest());
+        addTestCase("raw loopback listener uses the selected address", \loopbackAddressTest());
+        addTestCase("makeToken uniqueness", \makeTokenTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> acceptPair(Socket listener) {
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo(False).port, HangGuard);
+        Socket server = TestConnectionCount::acceptMatching(listener, client, HangGuard);
+        return {"client": client, "server": server};
+    }
+
+    endpointKeyTest() {
+        assertEq("127.0.0.1:4567", TestConnectionCount::endpointKey({"address": "127.0.0.1", "port": 4567}));
+        assertEq("127.0.0.1:4567",
+            TestConnectionCount::endpointKey({"address": "::ffff:127.0.0.1", "port": 4567}),
+            "IPv4-mapped IPv6 normalizes to IPv4");
+        assertEq("127.0.0.1:4567",
+            TestConnectionCount::endpointKey({"address": "::FFFF:127.0.0.1", "port": 4567}),
+            "IPv4-mapped IPv6 normalization is case-insensitive");
+        assertEq("[::1]:4567", TestConnectionCount::endpointKey({"address": "::1", "port": 4567}));
+        assertNeq(
+            TestConnectionCount::endpointKey({"address": "127.0.0.1", "port": 4567}),
+            TestConnectionCount::endpointKey({"address": "::1", "port": 4567}),
+            "IPv4 and IPv6 loopback on the same port stay distinct"
+        );
+        assertEq("[fe80::1]:8080", TestConnectionCount::endpointKey({"address": "FE80::1", "port": 8080}));
+        assertEq("[::ffff:1]:8080", TestConnectionCount::endpointKey({"address": "::ffff:1", "port": 8080}),
+            "non-dotted ::ffff: hex address is not stripped");
+
+        # 4-tuple connectionKey disambiguates identical client endpoint across different destination listeners
+        hash<auto> same_client = {"address": "127.0.0.1", "port": 4567};
+        *string k1 = TestConnectionCount::connectionKey(same_client, {"address": "127.0.0.1", "port": 8001});
+        *string k2 = TestConnectionCount::connectionKey(same_client, {"address": "127.0.0.1", "port": 8002});
+        assertEq("127.0.0.1:4567->127.0.0.1:8001", k1);
+        assertEq("127.0.0.1:4567->127.0.0.1:8002", k2);
+        assertNeq(k1, k2, "same client endpoint to different listeners yields distinct 4-tuple keys");
+        assertEq(k1, TestConnectionCount::connectionKey(
+            {"address": "::ffff:127.0.0.1", "port": 4567},
+            {"address": "::ffff:127.0.0.1", "port": 8001}
+        ), "IPv4-mapped 4-tuple normalizes identically");
+        assertNothing(TestConnectionCount::connectionKey({}, {"address": "127.0.0.1", "port": 8001}));
+        assertNothing(TestConnectionCount::connectionKey(same_client, {}));
+
+        assertNothing(TestConnectionCount::endpointKey({}));
+        assertNothing(TestConnectionCount::endpointKey({"address": "", "port": 4567}));
+        assertNothing(TestConnectionCount::endpointKey({"address": "127.0.0.1", "port": 0}));
+        assertNothing(TestConnectionCount::endpointKey({"address": "127.0.0.1", "port": -1}));
+        assertNothing(TestConnectionCount::endpointKey({"address": "127.0.0.1"}));
+        assertNothing(TestConnectionCount::endpointKey({"address": 123, "port": 4567}));
+        assertNothing(TestConnectionCount::endpointKey({"address": "127.0.0.1", "port": "4567"}));
+    }
+
+    matchingConnectionsTest() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+
+        hash<auto> own1 = acceptPair(listener);
+        hash<auto> own2 = acceptPair(listener);
+        hash<auto> foreign1 = acceptPair(listener);
+        hash<auto> foreign2 = acceptPair(listener);
+        hash<auto> missing = acceptPair(listener);
+        on_exit {
+            foreach hash<auto> p in ((own1, own2, foreign1, foreign2, missing)) {
+                try { p.client.close(); } catch () {}
+                try { p.server.close(); } catch () {}
+            }
+        }
+
+        # Mix direct Socket values and controller-style {"sock": Socket} entries
+        hash<string, auto> connections = {
+            "own-1": {"sock": own1.server},
+            "own-2": own2.server,
+            "foreign-1": {"sock": foreign1.server},
+            "foreign-2": foreign2.server,
+        };
+        assertEq(4, connections.size(), "premise: unfiltered map holds 2 own + 2 foreign");
+
+        list<Socket> own_clients = (own1.client, own2.client);
+        assertEq(2, TestConnectionCount::countMatchingConnections(connections, own_clients),
+            "foreign connections are excluded from count");
+        assertEq(("own-1", "own-2"), sort(TestConnectionCount::matchingConnectionKeys(connections, own_clients)),
+            "foreign connections are excluded from keys");
+
+        assertEq(0, TestConnectionCount::countMatchingConnections(connections, (missing.client,)),
+            "foreign connections are never counted when own connection is absent");
+        assertEq((), TestConnectionCount::matchingConnectionKeys(connections, (missing.client,)));
+
+        assertEq(1, TestConnectionCount::countMatchingConnections(connections, (own1.client, missing.client)),
+            "missing own connection drops count from 2 to 1 despite 2 foreign connections");
+        assertEq(("own-1",), TestConnectionCount::matchingConnectionKeys(connections, (own1.client, missing.client)));
+
+        hash<string, bool> ep_set = TestConnectionCount::clientEndpointSet(own_clients);
+        assertEq(2, ep_set.size(), "premise: both own client 4-tuples captured");
+        assertEq(2, TestConnectionCount::countMatchingConnections(connections, ep_set));
+    }
+
+    closedSocketsTest() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+
+        hash<auto> p1 = acceptPair(listener);
+        hash<auto> p2 = acceptPair(listener);
+        hash<auto> foreign = acceptPair(listener);
+        on_exit {
+            foreach hash<auto> p in ((p1, p2, foreign)) {
+                try { p.client.close(); } catch () {}
+                try { p.server.close(); } catch () {}
+            }
+        }
+
+        hash<string, bool> pre_captured = TestConnectionCount::clientEndpointSet((p1.client, p2.client));
+        assertEq(2, pre_captured.size());
+
+        hash<string, auto> connections = {
+            "k1": {"sock": p1.server},
+            "k2": {"sock": p2.server},
+            "fk": {"sock": foreign.server},
+        };
+
+        p1.server.close();
+        assertEq(1, TestConnectionCount::countMatchingConnections(connections, pre_captured),
+            "live 4-tuple matcher skips closed server-side entry");
+        assertEq(("k2",), TestConnectionCount::matchingConnectionKeys(connections, pre_captured));
+
+        p2.client.close();
+        assertEq(0, TestConnectionCount::countMatchingConnections(connections, (p2.client,)),
+            "closed client socket produces empty 4-tuple set without throwing");
+        assertEq(1, TestConnectionCount::countMatchingConnections(connections, pre_captured),
+            "pre-captured 4-tuple set still identifies k2 after client closes");
+
+        remove connections.k2;
+        assertEq(0, TestConnectionCount::countMatchingConnections(connections, pre_captured),
+            "removed own connection yields 0 with foreign still present");
+    }
+
+    socketObjectIdentityTest() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+
+        hash<auto> own = acceptPair(listener);
+        hash<auto> foreign = acceptPair(listener);
+        hash<auto> missing = acceptPair(listener);
+        on_exit {
+            foreach hash<auto> p in ((own, foreign, missing)) {
+                try { p.client.close(); } catch () {}
+                try { p.server.close(); } catch () {}
+            }
+        }
+
+        assertEq((), TestConnectionCount::matchingSocketKeys(NOTHING, (own.server,)));
+        assertEq(0, TestConnectionCount::countSocketObjects(NOTHING, (own.server,)));
+        assertEq(0, TestConnectionCount::countSocketObjects({}, (own.server,)));
+        assertEq(0, TestConnectionCount::countSocketObjects({"own": {"sock": own.server}}, ()));
+
+        hash<string, auto> connections = {
+            "own": {"sock": own.server},
+            "foreign": foreign.server,
+            "not-a-sock": {"sock": "nope"},
+        };
+
+        assertEq(1, TestConnectionCount::countSocketObjects(connections, (own.server,)),
+            "live own socket matched");
+        assertEq(("own",), TestConnectionCount::matchingSocketKeys(connections, (own.server,)));
+        assertEq(0, TestConnectionCount::countSocketObjects(connections, (missing.server,)),
+            "foreign socket does not match missing own socket");
+        assertEq(1, TestConnectionCount::countSocketObjects(connections, (own.server, missing.server)),
+            "missing own socket is not masked by foreign socket");
+
+        # Close own.server while retaining it in connections -> still detected by object identity
+        own.server.close();
+        assertFalse(own.server.isOpen(), "premise: own.server is closed");
+        assertEq(1, TestConnectionCount::countSocketObjects(connections, (own.server,)),
+            "closed-but-retained socket is still detected by countSocketObjects");
+        assertEq(("own",), TestConnectionCount::matchingSocketKeys(connections, (own.server,)));
+
+        # Remove own.server -> count drops to 0 even with foreign still present
+        remove connections.own;
+        assertEq(0, TestConnectionCount::countSocketObjects(connections, (own.server,)),
+            "removed socket returns 0");
+        assertEq(1, TestConnectionCount::countSocketObjects(connections, (foreign.server,)),
+            "premise: foreign socket remains present");
+
+        # Server-owned alias (qore#7338): stored alias matches original Socket, including after close()
+        hash<auto> aliased = acceptPair(listener);
+        on_exit {
+            try { aliased.client.close(); } catch () {}
+            try { aliased.server.close(); } catch () {}
+        }
+        assertTrue(aliased.server.setServerOwned(), "premise: socket marked server-owned");
+        Socket alias_sock = aliased.server.getServerAlias();
+        assertTrue(alias_sock.isServerAlias(), "premise: alias_sock is a server alias");
+        assertTrue(alias_sock !== aliased.server, "premise: alias is a distinct wrapper object");
+        hash<string, auto> alias_map = {"a": {"sock": alias_sock}, "f": {"sock": foreign.server}};
+        assertEq(1, TestConnectionCount::countSocketObjects(alias_map, (aliased.server,)),
+            "server alias matches original accepted socket");
+        alias_sock.close();
+        assertFalse(aliased.server.isOpen(), "premise: aliased socket is closed");
+        assertEq(1, TestConnectionCount::countSocketObjects(alias_map, (aliased.server,)),
+            "closed-but-retained server alias still matches original socket");
+        remove alias_map.a;
+        assertEq(0, TestConnectionCount::countSocketObjects(alias_map, (aliased.server,)),
+            "removed server alias returns 0");
+    }
+
+    acceptMatchingTest() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        on_exit listener.close();
+        int port = listener.getSocketInfo(False).port;
+
+        # Connect an unrelated stray client ahead of the intended client
+        Socket stray();
+        stray.connect("127.0.0.1:" + port, HangGuard);
+        on_exit try { stray.close(); } catch () {}
+
+        Socket own();
+        own.connect("127.0.0.1:" + port, HangGuard);
+        on_exit try { own.close(); } catch () {}
+
+        Socket accepted = TestConnectionCount::acceptMatching(listener, own, HangGuard);
+        on_exit try { accepted.close(); } catch () {}
+
+        assertEq(
+            TestConnectionCount::connectionKey(own.getSocketInfo(False), own.getPeerInfo(False)),
+            TestConnectionCount::connectionKey(accepted.getPeerInfo(False), accepted.getSocketInfo(False)),
+            "acceptMatching returned the intended client's server socket, not stray's"
+        );
+
+        # Verify stray's server-side socket was closed by acceptMatching
+        bool stray_closed = False;
+        try {
+            *binary b = stray.recvBinary(1, HangGuard);
+            stray_closed = !exists b;
+        } catch (hash<ExceptionInfo> ex) {
+            stray_closed = ex.err == "SOCKET-CLOSED";
+        }
+        assertTrue(stray_closed, "unrelated stray socket was closed by acceptMatching");
+
+        # Unconnected client raises TEST-ACCEPT-ERROR
+        Socket unconnected();
+        assertThrows("TEST-ACCEPT-ERROR", \TestConnectionCount::acceptMatching(), (listener, unconnected, 100ms));
+    }
+
+    nonSocketEntriesTest() {
+        Socket closed();
+        assertEq({}, TestConnectionCount::clientEndpointSet((closed,)));
+        assertEq((), TestConnectionCount::matchingConnectionKeys(NOTHING, {}));
+        assertEq(0, TestConnectionCount::countMatchingConnections(NOTHING, (closed,)));
+        assertEq(0, TestConnectionCount::countMatchingConnections(NOTHING, {"127.0.0.1:9999->127.0.0.1:80": True}));
+        assertEq((), TestConnectionCount::matchingConnectionKeys({}, {}));
+        assertEq(0, TestConnectionCount::countMatchingConnections({}, (closed,)));
+
+        hash<string, bool> endpoints = {"127.0.0.1:9999->127.0.0.1:80": True};
+        hash<string, auto> weird = {
+            "empty": {},
+            "not-a-socket": {"sock": "nope"},
+            "scalar": 42,
+            "nothing": NOTHING,
+        };
+        assertEq((), TestConnectionCount::matchingConnectionKeys(weird, endpoints));
+        assertEq(0, TestConnectionCount::countMatchingConnections(weird, endpoints));
+    }
+
+    ownIdsTest() {
+        assertEq((), TestConnectionCount::filterOwnIds(NOTHING, ("a",)));
+        assertEq(0, TestConnectionCount::countOwnIds(NOTHING, ("a",)));
+        assertEq((), TestConnectionCount::filterOwnIds(("f1", "f2"), {}));
+        assertEq(0, TestConnectionCount::countOwnIds(("f1", "f2"), ()));
+
+        list<string> active = ("f1", "own-1", "f2", "own-2");
+        hash<string, bool> own_set = {"own-1": True, "own-2": True};
+        assertEq(("own-1", "own-2"), TestConnectionCount::filterOwnIds(active, own_set));
+        assertEq(2, TestConnectionCount::countOwnIds(active, own_set));
+        assertEq(("own-1", "own-2"), TestConnectionCount::filterOwnIds(active, ("own-1", "own-2")));
+        assertEq(2, TestConnectionCount::countOwnIds(active, ("own-1", "own-2")));
+
+        assertEq(("own-1",), TestConnectionCount::filterOwnIds(active, ("own-1", "own-missing")));
+        assertEq(1, TestConnectionCount::countOwnIds(active, ("own-1", "own-missing")));
+        assertEq((), TestConnectionCount::filterOwnIds(active, ("own-missing",)));
+        assertEq(0, TestConnectionCount::countOwnIds(active, ("own-missing",)));
+
+        assertEq(("own-2",), TestConnectionCount::filterOwnIds(active, "own-2"));
+        assertEq(1, TestConnectionCount::countOwnIds(active, "own-2"));
+        assertEq((), TestConnectionCount::filterOwnIds(active, "own-missing"));
+        assertEq(0, TestConnectionCount::countOwnIds(active, "own-missing"));
+        assertEq((), TestConnectionCount::filterOwnIds(NOTHING, "own-1"));
+        assertEq(0, TestConnectionCount::countOwnIds(NOTHING, "own-1"));
+    }
+
+    foreignAcceptTest() {
+        Socket listener();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        int port = listener.getSocketInfo(False).port;
+        # Keep a different process's TCP connection open until the server rejects it.
+        string interpreter = replace(TestInterpreter::qore_interpreter(), "'", "'\\''");
+        Counter done(1);
+        int rc = -1;
+        background sub () {
+            on_exit done.dec();
+            backquote(sprintf("'%s' -e 'Socket s(); s.connect(\"127.0.0.1:%d\", 10s); "
+                + "try { s.recv(1, 10s); exit(1); } catch (hash<ExceptionInfo> ex) { "
+                + "if (ex.err != \"SOCKET-CLOSED\") { rethrow; } }'", interpreter, port), \rc);
+        }();
+        on_exit {
+            listener.close();
+            done.waitForZero(20s);
+        }
+        assertTrue(listener.isDataAvailable(HangGuard), "foreign connection queued first");
+        Socket client();
+        on_exit client.close();
+        client.connect("127.0.0.1:" + port, HangGuard);
+        Socket accepted = TestConnectionCount::acceptOwn(listener, HangGuard);
+        on_exit accepted.close();
+        assertEq(client.getSocketInfo(False).port, accepted.getPeerInfo(False).port, "accepted our client");
+        done.waitForZero(HangGuard);
+        assertEq(0, rc, "foreign client observed EOF");
+    }
+
+    closedBeforeAcceptTest() {
+        Socket listener();
+        on_exit listener.close();
+        listener.bind("127.0.0.1:0");
+        listener.listen();
+        Socket client();
+        client.connect("127.0.0.1:" + listener.getSocketInfo(False).port, HangGuard);
+        Socket accepted = TestConnectionCount::acceptMatching(listener, client, HangGuard);
+        on_exit accepted.close();
+        client.close();
+        assertTrue(TestConnectionCount::rejectForeign(accepted));
+        assertFalse(accepted.isOpen());
+    }
+
+    loopbackAddressTest() {
+        string node = TestConnectionCount::loopbackAddress();
+        if (PlatformOS == "Linux") {
+            assertFalse(node =~ /^127\.0\./, "avoid the shared localhost range");
+        } else {
+            assertEq("127.0.0.1", node);
+        }
+        Socket listener();
+        on_exit listener.close();
+        listener.bindINET(node, 0, True);
+        listener.listen();
+        Socket client();
+        on_exit client.close();
+        client.connect(node + ":" + listener.getSocketInfo(False).port, HangGuard);
+        Socket accepted = TestConnectionCount::acceptMatching(listener, client, HangGuard);
+        on_exit accepted.close();
+        assertEq(node, accepted.getSocketInfo(False).address);
+    }
+
+    makeTokenTest() {
+        string t1 = TestConnectionCount::makeToken();
+        string t2 = TestConnectionCount::makeToken();
+        assertTrue(t1.val());
+        assertNeq(t1, t2);
+        assertEq(TestConnectionCount::TokenHeader.lwr(), TestConnectionCount::TokenHeaderLower);
+    }
+}

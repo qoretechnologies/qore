@@ -39,6 +39,8 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         const ConstructorOptions = {
             "datasource": <DataProviderOptionInfo>{
                 "display_name": "Datasource",
+                # a connection string holds the password of the database (qore#9297)
+                "sensitive": True,
                 "short_desc": "The datasource connection string to use (or an 'AbstractDatasource' object)",
                 "type": (
                     AbstractDataProviderType::get(StringType),
@@ -407,13 +409,31 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         @ref Qore::SQL::DatasourceCreatorProof "DatasourceCreatorProof" that the host created beforehand (see
         @ref sandbox_raw_datasource_host_duties)
 
-        @param datasource_lookup the lookup, with the signature <tt>AbstractDatasource sub (string name)</tt>
+        The lookup chooses the datasource that every caller, the host included, gets for a name, and so where the
+        caller's data goes: it is set or removed only by code that may take the connection of an object that it does
+        not own (see @ref SqlUtil::sqlutil_check_connection_callback_registration()
+        "sqlutil_check_connection_callback_registration()"), and getDatasource() and getTable() do not call a lookup
+        whose code is restricted (\c PERMISSION-DENIED; see @ref SqlUtil::sqlutil_check_connection_callback_code()
+        "sqlutil_check_connection_callback_code()") (since DbDataProvider 2.8)
+
+        @param datasource_lookup the lookup, with the signature <tt>AbstractDatasource sub (string name)</tt>, or
+        @ref nothing to remove it (since DbDataProvider 2.8)
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, or a
+        sandbox governs it and the lookup is the code of a sandboxed %Program; or the calling code may not take the
+        connection of an object that it does not own (code restricted from external information or from database
+        access, with or without a sandbox, code of a tenant or of a sandbox of tenant isolation; since DbDataProvider
+        2.8)
     */
-    static setDatasourceLookup(code datasource_lookup) [dom=PROCESS_CONTROL] {
+    static setDatasourceLookup(*code datasource_lookup) [dom=PROCESS_CONTROL] {
         # the lookup is process-wide and gives every caller's datasources (qore#6747); code that a trusted (governed)
         # sandbox governs sets only one with no code or provenance of a sandbox (qore#7838)
         DataProvider::checkSharedRegistrationOf("DbDataProvider configuration", "datasource lookup", "",
-            datasource_lookup);
+            datasource_lookup, !exists datasource_lookup);
+        # it chooses the datasources of every caller: only for code that may take the connection of an object that it
+        # does not own (qore#9385)
+        SqlUtil::sqlutil_check_connection_callback_registration("DbDataProvider configuration", "datasource lookup",
+            !exists datasource_lookup);
         DbDataProviderBase::datasource_lookup = datasource_lookup;
     }
 
@@ -443,11 +463,31 @@ public class DbDataProviderBase inherits AbstractDataProvider {
 
         @param table_lookup the lookup, with the signature
         <tt>AbstractTable sub (auto datasource, string table)</tt>, where \a datasource is the datasource name or the
-        @ref Qore::SQL::AbstractDatasource "AbstractDatasource" given to getTable()
+        @ref Qore::SQL::AbstractDatasource "AbstractDatasource" given to getTable(), or @ref nothing to remove it
+        (since DbDataProvider 2.8)
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, or a
+        sandbox governs it and the lookup is the code of a sandboxed %Program; or the calling code may not take the
+        connection of an object that it does not own (code restricted from external information, with or without a
+        sandbox, code restricted from database access, code of a tenant or of a sandbox of tenant isolation; see
+        @ref SqlUtil::sqlutil_check_connection_callback_registration()
+        "sqlutil_check_connection_callback_registration()"; since DbDataProvider 2.8): the lookup is called with the
+        datasources of every caller
+
+        @note getTable() does not call a lookup whose code is restricted (\c PERMISSION-DENIED; see
+        @ref SqlUtil::sqlutil_check_connection_callback_code() "sqlutil_check_connection_callback_code()"; since
+        DbDataProvider 2.8): getTable(AbstractDatasource, string) would give it the caller's datasource, and
+        getTable(string, string), which gives it only the names, would let it choose the table, and so the connection,
+        that the caller gets
     */
-    static setTableLookup(code table_lookup) [dom=PROCESS_CONTROL] {
+    static setTableLookup(*code table_lookup) [dom=PROCESS_CONTROL] {
         # the lookup is process-wide and gives every caller's tables (qore#6747, qore#7838)
-        DataProvider::checkSharedRegistrationOf("DbDataProvider configuration", "table lookup", "", table_lookup);
+        DataProvider::checkSharedRegistrationOf("DbDataProvider configuration", "table lookup", "", table_lookup,
+            !exists table_lookup);
+        # it is called with the datasources that every caller gives getTable(): only for code that may take the
+        # connection of an object that it does not own (qore#9385)
+        SqlUtil::sqlutil_check_connection_callback_registration("DbDataProvider configuration", "table lookup",
+            !exists table_lookup);
         DbDataProviderBase::table_lookup = table_lookup;
     }
 
@@ -467,8 +507,12 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         allowed, and the datasource that the lookup returns is checked when it opens (see setDatasourceLookup())
     */
     static AbstractDatasource getDatasource(string ds_string) {
-        if (datasource_lookup && (ds_string !~ /:/)) {
-            return DbDataProviderBase::datasource_lookup(ds_string);
+        # read once: the lookup that is checked is the one that is called (qore#9385)
+        *code lookup = datasource_lookup;
+        if (lookup && (ds_string !~ /:/)) {
+            # the lookup chooses the caller's datasource: never if its code is restricted (qore#9385)
+            SqlUtil::sqlutil_check_connection_callback_code(lookup, "DbDataProvider datasource lookup");
+            return lookup(ds_string);
         }
         # a connection string opens a connection of its own: code restricted from the DATABASE domain uses only the
         # datasources that the host provides, also through other module code, a closure or a callback (qorus#856,
@@ -488,8 +532,13 @@ public class DbDataProviderBase inherits AbstractDataProvider {
 
     #! Returns an AbstractTable object from the given datasource and table strings
     static AbstractTable getTable(string ds_string, string table_string) {
-        if (table_lookup && (ds_string !~ /:/)) {
-            return DbDataProviderBase::table_lookup(ds_string, table_string);
+        # read once: the lookup that is checked is the one that is called (qore#9385)
+        *code lookup = table_lookup;
+        if (lookup && (ds_string !~ /:/)) {
+            # the lookup gets only the names, but chooses the table, and so the connection, that the caller gets: never
+            # if its code is restricted (qore#9385)
+            SqlUtil::sqlutil_check_connection_callback_code(lookup, "DbDataProvider table lookup");
+            return lookup(ds_string, table_string);
         }
         AbstractDatasource ds = DbDataProvider::getDatasource(ds_string);
         return AbstractTable::getTable(ds, table_string);
@@ -497,8 +546,12 @@ public class DbDataProviderBase inherits AbstractDataProvider {
 
     #! Returns an AbstractTable object from the given datasource and table arguments
     static AbstractTable getTable(AbstractDatasource ds, string table_string) {
-        if (table_lookup) {
-            return DbDataProviderBase::table_lookup(ds, table_string);
+        # read once: the lookup that is checked is the one that is called (qore#9385)
+        *code lookup = table_lookup;
+        if (lookup) {
+            # the lookup gets the caller's datasource: never if its code is restricted (qore#9385)
+            SqlUtil::sqlutil_check_connection_callback_code(lookup, "DbDataProvider table lookup");
+            return lookup(ds, table_string);
         }
         return AbstractTable::getTable(ds, table_string);
     }

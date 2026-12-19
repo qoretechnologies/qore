@@ -26,6 +26,8 @@ class ReflectionRuntimeTypedHashModesTest inherits QUnit::Test {
 
         const Expected = "a={id: 1, name: \"x\"} b={ts: 2.5} same=False\n"
             "outer={in: {n: 1}, k: \"v\"}\n"
+            "count=4\n"
+            "location=\"<builtin>\" -1\n"
             "assign=RUNTIME-TYPE-ERROR\n"
             "reference=RUNTIME-TYPE-ERROR\n"
             "unknown-member=INVALID-MEMBER\n"

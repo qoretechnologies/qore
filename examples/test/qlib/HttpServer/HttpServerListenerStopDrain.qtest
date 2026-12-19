@@ -42,12 +42,15 @@
 %requires Mime
 %requires HttpServerUtil
 %requires AsyncSocketIo
+%requires ../../TestConnectionCount.qm
 %requires HttpServerAsyncIo
 %requires HttpServer
 %requires HttpClientIo
 %requires WebSocketUtil
 %requires WebSocketHandler
 %requires ../../TestCertificates.qm
+
+%include PeerCountController.qc
 
 %exec-class HttpServerListenerStopDrainTest
 
@@ -243,7 +246,12 @@ class HoldServer inherits HttpServer {
         HoldTarget hold;
     }
 
-    constructor(hash<HttpServerOptionInfo> opts) : HttpServer(opts) {
+    constructor(hash<HttpServerOptionInfo> opts, bool count_clients = False) : HttpServer(opts) {
+        if (count_clients) {
+            asyncIo.stop();
+            asyncIo = new PeerCountController(opts.logger, {"quic_drain_timeout": opts.drain_timeout});
+            asyncIo.start();
+        }
         hold = new HoldTarget(asyncTarget);
         asyncTarget = hold;
     }
@@ -468,7 +476,7 @@ class HttpServerListenerStopDrainTest inherits QUnit::Test {
         if (max_handler_threads) {
             opts.max_handler_threads = max_handler_threads;
         }
-        HoldServer srv(opts);
+        HoldServer srv(opts, exists ws);
         if (ws) {
             srv.setHandler("ws", "^ws", NOTHING, ws);
         }
@@ -1376,7 +1384,9 @@ class HttpServerListenerStopDrainTest inherits QUnit::Test {
         # the connection is counted with its listener when the stop starts
         int count_at_stop = -1;
         ev.stopping_action = sub () {
-            count_at_stop = srv.getHttpAsyncIo().getListenerConnectionCount(ev.listeners{s.li.id});
+            HttpListener listener = ev.listeners{s.li.id};
+            count_at_stop = cast<PeerCountController>(srv.getHttpAsyncIo()).countClient(listener, sock,
+                listener.getHandlerView());
         };
         Counter stop_done = stopListener(srv, s.li.id, ev);
         assertEq(0, stop_done.waitForZero(HangTimeout), "the stop returns");

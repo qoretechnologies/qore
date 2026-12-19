@@ -232,6 +232,12 @@ DLLLOCAL bool qore_jit_deopt_requested();
 */
 DLLLOCAL bool qore_jit_take_guard_deopt();
 
+//! raises AOT-BODY-ERROR for a call of a variant loaded from an AOT image whose native code requested a deoptimization
+/** the variant has no statements that the AST interpreter could run in place of its native code, so the call cannot
+    complete (qore#9381)
+*/
+DLLLOCAL void qore_raise_aot_no_deopt_body(const char* name, ExceptionSink* xsink);
+
 //! Makes the function exit event of a native frame that returns, if it was running when a debugger attached
 /** Called by the C++ code that native code returns into after qore_jit_deopt_requested() returned true, while the
     frame is the top of the call stack (issue #6602); the debugger gets a copy of the result \a val and cannot change
@@ -857,6 +863,25 @@ DLLLOCAL BatchCalleeReturnKind qore_ir_get_fast_entry_return_kind(
 DLLLOCAL bool qore_jit_budget_check_sizes(const std::vector<uint64_t>& sizes, int opt_level, uint64_t budget,
     uint64_t& effective, bool& in_range);
 
+//! A call-reference adapter defined by a batch module (qore#5725): the fields of a QoreJITCallRefEntry but its
+//! standard entry, which QoreJIT::publishCallRefEntry() gives it
+struct QoreJITCallRefAdapter {
+    //! the adapter (QoreJITCallRefEntry::fn_t)
+    void* fn = nullptr;
+    //! the number of parameters
+    uint8_t nparams = 0;
+    //! the kind of the value that the adapter returns (BatchCalleeReturnKind)
+    uint8_t ret_kind = 0;
+    //! see QoreJITCallRefEntry::context_free_body
+    bool context_free_body = false;
+    //! see QoreJITCallRefEntry::refuses_given_args
+    bool refuses_given_args = false;
+    //! see QoreJITCallRefEntry::real_ref_params
+    uint16_t real_ref_params = 0;
+    //! the kind of each parameter (BatchCalleeParamKind)
+    uint8_t kinds[15] = {};
+};
+
 class QoreJIT {
 public:
     enum class DeoptPolicy {
@@ -1179,13 +1204,13 @@ public:
     //! For tests: waits for and takes the compilation mutex, as a compilation does
     /** Release it with releaseCompileLock()
     */
-    void lockCompileForTest() {
+    DLLLOCAL void lockCompileForTest() {
         compile_mutex.lock();
         setHoldsCompileLock(true);
     }
 
     //! For tests: starts the background compilation thread
-    bool startBackgroundCompilerForTest() {
+    DLLLOCAL bool startBackgroundCompilerForTest() {
         return startBackgroundThread();
     }
 
@@ -1359,6 +1384,18 @@ private:
     std::unordered_set<std::string> defined_batch_symbols;
     //! The ABI of each defined fast entry; a later batch can only call one whose ABI matches its own analysis
     std::unordered_map<std::string, std::string> defined_fast_entry_abi;
+    //! The call-reference adapters defined by batch modules added to the JIT, by their symbols (qore#5725), which
+    //! publishCallRefEntry() publishes on their variants with the standard entries installed for them; removed with
+    //! the unit that defines the adapter
+    std::unordered_map<std::string, QoreJITCallRefAdapter> callref_adapters;
+
+    //! Publishes the call-reference entry of a batch callee whose native code \a fn has just been installed, if a
+    //! batch module defined its adapter (qore#5725)
+    /** @param uvb the callee's variant
+        @param fn the standard entry installed as the variant's native code
+        @param callee_name the name of the callee's standard entry
+    */
+    void publishCallRefEntry(const UserVariantBase* uvb, JitFunctionPtr fn, const std::string& callee_name);
 
     //! A module added to the JIT: removing its tracker removes its symbols and frees its code (qore#5772)
     struct CodeUnit {

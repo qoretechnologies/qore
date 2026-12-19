@@ -40,6 +40,8 @@
 #include "qore/intern/QoreThreadList.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/LocalVar.h"
+#include "qore/intern/qore_string_private.h"
+#include "qore/intern/QoreIoClassesOps.h"
 #include "qore/intern/QoreLibIntern.h"
 #include "qore/intern/qore_program_private.h"
 #include "qore/intern/qore_aot_deps.h"
@@ -806,9 +808,9 @@ void qore_program_private::clearRemainingPrograms() {
             QoreAutoRWReadLocker al(&lck_programMap);
             for (QoreProgram* i : qore_program_set) {
                 // a Program without references is skipped: no reference can be taken to it; it has been cleared if
-                // its last reference was released with an exception sink (see clear()), and it is freed by the code
-                // that holds it otherwise; its references cannot drop to zero meanwhile, as that needs the write lock
-                // (see derefUnregister())
+                // its last reference was released with an exception sink (see clear()), and otherwise it is never
+                // cleared: its namespaces keep it allocated (see QoreProgram::deref(), qore#8902); its references
+                // cannot drop to zero meanwhile, as that needs the write lock (see derefUnregister())
                 qore_program_id_t id = i->priv->programId;
                 if (id > last_id && i->reference_count() > 0 && (!p || id < p->priv->programId)) {
                     p = i;
@@ -891,7 +893,30 @@ size_t qore_program_private::dbgGetLiveProgramCount() {
 }
 #endif
 
+void qore_queue_private::fixupOutputAfterFork() {
+    // No queue code calls fork under the lock. A busy copy can contain a partially linked list or a
+    // partially updated error. Abandon only that child snapshot, without traversing it (or calling hooks).
+    if (l.trylock()) {
+        new (this) qore_queue_private();
+        setLenIntern(Queue_Deleted);
+        return;
+    }
+    l.unlock();
+    // A reader may have been sleeping on an otherwise consistent queue when the parent forked.
+    qore_condition_ops(read_cond).reinitAfterFork();
+    qore_condition_ops(write_cond).reinitAfterFork();
+    read_waiting.store(0, std::memory_order_relaxed);
+    write_waiting.store(0, std::memory_order_relaxed);
+}
+
 void qore_program_private::fixupAfterFork(int tid, ThreadProgramData* tpd) {
+    // Captured output belongs to the parent. Reset the copied mutex for destruction, and repair the queue
+    // before the thread hub (which can share it) or the owner's Queue destructor can use its child copy.
+    if (Queue* queue = output_queue.load(std::memory_order_acquire)) {
+        inherited_output = true;
+        new (&output_lock) std::mutex();
+        qore_queue_private::get(*queue)->fixupOutputAfterFork();
+    }
     plock.reinitAfterFork(&ma_recursive);
     qore_condition_ops(pcond).reinitAfterFork();
     // a thread of the parent that created or destroyed a variant of the Program's code can have held it; the list
@@ -1315,6 +1340,11 @@ qore_program_private::qore_program_private(QoreProgram* n_pgm, const QoreParseOp
             }
         }
     }
+    // the namespaces refer to the Program (qore_root_ns_private::pgm, which the declarations in them read): they hold a
+    // dependency reference, so that the Program stays allocated until del() has destroyed them, also when its last
+    // reference is released without clearing it (QoreProgram::deref() without an exception sink; qore#8902)
+    assert(RootNS);
+    depRef();
     registerProgram();
     // the Program's ID is known now
     thread_hub = new ProgramThreadHub(programId);
@@ -1538,12 +1568,100 @@ void qore_program_private::registerProgram() {
     printd(5, "qore_program_private::registerProgram() this: %p pgm: %p, pgmid: " QLLD "\n", this, pgm, (int64)programId);
 }
 
+bool qore_program_private::setOutput(QoreProgram* caller, Queue* queue, ExceptionSink* xsink) {
+    if (!caller || caller == pgm || creator_ids.empty() || creator_ids.front() != caller->getProgramId()
+            || qore_get_calling_program() == pgm) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "only the Program that created this Program can set its output");
+        return false;
+    }
+    if (queue->getMax() >= 0) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "the output queue must be unbounded");
+        return false;
+    }
+    Queue* expected = nullptr;
+    if (!output_queue.compare_exchange_strong(expected, queue)) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "the Program already has an output destination");
+        return false;
+    }
+    return true;
+}
+
+bool qore_program_private::checkInheritedOutput(size_t len, ExceptionSink* xsink) const {
+    if (!inherited_output) {
+        return false;
+    }
+    if (len && !*xsink) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "a forked child cannot write to its parent's output queue");
+    }
+    return true;
+}
+
+bool qore_program_inherited_output(int fd, size_t len, ExceptionSink* xsink) {
+    if (!xsink || (fd != 1 && fd != 2)) {
+        return false;
+    }
+    QoreProgram* caller = qore_get_calling_program();
+    return caller && qore_program_private::get(*caller)->checkInheritedOutput(len, xsink);
+}
+
+bool qore_program_private::writeOutput(int fd, const void* data, size_t len, ExceptionSink* xsink) {
+    Queue* queue = output_queue.load(std::memory_order_acquire);
+    if (!queue) {
+        return false;
+    }
+    if (!len || !data || *xsink || checkInheritedOutput(len, xsink)) {
+        return true;
+    }
+    // A slow consumer cannot block a writer holding a File lock. Limit both the allocation and the backlog.
+    if (len > 65536) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "a single output write exceeds 65536 bytes");
+        return true;
+    }
+    SimpleRefHolder<QoreStringNode> text(new QoreStringNode(static_cast<const char*>(data), len, QCS_UTF8));
+    if (!qore_string_encoding_valid(**text)) {
+        xsink->raiseException("PROGRAM-OUTPUT-ERROR", "expected UTF-8 output");
+        return true;
+    }
+    ReferenceHolder<QoreHashNode> msg(new QoreHashNode(autoTypeInfo), xsink);
+    msg->setKeyValue("program_id", static_cast<int64>(getProgramId()), xsink);
+    msg->setKeyValue("stream", new QoreStringNode(fd == 1 ? "stdout" : "stderr"), xsink);
+    msg->setKeyValue("text", text.release(), xsink);
+    if (!*xsink) {
+        std::lock_guard<std::mutex> lock(output_lock);
+        if (queue->size() >= 256) {
+            xsink->raiseException("PROGRAM-OUTPUT-ERROR", "the output queue has 256 or more pending messages");
+        } else {
+            // Do not expose the owner's queue error or fall back to a process descriptor.
+            ExceptionSink err;
+            if (qore_queue_ops(queue).tryPush(&err, msg.release(), true) != QoreQueue::QTP_PUSHED) {
+                err.clear();
+                xsink->raiseException("PROGRAM-OUTPUT-ERROR", "the output queue is unavailable");
+            }
+        }
+    }
+    return true;
+}
+
+bool qore_program_output(int fd, const void* data, size_t len, ExceptionSink* xsink) {
+    if (!xsink || (fd != 1 && fd != 2)) {
+        return false;
+    }
+    // A library's code serves the calling Program, including on its background threads.
+    QoreProgram* caller = qore_get_calling_program();
+    return caller && qore_program_private::get(*caller)->writeOutput(fd, data, len, xsink);
+}
+
 qore_program_private::~qore_program_private() {
     // each user variant of the Program's code holds a dependency reference to it until it unregisters
     assert(!user_variants);
+    // the namespaces hold a dependency reference until del() destroys them (qore#8902)
+    assert(!RootNS);
     // the old values of process-information variables emptied after the Program's data were released
     {
         ExceptionSink xsink;
+        if (Queue* queue = output_queue.exchange(nullptr)) {
+            queue->deref(&xsink);
+        }
         releaseParkedProcessInfo(&xsink);
         xsink.handleExceptions();
     }
@@ -1559,12 +1677,13 @@ qore_program_private::~qore_program_private() {
     }
     // wait till all debug calls are finished, no new calls possible as dpgm->removeProgram() set dpmg to NULL
     qore_counter_ops(debug_program_counter).waitForZero();
-    // a Program destroyed without being cleared still holds its sandbox managers
+    // the sandbox managers that the Program still holds (a Program is destroyed only once it has been cleared, as
+    // its namespaces keep it allocated until then; qore#8902)
     releaseSandboxManagers(nullptr);
     // and the pending classes scoped to it (qore#7703)
     qore_program_release_pending_classes(this);
     deleteAllBreakpoints();
-    // a hook that was not run (the Program was destroyed without being cleared) is never run
+    // a hook that was not run is never run
     qore_drop_exit_hooks(pgm);
     QoreAutoRWWriteLocker al(&qore_program_private::lck_programMap);
     qore_program_set_t::iterator i = qore_program_set.find(pgm);
@@ -1573,8 +1692,8 @@ qore_program_private::~qore_program_private() {
 #ifdef DEBUG
     dbgProgramDestroyed();
 #endif
-    // a Program left the registry when its last reference was released (see derefUnregister()), unless it is
-    // destroyed with references, as a Program that was never handed out can be
+    // a Program left the registry when its last reference was released (see derefUnregister()), as its namespaces
+    // keep it allocated until it has been cleared (qore#8902); the registry is checked all the same
     programid_to_program_map_t::iterator pi = programid_to_program_map.find(programId);
     if (pi != programid_to_program_map.end()) {
         assert(pi->second == pgm);
@@ -2825,17 +2944,31 @@ bool qore_program_private_base::libraryMayDefine(const char* name) const {
     return ns && qore_ns_private::getConstantList(ns).inList(name);
 }
 
+// true if the creator is the code of a user module, or a Program that such code created (qore#8703)
+static bool qore_program_created_by_module_code(const qore_program_private* cp) {
+    return cp->isModuleCreated() || cp->module_program.load(std::memory_order_acquire)
+        || cp->pwo.parse_options.load().hasAny(QoreParseOptions(PO_IN_MODULE));
+}
+
 void qore_program_private_base::setCreatorChain(const QoreProgram& creator) {
     assert(creator_ids.empty());
     // the creator chain: the creator first, then the Programs that created it
     creator_ids.reserve(creator.priv->creator_ids.size() + 1);
     creator_ids.push_back(creator.priv->getProgramId());
     creator_ids.insert(creator_ids.end(), creator.priv->creator_ids.begin(), creator.priv->creator_ids.end());
+    // a Program that the code of a user module creates, or that a Program of such code creates, is kept by the module
+    // for all of its callers (qore#8703)
+    module_created = qore_program_created_by_module_code(creator.priv);
 }
 
 void qore_program_private_base::addCreatorChain(const QoreProgram& creator) {
     // the chain of the parent is set when the child is created
     assert(!creator_ids.empty());
+    // a child of a Program that module code made with ProgramControl::createEvalProgram() is kept by the module as well
+    // (the parent, whose chain was set, is not the module's)
+    if (!module_created && qore_program_created_by_module_code(creator.priv)) {
+        module_created = true;
+    }
     qore_program_id_t creator_id = creator.priv->getProgramId();
     if (!isCreatedBy(creator_id)) {
         creator_ids.push_back(creator_id);
@@ -3626,10 +3759,28 @@ namespace {
     sees the values of the global and static class variables.
 
     The receiver of a closure is not visited: the closure holds it with a weak reference, so its reference count does
-    not count it.
+    not count it.  A pseudo-method call reference (\\l.size()) holds its value, which is visited
+    (qore_get_call_reference_scan_node(), as for the scan of recursive references; qore#8792).
+
+    The constants and the containers that they hold do not change while the objects are deleted: a constant is not an
+    lvalue, and an lvalue that takes a copy of a constant's list or hash shares it (its reference count is more than
+    one), so that a write to it copies it first; a destructor can therefore only add references to an object that
+    they hold, which its reference count shows.  The captured variables of the closures can change: a destructor can
+    move an object out of one into a variable, which leaves its reference count as it was.  The nodes that a captured
+    variable holds, directly or through other nodes, are therefore marked as changeable, and are deleted only while
+    no destructor has run since they were found (qore_program_private::deleteConstantOnlyObjects(), qore#8792).
 */
 class QoreConstantOnlyObjectFinder {
 public:
+    //! an object that only the constants hold
+    struct Found {
+        QoreObject* obj;
+        //! its reference count when it was found
+        int refs;
+        //! true if a captured variable holds it, directly or through other nodes (see the class)
+        bool changeable;
+    };
+
     //! visits the value of a constant, which holds one reference of it
     void visitConstant(QoreValue v) {
         visit(v, NoParent);
@@ -3637,25 +3788,32 @@ public:
 
     //! adds the objects that only the constants hold to \a objs, with their reference counts, in the order in which
     //! they were visited
-    void get(std::vector<std::pair<QoreObject*, int>>& objs) {
+    void get(std::vector<Found>& objs) {
         for (Node& n : nodes) {
             n.external = n.refs > n.held;
         }
-        // a node that an outside holder holds keeps the nodes that it holds; repeated until nothing changes, as an
-        // edge can lead to a node visited before its source
+        // a node that an outside holder holds keeps the nodes that it holds, and a changeable node makes the nodes
+        // that it holds changeable; repeated until nothing changes, as an edge can lead to a node visited before its
+        // source
         bool changed;
         do {
             changed = false;
             for (const std::pair<size_t, size_t>& e : edges) {
-                if (nodes[e.first].external && !nodes[e.second].external) {
-                    nodes[e.second].external = true;
+                Node& from = nodes[e.first];
+                Node& to = nodes[e.second];
+                if (from.external && !to.external) {
+                    to.external = true;
+                    changed = true;
+                }
+                if (from.changeable && !to.changeable) {
+                    to.changeable = true;
                     changed = true;
                 }
             }
         } while (changed);
         for (const Node& n : nodes) {
             if (n.obj && !n.external) {
-                objs.emplace_back(n.obj, n.refs);
+                objs.push_back({n.obj, n.refs, n.changeable});
             }
         }
     }
@@ -3672,6 +3830,8 @@ private:
         int held = 0;
         //! true if something other than the constants holds it, directly or through the nodes that hold it
         bool external = false;
+        //! true if a captured variable holds it, directly or through other nodes
+        bool changeable = false;
 
         Node(QoreObject* obj, int refs) : obj(obj), refs(refs) {
         }
@@ -3739,6 +3899,17 @@ private:
                 }
                 break;
             }
+            case NT_FUNCREF: {
+                // a call reference that holds a value: a pseudo-method call reference, or a callback bound to a
+                // sandbox (qore#8792)
+                const AbstractQoreNode* r = v.getInternalNode();
+                if (const AbstractQoreNode* held = qore_get_call_reference_scan_node(r)) {
+                    if (addRef(r, nullptr, r->reference_count(), parent, i)) {
+                        visit(const_cast<AbstractQoreNode*>(held), i);
+                    }
+                }
+                break;
+            }
             case NT_RUNTIME_CLOSURE: {
                 const QoreClosureBase* c = static_cast<const QoreClosureBase*>(n);
                 if (addRef(c, nullptr, c->reference_count(), parent, i)) {
@@ -3746,6 +3917,7 @@ private:
                         for (ClosureVarValue* cvv : *cvec) {
                             size_t ci;
                             if (addRef(cvv, nullptr, cvv->references.load(), i, ci)) {
+                                nodes[ci].changeable = true;
                                 visit(cvv->val.getValue(), ci);
                             }
                         }
@@ -3760,9 +3932,18 @@ private:
 };
 }
 
+#ifdef DEBUG
+//! the rounds of deleteConstantOnlyObjects() that found an object (qore_dbg_program_constant_only_rounds())
+static std::atomic<int64> dbg_constant_only_rounds{0};
+
+int64 qore_dbg_program_constant_only_rounds() {
+    return dbg_constant_only_rounds.load();
+}
+#endif
+
 bool qore_program_private::deleteConstantOnlyObjects(ExceptionSink* xsink) {
     // the objects with their reference counts when they were found
-    std::vector<std::pair<QoreObject*, int>> objs;
+    std::vector<QoreConstantOnlyObjectFinder::Found> objs;
     {
         // the values are visited without references, as in collectOwnedConstantObjects()
         std::vector<QoreValue> vals;
@@ -3777,23 +3958,33 @@ bool qore_program_private::deleteConstantOnlyObjects(ExceptionSink* xsink) {
         return false;
     }
     // the references are taken once nothing can fail; the constants hold the objects until then
-    for (const std::pair<QoreObject*, int>& i : objs) {
-        i.first->ref();
+    for (const QoreConstantOnlyObjectFinder::Found& i : objs) {
+        i.obj->ref();
     }
+#ifdef DEBUG
+    ++dbg_constant_only_rounds;
+#endif
+    // the destructors that the thread has started: while it is unchanged, no code has run since the objects were
+    // found, so the graph is as it was then
+    const uint64_t dtor_runs = qore_thread_destructor_runs();
     bool deleted = false;
-    for (const std::pair<QoreObject*, int>& i : objs) {
-        QoreObject* o = i.first;
+    for (const QoreConstantOnlyObjectFinder::Found& i : objs) {
+        QoreObject* o = i.obj;
         // the destructor of an object deleted before can have deleted it, or stored it somewhere else, such as in a
         // variable (one more reference than it had when it was found, besides the one taken above): it is left to the
-        // next call, which finds it again if only the constants still hold it
-        if (o->isCurrent() && o->reference_count() <= i.second + 1) {
+        // next call, which finds it again if only the constants still hold it; the count of an object that a
+        // captured variable holds does not tell it, as a destructor can move the object out of the variable: such an
+        // object is deleted only while no destructor of the call has run, which deletes all of them in one call when
+        // their deletions run no code (qore#8792)
+        if (o->isCurrent() && (i.changeable ? qore_thread_destructor_runs() == dtor_runs
+                : o->reference_count() <= i.refs + 1)) {
             o->doDelete(xsink);
             deleted = true;
         }
         o->deref(xsink);
     }
-    // the first object is always deleted, as no code runs before it: each call that finds an object deletes one,
-    // which is not found again
+    // the first object is always deleted, as no code runs before it: each call that finds an object deletes at least
+    // one, which is not found again
     return deleted;
 }
 
@@ -5171,6 +5362,11 @@ void qore_program_private::del(ExceptionSink* xsink) {
         }
         delete rns;
     }
+    // no namespace refers to the Program any more: their dependency reference is released (see the constructor;
+    // qore#8902).  The caller holds another one, so this does not destroy the Program: a reference to it, which keeps
+    // its own dependency reference, or that dependency reference itself while clear() runs
+    assert(dc.reference_count() > 1);
+    depDeref();
 
     // delete all root code
     // method call can be repeated
@@ -6659,6 +6855,46 @@ QoreProgram::QoreProgram(QoreProgram* pgm, const QoreParseOptions& po, bool ec, 
     }
 }
 
+#ifdef DEBUG
+//! creates a child Program of \a parent with the given parse options, as Program::constructor() does for a Program
+//! that is not independent (with the parent's public code), but without a Program object, whose destruction would
+//! clear the Program; returns the Program with a reference for the caller, or nullptr if it could not be created
+/** For the embedding tests of Programs released without being cleared (qore#8902), which look it up with dlsym();
+    debug builds only.  The parent must be a Program that has not been deleted, and the caller must not run in a
+    Program (as an embedding application's thread), as there are no creator restrictions to apply.
+*/
+extern "C" DLLEXPORT QoreProgram* qore_dbg_new_child_program(QoreProgram* parent, int64 parse_options) {
+    assert(parent);
+    assert(!getProgram());
+    QoreParseOptions po(parse_options);
+    ExceptionSink xsink;
+    if (qore_program_private::checkSystemParseOptions(po, &xsink)) {
+        xsink.clear();
+        return nullptr;
+    }
+    QoreParseOptions parent_po = qore_program_private::readParseOptions(*parent);
+    if (qore_program_private::checkNewProgramModernOptions(parent, parent_po, po, &xsink,
+            "qore_dbg_new_child_program()")) {
+        xsink.clear();
+        return nullptr;
+    }
+    QoreProgram* pgm = new QoreProgram(parent, po, false, nullptr, &parent_po, &xsink);
+    if (xsink) {
+        qore_program_private::deleteFailedChild(pgm, &xsink);
+        xsink.clear();
+        return nullptr;
+    }
+    qore_program_private::get(*pgm)->deletable_decls.store(true, std::memory_order_release);
+    return pgm;
+}
+
+//! returns true if the Program with the given ID has not been destroyed (it is in the registry of live Programs);
+//! does not read the Program, so it can be called after qore_cleanup() (debug builds only)
+extern "C" DLLEXPORT bool qore_dbg_is_live_program(qore_program_id_t id) {
+    return qore_program_private::dbgIsLiveProgram(id);
+}
+#endif
+
 QoreThreadLock* qore_program_ops::getParseLockImpl(QoreProgram* b) {
     return &b->priv->plock;
 }
@@ -6678,8 +6914,10 @@ void QoreProgram::deref() {
     if (priv->derefUnregister()) {
         // the Program's own dependency reference is released, as clear() does, so that the Program is destroyed once
         // nothing refers to it (the user variants of its code, for example; qore#5822); its code is not deleted here,
-        // so a Program that was never cleared stays allocated with its code (its owner is expected to clear it first
-        // with waitForTerminationAndDeref())
+        // so a Program that was never cleared stays allocated with its code and its namespaces, whose dependency
+        // reference only the clearing of the Program releases (qore#8902; its owner is expected to make its final
+        // owning release with waitForTerminationAndDeref(ExceptionSink*), or with deref(ExceptionSink*) when the
+        // Program has stopped, instead of this method).  No code runs here, so no exception can be raised
         priv->depDeref();
     }
 }
@@ -7032,6 +7270,7 @@ void qore_program_private_base::describeParseOptions(const QoreParseOptions& po,
         {nullptr, PO_BROKEN_LIST_RANGE, "%broken-list-range"},
         {&QoreParseOptions::BROKEN_SOFT_TYPES, 0, "%broken-soft-types"},
         {&QoreParseOptions::BROKEN_AUTO_CAST, 0, "%broken-auto-cast"},
+        {&QoreParseOptions::BROKEN_GATE_INHERITANCE, 0, "%broken-gate-inheritance"},
         {&QoreParseOptions::NO_STRING_INDEX_CHAR, 0, "%no-string-index-char"},
         {&QoreParseOptions::NO_SUMMARIZE, 0, "%no-summarize"},
         {&QoreParseOptions::STREAMING_ANY, 0, "%streaming-any"},
@@ -9884,6 +10123,17 @@ bool qore_take_last_exit_hook(QoreProgram* pgm, QoreExitHook& hook) {
     return false;
 }
 
+//! Returns true if a hook of a Program, or of any Program, is registered
+static bool qore_has_exit_hook(QoreProgram* pgm) {
+    std::lock_guard<std::mutex> l(exit_hook_lock);
+    for (const QoreExitHook& hook : exit_hooks) {
+        if (!pgm || hook.pgm == pgm) {
+            return true;
+        }
+    }
+    return false;
+}
+
 //! Runs a hook taken from the registry and releases it
 void qore_run_exit_hook(QoreExitHook& hook) {
     ExceptionSink xsink;
@@ -9973,15 +10223,27 @@ bool qore_deregister_exit_hook(int64 id, ExceptionSink* xsink) {
 }
 
 void qore_run_exit_hooks(QoreProgram* pgm) {
+    // a thread that cannot register any more does not touch the hooks, which libc exit() can destroy (qore#8294)
+    if (q_thread_refused_at_exit()) {
+        return;
+    }
     // the hooks are taken one at a time, so that a hook that deletes a Program, or a Program deleted meanwhile by
     // another thread, runs that Program's hooks still registered when it is deleted, and none is run after it
     qore_close_exit_hooks(pgm);
+    if (!qore_has_exit_hook(pgm)) {
+        return;
+    }
+    // a hook runs in a Qore thread; a thread that is not one is registered before a hook is taken: its registration
+    // is refused once exit() has begun (qore#8294), and the hooks are then left as they are, not run, as the process
+    // is ending
+    QoreForeignThreadHelper qfth;
+    if (!qfth && !is_valid_qore_thread()) {
+        return;
+    }
     QoreExitHook hook;
     if (!qore_take_last_exit_hook(pgm, hook)) {
         return;
     }
-    // a hook runs in a Qore thread
-    QoreForeignThreadHelper qfth;
     do {
         qore_run_exit_hook(hook);
     } while (qore_take_last_exit_hook(pgm, hook));

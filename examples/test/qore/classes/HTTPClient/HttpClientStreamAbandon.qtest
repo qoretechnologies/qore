@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 
 %exec-class HttpClientStreamAbandonTest
@@ -91,6 +92,9 @@ class StallingServer {
             Socket s = listener.accept();
             if (quit) {
                 break;
+            }
+            if (TestConnectionCount::rejectForeign(s)) {
+                continue;
             }
             {
                 AutoLock al(m);

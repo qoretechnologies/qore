@@ -2500,6 +2500,15 @@ struct qore_socket_private : public QoreReferenceCounter {
     //! QoreSocketObject::dbgForceSslReadRefused()
     std::atomic<bool> dbg_force_ssl_read_refused{false};
 
+    //! Debug-only: the next accept() on the listening socket fails with this error before it takes a connection from
+    //! the queue (0 = none); one-shot, set with dbg_force_accept_error() (qore#9470)
+    std::atomic<int> dbg_accept_errno{0};
+
+    //! Debug-only: the number of connections accepted from the listening socket whose setup by an HTTP accept
+    //! operation fails next, as when the peer reset the connection right after it was accepted (qore#9470); set with
+    //! dbg_force_accept_setup_error()
+    std::atomic<int> dbg_accept_setup_failures{0};
+
     //! Debug-only: the next TLS write that can stage its ciphertext finds the socket buffer full, stages it, and the
     //! drain of the staged ciphertext then fails as when the peer reset the connection; one-shot, set with
     //! dbg_force_staged_write_failure()
@@ -4246,6 +4255,48 @@ public:
 #endif
     }
 
+    //! returns true if a failed accept() with error \a err consumed a connection that failed, for example one that
+    //! its peer reset or aborted while it was queued
+    /** The listening socket is in order after such an error: it is not a listener error, and the caller waits for the
+        next connection as after \c EAGAIN (qore#9470).
+    */
+    DLLLOCAL static bool accept_connection_aborted(int err) {
+        switch (err) {
+#ifdef ECONNABORTED
+            case ECONNABORTED:
+#endif
+#ifdef EPROTO
+            case EPROTO:
+#endif
+#ifdef __linux__
+            // Linux passes the network errors already pending on the new socket as errors of accept(), which are to be
+            // handled like EAGAIN (accept(2)); EOPNOTSUPP is not one of them here, as it is also the error for a
+            // listening socket that is not a stream socket
+#ifdef ENETDOWN
+            case ENETDOWN:
+#endif
+#ifdef ENOPROTOOPT
+            case ENOPROTOOPT:
+#endif
+#ifdef EHOSTDOWN
+            case EHOSTDOWN:
+#endif
+#ifdef ENONET
+            case ENONET:
+#endif
+#ifdef EHOSTUNREACH
+            case EHOSTUNREACH:
+#endif
+#ifdef ENETUNREACH
+            case ENETUNREACH:
+#endif
+#endif
+                return true;
+            default:
+                return false;
+        }
+    }
+
     DLLLOCAL int accept_intern(ExceptionSink* xsink, struct sockaddr *addr, socklen_t *size) {
         assert(xsink);
 
@@ -4256,15 +4307,25 @@ public:
         }
 
         while (true) {
-            int rc = qore_accept_nonblock(io_use.getDescriptor(), addr, size);
-            if (rc != QORE_INVALID_SOCKET) {
-                // the accepted socket is non-blocking, as every socket of the library is (see
-                // qore_socket_cloexec_nonblock()); the TLS handshake of an accepted socket is a non-blocking poll
-                // operation step, which handles SSL_ERROR_WANT_READ / SSL_ERROR_WANT_WRITE
-                return rc;
+            int err;
+#ifdef DEBUG
+            // test hook: this accept() fails with the given error, without taking a connection from the queue; the
+            // error is handled below as one that accept() returned
+            if (int dbg_err = dbg_accept_errno.exchange(0)) {
+                errno = dbg_err;
+                err = dbg_err;
+            } else
+#endif
+            {
+                int rc = qore_accept_nonblock(io_use.getDescriptor(), addr, size);
+                if (rc != QORE_INVALID_SOCKET) {
+                    // the accepted socket is non-blocking, as every socket of the library is (see
+                    // qore_socket_cloexec_nonblock()); the TLS handshake of an accepted socket is a non-blocking poll
+                    // operation step, which handles SSL_ERROR_WANT_READ / SSL_ERROR_WANT_WRITE
+                    return rc;
+                }
+                err = sock_get_error();
             }
-
-            int err = sock_get_error();
             if (err == EINTR) {
                 continue;
             }
@@ -4273,6 +4334,13 @@ public:
                     || err == EWOULDBLOCK
 #endif
                     ) {
+                return QSE_TIMEOUT;
+            }
+            // the peer of a queued connection reset or aborted it before it was accepted: accept() took the
+            // connection from the queue and failed, but the listening socket is in order (BSD and macOS report
+            // ECONNABORTED, some systems EPROTO); the caller waits for the next connection as after EAGAIN, and as
+            // the poll is level-triggered, a connection still queued is accepted at once (qore#9470)
+            if (accept_connection_aborted(err)) {
                 return QSE_TIMEOUT;
             }
 
@@ -7081,10 +7149,20 @@ DLLLOCAL extern std::atomic<void (*)()> qore_dbg_connect_in_resolve;
 */
 DLLLOCAL extern std::atomic<bool> qore_dbg_connect_fail_held_attempt;
 
+//! Debug builds: if not 0, the next connect() of a Happy Eyeballs attempt is not made and fails with this error; reset
+//! when it is used
+/** For the C++ unit tests of a connect() that fails with an error that no system returns for a TCP connection, such as
+    EAGAIN (qore#9342)
+*/
+DLLLOCAL extern std::atomic<int> qore_dbg_he_connect_errno;
+
 //! Debug builds: if set, called by a UNIX socket connection right before it gives the socket its descriptor
 /** For the C++ unit tests of a close of the socket by another thread at that point (qore#7156)
 */
 DLLLOCAL extern std::atomic<void (*)()> qore_dbg_unix_connect_before_adopt;
+
+//! Debug builds: the designated UNIX connect reports pending once on this thread (qore#7156)
+DLLLOCAL extern thread_local constinit const AbstractPollState* qore_dbg_unix_connect_pending;
 
 //! Debug builds: if set, called by the check of a UNIX socket connection with the descriptor that it uses
 /** For the C++ unit tests of a close of the socket by another thread while the check uses it (qore#7156)

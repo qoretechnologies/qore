@@ -32,6 +32,7 @@ thread), [thread-sandbox-inheritance.md](thread-sandbox-inheritance.md) (which t
 | Memory passed out of the sandbox | stays charged until it is freed | otherwise a sandbox gets around its limit by handing data to the host |
 | Memory that a trusted build allocates (`SandboxManager::createTrustedBuildCall()`) | charged to no caller; the caller's code that the build calls is charged to the caller | the shared state of every caller; charging the first caller would bill it for as long as the state lives (see `design/sandbox-provenance.md`) |
 | Nested memory limits | every ancestor with a limit is charged | as for time: an inner sandbox cannot use more than its caller was given |
+| Limits of a sandbox that sandboxed code creates (qore#9420) | capped at the code's own: a new manager (constructor, `copy()`, presets) starts with each missing or looser limit set to the cap, and a looser limit or none is refused with `SANDBOX-ACCESS-ERROR` | the enclosing limits hold anyway; the cap keeps the limits that a sandbox reports the ones that hold. The cap of each kind is the tightest of the call budgets of the thread (`QoreSandboxBudgetStack::tightenLimitCaps()`) and of the manager that the code's threads count against (`qore_sandbox_limit_caps()`); trusted code is not capped |
 
 ## Phase 1: wall-time limit and reason codes
 

@@ -30,6 +30,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires Logger
 %requires HttpServerUtil
 %requires AsyncSocketIo
@@ -146,7 +147,9 @@ class WebSocketSetupExceptionTest inherits QUnit::Test {
         HttpServer server(<HttpServerOptionInfo>{"logger": logger});
         on_exit server.stop();
         FailingSetupHandler handler({"logger": logger});
-        server.setDefaultHandler("ws", handler);
+        # Only the client below may set handler.cid or signal a setup failure.
+        string route = "/" + TestConnectionCount::makeToken();
+        server.setHandler("ws", route, NOTHING, handler);
         hash<HttpListenerOptionInfo> listener = <HttpListenerOptionInfo>{
             "node": "127.0.0.1",
             "service": 0,
@@ -161,9 +164,9 @@ class WebSocketSetupExceptionTest inherits QUnit::Test {
 
         hash<auto!> conn_opts;
         switch (protocol) {
-            case "h1": conn_opts = {"url": "ws://127.0.0.1:" + port}; break;
-            case "h2": conn_opts = {"url": "wss://127.0.0.1:" + port, "http_version": "2.0"}; break;
-            case "h3": conn_opts = {"url": "wss://127.0.0.1:" + port, "http3_mode": "required"}; break;
+            case "h1": conn_opts = {"url": "ws://127.0.0.1:" + port + route}; break;
+            case "h2": conn_opts = {"url": "wss://127.0.0.1:" + port + route, "http_version": "2.0"}; break;
+            case "h3": conn_opts = {"url": "wss://127.0.0.1:" + port + route, "http3_mode": "required"}; break;
         }
         WebSocketClient wsc(sub (*data msg) {}, conn_opts + {"ssl_verify_cert": False, "logger": logger});
         on_exit try { wsc.disconnect(); } catch () {}

@@ -1,61 +1,56 @@
 #!/usr/bin/env qore
 
 #
-# simple test programm to demonstrate the
+# simple test program to demonstrate the
 # creation of objects in qore
 #
 
 # by Wolfgang Ritzinger <aargon@rat.at>
 
-# here we make an out-of-line namespace declaration for namespace "dubist"
-namespace dubist;
-
-# here we make an out-of-line class declaration for class "pr" in namespace "dubist"
-class dubist::pr;
-
-string name = "dubist";
-
-# out-of-line definition: method intit() in class "pr" in namespace "dubist"
-dubist::pr::intit() {
-    print("name::pr::intit printn\n");
-}
-
-# out-of-line namespace declaration for namespace "eris"
-namespace eris;
-# out-of-line class declaration for class "pr" in namespace "eris"
-class eris::pr {
-    private {
-        string name;
+# two namespaces each declare a class named "pr"
+namespace dubist {
+    class pr {
+        intit() {
+            print("dubist::pr::intit printn\n");
+        }
     }
 }
 
-# out-of-line method definition, constructor for class "pr" in namespace "eris"
-eris::pr::constructor(string name = "") {
-    # self.name will be created as a member of class "pr"
-    if (name == "")
-        self.name = "eris(default)";
-    else
-        self.name = name;
-    printf("%s constructor\n", self.name);
+namespace eris {
+    class pr {
+        private {
+            string name;
+        }
+
+        constructor(string name = "") {
+            # self.name is the member of class "pr"
+            if (name == "") {
+                self.name = "eris(default)";
+            } else {
+                self.name = name;
+            }
+            printf("%s constructor\n", self.name);
+        }
+
+        intit() {
+            printf("%s::pr::intit printn\n", self.name);
+        }
+    }
 }
 
-eris::pr::intit() {
-    printf("%s::pr::intit printn\n", self.name);
-}
-
-printf("starting %s for '%s'\n", ENV{"_"}, ENV{"USER"});
+printf("starting %s\n", get_script_name());
 
 # instantiate class "pr" in namespace "dubist"
-auto pr = new dubist::pr();
+dubist::pr dpr();
 # call the "intit" method
-pr.intit();
+dpr.intit();
 
 # instantiate class "pr" in namespace "eris"
-pr = new eris::pr();
+eris::pr epr();
 # call the "intit" method
-pr.intit();
+epr.intit();
 
 # instantiate class "pr" in namespace "eris" and pass an argument to the constructor
-pr = new eris::pr("neiganaum");
+epr = new eris::pr("neiganaum");
 # call the "intit" method
-pr.intit();
+epr.intit();

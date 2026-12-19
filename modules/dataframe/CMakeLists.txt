@@ -254,6 +254,10 @@ list(APPEND MODULE_DOX_INPUT
     ${CMAKE_CURRENT_BINARY_DIR}/guide-dataframe_typed_examples.dox
     ${CMAKE_CURRENT_BINARY_DIR}/guide-dataframeapi.dox
 )
+set(QORE_DOXYGEN_IMAGES
+    "${CMAKE_SOURCE_DIR}/doxygen/arrow-logo.svg"
+    "${CMAKE_SOURCE_DIR}/doxygen/parquet-logo.svg"
+)
 qore_binary_module_qore(${df_module_name} "${VERSION}" "/${VERSION}")
 qore_install_qpp_metadata(${df_module_name} ${DF_QPP_META_SRC})
 

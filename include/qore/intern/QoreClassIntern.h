@@ -119,6 +119,14 @@ typedef std::map<std::string, QoreMethod*> hm_method_t;
 // forward reference to private class implementation
 class qore_class_private;
 
+//! the kinds of the gate methods of a class, which the subclasses of a class inherit (qore#9375)
+enum QoreGateKind : unsigned char {
+    QGK_METHOD_GATE = 0,            //!< methodGate()
+    QGK_MEMBER_GATE = 1,            //!< memberGate()
+    QGK_MEMBER_NOTIFICATION = 2,    //!< memberNotification()
+    QGK_NUM = 3,                    //!< the number of kinds
+};
+
 //! returns the methods of a method map in the order in which they were declared (issue #7169)
 /** The iteration order of the map itself is not defined: see qore_method_private::decl_seq
 */
@@ -1115,7 +1123,7 @@ public:
     }
 
     //! calls the check of the class for a variant with QCF_CONDITIONAL_ACCESS (qore#8285)
-    DLLLOCAL bool isCallableNow() const override;
+    DLLLOCAL bool isCallableNow(const QoreObject* self) const override;
     DLLLOCAL virtual QoreValue evalImpl(QoreObject* self, AbstractPrivateData* private_data, const QoreListNode* args,
             RuntimeConfig& rc, ExceptionSink* xsink) const override {
         return method(*qmethod, ptr, self, private_data, args, rc, xsink);
@@ -1149,7 +1157,7 @@ public:
     }
 
     //! calls the check of the class for a variant with QCF_CONDITIONAL_ACCESS (qore#8285)
-    DLLLOCAL bool isCallableNow() const override;
+    DLLLOCAL bool isCallableNow(const QoreObject* self) const override;
 
     DLLLOCAL virtual QoreValue evalMethod(QoreObject* self, CodeEvaluationHelper& ceh,
             ExceptionSink* xsink) const override {
@@ -1258,7 +1266,7 @@ public:
     }
 
     //! calls the check of the class for a variant with QCF_CONDITIONAL_ACCESS (qore#8285)
-    DLLLOCAL bool isCallableNow() const override;
+    DLLLOCAL bool isCallableNow(const QoreObject* self) const override;
 
     DLLLOCAL virtual bool evalConstructor(const QoreClass& thisclass, QoreObject* self, CodeEvaluationHelper& ceh, BCList* bcl, BCEAList* bceal, ExceptionSink* xsink) const override;
 
@@ -3419,7 +3427,7 @@ public:
     }
 
     // resolves classes, parses arguments, and attempts to find constructor variant
-    DLLLOCAL int parseInit(BCList* bcl, const char* classname);
+    DLLLOCAL int parseInit(const QoreClass& owner);
 };
 
 typedef std::vector<BCANode*> bcalist_t;
@@ -4550,6 +4558,9 @@ public:
     //! true if the class was declared with PO_ALLOW_BARE_REFS, so that a member is reached by its unscoped name in
     //! the class (issue #3286)
     bool parse_abr = false;
+    //! true if the class was declared with %broken-gate-inheritance: it does not inherit the user-defined gates of its
+    //! parent classes (qore#9375)
+    bool broken_gate_inheritance = false;
     qc_ref_map_t qcrefs;            // QoreClass pointers associated with this private object (besides cls); guarded by
                                     // dataLock()
 
@@ -4590,6 +4601,13 @@ public:
         * memberGate = nullptr,
         * memberNotification = nullptr;
 
+    //! the user-defined gates that the subclasses of the class inherit from its parent classes, by QoreGateKind
+    /** The gate of the first parent class in declaration order that has one for its subclasses (getInheritableGate()),
+        reached through a parent class that the class does not inherit with private:internal; set with the gates
+        that the class inherits itself (qore#9375)
+    */
+    const QoreMethod* parent_gates[QGK_NUM] = {nullptr, nullptr, nullptr};
+
     q_member_write_gate_t member_write_gate = nullptr;
     qore_classid_t member_write_gate_classid = 0;
 
@@ -4597,6 +4615,10 @@ public:
     /** see QoreClass::setVariantCallableCheck(); atomic, as a module can register it while searches run
     */
     std::atomic<q_external_variant_callable_t> variant_callable_check{nullptr};
+    //! the check of the variants with QCF_CONDITIONAL_ACCESS that gets the object of the call (qore#8566)
+    /** see QoreClass::setVariantCallableObjectCheck(); preferred to variant_callable_check when set
+    */
+    std::atomic<q_external_variant_callable_object_t> variant_callable_object_check{nullptr};
 
     //! set when the class declares or inherits a member whose value is held in external storage
     /** see QoreClass::addBuiltinMemberWithAccessors(); set before the class is published, so that member access
@@ -6084,7 +6106,8 @@ public:
     //! nullptr if it has none or if the Program that owns it has been deleted
     /** A Program destroys its namespaces only once no thread is in it (qore_program_private::del()), so nothing is
         taken here if the Program that owns the namespace is \a entered, which the caller is in already, or the
-        current Program, or if it has module lifetime; a namespace that no Program owns is not destroyed by the
+        current Program; a module Program still takes the runtime namespace lock (delUser() Phase 2 destroys its
+        root namespace before qore_release_module_program_pins() clears module lifetime). A namespace that no Program owns is not destroyed by the
         teardown of a Program (qore#8155).
 
         Called by the code that takes the read lock of the runtime namespace of the namespace's root namespace with
@@ -6112,7 +6135,7 @@ public:
                 && decl_ns.load(std::memory_order_acquire) == n) {
             return n;
         }
-        return enterNamespaceSlow(h, n);
+        return enterNamespaceSlow(h);
     }
 
     //! Returns true if \a p is \a entered, which the caller is in, or the current Program of the thread
@@ -6425,6 +6448,45 @@ public:
     //! imports the members of the parent class \a qc into the member map \a target of this class (the class's own,
     //! or the map in which its members are built again, see rebuildBuiltinMembers())
     DLLLOCAL void parseImportMembers(qore_class_private& qc, ClassAccess access, QoreMemberMap& target);
+
+    //! the name of the gate method of the kind
+    DLLLOCAL static const char* gateName(QoreGateKind kind) {
+        switch (kind) {
+            case QGK_METHOD_GATE: return "methodGate";
+            case QGK_MEMBER_GATE: return "memberGate";
+            case QGK_MEMBER_NOTIFICATION: return "memberNotification";
+            default: break;
+        }
+        assert(false);
+        return "";
+    }
+
+    //! the pointer to the gate method of the kind that the class uses (its own or an inherited one)
+    DLLLOCAL const QoreMethod*& gateRef(QoreGateKind kind) {
+        switch (kind) {
+            case QGK_METHOD_GATE: return methodGate;
+            case QGK_MEMBER_GATE: return memberGate;
+            default: break;
+        }
+        assert(kind == QGK_MEMBER_NOTIFICATION);
+        return memberNotification;
+    }
+
+    //! returns true if the class declares a gate method of the kind, also an abstract one or one not yet committed
+    DLLLOCAL bool parseHasOwnGate(QoreGateKind kind) const {
+        const char* gname = gateName(kind);
+        if (hm.find(gname) != hm.end()) {
+            return true;
+        }
+        AbstractReadGuard g(*this);
+        return ahm.find(gname) != ahm.end();
+    }
+
+    //! returns the user-defined gate method of the kind that the subclasses of the class inherit, if any (qore#9375)
+    /** The class's own gate, unless it is private:internal, otherwise the gate that its subclasses inherit from its
+        parent classes (\a parent_gates), as the method resolution of a subclass finds a method of the name
+    */
+    DLLLOCAL const QoreMethod* getInheritableGate(QoreGateKind kind) const;
 
     DLLLOCAL bool parseHasMemberGate() const {
         if (memberGate || hm.find("memberGate") != hm.end()) {
@@ -9810,10 +9872,9 @@ private:
     //! it; called with dataLock() held, it caches the Program
     DLLLOCAL bool lookupNamespaceOwnerLocked(qore_ns_private*& n, QoreProgram*& p, qore_program_id_t& id) const;
 
-    //! the part of enterNamespace() for a namespace \a n0 read by the caller that a Program owns that the caller is
-    //! not in: takes a reference to the runtime namespace lock of its root namespace and the read lock in \a h
-    DLLLOCAL QORE_INTERN_NOINLINE qore_ns_private* enterNamespaceSlow(QoreNamespaceEntry& h,
-            qore_ns_private* n0) const;
+    //! the part of enterNamespace() for a namespace that a Program owns that the caller is not in: takes a
+    //! reference to the runtime namespace lock of its root namespace and the read lock in \a h
+    DLLLOCAL QORE_INTERN_NOINLINE qore_ns_private* enterNamespaceSlow(QoreNamespaceEntry& h) const;
 
     friend class QoreSourceProgramHolder;
 };
@@ -10473,6 +10534,11 @@ public:
 
     // returns the lowest access code for all variants
     DLLLOCAL ClassAccess getAccess() const;
+
+    //! raises a parse error and returns -1 if the gate method would replace a final gate that its class inherits
+    /** (qore#9375)
+    */
+    DLLLOCAL int parseCheckFinalGate(const QoreProgramLocation& loc) const;
 
     // returns the lowest access code for all variants including uncommitted variants
     DLLLOCAL static ClassAccess getAccess(const QoreMethod& m) {

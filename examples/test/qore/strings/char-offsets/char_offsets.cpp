@@ -172,10 +172,61 @@ static void check_unicode_past_end() {
     }
 }
 
+// A negative character offset clamps to the first character, which an empty string lacks (#8917).
+static void check_utf8_offsets() {
+    auto check = [](const QoreString& str, qore_offset_t off, unsigned expected) {
+        ++checks;
+        unsigned cp = str.getUnicodePointFromUTF8(off);
+        if (cp != expected) {
+            fail("%s getUnicodePointFromUTF8(%lld): %lld expected %s", str.getEncoding()->getCode(),
+                off, cp, std::to_string(expected).c_str());
+        }
+    };
+
+    // The single-byte fallbacks clear the error flag even if the caller set it before the call.
+    for (const QoreEncoding* enc : {QCS_ISO_8859_1, QCS_USASCII}) {
+        QoreString str("ab\0cd", 5, enc);
+        check(str, 1, 'b');
+        check(str, -1, 'b');
+        check(str, 3, 0);
+
+        const char* name = enc->getCode();
+        // the public API sets the flag of a single-byte encoding
+        const char text[] = "abc";
+        bool invalid = true;
+        ++checks;
+        size_t n = enc->getLength(text, text + 3, invalid);
+        if (invalid || n != 3) {
+            fail("%s getLength(): %lld, invalid %lld, expected 3 and false%s", name, n, invalid, "");
+        }
+        invalid = true;
+        ++checks;
+        n = enc->getByteLen(text, text + 3, 2, invalid);
+        if (invalid || n != 2) {
+            fail("%s getByteLen(): %lld, invalid %lld, expected 2 and false%s", name, n, invalid, "");
+        }
+        invalid = true;
+        ++checks;
+        n = enc->getCharPos(text, text + 3, invalid);
+        if (invalid || n != 3) {
+            fail("%s getCharPos(): %lld, invalid %lld, expected 3 and false%s", name, n, invalid, "");
+        }
+    }
+
+    QoreString str("abcd", 4, QCS_UTF8);
+    check(str, -5, 'a');
+    // Keep known bytes after the terminator so decoding four bytes at offset zero fails deterministically.
+    str.terminate(0);
+    for (int off : {-2, -1, 0, 1}) {
+        check(str, off, 0);
+    }
+}
+
 int main() {
     qore_init(QL_MIT);
     check_concat();
     check_unicode_past_end();
+    check_utf8_offsets();
     qore_cleanup();
     printf("PASS: %d character offset checks\n", checks);
     return 0;

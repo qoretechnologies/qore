@@ -13,6 +13,7 @@
 #include <qore/QoreSandboxManager.h>
 #include "qore/intern/QoreNeverDestroyed.h"
 
+#include <atomic>
 #include <cassert>
 #include <cerrno>
 #include <cstring>
@@ -82,6 +83,13 @@ QoreValue f_dbg_atomic_file_set_open_hook(const QoreListNode* params, RuntimeCon
         old_cb->deref(xsink);
     }
     return QoreValue();
+}
+
+// the number of temporary files that commit() synced
+static std::atomic<int64> g_atomic_file_syncs{0};
+
+QoreValue f_dbg_atomic_file_get_sync_count(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    return g_atomic_file_syncs.load();
 }
 
 void df_atomic_file_clear_debug_hooks() {
@@ -251,10 +259,15 @@ int DataFrameAtomicFile::open(const std::string& path, ExceptionSink* xsink) {
     return 0;
 }
 
-int DataFrameAtomicFile::commit(ExceptionSink* xsink) {
+int DataFrameAtomicFile::commit(ExceptionSink* xsink, bool sync) {
     assert(fd != -1);
-    if (!tmp_name.empty() && ::fsync(fd)) {
-        return raiseError(xsink, "error writing file '%s'", errno);
+    if (sync && !tmp_name.empty()) {
+        if (::fsync(fd)) {
+            return raiseError(xsink, "error writing file '%s'", errno);
+        }
+#ifdef DEBUG
+        ++g_atomic_file_syncs;
+#endif
     }
     int rc = ::close(fd);
     fd = -1;

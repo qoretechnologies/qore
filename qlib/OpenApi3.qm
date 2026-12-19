@@ -65,6 +65,8 @@ module OpenApi3 {
 
     @section openapi3intro OpenApi3 Module Introduction
 
+    <img src="openapi-logo.svg" width="96" alt="OpenAPI logo"/>
+
     The %OpenApi3 module provides an <a href="https://swagger.io/">OpenApi 3 REST API validation API</a> to %Qore.
 
     The primary classes provided by this module:
@@ -206,6 +208,23 @@ hash<HttpHandlerResponseInfo> get(hash<auto> cx, *hash<auto> ah) {
     For a redirect (300, 301, 302, 303, 307 or 308), the generated response has a \c Location
     header and no body. An explicitly annotated HEAD response also has no body. Without \c \@status, POST uses 201, DELETE without \c \@return uses 204,
     and other operations use 200.
+
+    @par Error response body
+    Field lines under an \c \@error, in the syntax of \c \@return (<tt>- name (type): text</tt>, a leading
+    \c * for an optional type, indentation for the fields of a nested named hash and a trailing backslash to
+    continue a description), give the \c application/json body of that error. A type after the status, as in
+    <tt>\@error (409, hash<MyError>): text</tt>, names the body's type: with field lines, a named hash is
+    registered as a component schema, as for \c \@return; without them, the type is mapped as given. An
+    \c \@error without a type or field lines keeps the default body, an object with \c error and \c message
+    strings. A status's \c application/json body cannot be given both this way and with \c \@error_content,
+    which gives its other media types.
+    @verbatim
+    @error (409): the workspace cannot be entered yet (a browser gets an HTML page instead)
+    - error (string): the machine-readable code
+    - error_description (string): what happened, in words
+    @error (404, hash<NotFoundError>): no such workspace
+    - error (string): the machine-readable code
+    @endverbatim
 
     @par Error response content
     Use \c \@error_content after or before an \c \@error declaration to specify the schema of a
@@ -362,6 +381,9 @@ or a date, and a \c date-time string property of an object alternative a date
     @section openapi3_1_2 OpenApi3 v1.2
     - Generated OpenAPI specifications can describe each media type and body schema of an error response
       with \c \@error_content (<a href="https://github.com/qoretechnologies/qore/issues/9334">issue 9334</a>).
+    - The JSON body of an error response can be given with field lines and a type on its \c \@error in a
+      @ref openapi3_schema_block "schema block"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9074">issue 9074</a>).
 
     @section openapi3_1_1 OpenApi3 v1.1
     - a deserialized schema reads the files of its external references only if trusted code of the same process
@@ -8673,6 +8695,9 @@ public hashdecl SchemaBlockInfo {
     #! Explicit error content by status, then media type
     #! @since OpenApi3 1.2
     *hash<string, hash<auto>> error_content;
+    #! JSON error response bodies by status, from the type and field lines of an \@error
+    #! @since OpenApi3 1.2
+    *hash<string, hash<ReturnInfo>> error_bodies;
     #! Required permissions
     *list<string> perms;
     #! Since version
@@ -8748,6 +8773,10 @@ public class OpenApi3SchemaTokenizer {
         *list<hash<FieldInfo>> current_fields;
         int base_depth = 0;
         int params_base_depth = 0;
+        # the status of the \@error whose field lines follow, and the field lines given for it
+        *string error_code;
+        list<hash<FieldInfo>> error_fields = ();
+        int error_base_depth = 0;
 
         # Normalize line endings and split
         text =~ s/\r\n/\n/g;
@@ -8763,6 +8792,13 @@ public class OpenApi3SchemaTokenizer {
             # Calculate depth based on indentation (2 spaces = 1 level)
             int leading_spaces = line.length() - ltrim(line).length();
             int depth = leading_spaces / 2;
+
+            # an annotation ends the field lines of an @error
+            if (error_code && trimmed =~ /^@/ && trimmed !~ /^@error\s+/) {
+                flushErrorBody(\rv, error_code, \error_fields);
+                error_code = NOTHING;
+                state = "";
+            }
 
             # Check for annotation tokens
             if (trimmed =~ /^@summary\s+/) {
@@ -8823,14 +8859,36 @@ public class OpenApi3SchemaTokenizer {
                 continue;
             }
             if (trimmed =~ /^@error\s+/) {
+                flushErrorBody(\rv, error_code, \error_fields);
+                error_code = NOTHING;
                 string val = regex_subst(trimmed, "^@error\\s+", "");
                 if (!rv.errors) {
                     rv.errors = {};
                 }
-                # Parse error code and description: (404): description (flexible whitespace)
-                *list<string> parts = (val =~ x/\(\s*([0-9]+)\s*\)\s*:\s*(.*)$/);
-                if (parts && parts.size() >= 2) {
-                    rv.errors{parts[0]} = parts[1];
+                # Parse error code, optional body type and description: (404): description or
+                # (409, hash<MyError>): description (flexible whitespace)
+                *list<auto> parts = (val =~ x/\(\s*([0-9]+)\s*(,[^)]*)?\)\s*:\s*(.*)$/);
+                if (parts && parts.size() >= 3) {
+                    string code = parts[0];
+                    *string type_str;
+                    if (exists parts[1]) {
+                        type_str = trim(parts[1].substr(1));
+                        if (!type_str.val()) {
+                            throw "OPENAPI3-SCHEMA-ERROR", sprintf("@error (%s, type) has no type", code);
+                        }
+                    }
+                    # a status has one body: it cannot be declared again once it has one
+                    if (exists rv.error_bodies{code}) {
+                        throw "OPENAPI3-SCHEMA-ERROR", sprintf("@error %s is declared again after it has a body",
+                            code);
+                    }
+                    if (exists type_str) {
+                        rv.error_bodies{code} = <ReturnInfo>{"type_str": type_str};
+                    }
+                    error_code = code;
+                    error_base_depth = depth;
+                    state = "error";
+                    rv.errors{code} = parts[2];
                 }
                 continue;
             }
@@ -8930,6 +8988,27 @@ public class OpenApi3SchemaTokenizer {
                     }
                     break;
 
+                case "error":
+                    # Parse a field of the error's JSON body: - name (type): description
+                    if (trimmed =~ /^-\s+/) {
+                        *hash<FieldInfo> field = parseFieldLine(trimmed, depth - error_base_depth);
+                        if (!field) {
+                            throw "OPENAPI3-SCHEMA-ERROR", sprintf("expected a field of @error %s as "
+                                "- name (type): description; got: %s", error_code, trimmed);
+                        }
+                        error_fields += field;
+                    } else if (error_fields) {
+                        # Continue description with backslash continuation
+                        int last_idx = error_fields.size() - 1;
+                        if (error_fields[last_idx].description =~ /\\$/) {
+                            error_fields[last_idx].description =
+                                rtrim(error_fields[last_idx].description.substr(0,
+                                    error_fields[last_idx].description.length() - 1))
+                                + " " + trimmed;
+                        }
+                    }
+                    break;
+
                 case "see":
                     if (trimmed =~ /^-\s+/) {
                         string ref = regex_subst(trimmed, "^-\\s+", "");
@@ -8972,14 +9051,55 @@ public class OpenApi3SchemaTokenizer {
         if (current_fields) {
             rv.return_info.fields = current_fields;
         }
+        flushErrorBody(\rv, error_code, \error_fields);
 
         foreach string code in (keys rv.error_content) {
             if (!exists rv.errors{code}) {
                 throw "OPENAPI3-SCHEMA-ERROR", sprintf("@error_content for %s has no @error description", code);
             }
+            if (exists rv.error_bodies{code} && exists rv.error_content{code}."application/json") {
+                throw "OPENAPI3-SCHEMA-ERROR", sprintf("@error %s states its application/json body with a type or "
+                    "field lines and with @error_content", code);
+            }
         }
 
         return rv;
+    }
+
+    #! Records the field lines of an \@error as its JSON body and clears them
+    /** @param rv the parsed block
+        @param code the status of the \@error, if field lines can follow it
+        @param fields the field lines given for it; emptied
+    */
+    private static flushErrorBody(reference<hash<SchemaBlockInfo>> rv, *string code,
+            reference<list<hash<FieldInfo>>> fields) {
+        if (!code || !fields) {
+            fields = ();
+            return;
+        }
+        # the least indented field lines are the top-level fields of the body
+        int min_depth = fields[0].depth;
+        foreach hash<FieldInfo> f in (fields) {
+            if (f.depth < min_depth) {
+                min_depth = f.depth;
+            }
+        }
+        if (min_depth) {
+            fields = map $1 + {"depth": $1.depth - min_depth}, fields;
+        }
+        *hash<ReturnInfo> body = rv.error_bodies{code};
+        if (body) {
+            string type_str = body.type_str[0] == "*" ? body.type_str.substr(1) : body.type_str;
+            if (type_str != "hash" && !(type_str =~ /^hash[< ]/)) {
+                throw "OPENAPI3-SCHEMA-ERROR", sprintf("@error %s has field lines, but its body type %y is not a "
+                    "hash", code, body.type_str);
+            }
+            body.fields = fields;
+        } else {
+            body = <ReturnInfo>{"type_str": "hash", "fields": fields};
+        }
+        rv.error_bodies{code} = body;
+        fields = ();
     }
 
     #! Parse a parameter line
@@ -9776,6 +9896,26 @@ public class OpenApi3SchemaGenerator {
             return;
         }
 
+        hash<auto> properties = getPropertiesFromFields(fields, depth);
+
+        # Register the component schema
+        if (properties) {
+            hash<auto> schema = {
+                "type": "object",
+                "properties": properties,
+            };
+            if (description) {
+                schema.description = description;
+            }
+            registerSchema(schema_name, schema);
+        }
+    }
+
+    #! Returns the properties of the fields at the given depth, registering the named types of deeper fields
+    /** @param fields the flat list of fields with depth values
+        @param depth the depth level of the properties (0 = top-level fields)
+    */
+    private hash<auto> getPropertiesFromFields(list<hash<FieldInfo>> fields, int depth) {
         hash<auto> properties = {};
         *string child_schema_name;
         list<hash<FieldInfo>> child_fields = ();
@@ -9806,17 +9946,30 @@ public class OpenApi3SchemaGenerator {
             registerSchemasFromFields(child_schema_name, child_fields, depth + 1);
         }
 
-        # Register the component schema
-        if (properties) {
-            hash<auto> schema = {
-                "type": "object",
-                "properties": properties,
-            };
-            if (description) {
-                schema.description = description;
+        return properties;
+    }
+
+    #! Returns the schema of a JSON error body stated with a type or field lines on an \@error
+    /** A named hash type with field lines is registered as a component schema and referenced, as for
+        \@return; field lines without a named type give an inline object schema.
+    */
+    private hash<auto> getErrorBodySchema(hash<ReturnInfo> body) {
+        *string schema_name = extractSchemaName(body.type_str);
+        if (body.fields) {
+            if (schema_name) {
+                registerSchemasFromFields(schema_name, body.fields, 0);
+            } else {
+                hash<auto> rv = {
+                    "type": "object",
+                    "properties": getPropertiesFromFields(body.fields, 0),
+                };
+                if (body.type_str[0] == "*") {
+                    rv.nullable = True;
+                }
+                return rv;
             }
-            registerSchema(schema_name, schema);
         }
+        return OpenApi3TypeMapper::mapType(body.type_str);
     }
 
     #! Generate responses from method info
@@ -9878,9 +10031,13 @@ public class OpenApi3SchemaGenerator {
                 if (exists method_info.schema.success_status && err.key == status_key) {
                     continue;
                 }
+                *hash<auto> content = method_info.schema.error_content{err.key};
+                if (*hash<ReturnInfo> body = method_info.schema.error_bodies{err.key}) {
+                    content."application/json" = {"schema": getErrorBodySchema(body)};
+                }
                 responses{err.key} = {
                     "description": err.value,
-                    "content": method_info.schema.error_content{err.key} ?? {
+                    "content": content ?? {
                         "application/json": {
                             "schema": {
                                 "type": "object",

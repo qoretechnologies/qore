@@ -234,6 +234,7 @@ struct TypedefEntry {
         // copied last, once every other member is made: the destructor does not run if the constructor throws, so
         // an allocation made in the initializers would leak if a later initializer threw (ex: from_module)
         if (old.parseTypeInfo) {
+            QORE_CLASS_COPY_FAULT_POINT();
             parseTypeInfo = new QoreParseTypeInfo(*old.parseTypeInfo);
         }
     }
@@ -543,10 +544,15 @@ public:
         // the destructor does not run if the constructor throws: the members are destroyed, but the typedef entries
         // and the retained namespaces that they hold as raw pointers are released here
         try {
-            // copy public typedefs if not disabled by parse options; all typedefs for a debugger
-            if (!(po & PO_NO_TYPEDEF)) {
+            // copy public typedefs if not disabled by parse options; all typedefs for a debugger; every typedef is
+            // a user typedef (no system typedefs exist), and one can name a user class, hashdecl or enum, so it is
+            // not inherited when any of them is not: the options win over q_inherit_all_user_code, as they do for
+            // the classes, hashdecls and constants themselves (qore#8910)
+            if (!(po & (PO_NO_TYPEDEF|PO_NO_INHERIT_USER_CLASSES|PO_NO_INHERIT_USER_HASHDECLS
+                        |PO_NO_INHERIT_USER_CONSTANTS))) {
                 for (const auto& i : old.typedefMap) {
                     if (i.second->pub || q_inherit_all_user_code) {
+                        QORE_CLASS_COPY_FAULT_POINT();
                         std::unique_ptr<TypedefEntry> td(new TypedefEntry(*i.second));
                         // the Program that the namespace is copied into does not export the public typedefs that it
                         // inherited, as it does not export the classes that it inherited (qore#9051)
@@ -555,6 +561,8 @@ public:
                         // to the holder
                         TypedefEntry*& slot = typedefMap[i.first];
                         assert(!slot);
+                        // a failure after the slot is made leaves it empty
+                        QORE_CLASS_COPY_FAULT_POINT();
                         slot = td.release();
                     }
                 }
@@ -563,8 +571,10 @@ public:
             // copied with all of their declarations (they are not visible), so that the copy holds references to
             // those types (qore#7530)
             for (const QoreNamespace* rns : old.retained_ns) {
+                QORE_CLASS_COPY_FAULT_POINT();
                 std::unique_ptr<QoreNamespace> copy(new QoreNamespace(*rns, QoreParseOptions()));
                 copy->priv->parent = this;
+                QORE_CLASS_COPY_FAULT_POINT();
                 retained_ns.push_back(copy.get());
                 copy.release();
             }

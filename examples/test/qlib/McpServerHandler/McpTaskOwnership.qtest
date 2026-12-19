@@ -1,0 +1,886 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires json
+%requires QUnit
+%requires HttpServer
+%requires HttpServerUtil
+%requires HttpUtil
+%requires Logger
+%requires Mime
+%requires DataProvider
+%requires JsonRpcHandler
+%requires McpServerHandler
+%exec-class McpTaskOwnershipTest
+
+#! Authenticates the caller named by a test header, as an authenticator of the platform would
+class HeaderUserAuthenticator inherits PermissiveAuthenticator {
+    *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr, reference<hash> cx) {
+        *string user = http_get_field(hdr, "x-test-user");
+        if (user.val()) {
+            cx.user = user;
+        }
+    }
+}
+
+#! A handler whose tools let the test control when a task ends, and which reports when a task changes state
+class OwnershipHandler inherits McpServerHandler {
+    public {
+        #! a task of the gate tool ends when the test pushes to this queue
+        Queue gate();
+        #! the IDs of the modern tasks that reached a terminal state
+        Queue done();
+        #! the IDs of the modern tasks that wait for input
+        Queue waiting();
+    }
+
+    constructor(LoggerInterface logger) : McpServerHandler(logger, new HeaderUserAuthenticator()) {
+        hash<auto> task_meta = {"execution": {"taskSupport": "required"}};
+        registerTool("gate", "ends when the test releases it", NOTHING, \gateTool(), NOTHING, task_meta, NOTHING);
+        registerTool("who", "returns the caller", NOTHING, \whoTool(), NOTHING, task_meta, NOTHING);
+        registerTool("ask", "asks the client for input", NOTHING, \askTool(), NOTHING, task_meta, NOTHING);
+        registerTool("legacy_gate", "ends when the test releases it", NOTHING, \gateTool());
+    }
+
+    #! returns a task ID
+    string newTaskId() {
+        return generateTaskId();
+    }
+
+    hash<auto> gateTool(*hash<auto> args) {
+        gate.get(30000);
+        return {"content": ({"type": "text", "text": "done by " + whoami()},)};
+    }
+
+    hash<auto> whoTool(*hash<auto> args) {
+        return {"content": ({"type": "text", "text": "done by " + whoami()},)};
+    }
+
+    hash<auto> askTool(*hash<auto> args) {
+        hash<auto> ctx = McpServerHandler::getToolCallContext();
+        hash<auto> answers = ctx.handler.requestInput({
+            "ok": {"method": "elicitation/create", "params": {"message": "Go on?"}},
+        }, {"asked": True});
+        return {"content": ({"type": "text", "text": sprintf("%s for %s", answers.ok.action, whoami())},)};
+    }
+
+    #! the principal of the request context that the tool runs with
+    private static string whoami() {
+        return McpServerHandler::getToolCallContext().cx.user ?? "-";
+    }
+
+    private setModernTaskResult(string taskId, string status, *hash<auto> result, *hash<auto> error_info) {
+        McpServerHandler::setModernTaskResult(taskId, status, result, error_info);
+        done.push(taskId);
+    }
+
+    private setModernTaskInputRequired(string taskId, *hash<auto> info) {
+        McpServerHandler::setModernTaskInputRequired(taskId, info);
+        waiting.push(taskId);
+    }
+
+    #! a request with the shared-session test header may use every session, so that the owner checks of the tasks
+    #! in a session can be tested
+    bool isSessionOwner(hash<auto> cx, string sessionId, *string owner) {
+        if (http_get_field(cx.hdr ?? {}, "x-test-shared-session") == "yes") {
+            return True;
+        }
+        return McpServerHandler::isSessionOwner(cx, sessionId, owner);
+    }
+}
+
+#! A handler that supplies its own owner identity (the tenant) and comparison (an administrator sees every task)
+class TenantHandler inherits OwnershipHandler {
+    constructor(LoggerInterface logger) : OwnershipHandler(logger) {
+    }
+
+    *string getTaskOwner(hash<auto> cx) {
+        *string tenant = http_get_field(cx.hdr ?? {}, "x-test-tenant");
+        if (tenant == "broken") {
+            throw "TENANT-ERROR", "the tenant cannot be looked up";
+        }
+        return tenant.val() ? "tenant:" + tenant : McpServerHandler::getTaskOwner(cx);
+    }
+
+    bool isTaskOwner(hash<auto> cx, hash<McpTaskInfo> task) {
+        if (cx.mcp_principal == "admin") {
+            return True;
+        }
+        return McpServerHandler::isTaskOwner(cx, task);
+    }
+}
+
+#! A handler that overrides the methods that embedding applications may override, with their signatures before
+#! the owner checks (qore#9327), and records each call
+class OverrideHandler inherits OwnershipHandler {
+    public {
+        #! method name -> the number of calls
+        hash<string, int> calls;
+        #! the arguments of the last call of getModernTaskByOperationId()
+        *string last_operation_key;
+    }
+
+    constructor(LoggerInterface logger) : OwnershipHandler(logger) {
+    }
+
+    private string generateTaskId() {
+        count("generateTaskId");
+        return McpServerHandler::generateTaskId();
+    }
+
+    private hash<McpTaskInfo> requireModernTask(auto taskId) {
+        count("requireModernTask");
+        return McpServerHandler::requireModernTask(taskId);
+    }
+
+    private *hash<McpTaskInfo> getModernTaskByOperationId(string operation_id) {
+        count("getModernTaskByOperationId");
+        last_operation_key = operation_id;
+        return McpServerHandler::getModernTaskByOperationId(operation_id);
+    }
+
+    string getSessionId(hash<auto> hdr) {
+        count("getSessionId");
+        return McpServerHandler::getSessionId(hdr);
+    }
+
+    private hash<HttpResponseInfo> handleLegacyRequest(hash<auto> cx, hash<auto> hdr, *data b) {
+        count("handleLegacyRequest");
+        return McpServerHandler::handleLegacyRequest(cx, hdr, b);
+    }
+
+    private synchronized count(string name) {
+        ++calls{name};
+    }
+}
+
+public class McpTaskOwnershipTest inherits QUnit::Test {
+    public {
+        const Version = McpClient::McpVersion::V2026_07_28;
+        const LegacyVersion = McpClient::McpVersion::V2025_11_25;
+
+        const TaskCaps = {
+            McpClient::MCP_MetaClientCapabilities: {
+                "elicitation": {},
+                "extensions": {McpClient::MCP_ExtensionTasks: {}},
+            },
+        };
+
+        const BaseMeta = {
+            McpClient::MCP_MetaProtocolVersion: Version,
+            McpClient::MCP_MetaClientInfo: {"name": "OwnershipTestClient", "version": "1.0"},
+        } + TaskCaps;
+
+        #! the form of a task ID
+        const IdRegex = "^task-[0-9a-f]{32}$";
+
+        #! the header with which a request may use every legacy session of OwnershipHandler
+        const Shared = {"x-test-shared-session": "yes"};
+
+        #! the legacy initialize parameters
+        const InitParams = {
+            "protocolVersion": LegacyVersion,
+            "capabilities": {},
+            "clientInfo": {"name": "legacy", "version": "1.0"},
+        };
+    }
+
+    private {
+        Logger logger;
+        OwnershipHandler handler;
+        TenantHandler tenant_handler;
+        list<HttpServer> servers = ();
+        string url;
+        string tenant_url;
+    }
+
+    constructor() : Test("McpTaskOwnershipTest", "1.0") {
+        addTestCase("modern cross-caller test", \modernCrossCallerTest());
+        addTestCase("modern update test", \modernUpdateTest());
+        addTestCase("legacy cross-caller test", \legacyCrossCallerTest());
+        addTestCase("operation ID scope test", \operationIdScopeTest());
+        addTestCase("task notification scope test", \notificationScopeTest());
+        addTestCase("task ID test", \taskIdTest());
+        addTestCase("default owner hook test", \defaultHookTest());
+        addTestCase("owner hook override test", \hookOverrideTest());
+        addTestCase("legacy session owner test", \legacySessionOwnerTest());
+        addTestCase("legacy event stream session owner test", \legacyStreamSessionOwnerTest());
+        addTestCase("session owner hook test", \sessionHookTest());
+        addTestCase("existing overrides test", \existingOverridesTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        logger = new Logger("task-owner-test", LoggerLevel::getLevelFatal());
+        handler = new OwnershipHandler(logger);
+        tenant_handler = new TenantHandler(logger);
+        url = startServer(handler);
+        tenant_url = startServer(tenant_handler);
+    }
+
+    globalTearDown() {
+        # tasks still blocked on the gate end
+        if (handler) {
+            map handler.gate.push(True), xrange(8);
+        }
+        if (tenant_handler) {
+            map tenant_handler.gate.push(True), xrange(8);
+        }
+        foreach HttpServer http in (servers) {
+            http.stop();
+        }
+        servers = ();
+    }
+
+    #! the task of one caller is refused to every other caller with the answer for an unknown task ID
+    modernCrossCallerTest() {
+        hash<auto> created = post(url, "tools/call", {"name": "gate"}, "alice");
+        assertEq(McpClient::McpResultType::Task, created.body.result.resultType, "alice's call runs as a task");
+        string task_id = created.body.result.task.taskId;
+        string unknown_id = handler.newTaskId();
+
+        foreach hash<auto> op in (getOps(task_id, unknown_id)) {
+            hash<auto> unknown = post(url, op.method, op.unknown_params, "alice");
+            assertEq(400, unknown.status, op.method + ": an unknown task ID is refused");
+            hash<auto> refused = post(url, op.method, op.params, "bob");
+            assertNotFoundSame(unknown, refused, unknown_id, task_id, op.method + " by another caller");
+            # a caller without an identity is not the owner of the task of an authenticated caller
+            refused = post(url, op.method, op.params);
+            assertNotFoundSame(unknown, refused, unknown_id, task_id, op.method + " by an anonymous caller");
+        }
+
+        # bob's cancel did not cancel the task
+        hash<auto> r = post(url, "tasks/get", {"taskId": task_id}, "alice");
+        assertEq(200, r.status, "the owner gets the task");
+        assertEq("working", r.body.result.status, "another caller's cancel did not cancel the task");
+
+        handler.gate.push(True);
+        waitFor(handler.done, task_id);
+        r = post(url, "tasks/get", {"taskId": task_id}, "alice");
+        assertEq("completed", r.body.result.status, "the owner's task completed");
+        assertEq("done by alice", r.body.result.result.content[0].text, "the owner gets the result");
+
+        # the result of a completed task is refused to another caller
+        hash<auto> unknown = post(url, "tasks/get", {"taskId": unknown_id}, "alice");
+        hash<auto> refused = post(url, "tasks/get", {"taskId": task_id}, "bob");
+        assertNotFoundSame(unknown, refused, unknown_id, task_id, "tasks/get of a completed task by another caller");
+        assertEq(-1, make_json(refused.body).find("done by alice"), "the refusal does not carry the result");
+
+        # the owner can still cancel (a no-op for a completed task)
+        assertEq(200, post(url, "tasks/cancel", {"taskId": task_id}, "alice").status, "the owner can cancel");
+    }
+
+    #! a task waiting for input takes it only from its owner, and runs with its creator's context
+    modernUpdateTest() {
+        hash<auto> created = post(url, "tools/call", {"name": "ask"}, "alice");
+        string task_id = created.body.result.task.taskId;
+        waitFor(handler.waiting, task_id);
+
+        string unknown_id = handler.newTaskId();
+        hash<auto> unknown = post(url, "tasks/update", {"taskId": unknown_id,
+            "inputResponses": {"ok": {"action": "accept"}}}, "alice");
+        hash<auto> refused = post(url, "tasks/update", {"taskId": task_id,
+            "inputResponses": {"ok": {"action": "accept"}}}, "bob");
+        assertNotFoundSame(unknown, refused, unknown_id, task_id, "tasks/update by another caller");
+
+        hash<auto> r = post(url, "tasks/get", {"taskId": task_id}, "alice");
+        assertEq("input_required", r.body.result.status, "another caller's input was not taken");
+        assertEq("elicitation/create", r.body.result.inputRequests.ok.method, "the task still waits for its input");
+
+        r = post(url, "tasks/update", {"taskId": task_id, "inputResponses": {"ok": {"action": "accept"}}}, "alice");
+        assertEq(200, r.status, "the owner gives the input");
+        waitFor(handler.done, task_id);
+        r = post(url, "tasks/get", {"taskId": task_id}, "alice");
+        assertEq("completed", r.body.result.status, "the task completed");
+        assertEq("accept for alice", r.body.result.result.content[0].text, "the tool got the owner's input");
+    }
+
+    #! the session-scoped tasks of earlier protocol versions check the owner as well
+    legacyCrossCallerTest() {
+        hash<auto> init = legacyPost("initialize", {
+            "protocolVersion": LegacyVersion,
+            "capabilities": {},
+            "clientInfo": {"name": "legacy", "version": "1.0"},
+        }, NOTHING, "alice");
+        assertEq(200, init.status, "alice opens a session");
+        string session = init.session;
+        assertTrue(session.val(), "the session has an ID");
+
+        hash<auto> created = legacyPost("tools/call", {"name": "legacy_gate", "task": {}}, session, "alice", 41);
+        assertEq(200, created.status, "the owner of the session creates a task in it");
+        string task_id = created.body.result.task.taskId;
+        assertRegex(IdRegex, task_id, "a session-scoped task has a random ID");
+        string unknown_id = handler.newTaskId();
+
+        foreach string method in ("tasks/get", "tasks/result", "tasks/cancel") {
+            hash<auto> unknown = legacyPost(method, {"taskId": unknown_id}, session, "alice");
+            assertEq("MCP-TASK-ERROR", (unknown.body.error.message =~ x/^([^:]+):/)[0],
+                method + ": an unknown task ID is refused");
+            # bob knows the session and the task ID, and may use the session
+            hash<auto> refused = legacyPost(method, {"taskId": task_id}, session, "bob", 1, NOTHING, Shared);
+            assertNotFoundSame(unknown, refused, unknown_id, task_id, method + " in the session by another caller");
+        }
+
+        hash<auto> lst = legacyPost("tasks/list", {}, session, "bob", 1, NOTHING, Shared);
+        assertEq((), lst.body.result.tasks, "tasks/list does not list another caller's task");
+        lst = legacyPost("tasks/list", {}, session, "alice");
+        assertEq((task_id,), (map $1.taskId, lst.body.result.tasks), "tasks/list lists the owner's task");
+
+        # a cancel of the request that created the task, by another caller, does not cancel it
+        hash<auto> n = legacyPost("notifications/cancelled", {"requestId": 41, "reason": "bob"}, session, "bob",
+            NOTHING, True, Shared);
+        assertTrue(n.status == 200 || n.status == 202, "the notification is accepted");
+        hash<auto> r = legacyPost("tasks/get", {"taskId": task_id}, session, "alice");
+        assertEq("working", r.body.result.status, "another caller's cancels did not cancel the task");
+
+        handler.gate.push(True);
+        r = legacyPost("tasks/result", {"taskId": task_id}, session, "alice");
+        assertEq("done by alice", r.body.result.content[0].text, "the owner gets the result");
+        hash<auto> unknown = legacyPost("tasks/result", {"taskId": unknown_id}, session, "alice");
+        hash<auto> refused = legacyPost("tasks/result", {"taskId": task_id}, session, "bob", 1, NOTHING, Shared);
+        assertNotFoundSame(unknown, refused, unknown_id, task_id, "tasks/result of a completed task by another caller");
+    }
+
+    #! an idempotency key finds only the caller's own task
+    operationIdScopeTest() {
+        hash<auto> op = {"clientOperationId": "op-1"};
+        string a1 = post(url, "tools/call", {"name": "who"}, "alice", op).body.result.task.taskId;
+        waitFor(handler.done, a1);
+        string b1 = post(url, "tools/call", {"name": "who"}, "bob", op).body.result.task.taskId;
+        assertNeq(a1, b1, "the same key of another caller creates a new task");
+        waitFor(handler.done, b1);
+        assertEq(a1, post(url, "tools/call", {"name": "who"}, "alice", op).body.result.task.taskId,
+            "the owner's key still finds the owner's task");
+        hash<auto> again = post(url, "tools/call", {"name": "who"}, "bob", op).body.result.task;
+        assertEq(b1, again.taskId, "the other caller's key finds its own task");
+        assertEq("done by bob", post(url, "tasks/get", {"taskId": b1}, "bob").body.result.result.content[0].text,
+            "the other caller's task ran for it");
+    }
+
+    #! the task status notifications of subscriptions/listen reach only the owner's streams
+    notificationScopeTest() {
+        hash<auto> alice = openListen("alice", 7);
+        on_exit alice.socket.close();
+        hash<auto> bob = openListen("bob", 8);
+        on_exit bob.socket.close();
+
+        string a = post(url, "tools/call", {"name": "who"}, "alice").body.result.task.taskId;
+        waitFor(handler.done, a);
+        string b = post(url, "tools/call", {"name": "who"}, "bob").body.result.task.taskId;
+        waitFor(handler.done, b);
+
+        hash<auto> na = nextMessage(\alice);
+        assertEq("notifications/tasks", na.method, "the owner's stream gets the task notification");
+        assertEq(a, na.params.taskId, "the owner's stream gets its own task");
+        # notifications are delivered in order, so bob's first notification would be alice's task if it leaked
+        hash<auto> nb = nextMessage(\bob);
+        assertEq("notifications/tasks", nb.method, "the other stream gets its own task notification");
+        assertEq(b, nb.params.taskId, "the other stream does not get the task of another caller");
+        assertEq("done by bob", nb.params.result.content[0].text, "the other stream gets only its own result");
+        handler.closeSubscriptions();
+    }
+
+    #! task IDs are random and unique
+    taskIdTest() {
+        list<string> ids = map handler.newTaskId(), xrange(2000);
+        assertEq((), (select ids, !regex($1, IdRegex)), "every ID is task- and 128 bits in hexadecimal");
+        hash<string, bool> seen = map {$1: True}, ids;
+        assertEq(ids.size(), seen.size(), "the IDs are distinct");
+        # a counter or a fixed part would make the IDs alike: consecutive random IDs differ in about half of their
+        # 128 bits, and they are in no order
+        int alike = 0;
+        int ascending = 0;
+        hash<string, bool> prefixes = {};
+        for (int i = 1; i < ids.size(); ++i) {
+            int diff = popcount(parse_hex_string(ids[i - 1].substr(5)), parse_hex_string(ids[i].substr(5)));
+            if (diff < 24 || diff > 104) {
+                ++alike;
+            }
+            if (ids[i] > ids[i - 1]) {
+                ++ascending;
+            }
+        }
+        map prefixes{$1.substr(0, 21)} = True, ids;
+        assertEq(0, alike, "consecutive IDs differ in a random number of bits");
+        assertTrue(ascending > 700 && ascending < 1300, sprintf("the IDs are in no order (%d of 1999 ascend)",
+            ascending));
+        assertEq(ids.size(), prefixes.size(), "no two IDs share their first 64 bits");
+        # the IDs of tasks as the client sees them
+        string id = post(url, "tools/call", {"name": "who"}, "alice").body.result.task.taskId;
+        waitFor(handler.done, id);
+        assertRegex(IdRegex, id, "a modern task has a random ID");
+    }
+
+    #! the default identity is the principal, else the session; the default comparison is equality
+    defaultHookTest() {
+        assertEq("principal:a", handler.getTaskOwner({"mcp_principal": "a", "mcp_session": "s"}),
+            "the principal of a modern request");
+        assertEq("principal:u", handler.getTaskOwner({"user": "u", "hdr": {}, "mcp_session": "s"}),
+            "the authenticated user of a legacy request");
+        assertEq("session:s", handler.getTaskOwner({"mcp_session": "s"}), "the session without a principal");
+        assertNothing(handler.getTaskOwner({"mcp_principal": NOTHING}), "no identity");
+
+        hash<McpTaskInfo> task = makeTask("principal:a");
+        assertTrue(handler.isTaskOwner({"mcp_principal": "a"}, task), "the owner");
+        assertFalse(handler.isTaskOwner({"mcp_principal": "b"}, task), "another principal");
+        assertFalse(handler.isTaskOwner({"mcp_session": "a"}, task), "a session with the name of the principal");
+        assertFalse(handler.isTaskOwner({}, task), "no identity");
+        task = makeTask();
+        assertTrue(handler.isTaskOwner({}, task), "a task without an owner and a request without an identity");
+        assertFalse(handler.isTaskOwner({"mcp_principal": "a"}, task),
+            "a task without an owner and an authenticated request");
+    }
+
+    #! an application supplies its own owner identity and comparison
+    hookOverrideTest() {
+        hash<auto> t1 = {"x-test-tenant": "t1"};
+        string task_id = post(tenant_url, "tools/call", {"name": "ask"}, "u1", NOTHING, t1).body.result.task.taskId;
+        waitFor(tenant_handler.waiting, task_id);
+
+        # the owner identity of the hook: another user of the tenant is the owner as well
+        hash<auto> r = post(tenant_url, "tasks/get", {"taskId": task_id}, "u2", NOTHING, t1);
+        assertEq("input_required", r.body.result.status, "another user of the tenant gets the task");
+
+        string unknown_id = tenant_handler.newTaskId();
+        hash<auto> unknown = post(tenant_url, "tasks/get", {"taskId": unknown_id}, "u3", NOTHING,
+            {"x-test-tenant": "t2"});
+        hash<auto> refused = post(tenant_url, "tasks/get", {"taskId": task_id}, "u3", NOTHING,
+            {"x-test-tenant": "t2"});
+        assertNotFoundSame(unknown, refused, unknown_id, task_id, "tasks/get by another tenant");
+        refused = post(tenant_url, "tasks/get", {"taskId": task_id}, "u1");
+        assertNotFoundSame(unknown, refused, unknown_id, task_id, "tasks/get by the user without the tenant");
+
+        # an owner hook that fails refuses the task with the same answer
+        refused = post(tenant_url, "tasks/get", {"taskId": task_id}, "u1", NOTHING, {"x-test-tenant": "broken"});
+        assertNotFoundSame(unknown, refused, unknown_id, task_id, "tasks/get with a failing owner hook");
+
+        # the comparison of the hook: an administrator gets every task, and the task that it resumes runs with the
+        # context of its creator
+        r = post(tenant_url, "tasks/get", {"taskId": task_id}, "admin");
+        assertEq("input_required", r.body.result.status, "the administrator gets the task");
+        r = post(tenant_url, "tasks/update", {"taskId": task_id, "inputResponses": {"ok": {"action": "accept"}}},
+            "admin");
+        assertEq(200, r.status, "the administrator gives the input");
+        waitFor(tenant_handler.done, task_id);
+        r = post(tenant_url, "tasks/get", {"taskId": task_id}, "u1", NOTHING, t1);
+        assertEq("accept for u1", r.body.result.result.content[0].text,
+            "the resumed task runs with the context of its creator, not of the caller that gave the input");
+    }
+
+    #! a legacy session is bound to the caller that opened it; another caller gets the answer for an unknown session
+    legacySessionOwnerTest() {
+        hash<auto> init = legacyPost("initialize", InitParams, NOTHING, "alice");
+        assertEq(200, init.status, "alice opens a session");
+        string session = init.session;
+        string unknown_sid = unknownSessionId();
+
+        foreach hash<auto> op in (getSessionOps(session)) {
+            hash<auto> unknown_op = op + {
+                "path": replace(op.path, session, unknown_sid),
+                "session": op.session ? unknown_sid : NOTHING,
+            };
+            hash<auto> unknown = legacyRaw(url, unknown_op.method, unknown_op.path, unknown_op.session, "bob",
+                NOTHING, unknown_op.body);
+            hash<auto> refused = legacyRaw(url, op.method, op.path, op.session, "bob", NOTHING, op.body);
+            assertSessionNotFoundSame(unknown, refused, unknown_sid, session, op.what + " by another caller");
+            # a request without an identity is refused as well
+            refused = legacyRaw(url, op.method, op.path, op.session, NOTHING, NOTHING, op.body);
+            assertSessionNotFoundSame(unknown, refused, unknown_sid, session, op.what + " without an identity");
+        }
+
+        # the session still exists after the refused DELETE, and its owner uses it
+        hash<auto> r = legacyPost("tools/list", {}, session, "alice");
+        assertEq(200, r.status, "the owner uses the session");
+        assertTrue(r.body.result.tools.size() > 0, "the owner gets the tools");
+        r = legacyRaw(url, "POST", "/", session, "bob", NOTHING,
+            make_json({"jsonrpc": "2.0", "method": "tools/call", "params": {"name": "who"}, "id": 6}));
+        assertEq(404, r.status, "another caller cannot call a tool in the session");
+
+        # the owner deletes the session
+        r = legacyRaw(url, "DELETE", "/", session, "alice");
+        assertEq(200, r.status, "the owner deletes the session");
+        hash<auto> unknown = legacyRaw(url, "POST", "/", unknown_sid, "alice", NOTHING,
+            make_json({"jsonrpc": "2.0", "method": "tools/list", "params": {}, "id": 5}));
+        hash<auto> gone = legacyRaw(url, "POST", "/", session, "alice", NOTHING,
+            make_json({"jsonrpc": "2.0", "method": "tools/list", "params": {}, "id": 5}));
+        assertSessionNotFoundSame(unknown, gone, unknown_sid, session, "the deleted session");
+
+        # a session opened without an identity is not available to an authenticated caller
+        init = legacyPost("initialize", InitParams);
+        assertEq(200, init.status, "a session is opened without an identity");
+        string anon = init.session;
+        r = legacyPost("tools/list", {}, anon);
+        assertEq(200, r.status, "the session without an owner is used without an identity");
+        unknown = legacyRaw(url, "POST", "/", unknown_sid, "alice", NOTHING,
+            make_json({"jsonrpc": "2.0", "method": "tools/list", "params": {}, "id": 5}));
+        hash<auto> refused = legacyRaw(url, "POST", "/", anon, "alice", NOTHING,
+            make_json({"jsonrpc": "2.0", "method": "tools/list", "params": {}, "id": 5}));
+        assertSessionNotFoundSame(unknown, refused, unknown_sid, anon, "a session without an owner by a principal");
+    }
+
+    #! a legacy session opened by an event stream is bound to the caller that opened the stream
+    legacyStreamSessionOwnerTest() {
+        Socket s();
+        s.connect(url.substr(7));
+        on_exit s.close();
+        s.send(sprintf("GET / HTTP/1.1\r\nHost: localhost\r\nAccept: text/event-stream\r\nX-Test-User: alice\r\n"
+            "\r\n"));
+        hash<auto> resp = s.readHTTPHeader(10s);
+        assertEq(200, resp.status_code, "alice opens an event stream");
+        hash<auto> stream = {"socket": s, "buf": ""};
+        *hash<SseMessageInfo> endpoint = nextEvent(\stream);
+        assertEq("endpoint", endpoint.event, "the stream sends its endpoint");
+        *string session = (endpoint.data =~ x/\?session=(.+)$/)[0];
+        assertTrue(session.val(), "the endpoint names the session of the stream");
+
+        string body = make_json({"jsonrpc": "2.0", "method": "tools/list", "params": {}, "id": 5});
+        string unknown_sid = unknownSessionId();
+        hash<auto> unknown = legacyRaw(url, "POST", "/?session=" + unknown_sid, NOTHING, "bob", NOTHING, body);
+        hash<auto> refused = legacyRaw(url, "POST", "/?session=" + session, NOTHING, "bob", NOTHING, body);
+        assertSessionNotFoundSame(unknown, refused, unknown_sid, session, "the session of a stream by another caller");
+        hash<auto> ok = legacyRaw(url, "POST", "/?session=" + session, NOTHING, "alice", NOTHING, body);
+        assertEq(202, ok.status, "the owner of the stream uses its session");
+        hash<auto> answer = parse_json(nextEvent(\stream).data);
+        assertEq(5, answer.id, "the owner gets the answer on the stream");
+        assertTrue(answer.result.tools.size() > 0, "the answer has the tools");
+    }
+
+    #! the session owner hooks: the default identity and comparison, and an application's own owner identity
+    sessionHookTest() {
+        assertEq("principal:u", handler.getSessionOwner({"user": "u", "hdr": {}, "mcp_session": "s"}),
+            "the authenticated user of a legacy request");
+        assertNothing(handler.getSessionOwner({"hdr": {}, "mcp_session": "s"}),
+            "the session itself is not the owner of a session");
+        assertTrue(handler.isSessionOwner({"user": "u", "hdr": {}}, "s", "principal:u"), "the owner");
+        assertFalse(handler.isSessionOwner({"user": "v", "hdr": {}}, "s", "principal:u"), "another principal");
+        assertFalse(handler.isSessionOwner({"hdr": {}}, "s", "principal:u"), "no identity");
+        assertTrue(handler.isSessionOwner({"hdr": {}}, "s", NOTHING), "a session without an owner, no identity");
+        assertFalse(handler.isSessionOwner({"user": "u", "hdr": {}}, "s", NOTHING),
+            "a session without an owner and an authenticated request");
+
+        # the owner identity of the task hook applies to sessions: another user of the tenant uses the session
+        hash<auto> t1 = {"x-test-tenant": "t1"};
+        hash<auto> init = legacyPost("initialize", InitParams, NOTHING, "u1", 1, NOTHING, t1, tenant_url);
+        assertEq(200, init.status, "u1 of tenant t1 opens a session");
+        string session = init.session;
+        hash<auto> r = legacyPost("tools/list", {}, session, "u2", 1, NOTHING, t1, tenant_url);
+        assertEq(200, r.status, "another user of the tenant uses the session");
+
+        string body = make_json({"jsonrpc": "2.0", "method": "tools/list", "params": {}, "id": 5});
+        string unknown_sid = unknownSessionId();
+        hash<auto> unknown = legacyRaw(tenant_url, "POST", "/", unknown_sid, "u3", {"x-test-tenant": "t2"}, body);
+        hash<auto> refused = legacyRaw(tenant_url, "POST", "/", session, "u3", {"x-test-tenant": "t2"}, body);
+        assertSessionNotFoundSame(unknown, refused, unknown_sid, session, "a session of another tenant");
+        refused = legacyRaw(tenant_url, "POST", "/", session, "u1", NOTHING, body);
+        assertSessionNotFoundSame(unknown, refused, unknown_sid, session, "the session by the user without the tenant");
+        # an owner hook that fails refuses the session with the same answer
+        refused = legacyRaw(tenant_url, "POST", "/", session, "u1", {"x-test-tenant": "broken"}, body);
+        assertSessionNotFoundSame(unknown, refused, unknown_sid, session, "the session with a failing owner hook");
+        # an owner hook that fails when a session is opened creates no session
+        r = legacyPost("initialize", InitParams, NOTHING, "u1", 1, NOTHING, {"x-test-tenant": "broken"}, tenant_url);
+        assertNothing(r.session, "no session is opened when the owner hook fails");
+        assertEq("TENANT-ERROR", (r.body.error.message =~ x/^([^:]+):/)[0], "the error of the hook");
+    }
+
+    #! the methods that applications may override keep their signatures and are still called
+    existingOverridesTest() {
+        OverrideHandler oh(logger);
+        on_exit {
+            map oh.gate.push(True), xrange(2);
+        }
+        string to = startServer(oh);
+
+        hash<auto> op = {"clientOperationId": "op-override"};
+        string task_id = post(to, "tools/call", {"name": "who"}, "alice", op).body.result.task.taskId;
+        waitFor(oh.done, task_id);
+        assertEq(1, oh.calls.generateTaskId, "generateTaskId() makes the ID of a modern task");
+        assertEq(1, oh.calls.getModernTaskByOperationId, "getModernTaskByOperationId() looks up the key");
+        assertNeq("op-override", oh.last_operation_key, "the key that it gets is scoped to the owner");
+        assertEq(task_id, post(to, "tools/call", {"name": "who"}, "alice", op).body.result.task.taskId,
+            "the key finds the task through the override");
+        assertEq(2, oh.calls.getModernTaskByOperationId, "getModernTaskByOperationId() looks up the key again");
+
+        hash<auto> r = post(to, "tasks/get", {"taskId": task_id}, "alice");
+        assertEq("completed", r.body.result.status, "the owner gets the task through the override");
+        assertEq(1, oh.calls.requireModernTask, "requireModernTask() looks up the task of tasks/get");
+        r = post(to, "tasks/get", {"taskId": task_id}, "bob");
+        assertEq(400, r.status, "another caller is refused after the override");
+        assertEq(2, oh.calls.requireModernTask, "requireModernTask() looks up the task of the refused request");
+
+        r = legacyPost("initialize", InitParams, NOTHING, "alice", 1, NOTHING, NOTHING, to);
+        assertEq(200, r.status, "a session is opened");
+        assertEq(1, oh.calls.getSessionId, "getSessionId() opens the session");
+        assertTrue(oh.calls.handleLegacyRequest >= 1, "handleLegacyRequest() serves the legacy request");
+        hash<auto> refused = legacyRaw(to, "POST", "/", r.session, "bob", NOTHING,
+            make_json({"jsonrpc": "2.0", "method": "tools/list", "params": {}, "id": 5}));
+        assertEq(404, refused.status, "the session is bound to its opener after the overrides");
+    }
+
+    #! returns the next event of a stream
+    private *hash<SseMessageInfo> nextEvent(reference<hash<auto>> stream) {
+        while (True) {
+            int nl = stream.buf.find("\n\n");
+            if (nl == -1) {
+                stream.buf += stream.socket.recv(0, 10000).toString();
+                continue;
+            }
+            string block = stream.buf.substr(0, nl);
+            stream.buf = stream.buf.substr(nl + 2);
+            *hash<SseMessageInfo> evt = Socket::parseServerSentEvent(block + "\n\n");
+            if (evt.data.val()) {
+                return evt;
+            }
+        }
+    }
+
+    #! asserts that a refusal is the answer for an unknown task ID, member by member
+    private assertNotFoundSame(hash<auto> unknown, hash<auto> refused, string unknown_id, string task_id,
+            string what) {
+        assertEq(unknown.status, refused.status, what + ": the HTTP status");
+        assertEq(unknown.ctype, refused.ctype, what + ": the content type");
+        assertEq(keys unknown.body, keys refused.body, what + ": the members of the response");
+        assertEq(unknown.body.jsonrpc, refused.body.jsonrpc, what + ": jsonrpc");
+        assertEq(unknown.body.id, refused.body.id, what + ": the ID");
+        assertNothing(refused.body.result, what + ": no result");
+        assertEq(keys unknown.body.error, keys refused.body.error, what + ": the members of the error");
+        assertEq(unknown.body.error.code, refused.body.error.code, what + ": the error code");
+        assertEq(replace(unknown.body.error.message, unknown_id, task_id), refused.body.error.message,
+            what + ": the error message");
+        assertEq(unknown.body.error.data, refused.body.error.data, what + ": the error data");
+    }
+
+    #! the requests for an existing task, with an unknown ID and with the task's ID
+    private list<hash<auto>> getOps(string task_id, string unknown_id) {
+        return map (
+            "method": $1,
+            "params": {"taskId": task_id, "inputResponses": {"ok": {"action": "accept"}}},
+            "unknown_params": {"taskId": unknown_id, "inputResponses": {"ok": {"action": "accept"}}},
+        ), ("tasks/get", "tasks/update", "tasks/cancel");
+    }
+
+    #! waits until the handler reports the given task in the given queue
+    private waitFor(Queue q, string task_id) {
+        while (True) {
+            # a timeout fails the test with QUEUE-TIMEOUT
+            if (q.get(30000) == task_id) {
+                return;
+            }
+        }
+    }
+
+    #! returns a task with the given owner
+    private static hash<McpTaskInfo> makeTask(*string owner) {
+        return <McpTaskInfo>{
+            "taskId": "task-x",
+            "status": McpTaskStatus::Working,
+            "createdAt": now_us(),
+            "lastUpdatedAt": now_us(),
+            "ttl": 1000,
+            "pollInterval": 1000,
+            "method": "tools/call",
+            "sessionId": "",
+            "owner": owner,
+        };
+    }
+
+    #! the number of bits that differ between two values of the same size
+    private static int popcount(binary a, binary b) {
+        int n = 0;
+        for (int i = 0; i < a.size(); ++i) {
+            int x = a[i] ^ b[i];
+            while (x) {
+                n += x & 1;
+                x >>= 1;
+            }
+        }
+        return n;
+    }
+
+    private string startServer(McpServerHandler h) {
+        HttpServer http(<HttpServerOptionInfo>{"logger": logger});
+        servers += http;
+        http.setHandler("mcp", "", MimeTypeJson, h);
+        http.setDefaultHandler("mcp", h);
+        int port = http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        return sprintf("http://localhost:%d", port);
+    }
+
+    #! sends a modern request
+    private hash<auto> post(string to, string method, *hash<auto> params, *string user, *hash<auto> meta,
+            *hash<auto> headers) {
+        hash<auto> p = (params ?? {}) + {"_meta": BaseMeta + (meta ?? {})};
+        hash<auto> hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+            McpClient::McpProtocolVersionHeader: Version,
+            McpClient::McpMethodHeader: method,
+        };
+        if (*string name = McpClient::mcp_name_header_value(method, p)) {
+            hdr{McpClient::McpNameHeader} = McpClient::mcp_encode_header_value(name);
+        }
+        return send(to, {"jsonrpc": "2.0", "method": method, "params": p, "id": 1}, hdr, user, headers);
+    }
+
+    #! sends a request of a legacy protocol version
+    private hash<auto> legacyPost(string method, *hash<auto> params, *string session, *string user, auto id = 1,
+            *bool notification, *hash<auto> headers, *string to) {
+        hash<auto> req = {"jsonrpc": "2.0", "method": method, "params": params ?? {}};
+        if (!notification) {
+            req.id = id;
+        }
+        hash<auto> hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+        };
+        if (session) {
+            hdr{McpClient::McpSessionHeader} = session;
+        }
+        return send(to ?? url, req, hdr, user, headers);
+    }
+
+    #! sends a legacy HTTP request and returns the response as it is, without parsing its body
+    /** @param to the URL of the server
+        @param http_method the HTTP method
+        @param path the path, with any query
+        @param session the session for the session header, if any
+        @param user the user, if any
+        @param headers more headers
+        @param body the body of a POST
+    */
+    private hash<auto> legacyRaw(string to, string http_method, string path, *string session, *string user,
+            *hash<auto> headers, *string body) {
+        HTTPClient hc({"url": to});
+        on_exit hc.disconnect();
+        hash<auto> hdr = {
+            "Content-Type": MimeTypeJson,
+            "Accept": "application/json, text/event-stream",
+        };
+        if (session) {
+            hdr{McpClient::McpSessionHeader} = session;
+        }
+        if (user) {
+            hdr."X-Test-User" = user;
+        }
+        hdr += headers ?? {};
+        hash<auto> resp;
+        try {
+            resp = hc.send(body, http_method, path, hdr, True);
+        } catch (hash<ExceptionInfo> ex) {
+            resp = ex.arg;
+        }
+        return {
+            "status": resp.status_code,
+            "ctype": resp."content-type",
+            "session": resp."mcp-session-id",
+            "body": resp.body,
+        };
+    }
+
+    #! the requests of the legacy protocol that name a session, for the given session
+    private list<hash<auto>> getSessionOps(string session) {
+        string tools_list = make_json({"jsonrpc": "2.0", "method": "tools/list", "params": {}, "id": 5});
+        return (
+            # POST with the session header
+            {"what": "POST with the session header", "method": "POST", "path": "/", "session": session,
+                "body": tools_list},
+            # POST with the session in the query (an event stream client of the 2024-11-05 protocol)
+            {"what": "POST with the session in the query", "method": "POST", "path": "/?session=" + session,
+                "body": tools_list},
+            # the event stream of the session
+            {"what": "GET with the session header", "method": "GET", "path": "/", "session": session},
+            # DELETE of the session
+            {"what": "DELETE with the session header", "method": "DELETE", "path": "/", "session": session},
+        );
+    }
+
+    #! asserts that a refusal of a session is the answer for an unknown session ID, member by member
+    private assertSessionNotFoundSame(hash<auto> unknown, hash<auto> refused, string unknown_sid, string sid,
+            string what) {
+        assertEq(404, unknown.status, what + ": an unknown session is not found");
+        assertEq(unknown.status, refused.status, what + ": the HTTP status");
+        assertEq(unknown.ctype, refused.ctype, what + ": the content type");
+        assertEq(unknown.session, refused.session, what + ": the session header of the response");
+        assertEq(replace(unknown.body ?? "", unknown_sid, sid), refused.body ?? "", what + ": the body");
+    }
+
+    #! a random session ID that does not exist
+    private static string unknownSessionId() {
+        return get_random_bytes(16).toHex();
+    }
+
+    private hash<auto> send(string to, hash<auto> req, hash<auto> hdr, *string user, *hash<auto> headers) {
+        HTTPClient hc({"url": to});
+        on_exit hc.disconnect();
+        if (user) {
+            hdr."X-Test-User" = user;
+        }
+        hdr += headers ?? {};
+        hash<auto> resp;
+        try {
+            resp = hc.send(make_json(req), "POST", "/", hdr, False);
+        } catch (hash<ExceptionInfo> ex) {
+            resp = ex.arg;
+        }
+        auto body = resp.body;
+        return {
+            "status": resp.status_code,
+            "ctype": resp."content-type",
+            "session": resp."mcp-session-id",
+            # a body that is not JSON (an HTTP error of the handler) is returned as it is
+            "body": body.typeCode() == NT_STRING && body.val() && resp."content-type" =~ /json/
+                ? parse_json(body)
+                : body,
+        };
+    }
+
+    #! opens a subscriptions/listen stream for the task notifications
+    private hash<auto> openListen(string user, int id) {
+        Socket s();
+        s.connect(url.substr(7));
+        string body = make_json({
+            "jsonrpc": "2.0",
+            "id": id,
+            "method": "subscriptions/listen",
+            "params": {
+                "_meta": BaseMeta,
+                "notifications": {"tasksStatus": True},
+            },
+        });
+        s.send(sprintf("POST / HTTP/1.1\r\nHost: localhost\r\nContent-Type: application/json\r\n"
+            "Accept: text/event-stream\r\nX-Test-User: %s\r\n%s: %s\r\n%s: subscriptions/listen\r\n"
+            "Content-Length: %d\r\n\r\n%s", user, McpClient::McpProtocolVersionHeader, Version,
+            McpClient::McpMethodHeader, body.size(), body));
+        hash<auto> resp = s.readHTTPHeader(10s);
+        if (resp.status_code != 200) {
+            throw "TEST-ERROR", sprintf("subscriptions/listen failed: %y", resp);
+        }
+        hash<auto> rv = {"socket": s, "buf": ""};
+        hash<auto> ack = nextMessage(\rv);
+        if (ack.method != "notifications/subscriptions/acknowledged") {
+            throw "TEST-ERROR", sprintf("no acknowledgment: %y", ack);
+        }
+        return rv;
+    }
+
+    #! returns the next message of a stream
+    private hash<auto> nextMessage(reference<hash<auto>> stream) {
+        while (True) {
+            int nl = stream.buf.find("\n\n");
+            if (nl == -1) {
+                stream.buf += stream.socket.recv(0, 10000).toString();
+                continue;
+            }
+            string block = stream.buf.substr(0, nl);
+            stream.buf = stream.buf.substr(nl + 2);
+            *hash<SseMessageInfo> evt = Socket::parseServerSentEvent(block + "\n\n");
+            if (evt.data.val()) {
+                return parse_json(evt.data);
+            }
+        }
+    }
+}

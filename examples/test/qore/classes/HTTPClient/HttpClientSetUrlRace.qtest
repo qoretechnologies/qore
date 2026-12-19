@@ -1,0 +1,203 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTPClient requests over loopback TCP connections that setURL() closes and reopens in other threads
+# HttpClientSetUrlRace.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A request of an HTTPClient takes one consistent copy of the client's URL under the client's lock and uses only that
+# copy, so that a setURL() in another thread meanwhile cannot combine the connection target of one URL with the
+# Authorization value of the other, which would send credentials to an origin that they were not configured for
+# (qoretechnologies/qore#9291)
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpClientSetUrlRaceTest
+
+#! answers with the Authorization header that it received and records every request; a request whose credentials are
+#! not the ones of this server is a mismatch
+class RecordingHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the user name and password that this server's URL carries, ex: "ua:pa"
+        string expected;
+        Mutex m();
+        int requests = 0;
+        list<string> mismatches();
+    }
+
+    constructor(string expected) {
+        self.expected = expected;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string auth = hdr.authorization;
+        string got = auth ?? "<none>";
+        string want = "Basic " + expected.toBase64();
+        AutoLock al(m);
+        ++requests;
+        if (got != want) {
+            mismatches += got;
+        }
+        return makeResponse(200, got, {"Content-Type": "text/plain"});
+    }
+}
+
+class HttpClientSetUrlRaceTest inherits QUnit::Test {
+    private {
+        HttpServer server_a(<HttpServerOptionInfo>{});
+        HttpServer server_b(<HttpServerOptionInfo>{});
+        RecordingHandler handler_a("ua:pa");
+        RecordingHandler handler_b("ub:pb");
+        string url_a;
+        string url_b;
+    }
+
+    constructor() : QUnit::Test("HttpClientSetUrlRace", "1.0") {
+        on_error {
+            server_a.stop();
+            server_b.stop();
+        }
+        server_a.setDefaultHandler("a", handler_a);
+        server_b.setDefaultHandler("b", handler_b);
+        server_a.waitForAsyncIo();
+        server_b.waitForAsyncIo();
+        int port_a = server_a.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        int port_b = server_b.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server_a.waitForAsyncIo();
+        server_b.waitForAsyncIo();
+        url_a = sprintf("http://ua:pa@127.0.0.1:%d", port_a);
+        url_b = sprintf("http://ub:pb@127.0.0.1:%d", port_b);
+
+        addTestCase("setURL() between the copy of the URL and the headers", \testSetUrlDuringRequest());
+        addTestCase("setURL() between the copy of the URL and the headers of a poll operation", \testSetUrlDuringPollRequest());
+        addTestCase("setURL() concurrent with requests", \testConcurrent());
+        set_return_value(main());
+        server_a.stop();
+        server_b.stop();
+    }
+
+    private resetCounts() {
+        foreach RecordingHandler h in (handler_a, handler_b) {
+            AutoLock al(h.m);
+            h.requests = 0;
+            h.mismatches = ();
+        }
+    }
+
+    #! a setURL() that happens right after the request copied the client's URL does not change the request: it goes
+    #! to the server of the old URL with the credentials of the old URL; only the next request uses the new URL
+    testSetUrlDuringRequest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build (dbg_http_client_set_url_after_snapshot())");
+        }
+        resetCounts();
+        HTTPClient hc({"url": url_a, "timeout": 30s, "connect_timeout": 30s});
+        on_exit {
+            hc.disconnect();
+            call_function("dbg_http_client_set_url_after_snapshot", "");
+        }
+
+        call_function("dbg_http_client_set_url_after_snapshot", url_b);
+        hash<auto> resp = hc.send(NOTHING, "GET", "/first");
+        assertEq(200, resp.status_code);
+        assertEq("Basic " + string("ua:pa").toBase64(), resp.body,
+            "the request that was in progress sent the credentials of the URL that it started with");
+        assertEq(1, handler_a.requests, "the request went to the server of the old URL");
+        assertEq(0, handler_b.requests, "no request went to the server of the new URL");
+        assertEq((), handler_a.mismatches);
+
+        resp = hc.send(NOTHING, "GET", "/second");
+        assertEq("Basic " + string("ub:pb").toBase64(), resp.body, "the next request uses the new URL's credentials");
+        assertEq(1, handler_b.requests, "the next request went to the server of the new URL");
+        assertEq((), handler_b.mismatches);
+        assertEq(1, handler_a.requests);
+    }
+
+    #! the same for a poll operation: setURL() after the copy of the URL was taken does not change what it sends
+    testSetUrlDuringPollRequest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hook that sets the URL at that point is in debug builds of the library only");
+        }
+        resetCounts();
+        HTTPClient hc({"url": url_a, "timeout": 30s, "connect_timeout": 30s});
+        on_exit {
+            hc.disconnect();
+            call_function("dbg_http_client_set_url_after_snapshot", "");
+        }
+        call_function("dbg_http_client_set_url_after_snapshot", url_b);
+        AbstractPollOperation op = hc.startPollSendRecv("GET", "/poll");
+        int deadline = clock_get_monotonic_us() + get_duration_microseconds(30s);
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            if (remaining <= 0) {
+                op.abort();
+                throw "TEST-TIMEOUT", "the poll operation did not complete";
+            }
+            if (pi) {
+                Socket::poll((pi,), remaining);
+            }
+        }
+        hash<auto> out = op.getOutput();
+        assertEq("Basic " + string("ua:pa").toBase64(), out."response-body".toString(),
+            "the poll request sent the credentials of the URL that it started with");
+        assertEq(1, handler_a.requests);
+        assertEq(0, handler_b.requests);
+        assertEq((), handler_a.mismatches);
+    }
+
+    #! requests on one client while another thread switches its URL between two servers with different credentials:
+    #! every request carries the credentials of the server that it reaches
+    testConcurrent() {
+        resetCounts();
+        HTTPClient hc({"url": url_a, "timeout": 30s, "connect_timeout": 30s});
+        on_exit hc.disconnect();
+        const int Senders = 4;
+        const int Iterations = 30;
+        Counter senders(Senders);
+        Counter switcher(1);
+        Queue errors();
+        # a token for every finished request: the switcher sets the URL once for each, so that the URL changes
+        # between the requests without a loop that waits
+        Queue tokens();
+        for (int t = 0; t < Senders; ++t) {
+            background sub () {
+                on_exit senders.dec();
+                try {
+                    for (int i = 0; i < Iterations; ++i) {
+                        hc.send(NOTHING, "GET", "/c");
+                        tokens.push(True);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    errors.push(sprintf("%s: %s", ex.err, ex.desc));
+                    # the switcher counts one token for every request, also one that failed
+                    for (int i = 0; i < Iterations; ++i) {
+                        tokens.push(False);
+                    }
+                }
+            }();
+        }
+        # the switcher sets the URL once for every token
+        background sub () {
+            on_exit switcher.dec();
+            try {
+                bool a = False;
+                for (int i = 0; i < Senders * Iterations; ++i) {
+                    tokens.get();
+                    hc.setURL(a ? url_a : url_b);
+                    a = !a;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                errors.push(sprintf("%s: %s", ex.err, ex.desc));
+            }
+        }();
+        senders.waitForZero();
+        switcher.waitForZero();
+        assertEq(0, errors.size(), "no request failed: " + (errors.size() ? errors.get() : ""));
+        assertEq((), handler_a.mismatches, "the requests to the first server carried its credentials");
+        assertEq((), handler_b.mismatches, "the requests to the second server carried its credentials");
+        assertEq(Senders * Iterations, handler_a.requests + handler_b.requests);
+    }
+}

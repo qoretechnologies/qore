@@ -39,7 +39,7 @@
 %requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.8
 %requires HttpUtil
-%requires(reexport) ConnectionProvider >= 3.3
+%requires(reexport) ConnectionProvider >= 3.5
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
@@ -54,7 +54,7 @@
 %requires json
 
 module RestClient {
-    version = "2.10";
+    version = "2.11";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -68,6 +68,28 @@ module RestClient {
 %endif
     # the module registers process-wide functionality in its initialization (connection schemes, LLM provider factories)
     domains = "PROCESS_CONTROL";
+}
+
+#! Sets the masked chain of the exception being handled, or drops it if it cannot be set (qoretechnologies/qore#8755)
+/** A value that the masking rewrote can be invalid in an @ref Qore::ExceptionInfo "ExceptionInfo" hash; the masked
+    exception is then handed on with no chained exceptions, instead of with the error of the invalid chain, which
+    would replace it
+*/
+sub set_masked_chain(*hash<auto> next) {
+    bool chained;
+    try {
+        if (next) {
+            set_exception_chain(next);
+        } else {
+            set_exception_chain();
+        }
+        chained = True;
+    } catch () {
+        # the chain is unchanged: it is dropped below, as it may not be masked
+    }
+    if (!chained) {
+        set_exception_chain();
+    }
 }
 
 /*  Version History - see below in docs
@@ -319,7 +341,15 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 /** @page restclientrelnotes Release Notes
 
 
+    @section restclientv2_11 RestClient v2.11
+    - the \c oauth2_token_args connection option is declared sensitive, as the arguments of a token request can carry
+      a credential (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
+
     @section restclientv2_10 RestClient v2.10
+    - a REST connection takes the \c ssl_ca_cert_data option, CA certificates in PEM or DER format that its clients
+      verify the server against, and its \c ssl_ca_file location may be of any scheme of the FileLocationHandler
+      module; it requires ConnectionProvider 3.5
+      (<a href="https://github.com/qoretechnologies/qore/issues/8969">issue 8969</a>)
     - a relative path of a TLS certificate or key file is not resolved against the working directory for code that
       may not read external information
       (<a href="https://github.com/qoretechnologies/qore/issues/9153">issue 9153</a>)
@@ -439,8 +469,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
       path on HTTP 401 responses (<a href="https://github.com/qoretechnologies/qore/issues/8637">issue 8637</a>)
     - added @ref RestClient::RestClient::setUrlPathMask() "RestClient::setUrlPathMask()": its owner can give a client
       a callback that masks secret URL path segments in everything that the client logs and in every exception of its
-      requests and poll operations, with the methods that apply it (\c maskDiagnosticText(), \c maskDiagnosticPath(),
-      \c maskDiagnosticUrl(), \c maskDiagnosticRequestUri(), \c maskDiagnosticException(), \c maskDiagnosticValue())
+      requests and poll operations (also in the exceptions chained to it), with the methods that apply it
+      (\c maskDiagnosticText(), \c maskDiagnosticPath(), \c maskDiagnosticUrl(), \c maskDiagnosticRequestUri(),
+      \c maskDiagnosticException(), \c maskDiagnosticValue())
       and the @ref RestClient::RestDiagnostics "RestDiagnostics" functions that implement it, and
       @ref RestClient::RestClient::hasUrlPathMask() "RestClient::hasUrlPathMask()"; an asynchronous client created
       from the client masks with its mask (issues
@@ -3843,9 +3874,9 @@ rest.addSensitiveHeaders("Qorus-Token");
         derive from their clients are (qoretechnologies/qore#8810); that client keeps a reference to this client while
         it exists.  The callback itself is never given to code outside of the client.  The methods inherited from
         @ref Qore::HTTPClient "HTTPClient", which send requests without the REST layer, do not mask, nor do the
-        native token poll operations (@ref startOAuth2PollSendRecv(), @ref startPollCustomGetToken()).  An exception
-        chained to a masked exception (raised while the request ended, for example by an \c on_exit block) is not
-        masked (qoretechnologies/qore#8755).
+        native token poll operations (@ref startOAuth2PollSendRecv(), @ref startPollCustomGetToken()).  The
+        exceptions chained to a masked exception (raised while the request ended, for example by an \c on_exit block)
+        are masked too, with @ref Qore::set_exception_chain() "set_exception_chain()" (qoretechnologies/qore#8755).
 
         @param mask callback receiving a URL path or a diagnostic text and returning it with its secret segments
         masked, or @ref nothing "NOTHING" to clear it; the callback must be idempotent, as a text can be masked more
@@ -4417,6 +4448,8 @@ hash<auto> ans = rest.del("/orders/1");
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -4435,6 +4468,8 @@ hash<auto> ans = rest.del("/orders/1");
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -4483,6 +4518,8 @@ hash<auto> ans = rest.del("/orders/1");
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -4699,6 +4736,8 @@ hash<auto> ans = rest.del("/orders/1");
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -5119,6 +5158,8 @@ hash<auto> ans = rest.doRequest("DELETE", "/orders/1");
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -5166,6 +5207,8 @@ hash<auto> response = rest.doRequestWithResponseLimit("POST", "/v1/traces", trac
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -5240,6 +5283,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -5308,6 +5353,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -5511,6 +5558,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -7384,6 +7433,8 @@ hash<auto> ans = rest.doSignedRequest("X-Signature", signer, "DELETE", "/orders/
             if (mask) {
                 safe = RestDiagnostics::maskUrlPathValue(mask, safe);
             }
+            # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
+            set_masked_chain(safe.next);
             rethrow safe.err, safe.desc, safe.arg;
         }
         hash<auto> h;
@@ -7545,6 +7596,8 @@ hash<auto> result = f.get();
         on_error {
             *hash<ExceptionInfo> mex = maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -8113,6 +8166,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     "desc": "Optional extra arguments for token refresh requests; if this option is set as well as "
                         "`oauth2_alt_token_url`, then the `oauth2_token_url` value will be added to this as well "
                         "when the request is made to the `oauth2_alt_token_url`",
+                    # the arguments of a token request can carry a credential, such as a client assertion (qore#9297)
+                    "sensitive": True,
                 },
                 "oauth2_token_auth_secret_only": <ConnectionOptionInfo>{
                     "display_name": "OAuth2 token auth client secret only?",
@@ -9094,6 +9149,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
         if (usesNonOAuth2Credential()) {
             rv -= (select keys rv, $1 =~ /^oauth2_/);
         }
+        # the CA certificate data, and a CA file location that no client reads, are given as a trust store (qore#8969)
+        rv = getCaTrustClientOptions(rv);
         return rv + {
             # Always use the current real_url — real_opts.url is set at construction time
             # and becomes stale for auto_url connections when the URL is updated later
@@ -10427,6 +10484,8 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
         on_error {
             *hash<ExceptionInfo> mex = rc.maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -10507,6 +10566,8 @@ public class RestPingPollOperation inherits Qore::AbstractPollOperation<auto> {
         on_error {
             *hash<ExceptionInfo> mex = rc.maskDiagnosticException($1);
             if (mex) {
+                # the exceptions chained to it are masked too (qoretechnologies/qore#8755)
+                set_masked_chain(mex.next);
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
@@ -10893,6 +10954,8 @@ public class RestRequestPollOperation inherits Qore::AbstractPollOperation<auto>
             # secret URL path segments are masked too (see RestClient::setUrlPathMask())
             hash<auto> safe = rc.maskDiagnosticValue(rc.getSafeDiagnostic($1, hdr));
             info = rc.getSafeDiagnostic(info, hdr);
+            # the exceptions chained to it are redacted too (qoretechnologies/qore#8755)
+            set_masked_chain(safe.next);
             rethrow safe.err, safe.desc, safe.arg;
         }
         while (True) {

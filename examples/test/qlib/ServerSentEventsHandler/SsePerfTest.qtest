@@ -9,6 +9,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires Logger
 %requires Mime
 %requires HttpServerUtil
@@ -160,13 +161,15 @@ class SsePerfTest inherits QUnit::Test {
             "debug": True,
         };
         HttpServer http(opts);
-        http.setHandler("sse-handler", "", NOTHING, sse);
-        http.setDefaultHandler("sse-handler", sse);
-        int port = http.addListener(<HttpListenerOptionInfo>{"node": "localhost", "service": 0}).port;
+        # Only this server's clients reach the counted handler, even after port reuse.
+        string route = "/" + TestConnectionCount::makeToken();
+        http.setHandler("sse-handler", route, NOTHING, sse);
+        int port = http.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
         return {
             "http": http,
             "sse": sse,
             "port": port,
+            "route": route,
         };
     }
 
@@ -183,12 +186,12 @@ class SsePerfTest inherits QUnit::Test {
     }
 
     #! Wait for the server-side connection count to reach an exact value
-    private waitForConnectionCount(ServerSentEventHandler sse, int count, *timeout dur) {
+    private waitForConnectionCount(ServerSentEventHandler sse, int count, *timeout dur, *string label) {
         date deadline = microseconds(clock_get_monotonic_us()) + (dur ?? 10s);
         while (sse.getConnectionIds().size() != count) {
             if (microseconds(clock_get_monotonic_us()) >= deadline) {
-                throw "TIMEOUT", sprintf("waitForConnectionCount: expected %d connections, got %d",
-                    count, sse.getConnectionIds().size());
+                throw "TIMEOUT", sprintf("waitForConnectionCount%s: expected %d connections, got %d",
+                    label ? " (" + label + ")" : "", count, sse.getConnectionIds().size());
             }
             usleep(50ms);
         }
@@ -196,26 +199,27 @@ class SsePerfTest inherits QUnit::Test {
 
     #! Disconnect a client and wait until the server has deregistered it
     private disconnectClient(ServerSentEventClient client, ServerSentEventHandler sse,
-            int expected_count = 0) {
+            int expected_count = 0, *string label) {
         try {
             client.disconnect();
-        } catch () {
-            # ignore cleanup errors
+        } catch (hash<ExceptionInfo> ex) {
+            logger.error("disconnectClient%s error: %s: %s", label ? " (" + label + ")" : "", ex.err, ex.desc);
         }
-        waitForConnectionCount(sse, expected_count);
+        waitForConnectionCount(sse, expected_count, NOTHING, label);
     }
 
     #! Disconnect all clients and wait until the server has deregistered them
     private disconnectClients(list<ServerSentEventClient> clients, ServerSentEventHandler sse,
-            int expected_count = 0) {
+            int expected_count = 0, *string label) {
         foreach ServerSentEventClient client in (clients) {
             try {
                 client.disconnect();
-            } catch () {
-                # ignore cleanup errors
+            } catch (hash<ExceptionInfo> ex) {
+                logger.error("disconnectClients%s error: %s: %s", label ? " (" + label + ")" : "",
+                    ex.err, ex.desc);
             }
         }
-        waitForConnectionCount(sse, expected_count);
+        waitForConnectionCount(sse, expected_count, NOTHING, label);
     }
 
     #! Stop a test server; HttpServer::stop() is idempotent
@@ -276,7 +280,7 @@ class SsePerfTest inherits QUnit::Test {
         on_exit stopServer(srv);
 
         PerfObserver observer();
-        ServerSentEventClient client({"url": "sse://localhost:" + srv.port});
+        ServerSentEventClient client({"url": "sse://127.0.0.1:" + srv.port + srv.route});
         on_exit disconnectClient(client, srv.sse);
         client.registerObserver(observer);
         client.observersReady();
@@ -335,7 +339,7 @@ class SsePerfTest inherits QUnit::Test {
         # Connect clients sequentially
         for (int i = 0; i < num_clients; ++i) {
             PerfObserver obs();
-            ServerSentEventClient client({"url": "sse://localhost:" + srv.port});
+            ServerSentEventClient client({"url": "sse://127.0.0.1:" + srv.port + srv.route});
             client.registerObserver(obs);
             client.observersReady();
             clients += client;
@@ -413,9 +417,10 @@ class SsePerfTest inherits QUnit::Test {
         on_exit stopServer(srv);
 
         foreach int size in (sizes) {
+            string ctx = sprintf("%d byte payload", size);
             PerfObserver observer();
-            ServerSentEventClient client({"url": "sse://localhost:" + srv.port});
-            on_exit disconnectClient(client, srv.sse);
+            ServerSentEventClient client({"url": "sse://127.0.0.1:" + srv.port + srv.route});
+            on_exit disconnectClient(client, srv.sse, 0, ctx);
             client.registerObserver(observer);
             client.observersReady();
 
@@ -450,7 +455,7 @@ class SsePerfTest inherits QUnit::Test {
 
             # Disconnect current client before the loop reconnects for the next size
             # The server tracks connections, so we need a clean state
-            disconnectClient(client, srv.sse);
+            disconnectClient(client, srv.sse, 0, ctx);
         }
     }
 
@@ -465,7 +470,7 @@ class SsePerfTest inherits QUnit::Test {
         on_exit stopServer(srv);
 
         PerfObserver observer();
-        ServerSentEventClient client({"url": "sse://localhost:" + srv.port});
+        ServerSentEventClient client({"url": "sse://127.0.0.1:" + srv.port + srv.route});
         on_exit disconnectClient(client, srv.sse);
         client.registerObserver(observer);
         client.observersReady();
@@ -545,7 +550,7 @@ class SsePerfTest inherits QUnit::Test {
         list<ServerSentEventClient> stable_clients();
         for (int i = 0; i < 2; ++i) {
             PerfObserver obs();
-            ServerSentEventClient client({"url": "sse://localhost:" + srv.port});
+            ServerSentEventClient client({"url": "sse://127.0.0.1:" + srv.port + srv.route});
             client.registerObserver(obs);
             client.observersReady();
             stable_clients += client;
@@ -569,7 +574,7 @@ class SsePerfTest inherits QUnit::Test {
             while (!stop_churn) {
                 try {
                     PerfObserver obs();
-                    ServerSentEventClient client({"url": "sse://localhost:" + srv.port});
+                    ServerSentEventClient client({"url": "sse://127.0.0.1:" + srv.port + srv.route});
                     on_exit {
                         try {
                             client.disconnect();
@@ -669,7 +674,7 @@ class SsePerfTest inherits QUnit::Test {
 
         for (int i = 0; i < num_clients; ++i) {
             PerfObserver obs();
-            ServerSentEventClient client({"url": "sse://localhost:" + srv.port});
+            ServerSentEventClient client({"url": "sse://127.0.0.1:" + srv.port + srv.route});
             client.registerObserver(obs);
             client.observersReady();
             clients += client;

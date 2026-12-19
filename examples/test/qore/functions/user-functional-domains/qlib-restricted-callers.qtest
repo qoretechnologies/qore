@@ -125,24 +125,15 @@ scheme runs after: 1
 ";
 
         #! the output of the case of a lazy registration made after the module's initialization
-        const ExpectedLate = "late registered
-restricted read: INVALID-FUNCTION-ACCESS
-restricted read again: INVALID-FUNCTION-ACCESS
-late runs: 2
-failures: 0
-unrestricted read: late-action
-late runs: 3
-restricted read after: \"late-action\"
-";
-
-        #! the output of the late case for a restricted reader with a SandboxManager
-        /** For a sandboxed reader, the catalog runs the registrations that unrestricted code made on its worker, not
-            with the reader's restrictions
+        /** A reader that a sandbox governs or that is restricted in any functional domain may not publish what it
+            builds, so the catalog worker runs the registration that unrestricted code made, once, and not with the
+            reader's restrictions (qore#8804)
         */
-        const ExpectedLateSandbox = "late registered
+        const ExpectedLate = "late registered
 restricted read: \"late-action\"
 restricted read again: \"late-action\"
 late runs: 1
+late ran on the reader: False
 failures: 0
 unrestricted read: late-action
 late runs: 1
@@ -255,7 +246,7 @@ direct call: PARSE-EXCEPTION: functional domain: PROCESS_CONTROL
             \testLazy());
         addTestCase("deferred registrations of the initialization of a qcc-compiled library module run as deferred "
             "module initialization", \testLazyAot());
-        addTestCase("a lazy registration that a restricted reader cannot run is run by the next reader",
+        addTestCase("a lazy registration that a restricted reader needs is run by the catalog worker",
             \testLate());
         addTestCase("restricted code cannot give its own code the exemption of deferred module initialization",
             \testClosures());
@@ -415,7 +406,7 @@ direct call: PARSE-EXCEPTION: functional domain: PROCESS_CONTROL
     testLate() {
         foreach string mode in (Modes) {
             checkCase(ExpectedLate, "late", mode, False);
-            checkCase(ExpectedLateSandbox, "late", mode, True);
+            checkCase(ExpectedLate, "late", mode, True);
         }
     }
 

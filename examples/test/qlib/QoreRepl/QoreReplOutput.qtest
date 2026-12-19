@@ -1,0 +1,49 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - background delivery of standard output to a slow listener
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+%requires QUnit
+%requires QoreRepl
+%exec-class ReplOutputTest
+
+class ReplOutputTest inherits QUnit::Test {
+    constructor() : Test("ReplOutput", "1.0") {
+        addTestCase("buffer before first listener and close with pending writes", \pending());
+        set_return_value(main());
+    }
+
+    pending() {
+        QoreRepl::QoreRepl repl({"capture_output": True, "history_file": NOTHING});
+        Program p = repl.getProgram();
+        p.parse("sub emit(string s) { print(s); }", "pending");
+        p.callFunction("emit", "first");
+        for (int i = 0; i < 255; ++i) {
+            p.callFunction("emit", "pending");
+        }
+        assertThrows("PROGRAM-OUTPUT-ERROR", \p.callFunction(), ("emit", "full"));
+        Queue received();
+        Queue resume();
+        on_exit resume.push(True);
+        repl.addEventListener(sub (hash<ReplEvent> ev) {
+            if (ev.event == "output") {
+                received.push(ev.text);
+                if (ev.text == "first") {
+                    resume.get(30s);
+                    repl.close();
+                    received.push("closed");
+                }
+            }
+        });
+        assertEq("first", received.get(30s));
+        # The listener is blocked. Exactly the slot it consumed is free.
+        p.callFunction("emit", "last");
+        assertThrows("PROGRAM-OUTPUT-ERROR", \p.callFunction(), ("emit", "slow"));
+        resume.push(True);
+        assertEq("closed", received.get(30s));
+        assertEq(0, received.size());
+        assertThrows("REPL-ERROR", \repl.getBackgroundThreads());
+    }
+}

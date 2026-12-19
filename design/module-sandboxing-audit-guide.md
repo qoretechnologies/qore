@@ -776,8 +776,8 @@ The scan has limits, which a reviewer of a change to a registry keeps in mind:
   through listed helpers, not those of other gates; a gate that a registry's code calls instead of a check must
   therefore be a helper;
 - the list has definitions only: a registry that any code reads through a public static member of an exported class
-  (no getter; the deprecated `AbstractConnection::post_processing` and
-  `AbstractDataProvider::ExtraExpressionImplementations` are such members) cannot be listed, and is found only by a
+  (no getter; `AbstractDataProvider::ExtraExpressionImplementations` is such a member, and the removed
+  `AbstractConnection::post_processing` was one, qore#9491) cannot be listed, and is found only by a
   review;
 - it matches calls by name (a C++ helper only in C++ code, a Qore one only in Qore code) and does not read the parser
   and scanner sources (`lib/parser.ypp`, `lib/scanner.lpp`, whose module path directives ask
@@ -1226,7 +1226,8 @@ what they register.  A builtin class whose private data holds objects or code an
 What the mark cannot reach, and why:
 
 - the public static members of qlib classes that act as process-wide registries (qore#7938), such as
-  `AbstractConnection::post_processing`: a static member is no object, and what is stored there is not registered, so
+  `AbstractDataProvider::ExtraExpressionImplementations` (`AbstractConnection::post_processing` was one until
+  qore#9491 removed it): a static member is no object, and what is stored there is not registered, so
   it is checked by no registration
 - a registry with a weaker caller check than the value-aware one (qore#7939) registers values without the walk, so they
   are not marked
@@ -1319,6 +1320,22 @@ its value is published to every caller.  Rules:
   lock that a caller of `get()` can hold while it calls `get()`; the two threads would wait for each other (a wait
   that would close a cycle of builders' waits raises `SHARED-INIT-ERROR` instead, but locks of the module's own are
   not seen).
+
+A static cache of data types that the module builds on demand and freezes (`AbstractDataProviderType::freeze()`) is
+filled with `DataProvider::runLibraryBuild()` when every input of the build is library code (a name that the build
+looks up in the module's own data, a document that trusted code published), and never when the caller supplies the
+input (a schema, a type, options, a connection or its data). A first call by code that the sandbox of an isolation
+domain governs would otherwise build the types for that tenant (qore#8966), which `freeze()` refuses to share, so a
+domain tenant could not use the module until code that no sandbox governs filled the cache. The helper runs the
+build through a `SandboxManager::createTrustedBuildCall()` capability that the module creates in a `private:internal`
+static member (`SandboxManager::callDetached()` refuses code that a sandbox with an isolation domain governs, and
+restricted code), whose callback validates its arguments, builds into local variables and stores the result once
+under the module's lock, keeping the value that another thread stored first. The module records why it could not
+create the capability (the code that loads it first may be unable to) and passes the reason to the helper, so that a
+tenant's fill fails with `DATA-PROVIDER-LIBRARY-BUILD-ERROR` naming it, not with the error of `freeze()` and no trace.
+What such builds keep is charged to no caller: a module whose library-only key space a caller can walk (the Discovery
+APIs of `GoogleDataProviderBase`) bounds it by its own data, here Google's catalog. `GoogleDataProviderBase` and
+`GmailMessageWatchDataProvider::getMessageEventType()` are the examples (qore#8971).
 
 ### Destructors of Builtin Classes in the Uncontrolled-API Domain
 

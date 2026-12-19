@@ -36,6 +36,9 @@ public namespace McpServerHandler {
     response — carries the reserved \c subscriptionId key in its \c _meta member, so a
     client with several concurrent subscriptions can demultiplex them.
 
+    A \c notifications/tasks notification is delivered only to the streams opened by a request that may access
+    the task (see @ref McpServerHandler::McpServerHandler::isTaskOwner() "McpServerHandler::isTaskOwner()").
+
     Request-scoped notifications such as \c notifications/progress and
     \c notifications/message are <b>not</b> delivered here; they flow on the response stream of
     the request they relate to.
@@ -74,6 +77,9 @@ public class McpSubscriptionStream inherits ServerSentEventHandler::ServerSentEv
 
         #! Lock protecting @ref closed
         Mutex lck();
+
+        #! The context of the \c subscriptions/listen request that opened the stream
+        hash<auto> subscriber_cx;
     }
 
     #! Creates the subscription stream
@@ -83,9 +89,14 @@ public class McpSubscriptionStream inherits ServerSentEventHandler::ServerSentEv
             \c McpServerHandler::handleSubscriptionsListen()
         @param hdr the request headers
         @param cid the HTTP connection ID
+        @param subscriber_cx the request context of the \c subscriptions/listen request as the handler's methods get
+        it, which decides which task notifications the stream gets (see
+        @ref McpServerHandler::McpServerHandler::isTaskOwner() "McpServerHandler::isTaskOwner()"); if not given,
+        \a cx is used
     */
-    constructor(McpServerHandler handler, Socket sock, hash<auto> cx, hash<auto> hdr, string cid)
-            : ServerSentEventConnection(handler, sock, cx, hdr, cid) {
+    constructor(McpServerHandler handler, Socket sock, hash<auto> cx, hash<auto> hdr, string cid,
+            *hash<auto> subscriber_cx) : ServerSentEventConnection(handler, sock, cx, hdr, cid) {
+        self.subscriber_cx = subscriber_cx ?? cx;
         subscription_id = cx.mcp_subscription.id;
         filter = cx.mcp_subscription.notifications ?? {};
         map resource_uris{$1} = True, filter.resourceSubscriptions ?? ();
@@ -94,6 +105,13 @@ public class McpSubscriptionStream inherits ServerSentEventHandler::ServerSentEv
     #! Returns the subscription ID
     auto getSubscriptionId() {
         return subscription_id;
+    }
+
+    #! Returns the request context of the \c subscriptions/listen request that opened the stream
+    /** @return the request context that decides which task notifications the stream gets
+    */
+    hash<auto> getSubscriberContext() {
+        return subscriber_cx;
     }
 
     #! Returns the negotiated notification filter

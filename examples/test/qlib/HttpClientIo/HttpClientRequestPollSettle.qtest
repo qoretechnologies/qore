@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - exercise loopback socket polling and async request settlement callbacks
 
 /*  HttpClientRequestPollSettle.qtest
 
@@ -26,7 +27,10 @@
     The Future of an HttpClientRequestPollOperation started with startAsync() is settled once the operation released
     its lock, so that the caller that the Future wakes can delete the operation at once (qore#9101): before, the
     Future was settled with the lock held, and a delete in the woken caller while the worker still held the lock
-    failed with LOCK-ERROR.
+    failed with LOCK-ERROR.  The async I/O controller reports no exception of the onComplete() calls that the cases
+    wait for: an operation that settled its Future twice would raise PROMISE-ERROR in the onComplete() call that the
+    controller makes after the operation ended, which the controller reports (logs) without the caller's Future
+    showing it.
 */
 
 %modern
@@ -39,6 +43,43 @@
 %requires HttpClientIo
 
 %exec-class HttpClientRequestPollSettleTest
+
+# records the exceptions of callbacks that the async I/O controller reports: with a logger, it logs them at the error
+# level instead of printing them on stderr
+class ControllerReportLogger inherits LoggerInterfaceBase {
+    public {
+        # the level at which the controller logs the exception of a callback (QORE_LOG_LEVEL_ERROR)
+        const ErrorLevel = 40000;
+    }
+
+    private {
+        Mutex m();
+        list<string> reports = ();
+    }
+
+    nothing logArgs(int level, string message, *softlist<auto> format_args) {
+        if (level < ErrorLevel) {
+            return;
+        }
+        string msg = format_args ? vsprintf(message, format_args) : message;
+        m.lock();
+        on_exit m.unlock();
+        push reports, msg;
+    }
+
+    bool isEnabledFor(int level) {
+        return level >= ErrorLevel;
+    }
+
+    # returns the reports recorded so far and forgets them
+    list<string> take() {
+        m.lock();
+        on_exit m.unlock();
+        list<string> rv = reports;
+        reports = ();
+        return rv;
+    }
+}
 
 # answers every request with a short body; a request to "/hold" is answered once the test releases it
 class SettleHandler inherits AbstractHttpRequestHandler {
@@ -66,10 +107,23 @@ class SettleCheckOperation inherits HttpClientRequestPollOperation {
         # one entry for the call of complete() or rejectIntern() that settles the Future: whether the Future was
         # already settled at its end and whether the operation's lock was held by the thread then
         list<hash<auto>> checks = ();
+        # gets an entry when an onComplete() call that the controller made has returned or raised its exception
+        Queue controller_completions();
     }
 
     constructor(HttpClientConnectionManager mgr, string url, *hash<HttpClientRequestPollOptions> opts)
             : HttpClientRequestPollOperation(mgr, url, "GET", NOTHING, NOTHING, opts) {
+    }
+
+    # tells the test when an onComplete() call of the controller ended: the controller reports its exception, if any,
+    # after this method returned but in the same work item, which a flush of the callbacks still waits for
+    nothing onComplete(hash<SocketPollResultInfo> result) {
+        Queue q = controller_completions;
+        bool from_controller = AsyncIoController::inCallback();
+        on_exit if (from_controller) {
+            q.push(True);
+        }
+        HttpClientRequestPollOperation::onComplete(result);
     }
 
     private complete(auto output) {
@@ -191,6 +245,9 @@ public class HttpClientRequestPollSettleTest inherits QUnit::Test {
         SettleHandler handler();
         string url;
         HttpClientConnectionManager mgr;
+        ControllerReportLogger reports();
+        # the async I/O logger before the test set its own
+        *object saved_logger;
     }
 
     constructor() : QUnit::Test("HttpClientRequestPollSettle", "1.0", \ARGV) {
@@ -212,6 +269,11 @@ public class HttpClientRequestPollSettleTest inherits QUnit::Test {
     }
 
     globalSetUp() {
+        # the controller logs the exception of a callback with its own logger if it has one: then the reports would
+        # not reach the async I/O logger
+        assertEq(NOTHING, AsyncIoController::getLogger(), "the controller has no logger of its own");
+        saved_logger = get_async_io_logger();
+        set_async_io_logger(reports);
         server = new HttpServer(<HttpServerOptionInfo>{"debug": True});
         server.setDefaultHandler("settle", handler);
         url = sprintf("http://127.0.0.1:%d", server.addListener(<HttpListenerOptionInfo>{
@@ -222,10 +284,35 @@ public class HttpClientRequestPollSettleTest inherits QUnit::Test {
     }
 
     globalTearDown() {
+        on_exit set_async_io_logger(saved_logger);
         if (mgr) {
             mgr.closeAll();
         }
         delete server;
+        checkNoControllerReports();
+    }
+
+    # waits for the callbacks that the controller runs or has queued, then checks that it reported no exception of
+    # one: a second settlement of a Future (PROMISE-ERROR) in a callback is reported only there.  The flush does not
+    # wait for a continuePoll() call, nor for the onComplete() call that the controller makes after one: a case waits
+    # for that onComplete() call first (checkControllerComplete())
+    private checkNoControllerReports() {
+        AsyncIoController::flushCallbacks();
+        assertEq((), reports.take(), "the async I/O controller reports no exception of a callback");
+    }
+
+    # waits until the controller's onComplete() call for the operation ended, then checks the reports
+    private checkControllerComplete(SettleCheckOperation op, string msg) {
+        bool called;
+        try {
+            called = op.controller_completions.get(GuardMs);
+        } catch (hash<ExceptionInfo> ex) {
+            if (ex.err != "QUEUE-TIMEOUT") {
+                rethrow;
+            }
+        }
+        assertTrue(called, msg + ": the controller calls onComplete()");
+        checkNoControllerReports();
     }
 
     # starts an operation whose request the server holds, and stores its Future in it before the request is
@@ -257,6 +344,7 @@ public class HttpClientRequestPollSettleTest inherits QUnit::Test {
             if (i.key == "keep_stream") {
                 op.getStream().cancel();
             }
+            checkControllerComplete(op, i.key);
         }
     }
 
@@ -267,21 +355,31 @@ public class HttpClientRequestPollSettleTest inherits QUnit::Test {
         handler.release.push(True);
         assertThrows("HTTP-CLIENT-RESPONSE-BODY-TOO-LARGE", \f.get(), GuardMs);
         checkSettlement(op, "reject", "a failed request");
+        checkControllerComplete(op, "a failed request");
     }
 
     testCancelSettlesAfterUnlock() {
         SettleCheckOperation op(mgr, url + "/hold");
         HttpCancellableFuture f = startHeld(op);
-        on_exit handler.release.push(True);
+        bool released;
+        on_exit if (!released) {
+            handler.release.push(True);
+        }
         assertTrue(f.cancel(), "the request is canceled");
         assertThrows("HTTPCLIENT-CANCELLED", \f.get(), GuardMs);
         checkSettlement(op, "reject", "a canceled request");
+        released = True;
+        handler.release.push(True);
+        checkControllerComplete(op, "a canceled request");
     }
 
     testOnCompleteSettlesAfterUnlock() {
         SettleCheckOperation op(mgr, url + "/hold");
         HttpCancellableFuture f = startHeld(op);
-        on_exit handler.release.push(True);
+        bool released;
+        on_exit if (!released) {
+            handler.release.push(True);
+        }
         # the call that the async I/O controller makes when it cancels the operation
         op.onComplete(<SocketPollResultInfo>{
             "sock": new Socket(),
@@ -290,6 +388,9 @@ public class HttpClientRequestPollSettleTest inherits QUnit::Test {
         });
         assertThrows("HTTPCLIENT-CANCELLED", \f.get(), GuardMs);
         checkSettlement(op, "reject", "an operation that the controller canceled");
+        released = True;
+        handler.release.push(True);
+        checkControllerComplete(op, "an operation that the controller canceled");
     }
 
     # an operation whose request the server holds, with a deleter that deletes it when it settles its Future
@@ -342,6 +443,7 @@ public class HttpClientRequestPollSettleTest inherits QUnit::Test {
         hash<auto> call = runBounded(bool sub () { return op.cancel(); });
         checkDeletedAndCanceled(deleter, call, f, "cancel()");
         assertEq(True, call.rv, "the operation was canceled");
+        checkNoControllerReports();
     }
 
     testDeleteInOnComplete() {
@@ -358,6 +460,7 @@ public class HttpClientRequestPollSettleTest inherits QUnit::Test {
             });
         });
         checkDeletedAndCanceled(deleter, call, f, "onComplete()");
+        checkNoControllerReports();
     }
 
     testDeleteInContinuePoll() {
@@ -372,6 +475,7 @@ public class HttpClientRequestPollSettleTest inherits QUnit::Test {
             "raises no error");
         assertEq(200, f.get(GuardMs).status_code, "the Future gives the output of the deleted operation");
         assertEq({}, polls.get(GuardMs), "continuePoll() releases the lock and returns normally");
+        checkNoControllerReports();
     }
 
     testDeleteAfterGet() {
@@ -386,10 +490,15 @@ public class HttpClientRequestPollSettleTest inherits QUnit::Test {
                     delete op;
                 } catch (hash<ExceptionInfo> ex) {
                     ++errors{ex.err};
+                    # an operation that never settles fails the case once, not once for each iteration
+                    if (ex.err == "FUTURE-TIMEOUT") {
+                        break;
+                    }
                 }
             }
             assertEq({}, errors, i.key + ": deleting the operation right after get() raises no error");
         }
+        checkNoControllerReports();
     }
 
     testDeleteAfterFailedGet() {
@@ -405,6 +514,10 @@ public class HttpClientRequestPollSettleTest inherits QUnit::Test {
                     ++failed;
                 } else {
                     ++errors{ex.err};
+                    # an operation that never settles fails the case once, not once for each iteration
+                    if (ex.err == "FUTURE-TIMEOUT") {
+                        break;
+                    }
                 }
             }
             try {
@@ -415,5 +528,6 @@ public class HttpClientRequestPollSettleTest inherits QUnit::Test {
         }
         assertEq(Iterations, failed, "every request fails");
         assertEq({}, errors, "deleting the operation right after a failed get() raises no error");
+        checkNoControllerReports();
     }
 }

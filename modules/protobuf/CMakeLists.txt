@@ -79,6 +79,9 @@ list(APPEND MODULE_DOX_INPUT
     ${CMAKE_CURRENT_BINARY_DIR}/guide-protobufexamples.dox
     ${CMAKE_CURRENT_BINARY_DIR}/guide-protobuftype.dox
 )
+set(QORE_DOXYGEN_IMAGES
+    "${CMAKE_SOURCE_DIR}/doxygen/protobuf-logo.svg"
+)
 qore_binary_module_qore(${protobuf_module_name} "${VERSION}" "/${VERSION}")
 
 # a library named as a protobuf library of another version, which test/library-conflict.qtest preloads; built beside

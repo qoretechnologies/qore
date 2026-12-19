@@ -25,6 +25,13 @@ The install rules themselves are the build tree's: the copy includes the scripts
 absolute paths.  A configured prefix that is empty (the macOS CI job configures with -DCMAKE_INSTALL_PREFIX=) is the
 root directory, below which the temporary prefix always is, so the checks against it are not made then.
 
+The modules that qcc links name no directory of the build tree or of the installation that linked them, and load in
+a moved installation with the libqore of that installation only (qore#9453): on ELF platforms by the soname of libqore,
+on macOS by its install name (@rpath/libqore.<n>.dylib), which dyld matches to the libqore that is already loaded.  On
+macOS the images that a process maps are read with dyld's API (_dyld_register_func_for_add_image() in a library that
+the test inserts, _dyld_get_image_name() in an embedding host that the test compiles), and not from dyld's trace, whose
+format is not stable.
+
 The test needs a configured and built Qore build tree (QORE_TEST_BUILD_DIR, or build/ in this tree), and is skipped
 without one.
 """
@@ -53,6 +60,124 @@ def marker_content(rel_libdir, version=MARKER_VERSION):
     return f"qore-install 1 {version} {rel_libdir}\n"
 
 
+# Mach-O load commands that name a library that the file depends on
+MACHO_DEPENDENCY_COMMANDS = ("LC_LOAD_DYLIB", "LC_LOAD_WEAK_DYLIB", "LC_REEXPORT_DYLIB", "LC_LOAD_UPWARD_DYLIB")
+
+# a library that writes the path of every image loaded in the process, as it is loaded, to the file that
+# QORE_TEST_IMAGE_LIST names (an image that is unloaded later stays listed); inserted with DYLD_INSERT_LIBRARIES.  It
+# removes the variable from the environment, so that child processes neither list their images nor overwrite the
+# list, and a forked child that does not exec writes nothing
+IMAGE_LIST_SOURCE = r"""
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <unistd.h>
+#include <fcntl.h>
+static FILE* image_list;
+static pid_t image_list_pid;
+static void add_image(const struct mach_header* mh, intptr_t slide) {
+    (void)slide;
+    Dl_info info;
+    if (!image_list || getpid() != image_list_pid) {
+        return;
+    }
+    if (dladdr(mh, &info) && info.dli_fname) {
+        fprintf(image_list, "%s\n", info.dli_fname);
+    } else {
+        // listed all the same, so that a missing image can be told from one without a name
+        fprintf(image_list, "unnamed image %p\n", (const void*)mh);
+    }
+    fflush(image_list);
+}
+__attribute__((constructor)) static void init_image_list(void) {
+    const char* path = getenv("QORE_TEST_IMAGE_LIST");
+    if (!path) {
+        return;
+    }
+    // close-on-exec: a child that execs does not inherit the list
+    int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0644);
+    image_list = fd < 0 ? NULL : fdopen(fd, "w");
+    if (fd >= 0 && !image_list) {
+        close(fd);
+    }
+    unsetenv("QORE_TEST_IMAGE_LIST");
+    unsetenv("DYLD_INSERT_LIBRARIES");
+    if (image_list) {
+        image_list_pid = getpid();
+        // called at once for every image already loaded, then for each image as it is loaded
+        _dyld_register_func_for_add_image(add_image);
+    }
+}
+"""
+
+# an embedding host without a runpath: opens each argument with dlopen() in turn and stops at the first that fails,
+# then prints the images loaded in the process
+EMBEDDING_HOST_SOURCE = r"""
+#include <dlfcn.h>
+#include <mach-o/dyld.h>
+#include <stdint.h>
+#include <stdio.h>
+int main(int argc, char** argv) {
+    int rc = 0;
+    for (int i = 1; i < argc; ++i) {
+        void* handle = dlopen(argv[i], RTLD_NOW | RTLD_GLOBAL);
+        printf("%s %s\n", handle ? "LOADED" : "FAILED", argv[i]);
+        if (!handle) {
+            rc = 1;
+            break;
+        }
+    }
+    for (uint32_t i = 0, n = _dyld_image_count(); i < n; ++i) {
+        const char* name = _dyld_get_image_name(i);
+        if (name) {
+            printf("IMAGE %s\n", name);
+        }
+    }
+    return rc;
+}
+"""
+
+
+def macho_load_command_strings(path):
+    """Returns (command, string) for each load command of a Mach-O file that names a library or a directory"""
+    out = subprocess.run(["otool", "-l", str(path)], text=True, capture_output=True, check=True).stdout
+    result = []
+    command = None
+    for line in out.splitlines():
+        match = re.match(r"^\s*cmd (LC_\w+)$", line)
+        if match:
+            command = match.group(1)
+            continue
+        match = re.match(r"^\s*(?:name|path) (.*) \(offset \d+\)$", line)
+        if match and command:
+            result.append((command, match.group(1)))
+    return result
+
+
+def macho_install_name(path):
+    """Returns the install name (LC_ID_DYLIB) of a Mach-O library"""
+    names = [value for command, value in macho_load_command_strings(path) if command == "LC_ID_DYLIB"]
+    return names[0] if len(names) == 1 else None
+
+
+def classify_macho_libqore_install_name(name, library):
+    """Classifies the install name (LC_ID_DYLIB) of the build tree's libqore, the name its modules depend on
+
+    Returns "rpath" for @rpath/libqore.<n>.dylib, the name that the Qore build gives libqore (INSTALL_NAME_DIR "@rpath"
+    with CMAKE_MACOSX_RPATH; CMAKE_SKIP_RPATH and CMAKE_SKIP_INSTALL_RPATH do not change it, by policy CMP0068), and
+    "absolute" for an absolute path that is this library (a build tree configured with CMAKE_MACOSX_RPATH=OFF names
+    it so); raises ValueError for anything else, a relative name included.
+    """
+    if not name:
+        raise ValueError(f"{library} has no install name")
+    if re.fullmatch(r"@rpath/libqore\.\d+\.dylib", name):
+        return "rpath"
+    if os.path.isabs(name) and os.path.realpath(name) == os.path.realpath(library):
+        return "absolute"
+    raise ValueError(f"unexpected install name of {library}: {name}")
+
+
 @unittest.skipUnless((BUILD_DIR / "cmake_install.cmake").is_file() and (BUILD_DIR / "CMakeCache.txt").is_file(),
                      f"no configured Qore build tree in {BUILD_DIR} (QORE_TEST_BUILD_DIR)")
 class InstallPrefixTest(unittest.TestCase):
@@ -68,6 +193,10 @@ class InstallPrefixTest(unittest.TestCase):
         # Distro packages deliberately omit install RPATH and resolve libqore through the system loader cache.
         self.skip_rpath = bool(re.search(r"^CMAKE_SKIP_(?:INSTALL_)?RPATH:BOOL=(?:ON|YES|TRUE|1)$",
                                         cache, re.M | re.I))
+        # the only setting that gives the build tree's libqore an absolute Mach-O install name (MachoInstallNameTest);
+        # a cache entry given with -D and no type is UNINITIALIZED
+        self.macosx_rpath_off = bool(re.search(r"^CMAKE_MACOSX_RPATH:[A-Z]+=(?:OFF|NO|FALSE|N|0)$", cache,
+                                               re.M | re.I))
         configured = paths["CMAKE_INSTALL_PREFIX"]
         self.project_trees = {BUILD_DIR.resolve(), Path(paths["CMAKE_HOME_DIRECTORY"]),
                               Path(paths["CMAKE_CACHEFILE_DIR"])}
@@ -196,6 +325,297 @@ endforeach()
             self.assertEqual(0, result.returncode, result.stdout + result.stderr)
             metadata = json.loads((build / "PrefixTest.qm.meta.json").read_text())
             self.assertIn("PrefixTest", [ns["name"] for ns in metadata["data"]["namespaces"]])
+
+    def test_aot_modules_name_no_build_tree(self):
+        """The AOT-compiled modules name no directory of the build tree in their dynamic section (qore#9453)
+
+        qcc links them, and the install copies them as they are (CMake rewrites the runpaths of its own targets only),
+        so a runpath to the build tree's libqore stayed in every installed module; a module needs none, as libqore,
+        which loads it, is always loaded before it.  On macOS the module depends on libqore by its install name
+        (@rpath/libqore.<n>.dylib), which dyld matches to the loaded libqore without a runpath.
+        """
+        if sys.platform == "darwin":
+            self.check_aot_modules_macho()
+            return
+        if not sys.platform.startswith("linux"):
+            self.skipTest("the dynamic section is checked on ELF and Mach-O platforms")
+        readelf = shutil.which("readelf")
+        if not readelf:
+            self.skipTest("no readelf to read the dynamic section")
+        modules = sorted((BUILD_DIR / "qlib-qmod").glob("**/*.qmod"))
+        if not modules:
+            self.skipTest(f"no AOT-compiled modules in {BUILD_DIR / 'qlib-qmod'}")
+        trees = sorted({str(tree) for tree in self.project_trees} | {str(BUILD_DIR.resolve())})
+        named = []
+        for module in modules:
+            dynamic = subprocess.run([readelf, "-d", str(module)], text=True, capture_output=True, check=True).stdout
+            self.assertIn("libqore.so", dynamic, f"{module}: needs libqore")
+            # a runpath that the link configuration gives on purpose is kept (test_native_build_config checks that
+            # qcc gives none by default); only a directory of the source or build tree is an error, in an entry of
+            # the dynamic section or a string of the dynamic string table that a removed entry left behind
+            strings = subprocess.run([readelf, "--string-dump=.dynstr", str(module)], text=True, capture_output=True,
+                                     check=True).stdout
+            for line in dynamic.splitlines() + strings.splitlines():
+                if any(tree in line for tree in trees):
+                    named.append(f"{module}: {line.strip()}")
+        self.assertEqual([], named[:20], f"{len(named)} dynamic entries of {len(modules)} modules")
+
+    def test_moved_install_loads_qcc_module(self):
+        """A module that qcc links loads in a moved installation without the build tree (qore#9453)
+
+        The installation is moved to another prefix and the original one is removed; the moved qore loads a module
+        that the build tree's qcc linked, and the process maps libqore of the moved prefix only: no file of the build
+        tree is loaded.  On macOS also a module that the installed qcc linked, in a directory of its own and loading
+        the first one, as an external module does; see check_moved_install_macho().
+        """
+        if not (sys.platform.startswith("linux") or sys.platform == "darwin"):
+            self.skipTest("the files that the process maps are read on Linux and macOS")
+        if self.skip_rpath:
+            self.skipTest("install RPATH is disabled in this build")
+        qcc = BUILD_DIR / "qcc"
+        if not qcc.is_file():
+            self.skipTest(f"no qcc in {BUILD_DIR}")
+        if sys.platform == "darwin":
+            self.check_moved_install_macho(qcc)
+            return
+        installed, _ = self.install()
+        qore_rel = next(Path(f) for f in installed if Path(f).name == "qore" and Path(f).is_file()).relative_to(
+            self.prefix)
+        moved = self.tmp / "moved"
+        shutil.copytree(self.prefix, moved, symlinks=True)
+        shutil.rmtree(self.prefix)
+
+        modules = self.tmp / "modules"
+        modules.mkdir()
+        source = self.tmp / "MovedProbe.qm"
+        source.write_text('%modern\nmodule MovedProbe { version = "1.0"; desc = "probe"; author = "test"; '
+                          'url = "https://qore.org"; license = "MIT"; }\npublic int sub answer() { return 42; }\n')
+        result = subprocess.run([str(qcc), "-m", "-o", str(modules / "MovedProbe.qmod"), str(source)], text=True,
+                                capture_output=True, timeout=600)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+
+        env = {k: v for k, v in os.environ.items()
+               if not k.startswith("QORE_") and not k.startswith("LD_")}
+        env["QORE_MODULE_DIR"] = str(modules)
+        env["QORE_MODULE_DIR_ONLY"] = "1"
+        # the files that the process maps once the module is loaded: the dynamic loader's own trace is not portable
+        # (musl has none)
+        result = subprocess.run([str(moved / qore_rel), "-n", "-l", "MovedProbe", "-e",
+                                 'printf("%d\\n", answer()); print(ReadOnlyFile::readTextFile("/proc/self/maps"));'],
+                                env=env, text=True, capture_output=True, timeout=60)
+        self.assertEqual(0, result.returncode, result.stdout[-4000:] + result.stderr[-4000:])
+        lines = result.stdout.splitlines()
+        self.assertEqual("42", lines[0])
+        mapped = sorted({line.split(None, 5)[5] for line in lines[1:] if len(line.split(None, 5)) == 6
+                         and line.split(None, 5)[5].startswith("/")})
+        trees = sorted({str(tree) for tree in self.project_trees} | {str(BUILD_DIR.resolve())})
+        self.assertEqual([], [path for path in mapped if any(path.startswith(tree + "/") for tree in trees)],
+                         "the process maps no file of the build tree")
+        libqore = [path for path in mapped if Path(path).name.startswith("libqore.so")]
+        self.assertEqual(1, len(libqore), "\n".join(mapped))
+        self.assertTrue(Path(libqore[0]).resolve().is_relative_to(moved.resolve()),
+                        f"libqore is loaded from the moved installation: {libqore[0]}")
+        self.assertIn(str((modules / "MovedProbe.qmod").resolve()), {str(Path(path).resolve()) for path in mapped},
+                      "the module is loaded")
+
+    def project_tree_strings(self):
+        """Returns the directories of the source and build trees, as strings"""
+        return sorted({str(tree) for tree in self.project_trees} | {str(BUILD_DIR.resolve())})
+
+    def macho_module_errors(self, module, libqore_name, directories):
+        """Returns the errors in the load commands of a module that qcc linked (qore#9453)
+
+        The module depends on libqore by its install name, has no runpath (LC_RPATH), and names none of the given
+        directories in another load command.  The dependency on libqore is not checked against the directories: when
+        libqore's install name is the absolute path of the build tree's library (CMAKE_MACOSX_RPATH=OFF), the module
+        depends on it by that path, which check_aot_modules_macho() reports as a skip.
+        """
+        commands = macho_load_command_strings(module)
+        errors = []
+        dependencies = [value for command, value in commands if command in MACHO_DEPENDENCY_COMMANDS]
+        if libqore_name not in dependencies:
+            errors.append(f"{module}: no dependency on {libqore_name}: {dependencies}")
+        errors += [f"{module}: {command} {value}" for command, value in commands if command == "LC_RPATH"]
+        errors += [f"{module}: {command} {value}" for command, value in commands if command != "LC_RPATH"
+                   and not (command in MACHO_DEPENDENCY_COMMANDS and value == libqore_name)
+                   and any(value == d or value.startswith(d + "/") for d in directories)]
+        return errors
+
+    def check_aot_modules_macho(self):
+        """The Mach-O branch of test_aot_modules_name_no_build_tree()"""
+        if not shutil.which("otool"):
+            self.skipTest("no otool to read the load commands")
+        libraries = sorted(BUILD_DIR.glob("libqore.*.dylib"))
+        self.assertTrue(libraries, f"a libqore in {BUILD_DIR}")
+        libqore_name = macho_install_name(libraries[0])
+        self.assertTrue(libqore_name, f"the install name of {libraries[0]}")
+        # libqore keeps its @rpath install name with CMAKE_SKIP_RPATH and CMAKE_SKIP_INSTALL_RPATH
+        # (MachoInstallNameTest)
+        try:
+            kind = classify_macho_libqore_install_name(libqore_name, libraries[0])
+        except ValueError as err:
+            self.fail(str(err))
+        if kind == "absolute" and not self.macosx_rpath_off:
+            self.fail(f"{libraries[0]} has the absolute install name {libqore_name}, but CMAKE_MACOSX_RPATH is not "
+                      "OFF in the build's cache")
+        # every module, also those in a directory of their own
+        modules = sorted((BUILD_DIR / "qlib-qmod").glob("**/*.qmod"))
+        if not modules:
+            self.skipTest(f"no AOT-compiled modules in {BUILD_DIR / 'qlib-qmod'}")
+        errors = []
+        for module in modules:
+            errors += self.macho_module_errors(module, libqore_name, self.project_tree_strings())
+        self.assertEqual([], errors[:20], f"{len(errors)} errors in {len(modules)} modules")
+        if kind == "absolute":
+            # the checks above passed, but the modules depend on the build tree's libqore by its absolute path, and
+            # keep that dependency when they are installed
+            self.skipTest(f"the modules depend on {libqore_name}, the build tree's libqore, by its absolute path "
+                          "(libqore's install name with CMAKE_MACOSX_RPATH=OFF); not checked")
+
+    def compile_c(self, source_text, output, *flags):
+        """Compiles a C source with the system compiler, without a runpath"""
+        source = output.with_suffix(".c")
+        source.write_text(source_text)
+        result = subprocess.run(["cc", "-o", str(output), str(source), *flags], text=True, capture_output=True,
+                                timeout=120)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        return output
+
+    def check_moved_install_macho(self, build_qcc):
+        """The Mach-O branch of test_moved_install_loads_qcc_module()
+
+        Two modules: MovedProbe, linked by the build tree's qcc, and NestedProbe, linked by the installed qcc in a
+        directory of its own (as an external module that is built against an installed Qore) and loading
+        MovedProbe.  Neither has a runpath.  After the installation is moved and the original prefix removed:
+        - the moved qore loads both, and the process has one libqore, the moved one, and no image of the source or
+          build tree or of the original prefix (the images are read with dyld's API by an inserted library)
+        - an embedding host without a runpath that opens the moved libqore by its path and then the modules loads
+          them with that libqore
+        - a module opened before any libqore loads no libqore: before qore#9453, its runpath loaded the build tree's
+          or the original prefix's libqore beside the one that the process would load later
+        - executables that qcc links with and without a runpath (AOTLinkConfig::emit_rpath, unchanged) load the moved
+          libqore, given by DYLD_LIBRARY_PATH, and the modules with it; DYLD_LIBRARY_PATH is searched before the
+          runpath, which names the build tree, so this checks the modules, not the executable's runpath (checked by
+          its load commands above)
+        """
+        if not shutil.which("otool") or not shutil.which("cc"):
+            self.skipTest("no otool or C compiler")
+        installed, _ = self.install()
+
+        def installed_file(name):
+            return next(Path(f) for f in installed if Path(f).name == name and Path(f).is_file())
+        qore_rel = installed_file("qore").relative_to(self.prefix)
+        installed_qcc = installed_file("qcc")
+        libqore = next(Path(f) for f in installed if re.fullmatch(r"libqore\.\d+\.dylib", Path(f).name)
+                       and Path(f).is_file() and not Path(f).is_symlink())
+        libqore_rel = libqore.relative_to(self.prefix)
+        libqore_name = macho_install_name(libqore)
+        self.assertRegex(libqore_name or "", r"^@rpath/libqore\.\d+\.dylib$", f"the install name of {libqore}")
+
+        # a clean environment: no module path, library path or link configuration of the caller
+        base_env = {k: v for k, v in os.environ.items()
+                    if not k.startswith("QORE_") and not k.startswith("DYLD_")}
+
+        modules = self.tmp / "modules"
+        (modules / "NestedProbe").mkdir(parents=True)
+        moved_probe = modules / "MovedProbe.qmod"
+        nested_probe = modules / "NestedProbe" / "NestedProbe.qmod"
+        sources = self.tmp / "src"
+        sources.mkdir()
+        header = 'version = "1.0"; desc = "probe"; author = "test"; url = "https://qore.org"; license = "MIT";'
+        (sources / "MovedProbe.qm").write_text(f'%modern\nmodule MovedProbe {{ {header} }}\n'
+                                               'public int sub answer() { return 42; }\n')
+        (sources / "NestedProbe.qm").write_text(f'%modern\n%requires MovedProbe\nmodule NestedProbe {{ {header} }}\n'
+                                                'public int sub nested() { return answer() + 1; }\n')
+        (sources / "use.q").write_text('%modern\n%requires MovedProbe\n%requires NestedProbe\n'
+                                       'printf("%d %d\\n", answer(), nested());\n')
+        compile_env = dict(base_env, QORE_MODULE_DIR=f"{modules}:{modules / 'NestedProbe'}")
+
+        def qcc_run(qcc, *args, env=compile_env):
+            result = subprocess.run([str(qcc), *args], env=env, text=True, capture_output=True, timeout=900)
+            self.assertEqual(0, result.returncode, f"{qcc} {args}: {result.stdout[-4000:]}{result.stderr[-4000:]}")
+
+        qcc_run(build_qcc, "-m", "-o", str(moved_probe), str(sources / "MovedProbe.qm"))
+        qcc_run(installed_qcc, "-m", "-o", str(nested_probe), str(sources / "NestedProbe.qm"))
+        # executables: the build tree's link configuration gives a runpath to its libqore; a copy without it
+        build_conf = (BUILD_DIR / "aot-link.conf").read_text()
+        self.assertRegex(build_conf, r"(?m)^emit_rpath=1$", "the build tree links executables with a runpath")
+        no_rpath_conf = self.tmp / "aot-link-no-rpath.conf"
+        no_rpath_conf.write_text(re.sub(r"(?m)^emit_rpath=1$", "emit_rpath=0", build_conf))
+        exe_rpath = self.tmp / "use-rpath"
+        exe_no_rpath = self.tmp / "use-no-rpath"
+        qcc_run(build_qcc, "-o", str(exe_rpath), str(sources / "use.q"))
+        qcc_run(build_qcc, "-o", str(exe_no_rpath), str(sources / "use.q"),
+                env=dict(compile_env, QORE_AOT_LINK_CONF=str(no_rpath_conf)))
+
+        image_list_lib = self.compile_c(IMAGE_LIST_SOURCE, self.tmp / "imagelist.dylib", "-dynamiclib")
+        host = self.compile_c(EMBEDDING_HOST_SOURCE, self.tmp / "embedding-host")
+
+        # the load commands: no runpath and no directory of the source or build tree or of the prefix in a module
+        directories = self.project_tree_strings() + [str(self.prefix)]
+        errors = []
+        for module in (moved_probe, nested_probe):
+            errors += self.macho_module_errors(module, libqore_name, directories)
+        self.assertEqual([], errors)
+        # executable policy: a runpath to the libqore of the build tree as configured, or none
+        exe_rpaths = [value for command, value in macho_load_command_strings(exe_rpath) if command == "LC_RPATH"]
+        self.assertEqual([str(BUILD_DIR.resolve())], [str(Path(p).resolve()) for p in exe_rpaths], str(exe_rpath))
+        self.assertEqual([], [value for command, value in macho_load_command_strings(exe_no_rpath)
+                              if command == "LC_RPATH"], str(exe_no_rpath))
+
+        moved = self.tmp / "moved"
+        shutil.copytree(self.prefix, moved, symlinks=True)
+        shutil.rmtree(self.prefix)
+        moved_libqore = (moved / libqore_rel).resolve()
+        forbidden = [str(Path(d).resolve()) for d in self.project_tree_strings()] + [str(self.prefix)]
+        run_env = dict(base_env, QORE_MODULE_DIR=f"{modules}:{modules / 'NestedProbe'}", QORE_MODULE_DIR_ONLY="1")
+
+        def check_images(images, what, expect_modules=True):
+            images = [str(Path(image).resolve()) for image in images]
+            self.assertEqual([], [image for image in images
+                                  if any(image == d or image.startswith(d + "/") for d in forbidden)],
+                             f"{what}: no image of the source or build tree or of the original prefix")
+            libqores = [image for image in images if re.fullmatch(r"libqore\.\d+\.dylib", Path(image).name)]
+            self.assertEqual([str(moved_libqore)], libqores, f"{what}: one libqore, the moved one")
+            if expect_modules:
+                for module in (moved_probe, nested_probe):
+                    self.assertIn(str(module.resolve()), images, f"{what}: {module.name} is loaded")
+
+        def run_listed(command, what, env):
+            image_list = self.tmp / f"images-{what}.txt"
+            env = dict(env, DYLD_INSERT_LIBRARIES=str(image_list_lib), QORE_TEST_IMAGE_LIST=str(image_list))
+            result = subprocess.run(command, env=env, text=True, capture_output=True, timeout=120)
+            self.assertEqual(0, result.returncode, f"{what}: {result.stdout[-4000:]}{result.stderr[-4000:]}")
+            self.assertTrue(image_list.is_file(), f"{what}: the inserted library listed the images")
+            check_images(image_list.read_text().splitlines(), what)
+            return result.stdout
+
+        out = run_listed([str(moved / qore_rel), "-n", "-l", "MovedProbe", "-l", "NestedProbe", "-e",
+                          'printf("%d %d\\n", answer(), nested());'], "qore", run_env)
+        self.assertEqual("42 43", out.strip())
+
+        # an embedding host without a runpath loads the moved libqore by its path, then the modules
+        result = subprocess.run([str(host), str(moved_libqore), str(moved_probe), str(nested_probe)], env=base_env,
+                                text=True, capture_output=True, timeout=60)
+        self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+        check_images([line[len("IMAGE "):] for line in result.stdout.splitlines() if line.startswith("IMAGE ")],
+                     "embedding host")
+
+        # a module opened before libqore: fails and loads no libqore (by the status and the images, not dyld's
+        # message)
+        for module in (moved_probe, nested_probe):
+            result = subprocess.run([str(host), str(module)], env=base_env, text=True, capture_output=True,
+                                    timeout=60)
+            self.assertNotEqual(0, result.returncode, f"{module.name} opened without libqore: {result.stdout}")
+            self.assertIn(f"FAILED {module}", result.stdout.splitlines())
+            images = [line[len("IMAGE "):] for line in result.stdout.splitlines() if line.startswith("IMAGE ")]
+            self.assertEqual([], [image for image in images if "libqore" in Path(image).name],
+                             f"{module.name} opened without libqore loads no libqore")
+
+        # executables with and without a runpath, with the moved libqore given by DYLD_LIBRARY_PATH
+        for exe in (exe_rpath, exe_no_rpath):
+            out = run_listed([str(exe)], exe.name, dict(run_env, DYLD_LIBRARY_PATH=str(moved_libqore.parent)))
+            self.assertEqual("42 43", out.strip())
 
     def test_relocated_module_directories(self):
         """Two relocated copies of the same install each load their own modules and QoreApiMetadata (qore#8434)."""
@@ -906,6 +1326,94 @@ int main(int argc, char** argv) {
         for path in (farm / "lib64" / lib_name, ordinary / "lib64" / lib_name):
             self.assertEqual(configured_dirs + [str(farm)], probe_configured(path, farm),
                              f"a symlink farm's library ({path}) relocated")
+
+
+class MachoInstallNameTest(unittest.TestCase):
+    """The install name of libqore on macOS (qore#9453): what the module check accepts, and what CMake gives libqore
+
+    Needs no Qore build tree: the CMake cases configure and build a library of their own with the policies, minimum
+    version and libqore install-name settings of this tree's CMakeLists.txt.
+    """
+    CMAKE_LISTS = Path(__file__).resolve().parents[3] / "CMakeLists.txt"
+
+    def setUp(self):
+        temporary = tempfile.TemporaryDirectory(prefix="qore-install-name-")
+        self.addCleanup(temporary.cleanup)
+        self.tmp = Path(os.path.realpath(temporary.name))
+
+    def test_classify(self):
+        library = self.tmp / "build" / "libqore.20.dylib"
+        library.parent.mkdir()
+        library.write_bytes(b"")
+        (self.tmp / "link").symlink_to(library.parent)
+        self.assertEqual("rpath", classify_macho_libqore_install_name("@rpath/libqore.20.dylib", library))
+        self.assertEqual("absolute", classify_macho_libqore_install_name(str(library), library))
+        # the same library through a link to its directory
+        self.assertEqual("absolute", classify_macho_libqore_install_name(str(self.tmp / "link" / library.name),
+                                                                        library))
+        other = self.tmp / "other" / library.name
+        other.parent.mkdir()
+        other.write_bytes(b"")
+        cwd = os.getcwd()
+        self.addCleanup(os.chdir, cwd)
+        # a relative name, also from the library's own directory, where it would resolve to the library
+        os.chdir(library.parent)
+        for name in (None, "", str(other), library.name, "./" + library.name, "@rpath/libfoo.dylib",
+                     "@rpath/sub/libqore.20.dylib", "@loader_path/libqore.20.dylib",
+                     "@executable_path/../lib/libqore.20.dylib", "@rpath/libqore.dylib"):
+            with self.subTest(name=name), self.assertRaises(ValueError):
+                classify_macho_libqore_install_name(name, library)
+
+    def cmake_fixture(self):
+        """Returns a CMake project that builds a library with libqore's install-name settings from CMakeLists.txt"""
+        text = self.CMAKE_LISTS.read_text()
+        minimum = re.search(r"^cmake_minimum_required\([^)]*\)", text, re.M)
+        self.assertIsNotNone(minimum, f"cmake_minimum_required() in {self.CMAKE_LISTS}")
+        policies = re.findall(r"^\s*(cmake_policy\(SET CMP\d+ (?:NEW|OLD)\))", text, re.M)
+        self.assertTrue(policies, f"cmake_policy() in {self.CMAKE_LISTS}")
+        self.assertRegex(text, r"(?m)^\s*set_target_properties\(libqore PROPERTIES INSTALL_NAME_DIR \"@rpath\"\)",
+                         "libqore's install name directory")
+        self.assertRegex(text, r"(?m)^set\(CMAKE_BUILD_WITH_INSTALL_RPATH FALSE\)")
+        source = self.tmp / "src"
+        source.mkdir()
+        (source / "q.c").write_text("int q(void) { return 1; }\n")
+        (source / "CMakeLists.txt").write_text("\n".join([
+            minimum.group(0), *policies, "project(fixture C)", "set(CMAKE_BUILD_WITH_INSTALL_RPATH FALSE)",
+            "add_library(libqore SHARED q.c)",
+            'set_target_properties(libqore PROPERTIES OUTPUT_NAME qore VERSION 20 SOVERSION 20 '
+            'INSTALL_NAME_DIR "@rpath")',
+            "install(TARGETS libqore LIBRARY DESTINATION lib)", ""]))
+        return source
+
+    @unittest.skipUnless(sys.platform == "darwin", "Mach-O install names are macOS-specific")
+    def test_cmake_skip_rpath_keeps_rpath_install_name(self):
+        if not shutil.which("cmake") or not shutil.which("otool"):
+            self.skipTest("needs cmake and otool")
+        source = self.cmake_fixture()
+        # DESTDIR would move the install of each case
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith(("CMAKE_", "DYLD_")) and key != "DESTDIR"}
+        cases = {"default": ([], "rpath"),
+                 "skip_rpath": (["-DCMAKE_SKIP_RPATH=ON"], "rpath"),
+                 "skip_install_rpath": (["-DCMAKE_SKIP_INSTALL_RPATH=ON"], "rpath"),
+                 "both": (["-DCMAKE_SKIP_RPATH=ON", "-DCMAKE_SKIP_INSTALL_RPATH=ON"], "rpath"),
+                 # the only setting here that gives the build tree's library an absolute install name
+                 "macosx_rpath_off": (["-DCMAKE_MACOSX_RPATH=OFF"], "absolute")}
+        for case, (flags, expected) in cases.items():
+            with self.subTest(case=case):
+                build = self.tmp / f"build-{case}"
+                prefix = self.tmp / f"prefix-{case}"
+                for command in (["cmake", "-S", str(source), "-B", str(build), f"-DCMAKE_INSTALL_PREFIX={prefix}",
+                                 *flags],
+                                ["cmake", "--build", str(build)], ["cmake", "--install", str(build)]):
+                    result = subprocess.run(command, text=True, capture_output=True, env=env, timeout=300)
+                    self.assertEqual(0, result.returncode, result.stdout + result.stderr)
+                library = build / "libqore.20.dylib"
+                self.assertEqual(expected, classify_macho_libqore_install_name(macho_install_name(library), library))
+                # the installed library is always named by @rpath
+                installed = prefix / "lib" / "libqore.20.dylib"
+                self.assertEqual("@rpath/libqore.20.dylib", macho_install_name(installed))
+
 
 if __name__ == "__main__":
     unittest.main()

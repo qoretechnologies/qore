@@ -1,0 +1,199 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - the checks run in modules and programs compiled with qcc and in child interpreters
+# test-platform: macos - AOT code generation of modules and executables, loading of .qmod modules and time zones
+# Copyright 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%no-child-restrictions
+%requires ../TestInterpreter.qm
+%requires ../ExecModeHarness.qm
+%requires QUnit
+%requires FsUtil
+%exec-class AOTAmbientDateExportTest
+
+#! A date literal without a zone exported by a compiled module is resolved in the zone of the process that runs it
+/** A module and programs compiled under one zone and run under others give the date literals without a zone of
+    another module in the zone of the run, as its source does: as the value of an exported constant, in a module and a
+    program compiled against the module, and as the default value of a parameter of a function or a method, whose
+    call is resolved by its signature (qore#9119), also when the module that provides the signature is loaded from its
+    source and the module that calls it is compiled, or the reverse.  A date literal with a zone keeps its zone.
+*/
+class AOTAmbientDateExportTest inherits QUnit::Test {
+    public {
+        #! the zone that the modules and programs are compiled under
+        const CompileZone = "Asia/Tokyo";
+        #! the zones that they run under
+        const RunZones = ("Asia/Tokyo", "Europe/Prague", "UTC", "America/New_York");
+    }
+
+    private {
+        string qore = TestInterpreter::qore_interpreter();
+        string libdir = realpath(ENV.QORE_LIBDIR ?? dirname(qore));
+        string fixtures = get_script_dir() + "/AOTAmbientDateExport";
+    }
+
+    constructor() : Test("AOT date literals without a zone across modules", "1.0", \ARGV) {
+        addTestCase("compiled modules and programs", \compiled());
+        addTestCase("source and compiled modules mixed", \mixed());
+        addTestCase("signature text keeps the zone", \zoneSignature());
+        if (PlatformOS == "Linux" || PlatformOS == "Darwin") {
+            string var = PlatformOS == "Linux" ? "LD_LIBRARY_PATH" : "DYLD_LIBRARY_PATH";
+            *string old_paths = PlatformOS == "Linux" ? ENV.LD_LIBRARY_PATH : ENV.DYLD_LIBRARY_PATH;
+            setenv(var, libdir + (old_paths ? ":" + old_paths : ""));
+        }
+        set_return_value(main());
+    }
+
+    private static string quote(string value) {
+        return "'" + replace(value, "'", "'\"'\"'") + "'";
+    }
+
+    #! runs a command under the zone with the module path given and returns its output on stdout; it must succeed
+    /** @param program True for a run of the code under test, whose stderr must be empty apart from warnings of the
+        module loader, False for a compilation
+    */
+    private string run(string zone, string module_dir, list<string> args, string label, bool program = True) {
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command("TZ=" + quote(zone) + " QORE_LIBDIR="
+            + quote(libdir) + " QORE_MODULE_DIR=" + quote(module_dir) + " "
+            + (map AOTAmbientDateExportTest::quote($1), args).join(" "));
+        assertEq(0, r.rc, label + ": " + r.out);
+        if (program) {
+            assertEq("", r.stderr, label + ": " + r.out);
+        }
+        return r.stdout;
+    }
+
+    #! returns the value of the line with the given label in the output
+    private static string getLine(string output, string label) {
+        foreach string line in (output.split("\n")) {
+            if (line.equalPartial(label + ": ")) {
+                return line.substr(label.length() + 2);
+            }
+        }
+        throw "TEST-ERROR", sprintf("no line for %y in the output: %y", label, output);
+    }
+
+    #! returns the output of a script that is parsed with an error under the zone given
+    private string parseError(string zone, string code) {
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+        string script = dir + "/sig.q";
+        File f();
+        f.open2(script, O_CREAT | O_TRUNC | O_WRONLY);
+        f.write(code);
+        f.close();
+        hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command("TZ=" + quote(zone) + " "
+            + quote(qore) + " " + quote(script));
+        assertNeq(0, r.rc, r.out);
+        assertTrue(r.out.find("PARSE-TYPE-ERROR") >= 0, r.out);
+        return r.out;
+    }
+
+    #! the signature in a diagnostic gives the zone of a date default, with or without a zone in the literal
+    /** Only the AOT references of a signature give a literal without a zone without one (qore#9119)
+    */
+    zoneSignature() {
+        string out = parseError("UTC", "%new-style\n%strict-args\nsub t(date d = 2026-07-01T12:00:00+05:00) {}\n"
+            "t(now(), now());\n");
+        assertTrue(out.find("t(date d = 2026-07-01 12:00:00.000000 Wed +05:00)") >= 0,
+            "signature with the zone of the literal in the diagnostic: " + out);
+        out = parseError("Europe/Prague", "%new-style\n%strict-args\nsub t(date d = 2026-07-01T12:00:00) {}\n"
+            "t(now(), now());\n");
+        assertTrue(out.find("t(date d = 2026-07-01 12:00:00.000000 Wed +02:00 (CEST))") >= 0,
+            "signature with the zone of the process in the diagnostic: " + out);
+        out = parseError("Europe/Prague", "%new-style\n%strict-args\nsub t(date d = 08:30:00) {}\n"
+            "t(now(), now());\n");
+        assertTrue(out.find("t(date d = 1970-01-01 08:30:00.000000 Thu +01:00 (CET))") >= 0,
+            "time signature with the zone of the process in the diagnostic: " + out);
+    }
+
+    #! one module loaded from its source and the other compiled: the compiled calls find their variants
+    mixed() {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+
+        # each source and each compiled module in a directory of its own, to choose which one is loaded
+        string src_a = dir + "/src-a";
+        string src_b = dir + "/src-b";
+        string src_p = dir + "/src-p";
+        string out_a = dir + "/out-a";
+        # B compiled against A's .qmod and against A's source
+        string out_b = dir + "/out-b";
+        string out_bs = dir + "/out-bs";
+        map mkdir($1), (src_a, src_b, src_p, out_a, out_b, out_bs);
+        copy_file(fixtures + "/AmbientDateExportA.qm", src_a + "/AmbientDateExportA.qm");
+        copy_file(fixtures + "/AmbientDateExportB.qm", src_b + "/AmbientDateExportB.qm");
+        copy_file(fixtures + "/show-a.q", src_p + "/show-a.q");
+        copy_file(fixtures + "/show-b.q", src_p + "/show-b.q");
+
+        run(CompileZone, out_a, (qcc, "-m", "-o", out_a + "/AmbientDateExportA.qmod", src_a + "/AmbientDateExportA.qm"),
+            "qcc A", False);
+        run(CompileZone, out_a, (qcc, "-m", "-o", out_b + "/AmbientDateExportB.qmod", src_b + "/AmbientDateExportB.qm"),
+            "qcc B against A.qmod", False);
+        run(CompileZone, src_a, (qcc, "-m", "-o", out_bs + "/AmbientDateExportB.qmod",
+            src_b + "/AmbientDateExportB.qm"), "qcc B against A's source", False);
+
+        foreach string zone in (RunZones) {
+            string expected = run(zone, src_a + ":" + src_b, (qore, src_p + "/show-a.q"), zone + ": source");
+            assertEq("2026-03-29 02:30:00.000000 -03:00", getLine(expected, "getGapOffset"), zone + ": getGapOffset");
+            assertEq("1970-01-01 08:30:00.000000 +05:00", getLine(expected, "getTimeOffset"), zone + ": getTimeOffset");
+            foreach list<string> path in ((src_a, out_b), (src_a, out_bs), (out_a, out_bs)) {
+                string label = sprintf("%s: A from %s, B from %s", zone, basename(path[0]), basename(path[1]));
+                assertEq(expected, run(zone, path.join(":"), (qore, src_p + "/show-b.q"), label), label);
+            }
+        }
+    }
+
+    compiled() {
+        string qcc = TestInterpreter::require_qcc_compiler();
+        string dir = make_tmp_dir();
+        on_exit remove_tree(dir);
+
+        # each source in a directory of its own, so that the compiled modules are loaded and not their sources
+        string src_a = dir + "/src-a";
+        string src_b = dir + "/src-b";
+        string src_p = dir + "/src-p";
+        string out = dir + "/out";
+        map mkdir($1), (src_a, src_b, src_p, out);
+        copy_file(fixtures + "/AmbientDateExportA.qm", src_a + "/AmbientDateExportA.qm");
+        copy_file(fixtures + "/AmbientDateExportB.qm", src_b + "/AmbientDateExportB.qm");
+        copy_file(fixtures + "/show-a.q", src_p + "/show-a.q");
+        copy_file(fixtures + "/show-b.q", src_p + "/show-b.q");
+
+        # compiled under one zone: A, then B against A's .qmod, then programs against the .qmod files
+        run(CompileZone, out, (qcc, "-m", "-o", out + "/AmbientDateExportA.qmod", src_a + "/AmbientDateExportA.qm"),
+            "qcc A", False);
+        run(CompileZone, out, (qcc, "-m", "-o", out + "/AmbientDateExportB.qmod", src_b + "/AmbientDateExportB.qm"),
+            "qcc B", False);
+        string exe_a = dir + "/show-a";
+        string exe_b = dir + "/show-b";
+        run(CompileZone, out, (qcc, "-o", exe_a, src_p + "/show-a.q"), "qcc show-a", False);
+        run(CompileZone, out, (qcc, "-o", exe_b, src_p + "/show-b.q"), "qcc show-b", False);
+
+        string source_path = src_a + ":" + src_b;
+        hash<string, string> d_values;
+        foreach string zone in (RunZones) {
+            # the sources give the values in the zone of the run
+            string expected = run(zone, source_path, (qore, src_p + "/show-a.q"), zone + ": source");
+            assertEq(expected, run(zone, source_path, (qore, src_p + "/show-b.q"), zone + ": source B"),
+                zone + ": source B");
+            d_values{zone} = getLine(expected, "D");
+            # and so do the compiled modules and programs
+            assertEq(expected, run(zone, out, (qore, src_p + "/show-a.q"), zone + ": A.qmod"), zone + ": A.qmod");
+            assertEq(expected, run(zone, out, (qore, src_p + "/show-b.q"), zone + ": B.qmod"), zone + ": B.qmod");
+            assertEq(expected, run(zone, out, (exe_a,), zone + ": show-a"), zone + ": show-a");
+            assertEq(expected, run(zone, out, (exe_b,), zone + ": show-b"), zone + ": show-b");
+            # a date literal with a zone keeps it
+            assertEq("2026-07-01 12:00:00.000000 +05:00", getLine(expected, "E"), zone + ": E");
+            assertEq("2026-07-01 12:00:00.000000 +05:00", getLine(expected, "getE"), zone + ": getE");
+            # also in the DST gap of the zone of the run
+            assertEq("2026-03-29 02:30:00.000000 -03:00", getLine(expected, "getGapOffset"), zone + ": getGapOffset");
+            assertEq("1970-01-01 08:30:00.000000 +05:00", getLine(expected, "getTimeOffset"), zone + ": getTimeOffset");
+        }
+        # the reference itself depends on the zone of the run
+        assertEq(RunZones.size(), (map {$1: True}, d_values.values()).size(), sprintf("%y", d_values));
+    }
+}

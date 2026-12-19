@@ -110,10 +110,27 @@ public hashdecl McpTaskInfo {
     *hash<auto> error;
 
     #! Session that owns this task
-    /** Empty for tasks created for a \c modern client, which
-        has no protocol session: such tasks are addressed by their \c taskId alone.
+    /** Empty for tasks created for a \c modern client, which has no protocol session: such tasks are held in a
+        session-free store and found by their \c taskId, and every request for them must also come from their
+        @ref owner (see @ref mcpserverhandler_task_owner)
     */
     string sessionId;
+
+    #! The identity of the creator of the task
+    /** Set when the task is created from
+        @ref McpServerHandler::McpServerHandler::getTaskOwner() "McpServerHandler::getTaskOwner()" for the request
+        that created it: by default the authenticated principal of the request or, without one, its session;
+        @ref nothing if the request had neither.  It is never sent to the client.
+
+        @see @ref mcpserverhandler_task_owner
+    */
+    *string owner;
+
+    #! The request context of the request that created the task
+    /** A modern task resumed by \c tasks/update runs again with this context, so that it keeps the identity of its
+        creator; it is never sent to the client
+    */
+    *hash<auto> creatorContext;
 
     #! Whether this task belongs to a modern client (tasks extension)
     bool modern = False;
@@ -495,6 +512,11 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         */
         const InputRequiredException = "MCP-INPUT-REQUIRED";
 
+        #! The description of an error of application code as the client gets it by default
+        /** See @ref formatToolError()
+        */
+        const ToolErrorMaskedDesc = "the details of the error are not given to the client; see the server log";
+
         #! Exceptions that must reach the client as JSON-RPC errors, not tool results
         /** A \c tools/call failure is normally reported as an \c isError tool result, because
             the tool ran and failed.  These codes mean the request itself was refused before
@@ -507,6 +529,9 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
             "MCP-TASK-ERROR",
             "MCP-SESSION-ERROR",
         );
+
+        #! The number of random bytes in a task ID (128 bits); see @ref generateTaskId()
+        const TaskIdRandomBytes = 16;
 
         #! Client capability required to send each kind of server-to-client input request
         const InputRequestCapabilities = {
@@ -573,16 +598,6 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         #! Request ID counter
         int rid = 0;
 
-        #! Task ID counter
-        int taskIdCounter = 0;
-
-        #! If the task IDs may contain the PID: not if code restricted from external information created the handler,
-        #! nor for such code that calls it, as the PID is information about the host (qore#7586)
-        bool task_id_pid = SandboxManager::callerMayReadExternalInfo();
-
-        #! The part of the task IDs that makes them unique to the process when they do not contain the PID
-        string task_id_random = get_random_string(16);
-
         #! Default task TTL in milliseconds (5 minutes)
         int defaultTaskTtl = 300000;
 
@@ -645,7 +660,11 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
         */
         hash<string, hash<McpTaskInfo>> mtasks;
 
-        #! Caller idempotency keys for modern tasks; clientOperationId -> taskId
+        #! Caller idempotency keys for modern tasks; owner-scoped key -> taskId
+        /** Each key is the caller's \c clientOperationId scoped to the owner identity of the caller (see
+            @ref getTaskOwner()), so that a caller can neither find nor displace the task of another caller with the
+            same key
+        */
         hash<string, string> mtask_operation_ids;
 
         #! Text names of every method registered with this handler
@@ -660,6 +679,54 @@ public class McpServerHandler inherits JsonRpcHandler, ServerSentEventHandler {
     private:internal {
         #! The cancel handlers of the requests in progress; see @ref addCallCancelHandler()
         McpCallCancelRegistry cancel_registry();
+
+        #! The client error code of the error of application code that throwClientError() logged in the request
+        #! that each thread runs (see enterClientErrorScope()), by thread ID; a key with no value is a request
+        #! that has logged none; an error code can have any type, such as an integer (qore#9390)
+        hash<string, auto> logged_client_errors;
+
+        #! The most characters of upstream response data that an error given to the client has (qore#9390)
+        /** See @ref mcpserverhandler_upstream_errors
+        */
+        const MaxClientResponseExcerptSize = 1024;
+
+        #! The most characters of an error code or a description of an exception that the client gets, after masking
+        #! (qore#9390)
+        /** See @ref mcpserverhandler_upstream_errors
+        */
+        const MaxClientErrorTextSize = 2048;
+
+        #! The keys of an exception argument whose values are message bodies, as the REST and HTTP clients give them
+        #! (qore#9390)
+        /** The text of a body is not given to the client; see @ref mcpserverhandler_upstream_errors
+        */
+        const ClientBodyKeys = {
+            "body": True,
+            "deserialized_body": True,
+            "decoded_body": True,
+            "response_body_raw": True,
+            "response-body": True,
+            "response-body-raw": True,
+            "request_body": True,
+            "request-body": True,
+        };
+
+        #! The deepest level of an exception argument whose message bodies are replaced (qore#9390)
+        /** A hash or a list below it is given by its shape only; see @ref mcpserverhandler_upstream_errors
+        */
+        const MaxClientArgDepth = 8;
+
+        #! The most elements of an exception argument whose message bodies are replaced (qore#9390)
+        /** The elements after them are not given; see @ref mcpserverhandler_upstream_errors
+        */
+        const MaxClientArgElements = 1000;
+
+        #! The description that the client gets when the error of an exception cannot be made safe (qore#9390)
+        const ClientErrorFallbackDesc = "the error could not be given to the client; see the server log";
+
+        #! The error code that the client gets when the error of an exception cannot be made safe and its error code
+        #! is not a string (qore#9390)
+        const ClientErrorFallbackCode = "MCP-SERVER-ERROR";
     }
 
     #! Registers a list of JSON-RPC methods with this handler
@@ -1512,8 +1579,8 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         bool sse_session = False;
         if (((cx.hdr.method == "GET") || (cx.hdr.method == "POST") || (cx.hdr.method == "DELETE"))
             && (session = http_get_field(hdr, McpSessionHeaderLwr)).val()) {
-            AutoReadLock al(rwl);
-            if (!smap{session}) {
+            # a session of another owner gets the same answer as a session that does not exist (qore#9327)
+            if (!callerMayUseSession(cx, session)) {
                 return AbstractHttpRequestHandler::makeResponse(404, "Session %y is invalid", session);
             }
         }
@@ -1525,9 +1592,9 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
                 session = info.params.session;
                 # Session from query parameter indicates an SSE client (2024-11-05 protocol)
                 sse_session = True;
-                # Validate session from query parameter
-                AutoReadLock al(rwl);
-                if (!smap{session}) {
+                # Validate session from query parameter; a session of another owner gets the same answer as a
+                # session that does not exist (qore#9327)
+                if (!callerMayUseSession(cx, session)) {
                     return AbstractHttpRequestHandler::makeResponse(404, "Session %y is invalid", session);
                 }
             }
@@ -1656,10 +1723,18 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             sub_info = remove pending_subs{cx.id.toString()};
         }
         if (sub_info) {
+            hash<auto> sub_cx = remove sub_info.cx;
             return new McpSubscriptionStream(self, sock, cx + {"mcp_subscription": sub_info},
-                hdr, cid);
+                hdr, cid, sub_cx);
         }
-        return ServerSentEventHandler::createConnectionIntern(sock, cx, hdr, cid);
+        # a legacy event stream without a session opens one: its owner is the identity of the request (qore#9327),
+        # taken before the session is created
+        *string owner = getSessionOwner(cx);
+        ServerSentEventConnection conn = ServerSentEventHandler::createConnectionIntern(sock, cx, hdr, cid);
+        if (conn instanceof McpServerConnection) {
+            bindSessionOwner(cast<McpServerConnection>(conn).getSession(), owner);
+        }
+        return conn;
     }
 
     #! Called when a connection is established; creates the legacy SSE event stream connection
@@ -1693,6 +1768,84 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             "last_activity": now_us(),
         };
         return session;
+    }
+
+    #! Returns the owner identity of a request for the legacy sessions that it opens and uses
+    /** The identity is recorded as the owner of a legacy session when the session is opened, by \c initialize or by
+        a legacy event stream (\c GET) without a session, and it is compared with that owner by @ref isSessionOwner() for every legacy request that names the session, in
+        the \c Mcp-Session-Id header or in the \c session query parameter: \c POST, \c GET (the event stream) and
+        \c DELETE.
+
+        The default implementation returns @ref getTaskOwner() for the request without its session (\c mcp_session
+        is removed from the context), so that an application that reimplements @ref getTaskOwner() gets the same
+        identity for its sessions: \c "principal:" followed by the authenticated principal of the request, or
+        @ref nothing if the request has none.
+
+        This method is called outside the handler's locks.  An exception that it raises when a session is opened
+        is raised to the client and no session is created; an exception that it raises when a session is used is
+        logged and the session is treated as not owned by the caller.
+
+        @param cx the request context
+
+        @return the owner identity of the request, or @ref nothing if the request has none, in which case the
+        session that it opens is accessible to every request without an identity that knows its ID
+
+        @see @ref mcpserverhandler_task_owner
+    */
+    *string getSessionOwner(hash<auto> cx) {
+        return getTaskOwner(cx - "mcp_session");
+    }
+
+    #! Returns @ref True if the request may use the given legacy session
+    /** Called for every legacy request that names a session (see @ref getSessionOwner()).  A request for a session
+        that it may not use gets exactly the same answer as a request for a session that does not exist (HTTP 404
+        with the same message), so a caller cannot tell whether the session of another caller exists.
+
+        The default implementation compares the owner of the session with @ref getSessionOwner() for the request:
+        they must be equal, where @ref nothing equals only @ref nothing (and an empty string).  An application
+        reimplements it to apply its own rule.
+
+        This method is called outside the handler's locks; an exception that it raises is logged and the session is
+        treated as not owned by the caller.
+
+        @param cx the request context
+        @param sessionId the ID of the session
+        @param owner the owner identity recorded for the session, if any
+
+        @return @ref True if the request may use the session
+
+        @see @ref mcpserverhandler_task_owner
+    */
+    bool isSessionOwner(hash<auto> cx, string sessionId, *string owner) {
+        return (owner ?? "") == (getSessionOwner(cx) ?? "");
+    }
+
+    #! Returns @ref True if the legacy session exists and the request may use it; fails closed
+    private:internal bool callerMayUseSession(hash<auto> cx, string sessionId) {
+        *string owner;
+        {
+            AutoReadLock al(rwl);
+            if (!smap{sessionId}) {
+                return False;
+            }
+            owner = smap{sessionId}.owner;
+        }
+        try {
+            return isSessionOwner(cx, sessionId, owner);
+        } catch (hash<ExceptionInfo> ex) {
+            error("session owner check failed for session %s; the session is treated as not owned by the caller: "
+                "%s", McpServerHandler::getSessionLogId(sessionId), http_get_masked_exception_string(ex));
+            return False;
+        }
+    }
+
+    #! Records the owner of a new legacy session; the owner of a session is recorded only once
+    private:internal bindSessionOwner(string sessionId, *string owner) {
+        AutoWriteLock al(rwl);
+        if (smap{sessionId} && !smap{sessionId}.ownerBound) {
+            smap{sessionId}.owner = owner;
+            smap{sessionId}.ownerBound = True;
+        }
     }
 
     #! Sets the session timeout in seconds
@@ -1966,7 +2119,134 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         return inlist(McpUiVisibility::Model, info.ui.visibility ?? McpUiDefaultVisibility);
     }
 
+    #! Returns an error raised by application code as the client gets it
+    /** Called for every exception that application code raises and that the handler reports to the client: from a
+        tool (as an \c isError tool result, or as the error of a task in task mode), a resource reader and a prompt
+        handler (as a JSON-RPC error response); the handler's own errors, such as an unknown tool, and the exceptions
+        that suspend a request for client input or are protocol errors (@ref InputRequiredException,
+        @ref ProtocolErrorCodes) are not passed to it.  The description and the argument of an exception can hold
+        sensitive data, for example a URL with user information, a token that a server echoed or the names of internal
+        hosts, and the client passes them on to a model.
+
+        The default implementation keeps the error code (\c err) and replaces the description with
+        @ref ToolErrorMaskedDesc; the argument is removed, except an integer argument, which is the JSON-RPC error
+        code of the response.  The whole exception, masked as with
+        @ref HttpServer::http_get_masked_exception_string() "http_get_masked_exception_string()", is in the log of
+        the handler.
+
+        An application reimplements it to return more detail, for example the description of its own errors.  Only
+        the \c err, \c desc and \c arg members of the hash returned are used; an exception raised by this method is
+        logged and the default masked error is given to the client.
+
+        @par Example:
+        @code{.py}
+hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
+    # the errors of the application's own validation are meant for the client
+    if (ex.err == "MY-APP-ARG-ERROR") {
+        return ex;
+    }
+    return McpServerHandler::formatToolError(ex);
+}
+        @endcode
+
+        @param ex the exception that the application code raised
+
+        @return the exception as the client gets it
+
+        @see @ref mcpserverhandler_tool_errors
+    */
+    hash<ExceptionInfo> formatToolError(hash<ExceptionInfo> ex) {
+        hash<ExceptionInfo> rv = ex;
+        rv.desc = ToolErrorMaskedDesc;
+        if (rv.arg.typeCode() != NT_INT) {
+            remove rv.arg;
+        }
+        return rv;
+    }
+
+    #! Returns the \c err, \c desc and \c arg of an error of application code as the client gets it; fails closed
+    private:internal hash<auto> getClientError(hash<ExceptionInfo> ex) {
+        try {
+            hash<ExceptionInfo> rv = formatToolError(ex);
+            return {
+                "err": rv.err,
+                "desc": rv.desc,
+                "arg": rv.arg,
+            };
+        } catch (hash<ExceptionInfo> ex1) {
+            error("formatToolError() failed; the error is masked: %s", http_get_masked_exception_string(ex1));
+            return {
+                "err": ex.err,
+                "desc": ToolErrorMaskedDesc,
+            };
+        }
+    }
+
+    #! Logs an exception that application code raised and raises it again as the client gets it
+    /** An exception that suspends the request for client input (@ref InputRequiredException) or that is a protocol
+        error (@ref ProtocolErrorCodes) is raised again unchanged; any other is logged, masked as with
+        @ref HttpServer::http_get_masked_exception_string() "http_get_masked_exception_string()", and raised again
+        as @ref formatToolError() gives it (qore#9312)
+
+        The error is logged once: a request that logs the errors of the handler itself
+        (@ref enterClientErrorScope()) does not log it again
+
+        @param ex the exception that the application code raised
+        @param what what failed, for the log line \c "Error <what>: <exception>"; the arguments of a call are given
+        by their shape only (@ref HttpServer::http_get_value_summary() "http_get_value_summary()"), as they can hold
+        a credential (qore#9192)
+    */
+    private:internal nothing throwClientError(hash<ExceptionInfo> ex, string what) {
+        if (ex.err == InputRequiredException || inlist(ex.err, ProtocolErrorCodes)) {
+            throw ex.err, ex.desc, ex.arg;
+        }
+        error("Error %s: %s", what, http_get_masked_exception_string(ex));
+        # the description of a REST error response becomes its summary before formatToolError() sees it, as an
+        # application can give the description to the client without the argument that the summary needs
+        *string summary = McpServerHandler::getRestResponseSummary(ex);
+        if (summary) {
+            ex.desc = summary;
+        }
+        hash<auto> cex = getClientError(ex);
+        string tid = gettid().toString();
+        if (logged_client_errors.hasKey(tid)) {
+            logged_client_errors{tid} = cex.err;
+        }
+        throw cex.err, cex.desc, cex.arg;
+    }
+
+    #! Starts the scope of a request on the current thread in which throwClientError() notes the error that it logged
+    /** @return the state of the enclosing scope on this thread, for @ref exitClientErrorScope()
+    */
+    private:internal hash<auto> enterClientErrorScope() {
+        string tid = gettid().toString();
+        hash<auto> outer = {
+            "tid": tid,
+            "active": logged_client_errors.hasKey(tid),
+            "err": logged_client_errors{tid},
+        };
+        logged_client_errors{tid} = NOTHING;
+        return outer;
+    }
+
+    #! Ends a scope that @ref enterClientErrorScope() started, and restores the enclosing one
+    private:internal nothing exitClientErrorScope(hash<auto> outer) {
+        if (outer.active) {
+            logged_client_errors{outer.tid} = outer.err;
+        } else {
+            remove logged_client_errors{outer.tid};
+        }
+    }
+
+    #! Returns @ref True if the error is the client form of an error that throwClientError() logged in the scope
+    private:internal bool clientErrorLogged(hash<auto> scope, hash<ExceptionInfo> ex) {
+        return logged_client_errors{scope.tid} === ex.err;
+    }
+
     private *hash<auto> toolsCall(hash<auto> cx, *hash<auto> params) {
+        # an error of the tool is logged where it is raised, with the shape of the arguments (see makeToolCall())
+        hash<auto> scope = enterClientErrorScope();
+        on_exit exitClientErrorScope(scope);
         try {
             return toolsCallIntern(cx, params);
         } catch (hash<ExceptionInfo> ex) {
@@ -1978,16 +2258,23 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             # A rejected task augmentation and a missing session are protocol errors for the
             # same reason: the tool never ran, and a client that asked for a task cannot read
             # an isError result as an answer to the request it actually made
+            # every exception text that the client gets is masked and bounded (qore#9390)
             if (inlist(ex.err, ProtocolErrorCodes)) {
-                rethrow;
+                # the client gets a new exception: the original, with its location, is in the server log
+                logClientError("tools/call", params.name, ex);
+                McpServerHandler::throwForClient(ex);
             }
-            # only the shape of the arguments: they are data that can hold a credential (qore#9192)
-            error("Error executing tool %y with arguments %s: %s", http_mask_value(params.name),
-                http_get_value_summary(params.arguments), http_get_masked_exception_string(ex));
+            # only the shape of the arguments: they are data that can hold a credential (qore#9192); an error of the
+            # tool that makeToolCall() logged is not logged again
+            if (!clientErrorLogged(scope, ex)) {
+                error("Error executing tool %y with arguments %s: %s", http_mask_value(params.name),
+                    http_get_value_summary(params.arguments), http_get_masked_exception_string(ex));
+            }
+            # an error of the tool is as formatToolError() gives it (see makeToolCall())
             return {
                 "content": ({
                     "type": "text",
-                    "text": make_json(ex{"err", "desc"}),
+                    "text": make_json(McpServerHandler::getSafeClientError(ex)),
                 },),
                 "isError": True,
             };
@@ -2010,6 +2297,9 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
     }
 
     private *hash<auto> resourcesRead(hash<auto> cx, *hash<auto> params) {
+        # an error of the reader is logged where it is raised (see resourcesReadIntern()), and not again here
+        hash<auto> scope = enterClientErrorScope();
+        on_exit exitClientErrorScope(scope);
         try {
             # tracked so that a cancel of the session's requests reaches it too
             *string active_rid = beginActiveRequest(cx);
@@ -2021,7 +2311,14 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             if (ex.err == InputRequiredException) {
                 return makeInputRequiredResult(cx, "resources/read", params, ex.arg);
             }
-            rethrow;
+            # the JSON-RPC error that the client gets gives the error code, the description and the argument of the
+            # exception: a reader's upstream HTTP error has the response body and headers there, so they are masked
+            # and bounded; an integer argument is the JSON-RPC error code (qore#9390).  The client gets a new
+            # exception: the original, with its location, is in the server log, logged once (qore#9312)
+            if (!clientErrorLogged(scope, ex)) {
+                logClientError("resources/read", params.uri, ex);
+            }
+            McpServerHandler::throwForClient(ex);
         }
     }
 
@@ -2056,8 +2353,14 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         if (!info.reader) {
             throw "MCP-SERVER-ARG-ERROR", sprintf("Resource %y does not have a reader defined", params.uri);
         }
-        # the reader of a restricted Program gets the request without its credentials (qore#7303)
-        auto content = info.reader(getContextForCode(info.reader, cx), params.uri);
+        auto content;
+        try {
+            # the reader of a restricted Program gets the request without its credentials (qore#7303)
+            content = info.reader(getContextForCode(info.reader, cx), params.uri);
+        } catch (hash<ExceptionInfo> ex) {
+            # the client gets the error as formatToolError() gives it (qore#9312)
+            throwClientError(ex, sprintf("reading resource %y", http_mask_value(params.uri)));
+        }
         # handle different content types
         # NOTE: hash<auto!> — the members below are all strings, so a plain hash<auto> would
         # narrow to hash<string, string> and reject the _meta hash added further down
@@ -2123,6 +2426,10 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
     }
 
     private *hash<auto> promptsGet(hash<auto> cx, *hash<auto> params) {
+        # an error of the prompt handler is logged where it is raised, with the shape of the arguments (see
+        # promptsGetIntern())
+        hash<auto> scope = enterClientErrorScope();
+        on_exit exitClientErrorScope(scope);
         try {
             # tracked so that a cancel of the session's requests reaches it too
             *string active_rid = beginActiveRequest(cx);
@@ -2134,13 +2441,22 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             if (ex.err == InputRequiredException) {
                 return makeInputRequiredResult(cx, "prompts/get", params, ex.arg);
             }
+            # every exception text that the client gets is masked and bounded (qore#9390)
             if (ex.err == "MCP-CAPABILITY-ERROR" || ex.err == "MCP-REQUEST-STATE-ERROR") {
-                rethrow;
+                # the client gets a new exception: the original, with its location, is in the server log
+                logClientError("prompts/get", params.name, ex);
+                McpServerHandler::throwForClient(ex);
             }
-            # only the shape of the arguments: they are data that can hold a credential (qore#9192)
-            error("Error getting prompt %y with arguments %s: %s", http_mask_value(params.name),
-                http_get_value_summary(params.arguments), http_get_masked_exception_string(ex));
-            throw "MCP-PROMPT-ERROR", sprintf("%s: %s", ex.err, ex.desc);
+            # only the shape of the arguments: they are data that can hold a credential (qore#9192); an error of the
+            # prompt handler that promptsGetIntern() logged is not logged again
+            if (!clientErrorLogged(scope, ex)) {
+                error("Error getting prompt %y with arguments %s: %s", http_mask_value(params.name),
+                    http_get_value_summary(params.arguments), http_get_masked_exception_string(ex));
+            }
+            # an error of the prompt handler is as formatToolError() gives it (see promptsGetIntern()), and every
+            # exception text that the client gets is then masked and bounded (qore#9390)
+            hash<auto> ce = McpServerHandler::getSafeClientError(ex);
+            throw "MCP-PROMPT-ERROR", sprintf("%s: %s", ce.err, ce.desc);
         }
     }
 
@@ -2153,7 +2469,13 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         list<hash<auto>> messages;
         if (info.handler) {
             # the handler of a restricted Program gets the request without its credentials (qore#7303)
-            messages = info.handler(getContextForCode(info.handler, cx), params.arguments);
+            try {
+                messages = info.handler(getContextForCode(info.handler, cx), params.arguments);
+            } catch (hash<ExceptionInfo> ex) {
+                # the client gets the error as formatToolError() gives it (qore#9312)
+                throwClientError(ex, sprintf("getting prompt %y with arguments %s", http_mask_value(params.name),
+                    http_get_value_summary(params.arguments)));
+            }
         } else {
             # default: return a simple user message with the prompt description
             messages = ({
@@ -2186,7 +2508,11 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         # stored in last_init_session so handleRequest() can include it in response headers
         # (cx is copied by JsonRpcHandler::callMethod so changes don't propagate back)
         if (!cx.mcp_session.val()) {
+            # the owner of the session is the identity of the request that opens it (qore#9327); it is taken
+            # before the session is created, so that an exception from the hook creates no session
+            *string owner = getSessionOwner(cx);
             cx.mcp_session = getSessionId(cx.hdr);
+            bindSessionOwner(cx.mcp_session, owner);
             last_init_session = cx.mcp_session;
         }
         # Store client capabilities if we have a session
@@ -2271,6 +2597,9 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             pending_subs{cx.id.toString()} = {
                 "id": req.id,
                 "notifications": negotiateSubscriptionFilter(req.params.notifications),
+                # the context of the request that opens the stream: its tasks notifications are those of the tasks
+                # that this request may access
+                "cx": cx,
             };
         }
         hash<HttpResponseInfo> rv = ServerSentEventHandler::handleRequest(cx, hdr, b);
@@ -2573,34 +2902,274 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
 
     private *hash<auto> makeToolCall(*hash<McpToolInfo> info, *hash<auto> params,
             *hash<McpToolCallContext> call_info) {
+        auto rv;
         try {
-            auto rv = info.needs_map ? info.tool(params.arguments."data") : info.tool(params.arguments);
-            # If the tool returns a list, treat as pre-formatted MCP content parts
-            if (rv.typeCode() == NT_LIST) {
-                return checkUiToolFallback(info, {"content": rv});
-            }
-            # If the tool returns a hash with a "content" key, pass through as-is
-            if (rv.typeCode() == NT_HASH && rv.hasKey("content")) {
-                return checkUiToolFallback(info, rv);
-            }
-            return {
-                "content": ({
-                    "type": "text",
-                    "text": rv.typeCode() == NT_STRING ? rv : make_json(rv),
-                },),
-            };
+            rv = info.needs_map ? info.tool(params.arguments."data") : info.tool(params.arguments);
         } catch (hash<ExceptionInfo> ex) {
-            # put any response body data in the exception description
+            # put any response body data in the exception description, which formatToolError() gets, as the client
+            # gets for the body: a structured body masked and bounded, the text of a body by its size only, as an
+            # upstream body can hold credentials (qore#9390)
             if (ex.arg.typeCode() == NT_HASH) {
-                if (ex.arg.hasKey("response-body")) {
-                    rethrow ex.err, sprintf("%s (%y)", ex.desc, ex.arg."response-body");
-                }
-                if (ex.arg.hasKey("response_body_raw")) {
-                    rethrow ex.err, sprintf("%s (%y)", ex.desc, ex.arg.response_body_raw);
+                # a description that is not a string (an upstream JSON error can give any type) as the client gets
+                # it: masked and bounded
+                auto desc = ex.desc.typeCode() == NT_STRING ? ex.desc : getClientResponseExcerpt(ex.desc);
+                # a hash without a type: reading a key that the hashdecl of an argument (such as
+                # RestClient::RestResponseInfo) does not declare raises an exception
+                hash<auto> arg = {} + ex.arg;
+                if (exists arg."response-body") {
+                    ex.desc = sprintf("%s (%s)", desc, getClientBody(arg."response-body"));
+                } else if (exists arg.response_body_raw) {
+                    # the deserialized body beside the raw octets (as RestClientIo gives it), if it is structured
+                    auto body = (arg.body.typeCode() == NT_HASH || arg.body.typeCode() == NT_LIST)
+                        ? arg.body
+                        : arg.response_body_raw;
+                    ex.desc = sprintf("%s (%s)", desc, getClientBody(body));
                 }
             }
-            rethrow;
+            # the client gets the error as formatToolError() gives it, in every mode (qore#9312)
+            throwClientError(ex, sprintf("executing tool %y with arguments %s", http_mask_value(info.name),
+                http_get_value_summary(params.arguments)));
         }
+        # If the tool returns a list, treat as pre-formatted MCP content parts
+        if (rv.typeCode() == NT_LIST) {
+            return checkUiToolFallback(info, {"content": rv});
+        }
+        # If the tool returns a hash with a "content" key, pass through as-is
+        if (rv.typeCode() == NT_HASH && rv.hasKey("content")) {
+            return checkUiToolFallback(info, rv);
+        }
+        return {
+            "content": ({
+                "type": "text",
+                "text": rv.typeCode() == NT_STRING ? rv : make_json(rv),
+            },),
+        };
+    }
+
+    #! Returns the text of upstream response data for an error that is given to the client (qore#9390)
+    /** The value is masked and cut down with @ref HttpServer::http_get_masked_excerpt() "http_get_masked_excerpt()",
+        and its text is cut to @ref MaxClientResponseExcerptSize characters, followed by a marker giving the number of
+        characters omitted; see @ref mcpserverhandler_upstream_errors
+    */
+    private:internal static string getClientResponseExcerpt(auto value) {
+        return McpServerHandler::cutClientText(sprintf("%y", http_get_masked_excerpt(value)),
+            MaxClientResponseExcerptSize);
+    }
+
+    #! Returns the text of an upstream message body for the client (qore#9390)
+    /** A structured body (a hash or a list, as a deserialized body is) is masked and bounded as with
+        @ref getClientResponseExcerpt(); the text of any other body, which can hold a credential that no masking
+        finds, is not given: only its type and size, as with
+        @ref HttpServer::http_get_value_summary() "http_get_value_summary()"
+    */
+    private:internal static string getClientBody(auto body) {
+        if (body.typeCode() == NT_HASH || body.typeCode() == NT_LIST) {
+            return McpServerHandler::getClientResponseExcerpt(body);
+        }
+        return http_get_value_summary(body);
+    }
+
+    #! Returns a text cut to the given number of characters, followed by a marker giving the number omitted
+    private:internal static string cutClientText(string str, int max) {
+        int len = str.length();
+        if (len > max) {
+            str = str.substr(0, max) + sprintf("... <%d characters omitted>", len - max);
+        }
+        return str;
+    }
+
+    #! Returns an exception text (an error code or a description) for the client: masked, then bounded (qore#9390)
+    /** The text is masked with @ref HttpServer::http_mask_data() "http_mask_data()" and then cut to
+        @ref MaxClientErrorTextSize characters; keyword masking can change a text that only mentions a credential word
+    */
+    private:internal static string getClientErrorText(string text) {
+        return McpServerHandler::cutClientText(http_mask_data(text), MaxClientErrorTextSize);
+    }
+
+    #! Returns the error code and the description of an exception that the client may get (qore#9390)
+    /** The description of a \c REST-RESPONSE-ERROR exception with a hash argument, which can be the whole body of
+        the response, is replaced by a summary of the response that gives none of its body
+        (see @ref getRestResponseSummary()); any other error code and description are masked and bounded
+        (see @ref getClientErrorText()).  An integer error code is given as it is; any other error code, such as the
+        hash or the list that an upstream JSON error can give, is given as a masked and bounded text (see
+        @ref getClientResponseExcerpt()).  See @ref mcpserverhandler_upstream_errors
+
+        @return a hash with the \c err and \c desc keys
+
+        @see getSafeClientError(), which never throws
+    */
+    private:internal static hash<auto> getMaskedClientError(hash<auto> ex) {
+        # a hash without a type: the error code and the description can have any type (qore#9390)
+        hash<auto> rv = {};
+        if (ex.err.typeCode() == NT_STRING) {
+            rv.err = McpServerHandler::getClientErrorText(ex.err);
+        } else if (ex.err.typeCode() == NT_INT || !exists ex.err) {
+            rv.err = ex.err;
+        } else {
+            rv.err = McpServerHandler::getClientResponseExcerpt(ex.err);
+        }
+        rv.desc = NOTHING;
+        *string summary = McpServerHandler::getRestResponseSummary(ex);
+        if (summary) {
+            rv.desc = summary;
+        } else if (ex.desc.typeCode() == NT_STRING) {
+            rv.desc = McpServerHandler::getClientErrorText(ex.desc);
+        } else if (exists ex.desc) {
+            rv.desc = McpServerHandler::getClientResponseExcerpt(ex.desc);
+        }
+        return rv;
+    }
+
+    #! Returns a summary of an HTTP error response for a \c REST-RESPONSE-ERROR exception, without its body
+    /** The REST client gives the body of an error response that it cannot deserialize, or a description with the
+        body, as the description of a \c REST-RESPONSE-ERROR exception; its text can hold a credential that no
+        masking finds (such as \c "Session \<id\> expired"), so the client gets the status code, the status message
+        (masked), the content type and the size of the description instead (qore#9390)
+
+        @return the summary, or nothing if the exception is not a \c REST-RESPONSE-ERROR with a hash argument
+    */
+    private:internal static *string getRestResponseSummary(hash<auto> ex) {
+        if (ex.err != "REST-RESPONSE-ERROR" || ex.arg.typeCode() != NT_HASH) {
+            return;
+        }
+        hash<auto> arg = {} + ex.arg;
+        *hash<auto> rhdr = arg."response-headers".typeCode() == NT_HASH ? arg."response-headers" : NOTHING;
+        auto code = arg.status_code ?? arg."status-code" ?? arg."response-code" ?? rhdr.status_code;
+        auto msg = arg.status_message ?? arg."status-message" ?? rhdr.status_message;
+        *hash<auto> hdr = arg.headers.typeCode() == NT_HASH ? arg.headers : (rhdr ?? arg);
+        *string ct;
+        foreach hash<auto> i in (hdr.pairIterator()) {
+            if (i.key.lwr() == "content-type" && i.value.typeCode() == NT_STRING) {
+                ct = i.value;
+                break;
+            }
+        }
+        string str = "HTTP";
+        if (code.intp() && code.toInt() > 0) {
+            str += sprintf(" %d", code.toInt());
+        }
+        if (msg.typeCode() == NT_STRING && msg.val()) {
+            str += " " + McpServerHandler::cutClientText(http_mask_data(msg), 100);
+        }
+        str += " response received; its body is not given";
+        list<string> info = ();
+        if (ct) {
+            push info, McpServerHandler::cutClientText(http_mask_data(ct), 100);
+        }
+        push info, http_get_value_summary(ex.desc);
+        return str + " (" + info.join(", ") + ")";
+    }
+
+    #! Returns an exception argument for the client (qore#9390)
+    /** An integer argument (a JSON-RPC error code) is given as it is; in a hash or a list argument, at any level,
+        the text of a message body (a value of a key in @ref ClientBodyKeys that is not a hash or a list) is replaced
+        by its type and size (see @ref replaceClientBodies()); then the argument is masked and cut down with
+        @ref HttpServer::http_get_masked_excerpt() "http_get_masked_excerpt()": a hash or a list whose text has at
+        most @ref MaxClientResponseExcerptSize characters is given as a hash or list, any other value as a text cut
+        to that size (see @ref getClientResponseExcerpt())
+    */
+    private:internal static auto getClientArg(auto arg) {
+        if (!exists arg || arg.typeCode() == NT_INT) {
+            return arg;
+        }
+        int count = 0;
+        arg = McpServerHandler::replaceClientBodies(arg, 0, \count);
+        auto v = http_get_masked_excerpt(arg);
+        if ((v.typeCode() == NT_HASH || v.typeCode() == NT_LIST)
+                && sprintf("%y", v).length() <= MaxClientResponseExcerptSize) {
+            return v;
+        }
+        return McpServerHandler::getClientResponseExcerpt(arg);
+    }
+
+    #! Returns a value with the text of every message body in it replaced by its type and size (qore#9390)
+    /** The text of a message body (a value of a key in @ref ClientBodyKeys, in any case, that is not a hash or a
+        list) is given by its size only (see @ref getClientBody()), in hashes and lists at any level down to
+        @ref MaxClientArgDepth; a hash or a list below that level is given by its shape only, and the elements after
+        the first @ref MaxClientArgElements are not given
+    */
+    private:internal static auto replaceClientBodies(auto v, int depth, reference<int> count) {
+        if (v.typeCode() != NT_HASH && v.typeCode() != NT_LIST) {
+            return v;
+        }
+        if (depth >= MaxClientArgDepth) {
+            return http_get_value_summary(v);
+        }
+        if (v.typeCode() == NT_LIST) {
+            list<auto> rv = ();
+            foreach auto e in (v) {
+                if (++count > MaxClientArgElements) {
+                    break;
+                }
+                push rv, McpServerHandler::replaceClientBodies(e, depth + 1, \count);
+            }
+            return rv;
+        }
+        # a hash without a type: the value can be a hash of a hashdecl
+        hash<auto> rv = {};
+        foreach hash<auto> i in (({} + v).pairIterator()) {
+            if (++count > MaxClientArgElements) {
+                break;
+            }
+            rv{i.key} = (ClientBodyKeys{i.key.lwr()} && i.value.typeCode() != NT_HASH
+                    && i.value.typeCode() != NT_LIST)
+                ? http_get_value_summary(i.value)
+                : McpServerHandler::replaceClientBodies(i.value, depth + 1, \count);
+        }
+        return rv;
+    }
+
+    #! Returns the error code and the description of an exception that the client may get; never throws (qore#9390)
+    /** As @ref getMaskedClientError(); if the error cannot be made safe, the error code (masked) if it is a string, or
+        @ref ClientErrorFallbackCode, and @ref ClientErrorFallbackDesc
+    */
+    private:internal static hash<auto> getSafeClientError(hash<auto> ex) {
+        try {
+            return McpServerHandler::getMaskedClientError(ex);
+        } catch () {
+            return McpServerHandler::getFallbackClientError(ex);
+        }
+    }
+
+    #! Returns the fixed error that the client gets when the error of an exception cannot be made safe (qore#9390)
+    private:internal static hash<auto> getFallbackClientError(hash<auto> ex) {
+        hash<auto> rv = {};
+        rv.err = ClientErrorFallbackCode;
+        if (ex.err.typeCode() == NT_STRING) {
+            try {
+                rv.err = McpServerHandler::getClientErrorText(ex.err);
+            } catch () {
+            }
+        }
+        rv.desc = ClientErrorFallbackDesc;
+        return rv;
+    }
+
+    #! Logs the exception of a request that the client gets as a new exception, masked as the server log may be read
+    #! too (qore#9390)
+    private:internal logClientError(string method, auto name, hash<auto> ex) {
+        try {
+            error("%s %y failed: %s", method, http_mask_value(name), http_get_masked_exception_string(ex));
+        } catch () {
+            error("%s failed; its exception cannot be logged", method);
+        }
+    }
+
+    #! Throws an exception for the client: a new exception, without the chained exceptions and the location of the
+    #! original, with its error code, description and argument made safe for the client (qore#9390)
+    /** If they cannot be made safe, the exception has the error of @ref getFallbackClientError() and no argument
+    */
+    private:internal static throwForClient(hash<auto> ex) {
+        hash<auto> ce;
+        auto arg;
+        try {
+            ce = McpServerHandler::getMaskedClientError(ex);
+            arg = McpServerHandler::getClientArg(ex.arg);
+        } catch () {
+            ce = McpServerHandler::getFallbackClientError(ex);
+            remove arg;
+        }
+        throw ce.err, ce.desc, arg;
     }
 
     #! Enforces the MCP Apps graceful-degradation rule on a tool result
@@ -3430,11 +3999,94 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
     #
 
     #! Generates a unique task ID
+    /** The ID is \c "task-" followed by 128 random bits from a cryptographically secure random number generator
+        (@ref Qore::get_random_bytes() "get_random_bytes()") in hexadecimal: it cannot be guessed or derived from
+        another ID, and it holds no information about the host or the process.
+
+        @return a new task ID
+
+        @see @ref mcpserverhandler_task_owner
+    */
     private string generateTaskId() {
-        AutoWriteLock al(rwl);
-        return sprintf("task-%s-%d", task_id_pid && SandboxManager::callerMayReadExternalInfo()
-            ? getpid().toString()
-            : task_id_random, ++taskIdCounter);
+        return "task-" + get_random_bytes(TaskIdRandomBytes).toHex();
+    }
+
+    #! Returns the owner identity of a request for its tasks
+    /** The identity is recorded as the @ref McpTaskInfo::owner "owner" of every task that the request creates, and
+        it is compared with the owner of a task by @ref isTaskOwner() for every request for an existing task: in
+        \c tasks/get, \c tasks/update, \c tasks/cancel, \c tasks/result, \c tasks/list, a \c tools/call with a
+        \c clientOperationId that names an existing task, \c notifications/cancelled and the \c tasksStatus
+        notifications of \c subscriptions/listen.
+
+        The default implementation returns \c "principal:" followed by the authenticated principal of the request
+        (@ref getRequestPrincipal()) if there is one, else \c "session:" followed by the session of the request
+        (\c mcp_session) if there is one, else @ref nothing.  An application that identifies its callers in another
+        way, for example by tenant, reimplements it to return its own identity.
+
+        This method is called outside the handler's locks; an exception that it raises when a task is accessed is
+        logged and the task is treated as not owned by the caller.
+
+        @param cx the request context, as the methods of the handler get it
+
+        @return the owner identity of the request, or @ref nothing if the request has none, in which case the tasks
+        that it creates are accessible to every request without an identity that knows their ID
+
+        @see @ref mcpserverhandler_task_owner
+    */
+    *string getTaskOwner(hash<auto> cx) {
+        *string principal = cx.hasKey("mcp_principal")
+            ? cx.mcp_principal
+            : getRequestPrincipal(cx, cx.hdr.typeCode() == NT_HASH ? cx.hdr : {});
+        if (principal.val()) {
+            return "principal:" + principal;
+        }
+        if (cx.mcp_session.typeCode() == NT_STRING && cx.mcp_session.val()) {
+            return "session:" + cx.mcp_session;
+        }
+    }
+
+    #! Returns @ref True if the request may access the given task
+    /** Called for every request for an existing task (see @ref getTaskOwner()).  A task that the request may not
+        access gets exactly the same answer as a task ID that does not exist, so a caller cannot tell whether
+        another caller's task exists.
+
+        The default implementation compares the @ref McpTaskInfo::owner "owner" of the task with
+        @ref getTaskOwner() for the request: they must be equal, where @ref nothing equals only @ref nothing (and an
+        empty string).  An application reimplements it to apply its own rule, for example to let an administrator
+        access every task.
+
+        This method is called outside the handler's locks; an exception that it raises is logged and the task is
+        treated as not owned by the caller.
+
+        @param cx the request context, as the methods of the handler get it
+        @param task the task
+
+        @return @ref True if the request may access the task
+
+        @see @ref mcpserverhandler_task_owner
+    */
+    bool isTaskOwner(hash<auto> cx, hash<McpTaskInfo> task) {
+        return (task.owner ?? "") == (getTaskOwner(cx) ?? "");
+    }
+
+    #! Returns @ref True if the request may access the given task; fails closed
+    private:internal bool callerOwnsTask(hash<auto> cx, hash<McpTaskInfo> task) {
+        try {
+            return isTaskOwner(cx, task);
+        } catch (hash<ExceptionInfo> ex) {
+            error("task owner check failed for task %y; the task is treated as not owned by the caller: %s",
+                task.taskId, http_get_masked_exception_string(ex));
+            return False;
+        }
+    }
+
+    #! Returns the idempotency key of a request scoped to the owner identity of the request
+    /** The owner is length-prefixed so that no two pairs of owner and key give the same string.
+    */
+    private:internal static string getOperationKey(*string owner, string clientOperationId) {
+        return owner.val()
+            ? sprintf("o%d:%s:%s", owner.size(), owner, clientOperationId)
+            : "-:" + clientOperationId;
     }
 
     #! Creates a new task for background execution
@@ -3444,10 +4096,11 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         @param ttl optional TTL in milliseconds (defaults to defaultTaskTtl)
         @param requestId optional request ID from the original request
         @param clientOperationId optional client idempotency key
+        @param owner the owner identity of the task (see @ref getTaskOwner())
         @return the new task info
     */
     private hash<McpTaskInfo> createTask(string sessionId, string method, *hash<auto> params, *int ttl,
-            *auto requestId, *string clientOperationId) {
+            *auto requestId, *string clientOperationId, *string owner) {
         string taskId = generateTaskId();
         date now = now_us();
 
@@ -3464,6 +4117,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             "requestId": requestId,
             "progressToken": params._meta.progressToken,
             "clientOperationId": clientOperationId,
+            "owner": owner,
             "cond": new Qore::Thread::Condition(),
             "lck": new Qore::Thread::Mutex(),
         };
@@ -3478,7 +4132,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             }
             smap{sessionId}.tasks{taskId} = task;
             if (clientOperationId.val()) {
-                smap{sessionId}.taskOperationIds{clientOperationId} = taskId;
+                smap{sessionId}.taskOperationIds{getOperationKey(owner, clientOperationId)} = taskId;
             }
         }
 
@@ -3638,6 +4292,19 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         return smap{sessionId}.tasks{taskId};
     }
 
+    #! Returns a task of the session if the request may access it
+    /** @param cx the request context
+        @param sessionId the session ID
+        @param taskId the task ID
+
+        @return the task info, or @ref nothing if the task does not exist or the request may not access it (see
+        @ref isTaskOwner()); the two cases are not distinguished
+    */
+    private *hash<McpTaskInfo> getOwnedTaskInfo(hash<auto> cx, string sessionId, string taskId) {
+        *hash<McpTaskInfo> task = getTaskInfo(sessionId, taskId);
+        return task && callerOwnsTask(cx, task) ? task : NOTHING;
+    }
+
     #! Cleans up expired tasks for a session
     /** @param sessionId the session ID
         @return the number of tasks cleaned up
@@ -3672,7 +4339,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             hash<McpTaskInfo> task = smap{sessionId}.tasks{tid};
             remove smap{sessionId}.tasks{tid};
             if (task.clientOperationId.val()) {
-                remove smap{sessionId}.taskOperationIds{task.clientOperationId};
+                remove smap{sessionId}.taskOperationIds{getOperationKey(task.owner, task.clientOperationId)};
             }
         }
         return expired.size();
@@ -3695,7 +4362,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             throw "MCP-TASK-ERROR", "Missing required parameter: taskId";
         }
 
-        *hash<McpTaskInfo> task = getTaskInfo(sessionId, params.taskId);
+        *hash<McpTaskInfo> task = getOwnedTaskInfo(cx, sessionId, params.taskId);
         if (!task) {
             throw "MCP-TASK-ERROR", sprintf("Task %y not found", params.taskId);
         }
@@ -3728,7 +4395,7 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             throw "MCP-TASK-ERROR", "Missing required parameter: taskId";
         }
 
-        *hash<McpTaskInfo> task = getTaskInfo(sessionId, params.taskId);
+        *hash<McpTaskInfo> task = getOwnedTaskInfo(cx, sessionId, params.taskId);
         if (!task) {
             throw "MCP-TASK-ERROR", sprintf("Task %y not found", params.taskId);
         }
@@ -3813,10 +4480,12 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
             throw "MCP-TASK-ERROR", "Missing required parameter: taskId";
         }
 
-        hash<McpTaskInfo> task;
+        # the owner is checked outside the lock, as the check can call code of a subclass; the owner of a task
+        # does not change
+        *hash<McpTaskInfo> task = getOwnedTaskInfo(cx, sessionId, params.taskId);
         {
             AutoWriteLock al(rwl);
-            if (!smap{sessionId}.tasks{params.taskId}) {
+            if (!task || !smap{sessionId}.tasks{params.taskId}) {
                 throw "MCP-TASK-ERROR", sprintf("Task %y not found", params.taskId);
             }
             task = smap{sessionId}.tasks{params.taskId};
@@ -3867,19 +4536,25 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         # Clean up expired tasks first
         cleanupExpiredTasks(sessionId);
 
-        list<hash<auto>> tasks;
+        list<hash<McpTaskInfo>> session_tasks;
         {
             AutoReadLock al(rwl);
             if (smap{sessionId}) {
-                foreach string tid in (keys smap{sessionId}.tasks) {
-                    hash<McpTaskInfo> task = smap{sessionId}.tasks{tid};
-                    # Filter by status if requested
-                    if (params.status.val() && task.status != params.status) {
-                        continue;
-                    }
-                    tasks += getTaskResponse(task);
-                }
+                session_tasks = map $1, smap{sessionId}.tasks.iterator();
             }
+        }
+        list<hash<auto>> tasks = ();
+        foreach hash<McpTaskInfo> task in (session_tasks) {
+            # Filter by status if requested
+            if (params.status.val() && task.status != params.status) {
+                continue;
+            }
+            # only the tasks of the caller are listed; the owner is checked outside the lock, as the check can call
+            # code of a subclass
+            if (!callerOwnsTask(cx, task)) {
+                continue;
+            }
+            tasks += getTaskResponse(task);
         }
 
         return {
@@ -4214,11 +4889,25 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
     }
 
     #! Returns an existing task for a caller idempotency key, if it is still retained
-    private *hash<McpTaskInfo> getTaskByClientOperationId(string sessionId,
-            string clientOperationId) {
+    /** @param sessionId the session ID
+        @param clientOperationId the caller's idempotency key scoped to the owner identity of the caller (see
+        @ref getTaskOwner()); it is not the key as the client sent it
+
+        @return the task, or @ref nothing if there is none; the caller also checks that the request may access the
+        task (see @ref isTaskOwner())
+    */
+    private *hash<McpTaskInfo> getTaskByClientOperationId(string sessionId, string clientOperationId) {
         AutoReadLock al(rwl);
         *string taskId = smap{sessionId}.taskOperationIds{clientOperationId};
         return taskId.val() ? smap{sessionId}.tasks{taskId} : NOTHING;
+    }
+
+    #! Returns the task of the request for its idempotency key in the session, if the request may access it
+    private:internal *hash<McpTaskInfo> getOwnedTaskByClientOperationId(hash<auto> cx, string sessionId,
+            string clientOperationId) {
+        *hash<McpTaskInfo> task = getTaskByClientOperationId(sessionId,
+            getOperationKey(getTaskOwner(cx), clientOperationId));
+        return task && callerOwnsTask(cx, task) ? task : NOTHING;
     }
 
     #
@@ -4243,6 +4932,24 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
         # the requests whose cancel handlers are called
         list<string> cancel_keys;
 
+        # the tasks of the request that the caller may cancel; the owner is checked outside the lock, as the check
+        # can call code of a subclass, and the owner of a task does not change
+        hash<string, bool> owned_tids;
+        {
+            list<hash<McpTaskInfo>> candidates;
+            {
+                AutoReadLock al(rwl);
+                if (smap{sessionId}) {
+                    candidates = select smap{sessionId}.tasks.values(), $1.requestId == params.requestId;
+                }
+            }
+            foreach hash<McpTaskInfo> task in (candidates) {
+                if (callerOwnsTask(cx, task)) {
+                    owned_tids{task.taskId} = True;
+                }
+            }
+        }
+
         # Record the cancellation
         {
             AutoWriteLock al(rwl);
@@ -4252,9 +4959,12 @@ handler.registerUiResource("ui://weather/dashboard", "weather_dashboard",
                 # it is not kept, and a later request that reuses the ID does not start cancelled
                 bool active = smap{sessionId}.activeRequests{rid} ?? False;
 
-                # Find and cancel ONLY tasks associated with this specific requestId
-                foreach string tid in (keys smap{sessionId}.tasks) {
-                    hash<McpTaskInfo> task = smap{sessionId}.tasks{tid};
+                # Find and cancel ONLY tasks associated with this specific requestId that the caller owns
+                foreach string tid in (keys owned_tids) {
+                    *hash<McpTaskInfo> task = smap{sessionId}.tasks{tid};
+                    if (!task) {
+                        continue;
+                    }
                     # Only cancel if task's requestId matches AND task is still running
                     if (task.requestId == params.requestId
                             && (task.status == McpTaskStatus::Working
@@ -5283,11 +5993,12 @@ hash<auto> sub myTool(*hash<auto> args) {
 
         *string operation_id = getClientOperationId(params);
         if (operation_id.val()) {
-            if (*hash<McpTaskInfo> existing = getModernTaskByOperationId(operation_id)) {
+            if (*hash<McpTaskInfo> existing = getOwnedModernTaskByOperationId(cx, operation_id)) {
                 return makeCreateTaskResult(existing);
             }
         }
 
+        *string owner = getTaskOwner(cx);
         string taskId = generateTaskId();
         date now = now_us();
         hash<McpTaskInfo> task = <McpTaskInfo>{
@@ -5304,6 +6015,8 @@ hash<auto> sub myTool(*hash<auto> args) {
             "requestId": cx.jsonid,
             "progressToken": params._meta{MCP_MetaProgressToken},
             "clientOperationId": operation_id,
+            "owner": owner,
+            "creatorContext": cx,
             "cond": new Qore::Thread::Condition(),
             "lck": new Qore::Thread::Mutex(),
         };
@@ -5315,7 +6028,7 @@ hash<auto> sub myTool(*hash<auto> args) {
             }
             mtasks{taskId} = task;
             if (operation_id.val()) {
-                mtask_operation_ids{operation_id} = taskId;
+                mtask_operation_ids{getOperationKey(owner, operation_id)} = taskId;
             }
         }
 
@@ -5329,6 +6042,9 @@ hash<auto> sub myTool(*hash<auto> args) {
         if (!task || task.cancelled) {
             return;
         }
+        # an error of the tool is logged where it is raised (see makeToolCall()), and not again here
+        hash<auto> scope = enterClientErrorScope();
+        on_exit exitClientErrorScope(scope);
         try {
             hash<McpToolCallContext> call_info = <McpToolCallContext>{
                 "name": info.name,
@@ -5352,9 +6068,16 @@ hash<auto> sub myTool(*hash<auto> args) {
                 setModernTaskInputRequired(taskId, ex.arg);
                 return;
             }
+            # an error of the tool is as formatToolError() gives it (see makeToolCall()); the client gets it with
+            # tasks/get masked and bounded; the original, with its location, is in the server log, logged once
+            # (qore#9312, qore#9390)
+            if (!clientErrorLogged(scope, ex)) {
+                logClientError("tasks/get", info.name, ex);
+            }
+            hash<auto> ce = McpServerHandler::getSafeClientError(ex);
             setModernTaskResult(taskId, McpTaskStatus::Failed, NOTHING, {
                 "code": JRE_InternalError,
-                "message": sprintf("%s: %s", ex.err, ex.desc),
+                "message": sprintf("%s: %s", ce.err, ce.desc),
             });
         }
     }
@@ -5365,11 +6088,23 @@ hash<auto> sub myTool(*hash<auto> args) {
         return mtasks{taskId};
     }
 
-    #! Returns a modern task by caller idempotency key
+    #! Returns a modern task by its idempotency key
+    /** @param operation_id the caller's idempotency key scoped to the owner identity of the caller (see
+        @ref getTaskOwner()); it is not the key as the client sent it, so the keys of other callers are not seen
+
+        @return the task, or @ref nothing if there is none; the caller also checks that the request may access the
+        task (see @ref isTaskOwner() and @ref mcpserverhandler_task_owner)
+    */
     private *hash<McpTaskInfo> getModernTaskByOperationId(string operation_id) {
         AutoReadLock al(rwl);
         *string taskId = mtask_operation_ids{operation_id};
         return taskId.val() ? mtasks{taskId} : NOTHING;
+    }
+
+    #! Returns the modern task of the request for its idempotency key, if the request may access it
+    private:internal *hash<McpTaskInfo> getOwnedModernTaskByOperationId(hash<auto> cx, string operation_id) {
+        *hash<McpTaskInfo> task = getModernTaskByOperationId(getOperationKey(getTaskOwner(cx), operation_id));
+        return task && callerOwnsTask(cx, task) ? task : NOTHING;
     }
 
     #! Records a modern task's terminal state
@@ -5408,13 +6143,32 @@ hash<auto> sub myTool(*hash<auto> args) {
         notifyTaskStatus(taskId);
     }
 
-    #! Delivers a task status notification to every subscribed modern stream
+    #! Delivers a task status notification to the subscribed modern streams of the owner of the task
+    /** A stream gets the notification only if the request that opened it may access the task (see
+        @ref isTaskOwner()): the notification carries the result of the task.
+    */
     private notifyTaskStatus(string taskId) {
         *hash<McpTaskInfo> task = getModernTask(taskId);
         if (!task) {
             return;
         }
-        notifySubscribers("tasksStatus", getModernTaskResponse(task));
+        hash<auto> params = getModernTaskResponse(task);
+        list<McpSubscriptionStream> streams;
+        {
+            McpHandlerReadLockHelper al(rwl);
+            streams = map $1, submap.iterator();
+        }
+        foreach McpSubscriptionStream stream in (streams) {
+            if (!stream.wants("tasksStatus") || !callerOwnsTask(stream.getSubscriberContext(), task)) {
+                continue;
+            }
+            try {
+                stream.notify("tasksStatus", params);
+            } catch (hash<ExceptionInfo> ex) {
+                error("error delivering %y to subscription %y: %s", "tasksStatus",
+                    stream.getSubscriptionId(), http_get_masked_exception_string(ex));
+            }
+        }
     }
 
     #! Returns the \c CreateTaskResult for a modern task
@@ -5461,7 +6215,7 @@ hash<auto> sub myTool(*hash<auto> args) {
 
     #! Handle a modern \c tasks/get request
     private hash<auto> modernTasksGet(hash<auto> cx, *hash<auto> params) {
-        *hash<McpTaskInfo> task = requireModernTask(params.taskId);
+        hash<McpTaskInfo> task = requireOwnedModernTask(cx, params.taskId);
         return getModernTaskResponse(task);
     }
 
@@ -5470,7 +6224,7 @@ hash<auto> sub myTool(*hash<auto> args) {
         execution.  Responses for unknown or already-satisfied keys are ignored.
     */
     private hash<auto> modernTasksUpdate(hash<auto> cx, *hash<auto> params) {
-        *hash<McpTaskInfo> task = requireModernTask(params.taskId);
+        hash<McpTaskInfo> task = requireOwnedModernTask(cx, params.taskId);
         if (params.inputResponses.typeCode() != NT_HASH) {
             return {};
         }
@@ -5495,13 +6249,14 @@ hash<auto> sub myTool(*hash<auto> args) {
             mtasks{params.taskId}.lastUpdatedAt = now_us();
             remove mtasks{params.taskId}.inputRequests;
         }
-        background self.executeModernTask(params.taskId, info, cx);
+        # the task runs again with the context of its creator, not of the request that gave the input
+        background self.executeModernTask(params.taskId, info, task.creatorContext ?? cx);
         return {};
     }
 
     #! Handle a modern \c tasks/cancel request
     private hash<auto> modernTasksCancel(hash<auto> cx, *hash<auto> params) {
-        *hash<McpTaskInfo> task = requireModernTask(params.taskId);
+        requireOwnedModernTask(cx, params.taskId);
         bool cancelled;
         {
             AutoWriteLock al(rwl);
@@ -5531,15 +6286,41 @@ hash<auto> sub myTool(*hash<auto> args) {
     }
 
     #! Returns a modern task by ID or raises an invalid-parameter error
+    /** This method does not check the owner of the task: the handler calls it for every task operation and then
+        checks that the request may access the task (see @ref isTaskOwner()); a task of another owner gets exactly
+        the same error as a task ID that does not exist.
+
+        @param taskId the task ID from the request
+
+        @return the task
+
+        @throw MCP-TASK-ERROR the task ID is missing, or there is no task with the ID
+    */
     private hash<McpTaskInfo> requireModernTask(auto taskId) {
         if (taskId.typeCode() != NT_STRING || !taskId.val()) {
             throw "MCP-TASK-ERROR", "Missing required parameter: taskId", JRE_InvalidParams;
         }
         *hash<McpTaskInfo> task = getModernTask(taskId);
         if (!task) {
-            throw "MCP-TASK-ERROR", sprintf("Task %y not found", taskId), JRE_InvalidParams;
+            throwModernTaskNotFound(taskId);
         }
         return task;
+    }
+
+    #! Returns a modern task that the request may access, or raises the error for an unknown task ID
+    /** A task of another owner gets exactly the same error as a task ID that does not exist.
+    */
+    private:internal hash<McpTaskInfo> requireOwnedModernTask(hash<auto> cx, auto taskId) {
+        hash<McpTaskInfo> task = requireModernTask(taskId);
+        if (!callerOwnsTask(cx, task)) {
+            throwModernTaskNotFound(taskId);
+        }
+        return task;
+    }
+
+    #! Raises the error for a modern task ID that does not exist or that the request may not access
+    private:internal static nothing throwModernTaskNotFound(auto taskId) {
+        throw "MCP-TASK-ERROR", sprintf("Task %y not found", taskId), JRE_InvalidParams;
     }
 
     #! Removes modern tasks whose terminal state has outlived their TTL
@@ -5563,7 +6344,7 @@ hash<auto> sub myTool(*hash<auto> args) {
         }
         foreach string tid in (expired) {
             if (mtasks{tid}.clientOperationId.val()) {
-                remove mtask_operation_ids{mtasks{tid}.clientOperationId};
+                remove mtask_operation_ids{getOperationKey(mtasks{tid}.owner, mtasks{tid}.clientOperationId)};
             }
             remove mtasks{tid};
         }
@@ -5651,7 +6432,7 @@ hash<auto> sub myTool(*hash<auto> args) {
         *string clientOperationId = getClientOperationId(params);
         if (clientOperationId.val()) {
             if (*hash<McpTaskInfo> existing =
-                    getTaskByClientOperationId(sessionId, clientOperationId)) {
+                    getOwnedTaskByClientOperationId(cx, sessionId, clientOperationId)) {
                 return {
                     "task": getTaskResponse(existing),
                 };
@@ -5660,7 +6441,7 @@ hash<auto> sub myTool(*hash<auto> args) {
 
         # Create the task with the requestId for cancellation tracking
         hash<McpTaskInfo> task = createTask(sessionId, "tools/call", params,
-            getTaskTtl(task_params), requestId, clientOperationId);
+            getTaskTtl(task_params), requestId, clientOperationId, getTaskOwner(cx));
 
         # Start background execution
         background self.executeToolInBackground(sessionId, task.taskId, info, params, cx);
@@ -5678,6 +6459,9 @@ hash<auto> sub myTool(*hash<auto> args) {
         *auto requestId = cx.jsonid;
         # the task's cancel state for its request ID ends with it
         on_exit clearRequestCancellation(sessionId, requestId);
+        # an error of the tool is logged where it is raised (see makeToolCall()), and not again here
+        hash<auto> scope = enterClientErrorScope();
+        on_exit exitClientErrorScope(scope);
         try {
             hash<McpToolCallContext> call_info = <McpToolCallContext>{
                 "name": info.name,
@@ -5704,10 +6488,13 @@ hash<auto> sub myTool(*hash<auto> args) {
             hash<auto> result = makeToolCall(info, params, call_info);
             reportTaskResult(sessionId, taskId, result);
         } catch (hash<ExceptionInfo> ex) {
-            reportTaskResult(sessionId, taskId, NOTHING, {
-                "err": ex.err,
-                "desc": ex.desc,
-            });
+            # an error of the tool is as formatToolError() gives it (see makeToolCall()); the client gets it with
+            # tasks/result masked and bounded; the original, with its location, is in the server log, logged once
+            # (qore#9312, qore#9390)
+            if (!clientErrorLogged(scope, ex)) {
+                logClientError("tasks/result", info.name, ex);
+            }
+            reportTaskResult(sessionId, taskId, NOTHING, McpServerHandler::getSafeClientError(ex));
         }
     }
 
@@ -5885,10 +6672,16 @@ hashdecl McpSessionInfo {
     # Last activity timestamp
     date last_activity;
 
+    # The owner identity of the request that opened the session (see McpServerHandler::getSessionOwner())
+    *string owner;
+
+    # True once the owner has been recorded; it is recorded only once
+    bool ownerBound = False;
+
     # Active tasks: taskId -> task info
     hash<string, hash<McpTaskInfo>> tasks;
 
-    # Caller idempotency keys: clientOperationId -> taskId
+    # Caller idempotency keys: owner-scoped key -> taskId
     hash<string, string> taskOperationIds;
 
     # Resource subscriptions: uri -> subscription info

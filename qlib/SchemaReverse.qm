@@ -43,7 +43,9 @@
 %modern
 
 module SchemaReverse {
-    version = "1.3";
+    version = "1.4";
+    # the module\'s code operates on the datasource of its caller
+    domains = "DATABASE";
     desc = "user module for reverse engineering of database SQL schemas";
     author = "Petr Vanek <petr@yarpen.cz>";
     url = "http://qore.org";
@@ -166,6 +168,12 @@ The output will be:
     @endcode
 
     @section schemareverse_relnotes SchemaReverse Module Release History
+
+    @subsection schemareverse_v1_4 SchemaReverse Module v1.4
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database
+      access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a datasource, table or database object that the
+      host lent it through the classes of this module gets the same outcome whether or not a sandbox governs it
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
 
     @subsection schemareverse_v1_3 SchemaReverse Module v1.3
     - \c datasource() of the reversed objects gives restricted code and code of a tenant that did not create the object

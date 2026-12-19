@@ -295,9 +295,21 @@
           "source": "Additional credential-bearing header names",
           "message": "Імена додаткових заголовків з обліковими даними"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.desc": {
+          "source": "One or more CA certificates in PEM format (string), or one CA certificate in DER format (binary); if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system; with `ssl_ca_file`, against the certificates of both; it cannot be combined with `ssl_ca_path` or `ssl_trust_store`; an empty value counts as not set",
+          "message": "Один або кілька сертифікатів ЦС у форматі PEM (рядок) або один сертифікат ЦС у форматі DER (двійкові дані); якщо задано, сертифікат сервера перевіряється за цими сертифікатами ЦС замість типових сертифікатів ЦС системи; разом з `ssl_ca_file` — за сертифікатами обох; не можна поєднувати з `ssl_ca_path` або `ssl_trust_store`; порожнє значення вважається незаданим"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.display_name": {
+          "source": "CA certificate data",
+          "message": "Дані сертифікатів ЦС"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.short_desc": {
+          "source": "CA certificate data that the server is verified against",
+          "message": "Дані сертифікатів ЦС, за якими перевіряється сервер"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.desc": {
-          "source": "The path of a file with one or more CA certificates in PEM format; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system",
-          "message": "Шлях до файлу з одним або кількома сертифікатами CA у форматі PEM; якщо його задано, сертифікат сервера перевіряється за цими сертифікатами CA замість типових сертифікатів CA системи"
+          "source": "The location of a file with one or more CA certificates in PEM format; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system; processed with `FileLocationHandler`, so it may be a bare path or any registered scheme (`file://`, `http(s)://`, `sftp://`, ...); an empty value counts as not set",
+          "message": "Розташування файлу з одним або кількома сертифікатами ЦС у форматі PEM; якщо задано, сертифікат сервера перевіряється за цими сертифікатами ЦС замість типових сертифікатів ЦС системи; обробляється за допомогою `FileLocationHandler`, тому може бути простим шляхом або будь-якою зареєстрованою схемою (`file://`, `http(s)://`, `sftp://`, ...); порожнє значення вважається незаданим"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.display_name": {
           "source": "CA certificate file",

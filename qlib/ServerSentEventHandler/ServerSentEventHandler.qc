@@ -108,7 +108,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         #! heartbeat interval in seconds
         int heartbeat = DefaultHeartbeatInterval;
 
-        #! heartbeat message returned by getHeartbeatMessage()
+        #! heartbeat message returned by the default implementation of getHeartbeatMessage()
         string heartbeat_msg = DefaultHeartbeatMsg;
 
         #! Optional default AsyncAPI validator assigned to new connections
@@ -157,7 +157,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
     }
 
     #! Create the object optionally with the given optiond
-    constructor(hash<auto> opts) : HttpServer::AbstractHttpSocketHandler(auth) {
+    constructor(hash<auto> opts) : HttpServer::AbstractHttpSocketHandler() {
         constructorInit(opts);
     }
 
@@ -317,6 +317,18 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         } catch (hash<ExceptionInfo> ex) {
             logError("Exception deregistering ServerSentEvent connection %y: %s", cid, get_exception_string(ex));
         }
+        # the heartbeat message callback of the stream refers to the connection, and the stream can still be held by
+        # the server (a multiplexed stream, until its client closes it): the callback is released here, so that the
+        # connection is not kept alive by the stream of a connection that is no longer registered
+        try {
+            *HttpServerAsyncIo::AbstractSseConnection sse = conn.getAsyncSseConnection();
+            if (sse) {
+                sse.setHeartbeatMessageCallback();
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            logError("Exception releasing the heartbeat message callback of ServerSentEvent connection %y: %s", cid,
+                get_exception_string(ex));
+        }
     }
 
     #! Legacy synchronous SSE handler entry point (no longer used)
@@ -365,6 +377,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         # Create and register the connection
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncPollOp(poll_op);
+        poll_op.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
 
         registerAndInvokeHooks(conn, cid, hdr);
 
@@ -402,6 +415,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_conn);
+        sse_conn.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
 
         registerAndInvokeHooks(conn, cid, hdr);
     }
@@ -440,6 +454,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_stream);
+        sse_stream.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
 
         registerAndInvokeHooks(conn, cid, hdr);
 
@@ -481,6 +496,7 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
 
         ServerSentEventConnection conn = createConnectionIntern(sock, cx, hdr, cid);
         conn.setAsyncSseConnection(sse_stream);
+        sse_stream.setHeartbeatMessageCallback(getHeartbeatMessageCallback(conn));
 
         registerAndInvokeHooks(conn, cid, hdr);
 
@@ -784,9 +800,45 @@ public class ServerSentEventHandler inherits HttpServer::AbstractHttpSocketHandl
         logArgs(LoggerLevel::DEBUG, fmt, argv);
     }
 
-    #! Returns the heartbeat message to send
+    #! Returns the heartbeat message to send to the given connection
+    /** A subclass can override this method to generate the heartbeat messages of a connection, ex: a JSON-RPC
+        request in a \c data event, as the heartbeat of an MCP server.  It is called for each heartbeat of each
+        connection on every transport (HTTP/1.x, HTTP/2 and HTTP/3), when the heartbeat interval (see
+        @ref setHeartbeat()) has passed with no event sent, on the thread of the I/O controller that sends the
+        heartbeat, with no lock of the stream held; it can therefore use the connection.
+
+        The message is sent as it is returned, in UTF-8 (a message in another encoding is converted): it is any text
+        of an event stream, and is not required to be a comment as the \c heartbeat_msg option is, so that the
+        subclass is responsible for returning a complete event (a message that does not end with an empty line joins
+        the next event).  An empty string skips that heartbeat (nothing is sent, and no warning is logged), as in release
+        2.2.1.  If the method raises an exception or returns text that cannot be converted to UTF-8, the heartbeat
+        does not end the connection: a warning is logged and the message of the \c heartbeat_msg option (":hb\\n\\n"
+        by default) is sent instead.
+
+        @param conn the connection that the heartbeat is sent to
+        @return the heartbeat message to send; the default implementation returns the message of the \c heartbeat_msg
+        option
+
+        @note the \c heartbeat_msg option is checked when the handler is created; a message that this method returns
+        is not, as it was not in release 2.2.1, where this method was already the hook for the message
+    */
     private string getHeartbeatMessage(ServerSentEventConnection conn) {
         return heartbeat_msg;
+    }
+
+    #! Returns the callback of a stream that calls getHeartbeatMessage() for a heartbeat of the given connection
+    /** The callback holds the connection, which holds its stream, which holds the callback: a reference cycle that
+        Qore's garbage collection does not release while something outside it holds the stream, as the server does
+        with a multiplexed stream that has ended until its client closes it.  The cycle is broken, deterministically,
+        by the release of the callback when the stream ends (see
+        @ref HttpServerAsyncIo::AbstractSseConnection::setHeartbeatMessageCallback()) and when the connection is
+        deregistered (see @ref deregisterConnection()); the test SseHeartbeatMessageOverride.qtest checks that the
+        connection is destroyed after each way that a connection can end
+    */
+    private code<string()> getHeartbeatMessageCallback(ServerSentEventConnection conn) {
+        return string sub () {
+            return self.getHeartbeatMessage(conn);
+        };
     }
 
     #! Called while holding the write lock to register the new connection

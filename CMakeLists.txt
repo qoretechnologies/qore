@@ -1134,6 +1134,30 @@ if (QORE_MUSL AND NOT QORE_DISABLE_JEMALLOC)
     if (QORE_TLS_DESCRIPTORS_USED)
         set(_qore_jemalloc_extra_cflags "EXTRA_CFLAGS=-mtls-dialect=gnu2")
     endif()
+    # jemalloc is built with make, whatever the generator.  The Makefile generators expand $(MAKE), which shares their
+    # jobserver; any other generator (Ninja) writes it into its build file literally, which Ninja rejects ("bad
+    # $-escape"), so the make program is looked up and given the number of jobs instead (qore#9058)
+    if (CMAKE_GENERATOR MATCHES "Makefiles")
+        set(_qore_jemalloc_make "$(MAKE)")
+    else()
+        find_program(QORE_JEMALLOC_MAKE NAMES gmake make)
+        if (NOT QORE_JEMALLOC_MAKE)
+            message(FATAL_ERROR "make is required to build jemalloc from source with the ${CMAKE_GENERATOR} generator; "
+                "install it, set QORE_JEMALLOC_MAKE to it, or use QORE_DISABLE_JEMALLOC=ON")
+        endif()
+        # the jobs that CMAKE_BUILD_PARALLEL_LEVEL names at configure time, so that the make does not exceed a job
+        # budget; otherwise one per logical core
+        if (DEFINED ENV{CMAKE_BUILD_PARALLEL_LEVEL} AND "$ENV{CMAKE_BUILD_PARALLEL_LEVEL}" MATCHES "^[1-9][0-9]*$")
+            set(_qore_jemalloc_jobs $ENV{CMAKE_BUILD_PARALLEL_LEVEL})
+        else()
+            cmake_host_system_information(RESULT _qore_jemalloc_jobs QUERY NUMBER_OF_LOGICAL_CORES)
+        endif()
+        # never -j0 (the core count can be unavailable)
+        if (NOT _qore_jemalloc_jobs OR _qore_jemalloc_jobs LESS 1)
+            set(_qore_jemalloc_jobs 1)
+        endif()
+        set(_qore_jemalloc_make ${QORE_JEMALLOC_MAKE} -j${_qore_jemalloc_jobs})
+    endif()
     ExternalProject_Add(jemalloc_ext
         ${_qore_jemalloc_source}
         ${QORE_FETCHCONTENT_URL_OPTIONS}
@@ -1144,12 +1168,23 @@ if (QORE_MUSL AND NOT QORE_DISABLE_JEMALLOC)
             --disable-cxx
             # musl exposes sbrk(), but rejects every nonzero increment; use mmap exclusively.
             --disable-dss
+            # jemalloc keeps the address space of the memory that it has released (opt.retain, on by default on
+            # 64-bit Linux) and never returns it to the kernel: the address space of the buffers that failed reads had
+            # grown stayed reserved, and in a process whose address space is limited the failed reads left none for
+            # the next allocation (qore#9058); with retain:false the memory is unmapped once it has decayed
+            --with-malloc-conf=retain:false
             --disable-shared
             --enable-static
             "CC=${CMAKE_C_COMPILER}"
             ${_qore_jemalloc_extra_cflags}
-        BUILD_COMMAND ${CMAKE_COMMAND} -E env $(MAKE) build_lib_static
-        INSTALL_COMMAND ${CMAKE_COMMAND} -E env $(MAKE) install_lib_static install_include
+        # BUILD_BYPRODUCTS names the installed archive, which libqore links, so it is installed by the build step: a
+        # generator that restats the byproducts after the build step (Ninja) would otherwise find it unchanged when
+        # only the install step writes it, and would relink libqore only in the next build (qore#9058).  The install
+        # targets depend on the archive, so one make invocation builds, then installs.  INSTALL_BYPRODUCTS needs
+        # CMake 3.26, and the minimum version is 3.14.
+        BUILD_COMMAND ${CMAKE_COMMAND} -E env ${_qore_jemalloc_make}
+            build_lib_static install_lib_static install_include
+        INSTALL_COMMAND ""
         BUILD_BYPRODUCTS ${QORE_JEMALLOC_STATIC_LIBRARY}
     )
     message(STATUS "Building jemalloc from source for musl target (--disable-initial-exec-tls --disable-cxx): "
@@ -2955,6 +2990,10 @@ if (QORE_JEMALLOC_LIBRARY)
     add_dependencies(libqore jemalloc_ext)
     set_property(TARGET libqore APPEND_STRING PROPERTY LINK_FLAGS
         " -Wl,--whole-archive ${QORE_JEMALLOC_LIBRARY} -Wl,--no-whole-archive")
+    # the archive is named only in the link flags, which make no dependency: without this, a jemalloc that is rebuilt
+    # (a change of its configure arguments, qore#9058) does not relink libqore (the archive is the byproduct of
+    # jemalloc_ext, so it exists when the link is checked)
+    set_property(TARGET libqore APPEND PROPERTY LINK_DEPENDS ${QORE_JEMALLOC_LIBRARY})
 endif()
 
 # Link LLVM libraries by explicit library path when available so installed
@@ -3353,6 +3392,15 @@ add_executable(qore-declaration-owner-test examples/test/qore/misc/declaration_o
 target_include_directories(qore-declaration-owner-test PRIVATE
     ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
 target_link_libraries(qore-declaration-owner-test PRIVATE libqore)
+# A Program released with QoreProgram::deref() without being cleared stays allocated while its namespaces refer to it
+# (qore#8902); the test uses POSIX APIs (dlsym() with RTLD_DEFAULT from <dlfcn.h>)
+if (UNIX)
+    add_executable(qore-program-deref-no-sink-test
+        examples/test/qore/classes/Program/program-deref-no-sink/program_deref_no_sink.cpp)
+    target_include_directories(qore-program-deref-no-sink-test PRIVATE
+        ${CMAKE_BINARY_DIR}/include ${CMAKE_SOURCE_DIR}/include)
+    target_link_libraries(qore-program-deref-no-sink-test PRIVATE libqore ${CMAKE_DL_LIBS})
+endif()
 # Exercise the production AOT IR decoder with crafted serialized instructions.
 add_executable(qore-aot-ir-opcode-test examples/test/ir/aot_ir_opcode_validation.cpp)
 target_include_directories(qore-aot-ir-opcode-test PRIVATE
@@ -3595,7 +3643,9 @@ if (QORE_UNUSED_WARNINGS_ENABLED)
     target_compile_options(qcc PRIVATE ${_qore_unused_flags})
 endif()
 # qcc's test hooks run a command named in the environment at fixed points of a compile (QORE_QCC_TEST_*_COMMAND, see
-# qcc_run_test_hook() in qcc-main.cpp), for the tests that change a source while qcc compiles; a qcc that is
+# qcc_run_test_hook() in qcc-main.cpp), for the tests that change a source while qcc compiles, and after every file
+# that qcc opens (QORE_QCC_TEST_FILE_OPEN_COMMAND, qcc_test_file_opened(); QORE_QCC_TEST_FDOPEN_FAIL fails the stream
+# of a file, qcc_test_fdopen_fails()), for the test of the close-on-exec flag of its files; a qcc that is
 # packaged must never run a command taken from its environment, so they are only in a debug build by default, and
 # CI's release builds enable them explicitly.  Like any option(), the value is cached at the first configure of a build
 # directory: changing CMAKE_BUILD_TYPE later does not change it; pass -DQORE_QCC_TEST_HOOKS=ON|OFF to change it
@@ -4367,9 +4417,21 @@ set(QORE_QM_METADATA_DEPENDS qore ${QORE_AOT_BINARY_MODULE_TARGETS})
 # bootstrap cycle that made a from-scratch build unable to produce metadata at all.  QORE_METADATA_DIR is set
 # above, before the binary modules.
 
-# An installed qore is still used below to probe *external* binary modules whose availability
-# changes qlib AOT output; that probe degrades gracefully when qore is not installed yet.
-find_program(_qore_exe NAMES qore HINTS ${CMAKE_INSTALL_FULL_BINDIR})
+# The qore of this build's install prefix probes below the *external* binary modules whose availability changes qlib
+# AOT output, when it is of this version and has this configuration's module directories; it is selected at every
+# configure, never from PATH or a cache (cmake/QoreAotProbeInterpreter.cmake), and the probe degrades gracefully when
+# the prefix has no such qore yet.  A cache of an earlier configure can hold the qore that find_program() found then.
+unset(_qore_exe CACHE)
+include(QoreAotProbeInterpreter)
+if (QORE_BUILD_EXTERNAL_MODULE_DIRS)
+    qore_aot_probe_interpreter(_qore_exe _qore_exe_origin)
+else()
+    set(_qore_exe "")
+    set(_qore_exe_origin "none: the probe is disabled without external module directories")
+endif()
+message(STATUS "AOT external module probe: ${_qore_exe_origin}")
+file(WRITE ${CMAKE_BINARY_DIR}/qore-aot-probe-origin.txt "${_qore_exe_origin}\n")
+unset(_qore_exe_origin)
 
 # Probe external binary modules whose availability at AOT-compile time
 # changes qlib qmod output (via %try-module / %ifdef No<Name> branches in
@@ -4382,7 +4444,15 @@ find_program(_qore_exe NAMES qore HINTS ${CMAKE_INSTALL_FULL_BINDIR})
 # `configure_file ... COPYONLY` only touches the destination when the
 # content changes -- so qmods don't rebuild on every cmake run, only
 # when the probe set actually changes.
-set(_qore_aot_probe_modules xml uuid msgpack process imagemagick sysconf oracle)
+#
+# The list is every module that a qlib source loads with %try-module, less the binary modules of this tree (built
+# before the qmods) and the qlib modules, so that the stamp records the availability and API version of each of them
+# (grpc and zip were missing, #9463).  A module that appears after a qmod was compiled without it is handled by each
+# qmod's own optional-module stamp, checked by every build (cmake/QoreOptionalModuleStamp.cmake, qore#6145), so the
+# qmods are compiled again on the next build of this tree after the module is installed.
+# examples/test/cmake/test_aot_probe_modules.py derives the set from the qlib sources and fails when this list differs
+# from it.
+set(_qore_aot_probe_modules xml uuid msgpack process imagemagick sysconf oracle grpc zip)
 set(_qore_aot_probe_content "")
 if(NOT QORE_BUILD_EXTERNAL_MODULE_DIRS)
     foreach(_pm ${_qore_aot_probe_modules})
@@ -4394,8 +4464,8 @@ elseif(_qore_exe)
         # The probe searches the external module directories that the AOT compile searches (QORE_QM_METADATA_ENV)
         # and not those of the environment cmake runs in, so that it records the modules the qmods are compiled with.
         execute_process(
-            COMMAND ${CMAKE_COMMAND} -E env ${_qore_probe_env}
-                ${_qore_exe} -l ${_pm} -ne
+            COMMAND ${CMAKE_COMMAND} -E env ${QORE_AOT_PROBE_ENV_UNSET} ${_qore_probe_env}
+                "${_qore_exe}" -l ${_pm} -ne
                 "printf(\"%d.%d\", get_module_hash().${_pm}.api_major, get_module_hash().${_pm}.api_minor);"
             RESULT_VARIABLE _pm_rc
             OUTPUT_VARIABLE _pm_api
@@ -4604,9 +4674,9 @@ qore_user_module("qlib/SchemaReverse.qm")
 set(QORE_DOC_EXTRA_MODULES_DebugHandler HttpServer)
 qore_user_module("qlib/DebugHandler.qm")
 qore_user_module("qlib/DebugLinenoiseCmdLine.qm")
-qore_user_module("qlib/AsyncApi.qm")
+qore_user_module("qlib/AsyncApi.qm" "../doxygen/asyncapi-logo.svg")
 set(QORE_DOC_EXTRA_MODULES_OpenApi3 RestClientIo RestHandler)
-qore_user_module("qlib/OpenApi3.qm")
+qore_user_module("qlib/OpenApi3.qm" "../doxygen/openapi-logo.svg")
 set(QORE_DOC_EXTRA_MODULES_RestHandler HttpServer json)
 qore_user_module("qlib/RestHandler.qm")
 set(QORE_DOC_EXTRA_MODULES_Swagger RestClientIo RestHandler)
@@ -4654,7 +4724,7 @@ qore_user_module("qlib/FreshsalesRestClient.qm")
 qore_user_module("qlib/GeminiRestClient.qm")
 set(QORE_DOC_EXTRA_MODULES_GraphQL DataProvider GraphQLHandler)
 qore_user_module("qlib/GraphQL")
-qore_user_module("qlib/GraphQLClient.qm")
+qore_user_module("qlib/GraphQLClient.qm" "../doxygen/graphql-logo.svg")
 set(QORE_DOC_EXTRA_MODULES_GraphQLDataProvider GraphQLHandler)
 qore_user_module("qlib/GraphQLDataProvider")
 set(QORE_DOC_EXTRA_MODULES_GraphQLHandler HttpServer GraphQLDataProvider)
@@ -4857,9 +4927,16 @@ qore_user_module("qlib/QdrantDataProvider" "qdrant-logo.svg")
 qore_user_module("qlib/EmpathicBuildingDataProvider" "Haltian-EmpathicBuilding.svg")
 qore_user_module("qlib/GeneratorDataProvider" "generator-logo.svg")
 qore_user_module("qlib/MemcachedDataProvider" "memcached-logo.svg")
-# The Atlas adapter documents RagPipeline while only QoreRagTypes is required at runtime.
-set(QORE_DOC_EXTRA_MODULES_MongoDbDataProvider QoreRagUtils)
-qore_user_module("qlib/MongoDbDataProvider" "mongodb-logo.svg")
+# MongoDbDataProvider requires the mongodb module, which is built only when libmongoc is found: without it, the
+# user module could not be compiled, documented or loaded, so it is neither built nor installed.  The module's own
+# CMakeLists.txt can still leave it out when the driver's packages are incomplete, so the target decides
+if (TARGET mongodb)
+    # The Atlas adapter documents RagPipeline while only QoreRagTypes is required at runtime.
+    set(QORE_DOC_EXTRA_MODULES_MongoDbDataProvider QoreRagUtils)
+    qore_user_module("qlib/MongoDbDataProvider" "mongodb-logo.svg")
+else()
+    message(STATUS "mongodb module not built - MongoDbDataProvider module will not be built")
+endif()
 qore_user_module("qlib/RedisDataProvider" "redis-logo.svg")
 
 # base 8 modules
@@ -4996,7 +5073,7 @@ qore_user_module("qlib/YamlRpcClient.qm")
 qore_user_module("qlib/YamlRpcClientIo")
 set(QORE_DOC_EXTRA_MODULES_YamlRpcHandler YamlRpcClient)
 qore_user_module("qlib/YamlRpcHandler.qm")
-qore_user_module("qlib/YamlSchema.qm")
+qore_user_module("qlib/YamlSchema.qm" "../doxygen/jsonschema-logo.svg")
 qore_user_module("qlib/YamlTagHandler.qm")
 
 qore_finalize_user_module_dependencies()
@@ -5127,7 +5204,7 @@ endif()
             set(QORE_LANG_DOC_TAGFILES "${QORE_LANG_DOC_TAGFILES} \"${CMAKE_BINARY_DIR}/modules/${mod}/${mod}.tag=../../modules/${mod}/html\"")
         endif()
     endforeach()
-    if (MONGOC_FOUND)
+    if (TARGET docs-mongodb)
         set(QORE_LANG_DOC_TAGFILES "${QORE_LANG_DOC_TAGFILES} \"${CMAKE_BINARY_DIR}/modules/mongodb/mongodb.tag=../../modules/mongodb/html\"")
     endif()
     set(QORE_LANG_DOC_PREDEFINED "QORE_LANG_FINAL" CACHE INTERNAL "Preprocessor definitions for lang docs (final pass)")
@@ -5174,7 +5251,7 @@ endif()
             add_dependencies(docs-lang-final docs-${mod})
         endif()
     endforeach()
-    if (MONGOC_FOUND)
+    if (TARGET docs-mongodb)
         add_dependencies(docs-lang-final docs-mongodb)
     endif()
 

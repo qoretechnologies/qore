@@ -624,6 +624,11 @@ private:
 
     @return the previous location, to be restored with update_runtime_stack_location()
 */
+//! As update_get_runtime_stack_location() below, with the current thread's data (qore_get_thread_data()), for code
+//! that makes several of these calls (qore#5725)
+DLLLOCAL const QoreStackLocation* update_get_runtime_stack_location(void* thread_data_ptr,
+        QoreStackLocation* stack_loc, const AbstractStatement*& current_stmt, QoreProgram*& current_pgm,
+        QoreProgram* frame_pgm);
 DLLLOCAL const QoreStackLocation* update_get_runtime_stack_location(QoreStackLocation* stack_loc,
         const AbstractStatement*& current_stmt, QoreProgram*& current_pgm, QoreProgram* frame_pgm = nullptr);
 //! As update_get_runtime_stack_location(), for the location of an external module
@@ -640,6 +645,8 @@ DLLLOCAL const QoreStackLocation* update_get_runtime_stack_builtin_location(void
         QoreStackLocation* stack_loc, const AbstractStatement*& current_stmt, QoreProgram*& current_pgm,
         const QoreProgramLocation*& old_runtime_loc, QoreProgram* frame_pgm = nullptr);
 DLLLOCAL void update_runtime_stack_location(const QoreStackLocation* stack_loc);
+//! update_runtime_stack_location() with the current thread's data (qore_get_thread_data(); qore#5725)
+DLLLOCAL void update_runtime_stack_location(void* thread_data_ptr, const QoreStackLocation* stack_loc);
 DLLLOCAL void update_runtime_stack_location(const QoreStackLocation* stack_loc, const QoreProgramLocation* runtime_loc);
 DLLLOCAL void update_runtime_stack_location(void* thread_data_ptr, const QoreStackLocation* stack_loc,
         const QoreProgramLocation* runtime_loc);
@@ -722,12 +729,18 @@ DLLLOCAL void restore_compiled_body_options(ExceptionSink* xsink, const Abstract
 /** As swap_runtime_statement_location() with the thread's current statement and location, which it keeps, in one
     lookup of the thread's data and without a stack check; restored with update_runtime_statement_location()
 */
+//! As swap_runtime_parse_options() below, with the current thread's data (qore_get_thread_data(); qore#5725)
+DLLLOCAL void swap_runtime_parse_options(void* thread_data_ptr, const QoreParseOptions& po,
+        const AbstractStatement*& old_stmt, const QoreProgramLocation*& old_loc, QoreParseOptions& old_po);
 DLLLOCAL void swap_runtime_parse_options(const QoreParseOptions& po, const AbstractStatement*& old_stmt,
         const QoreProgramLocation*& old_loc, QoreParseOptions& old_po);
 
 DLLLOCAL void swap_runtime_location(const QoreProgramLocation*loc, const AbstractStatement*& old_stmt,
         const QoreProgramLocation*& old_loc);
 DLLLOCAL void update_runtime_statement_location(const AbstractStatement* stmt, const QoreProgramLocation* loc, const QoreParseOptions& po);
+//! As update_runtime_statement_location() above, with the current thread's data (qore_get_thread_data(); qore#5725)
+DLLLOCAL void update_runtime_statement_location(void* thread_data_ptr, const AbstractStatement* stmt,
+        const QoreProgramLocation* loc, const QoreParseOptions& po);
 
 DLLLOCAL void update_runtime_statement_location(const AbstractStatement* stmt, const QoreProgramLocation* loc);
 
@@ -898,6 +911,10 @@ DLLLOCAL QoreSandboxManager* qore_dbg_find_thread_sandbox_manager_ref(qore_progr
 DLLLOCAL void qore_dbg_fail_next_module_init_barrier_records(int count);
 //! Debug-only: returns the number of active barriers of library code on the current thread that could not be recorded
 DLLLOCAL unsigned qore_dbg_module_init_barrier_unrecorded();
+//! Debug-only: makes the walks of the owner check of trusted code that acts for restricted code (see
+//! qore_sandbox_owner_acts_for_restricted()) find \a sm on the current thread as well, though no frame of it is on the
+//! thread, so that the filter that keeps the callers cannot place it; nullptr disarms it
+DLLLOCAL void qore_dbg_set_acting_extra(QoreSandboxManager* sm);
 #endif
 
 //! Returns whether target is an enclosing caller reached only through user-module contexts.
@@ -1770,6 +1787,15 @@ DLLLOCAL extern std::atomic<bool> qore_program_restrictions_seen;
 */
 DLLLOCAL bool qore_lent_method_fast_call_needs_frame(const QoreProgram* caller_pgm);
 
+//! Records a call into the host Program \a target for a caller restricted from external information (qore#7678)
+/** Decided in the context of the calling code, before the call switches to \a target; see QoreLentProgramInfoHelper.
+    The record is removed with ThreadData::lent_program_info.pop_back() when the call ends
+
+    @return 1 if a record was pushed, 0 if none was needed, -1 if it could not be made (an exception was raised in
+    \a xsink and the call must not be made)
+*/
+DLLLOCAL int qore_push_lent_program_record(ThreadData* t, QoreProgram* target, ExceptionSink* xsink);
+
 class QoreLentProgramInfoHelper {
 public:
     DLLLOCAL QoreLentProgramInfoHelper(QoreProgram* target, ExceptionSink* xsink) {
@@ -2069,6 +2095,14 @@ public:
         qore_get_provenance_origin_restrictions()
     */
     QoreParseOptions origin_restrictions;
+    //! true if the own code of a library module created the call reference or closure and recorded all of its
+    //! @ref origin_restrictions for its caller (qore#9229)
+    /** The restrictions then count for the code that the reference runs and for the code called from it until a
+        Program that is not a module's is entered: the code of that Program decides for itself, as on a direct call
+        from library code (see qore_get_calling_code_restrictions_intern()).  Not copied with the context
+        (copyGoverning()): a copy counts all of its origin restrictions (fails closed)
+    */
+    bool library_origin = false;
     //! true for the builtin origin of an object (qore_object_private::builtin_origin, QoreBuiltinOriginFrame): it counts
     //! only for the builtin code of the call that applied it, not for code that runs after a switch to another Program
     //! since (the object's own user methods that the builtin method calls back) (qore#7039)
@@ -2565,6 +2599,33 @@ DLLLOCAL void qore_dbg_hold_next_thread_start(int ms);
 DLLLOCAL bool qore_dbg_wait_thread_start_held(int timeout_ms);
 //! Releases the starting thread held, and waits until it has continued
 DLLLOCAL void qore_dbg_release_thread_start();
+//! Sets up a race of exit() with a thread of another runtime, for a test that calls exit() next (qore#8294)
+/** @param race
+    - 1: exit() decides first, held with the lock of the thread list, and a thread then registers with
+      q_register_foreign_thread()
+    - 2: as 1, but the thread reserves a TID with q_reserve_foreign_thread_id()
+    - 3: a thread registers first, and is held before it returns, and exit() then decides
+    - 4: a thread registers and reserves a TID after libc exit() has destroyed thread_list (in a static destructor)
+    - 5: after the exit decision, a thread that is not registered runs the exit hooks (qore_run_exit_hooks())
+    - 6: after the exit decision, a thread that is not registered deletes a QoreProgramHelper created here
+    - 7: a thread is registered and held when exit() decides, which then ends the process with _Exit(); a second thread
+      registers after the decision and is accepted
+    - 8: exit() is called by the signal thread (the script's signal handler): it ends the process with _Exit(), and a
+      thread registers after the decision and is accepted (<tt>exit race signal: rc=<n> tid=0 end=quick</tt>)
+    @param timeout_ms the longest hold or wait
+
+    A process-end callback writes the result to stdout when exit() runs (races 1 to 3: <tt>exit race: rc=<n>
+    exiting=<0|1> end=<exit|quick></tt>, where \c rc is the result of the registration (0: accepted, -1: refused),
+    \c exiting the value of q_libqore_exiting() that the thread read after the registration, and \c end whether
+    exit() calls libc exit() (\c exit), which runs the static destructors, or ends the process with _Exit()
+    (\c quick); races 5 and 6: <tt>exit race hooks: rc=<n> returned end=<..></tt>, <tt>exit race teardown: rc=<n>
+    returned end=<..></tt>, where \c rc is the result of a registration of the thread; race 7: <tt>exit race quick:
+    rc=<n> first=<n> end=<..></tt>); race 4 writes <tt>exit race late: register=<n> reserve=<n> destroyed=<0|1></tt> from a static
+    destructor.  A race is set up once per process.
+
+    @return 0 if the race is set up, -1 on an error (an invalid argument, a race set up already, or a failure)
+*/
+DLLLOCAL int qore_dbg_exit_registration_race(int race, int timeout_ms);
 
 //! Returns true, and disarms the site, if the next step at \a site is armed to fail
 DLLLOCAL bool qore_dbg_program_entry_fails(int site);
@@ -2659,6 +2720,8 @@ DLLLOCAL void parse_note_implicit_arg_use();
 
 DLLLOCAL QoreParseOptions parse_get_parse_options();
 DLLLOCAL QoreParseOptions runtime_get_parse_options();
+//! runtime_get_parse_options() with the current thread's data (qore_get_thread_data(); qore#5725)
+DLLLOCAL QoreParseOptions runtime_get_parse_options(void* thread_data_ptr);
 
 //! returns the Program that the thread runs in if it is also the call Program context and its parse options are the
 //! thread's runtime parse options and those of \a rc, the thread's RuntimeConfig; nullptr otherwise
@@ -3647,7 +3710,16 @@ DLLLOCAL void substituteObjectIfEqual(QoreObject* o);
 DLLLOCAL QoreObject* substituteObject(QoreObject* o);
 
 DLLLOCAL QoreException* catch_swap_exception(QoreException* e);
+//! Sets the exception that a handler handled before an inner handler ran again, when the inner one ends (qore#8755)
+DLLLOCAL void catch_restore_exception(QoreException* e);
 DLLLOCAL QoreException* catch_get_exception();
+//! Sets the sink that holds the exception that an on_error handler handles (its first exception) while the handler
+//! runs, or nullptr; returns the sink that was set (qore#8755)
+DLLLOCAL ExceptionSink* catch_swap_exception_sink(ExceptionSink* xsink);
+//! Returns the exception being handled on the current thread (by the innermost catch block or on_error handler), or
+//! nullptr; \a owner is the sink that holds it if an on_error handler handles it, nullptr if it is held by no sink
+//! (qore#8755)
+DLLLOCAL QoreException* catch_get_current_exception(ExceptionSink*& owner);
 
 //! Returns true if the sink holds a thread_exit, which a try statement does not catch
 /** An exception pending with the thread_exit is caught and deleted, as TryStatement::execImpl() does: it catches
@@ -3680,6 +3752,14 @@ DLLLOCAL void delete_thread_local_data();
 */
 DLLLOCAL void end_thread_cancellation(bool terminating = false);
 
+//! Returns the number of destructors that the current thread started (QoreDestructorCancelHelper), 0 for a thread
+//! without thread data, which runs no destructor code (qore#8792)
+/** A destructor is counted when the destructor or the system destructor of a class of an object starts, before it
+    runs any code; deleting an object runs no other code, so an unchanged count after a deletion means that it ran
+    no code.
+*/
+DLLLOCAL uint64_t qore_thread_destructor_runs();
+
 //! Applies the cancellation rule for destructors to the destructor of one class in an object's class hierarchy
 /** Used around the code of each class's own destructor (not its base classes', which have their own helper); see
     "Destructors" in design/cooperative-cancellation.md:
@@ -3695,7 +3775,8 @@ DLLLOCAL void end_thread_cancellation(bool terminating = false);
       in scope, a program interrupt or a sandbox limit), skip() is true and the destructor is not run: the object's
       members and private data are released as when it is obliterated
 
-    Only the thread that creates the helper reads or writes the state it changes.
+    Only the thread that creates the helper reads or writes the state it changes.  Each helper counts a destructor
+    started by the thread (qore_thread_destructor_runs(), qore#8792).
 */
 class QoreDestructorCancelHelper {
 public:
@@ -3885,6 +3966,54 @@ DLLLOCAL bool qore_calling_code_sandbox_allows_uncontrolled_apis();
 /** Called by the SandboxManager constructors that %Qore code calls; see qore_sandbox_manager_check_change()
 */
 DLLLOCAL void qore_sandbox_manager_record_creator(const QoreSandboxManager* sm);
+
+//! The resource limits of the sandboxes that govern the calling code (qore#9420)
+/** Each value is the tightest limit of the sandboxes that govern the code: those of its calls (the wall-time, CPU-time,
+    stack and memory limits of the call budgets of the thread, see QoreSandboxBudgetStack) and that of the sandbox that
+    its threads are counted against (see QoreInheritedSandbox::capture()); 0 if none of them has the limit.
+*/
+struct QoreSandboxLimitCaps {
+    //! the most threads at once
+    int64 max_threads = 0;
+    //! the wall time of a call in milliseconds
+    int64 wall_time_ms = 0;
+    //! the CPU time of a call in milliseconds
+    int64 cpu_time_ms = 0;
+    //! the stack size of a call in bytes
+    int64 stack_bytes = 0;
+    //! the memory in bytes
+    int64 memory_bytes = 0;
+};
+
+//! Returns the resource limits that the sandboxes that the calling code creates cannot exceed (qore#9420)
+/** For code that is not trusted (see qore_calling_code_is_untrusted()), the limits of the sandboxes that govern it
+    (QoreSandboxLimitCaps); all 0 for other code, which a sandbox that it creates or changes does not cap.  May throw
+    std::bad_alloc
+*/
+DLLLOCAL QoreSandboxLimitCaps qore_sandbox_limit_caps();
+
+//! Caps the limits of a SandboxManager that the calling code creates at those of the sandboxes that govern it
+/** Called by the SandboxManager constructors that %Qore code calls (constructor, copy() and the presets), so that code
+    that is not trusted cannot create a sandbox that reports looser limits than its own (qore#9420); each limit of \a sm
+    that is unlimited or looser than its cap in \a caps is set to the cap.  The caller reads \a caps with
+    qore_sandbox_limit_caps() before it creates \a sm, so that nothing is left to release if that throws; does not throw
+*/
+DLLLOCAL void qore_sandbox_manager_cap_limits(QoreSandboxManager* sm, const QoreSandboxLimitCaps& caps);
+
+//! Checks a resource limit that the calling code sets on a sandbox against the limit of the sandboxes that govern it
+/** Code that is not trusted cannot set a limit looser than its cap (qore_sandbox_limit_caps()): a value above the cap,
+    or no limit (a value of 0 or less) where it has one (qore#9420)
+
+    @param value the limit to set; 0 or less is no limit
+    @param cap the cap, 0 for none
+    @param unit the unit of the values, for the exception (ex: \c "bytes")
+    @param what the API, for the exception
+    @param xsink raises \c SANDBOX-ACCESS-ERROR if the limit is looser than the cap
+
+    @return 0 if the limit may be set, -1 if an exception was raised
+*/
+DLLLOCAL int qore_sandbox_check_limit_cap(int64 value, int64 cap, const char* unit, const char* what,
+        ExceptionSink* xsink);
 
 //! Sets the budget of a sandbox for time zones loaded from paths (qore#7566)
 /** Only code that is not restricted (see qore_caller_is_untrusted()) can raise either limit, also of a manager that
@@ -5274,6 +5403,12 @@ DLLLOCAL const QoreTypeInfo* parse_get_return_type_info();
 
 DLLLOCAL QoreProgram* get_set_program_call_context(QoreProgram* new_pgm);
 DLLLOCAL void set_program_call_context(QoreProgram* new_pgm);
+//! get_set_program_call_context() with the current thread's data (qore_get_thread_data(); qore#5725)
+DLLLOCAL QoreProgram* get_set_program_call_context(void* thread_data_ptr, QoreProgram* new_pgm);
+//! set_program_call_context() with the current thread's data (qore_get_thread_data(); qore#5725)
+DLLLOCAL void set_program_call_context(void* thread_data_ptr, QoreProgram* new_pgm);
+//! qore_get_call_program_context() with the current thread's data (qore_get_thread_data(); qore#5725)
+DLLLOCAL QoreProgram* qore_get_call_program_context(void* thread_data_ptr);
 
 // issue #3242: make sure we can temporarily set any current lvar stack to nullptr when parsing out of order
 class LVarStackBreakHelper {
@@ -5288,6 +5423,8 @@ private:
 class ProgramCallContextHelper {
 public:
     DLLLOCAL ProgramCallContextHelper(QoreProgram* new_pgm);
+    //! as the constructor above, with the current thread's data (qore_get_thread_data(); qore#5725)
+    DLLLOCAL ProgramCallContextHelper(void* thread_data_ptr, QoreProgram* new_pgm);
     DLLLOCAL ~ProgramCallContextHelper();
 
 private:
@@ -5621,6 +5758,10 @@ private:
 // acquires a TID and thread entry, returns -1 if not successful
 //! takes a TID for a new thread; \a creator is the code that starts it on its own behalf (qore#6750)
 DLLLOCAL int get_thread_entry(bool reuse_last = false, QoreThreadCreator creator = QoreThreadCreator());
+//! Returns true if the calling thread is not counted by exit() (no thread data, or the signal thread) and exit() has
+//! closed the admission gate: the thread cannot register, and must not touch state that exit() ends
+//! (qore#8294)
+DLLLOCAL bool q_thread_refused_at_exit();
 // acquires TID 0 and sets up the signal thread entry, always returns 0
 DLLLOCAL int get_signal_thread_entry();
 DLLLOCAL void deregister_signal_thread();
@@ -6810,6 +6951,9 @@ protected:
     //! exit_work: the context entered a sandboxed Program: the cancellation scopes linked while it runs are released
     //! when it is left (see ThreadData::cancel_scope_call_depth)
     static constexpr uint8_t EXIT_SCOPE_BARRIER = 4;
+    //! exit_work: the context pushed the record of a lent Program call (ThreadData::lent_program_info) when it entered
+    //! a Program that module code created (see qore_program_private_base::module_created; qore#8703)
+    static constexpr uint8_t EXIT_LENT_RECORD = 8;
 
     //! set() raised an exception; see enterFailed()
     bool failed = false;
@@ -7425,8 +7569,7 @@ DLLLOCAL void qore_thread_program_teardown_leave();
 class RuntimeReferenceHelperBase {
 public:
     DLLLOCAL RuntimeReferenceHelperBase(const lvalue_ref& r, ExceptionSink* n_xsink)
-            : ref(&r), pch(n_xsink, r.pgm, true, ProgramThreadCountContextHelper::ReferenceReentry{}),
-              osh(r.self, r.cls) {
+            : ref(&r), pch(n_xsink, r.pgm, true, ProgramThreadCountContextHelper::ReferenceReentry{}) {
         // the reference's Program is allocated while the reference exists (see lvalue_ref::pgm); a Program that is
         // being deleted refuses the entry with PROGRAM-ERROR.  Read from the helper, which is cheaper than the
         // exception sink: a reference to a lvalue of the current Program costs only this test
@@ -7434,6 +7577,10 @@ public:
             ref = nullptr;
             valid = false;
             return;
+        }
+        // skip the class-context switch for references whose path has no member dereference (qore#8736)
+        if (r.has_member_path) {
+            osh.emplace(r.self, r.cls_own_use_only ? r.getUseClass(runtime_get_class()) : r.cls);
         }
         //printd(5, "RuntimeReferenceHelperBase::RuntimeReferenceHelperBase() this: %p vexp: %p %s %d\n", this,
         //  r.vexp, get_type_name(r.vexp), get_node_type(r.vexp));
@@ -7475,7 +7622,7 @@ protected:
     QoreStatementTempScopeSuspension temps_suspension;
     const lvalue_ref* ref;
     ProgramThreadCountContextHelper pch;
-    ObjectSubstitutionHelper osh;
+    std::optional<ObjectSubstitutionHelper> osh;
     bool valid = true;
 };
 

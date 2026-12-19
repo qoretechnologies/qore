@@ -295,9 +295,21 @@
           "source": "Additional credential-bearing header names",
           "message": "Názvy ďalších hlavičiek obsahujúcich poverenia"
         },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.desc": {
+          "source": "One or more CA certificates in PEM format (string), or one CA certificate in DER format (binary); if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system; with `ssl_ca_file`, against the certificates of both; it cannot be combined with `ssl_ca_path` or `ssl_trust_store`; an empty value counts as not set",
+          "message": "Jeden alebo viac CA certifikátov vo formáte PEM (reťazec) alebo jeden CA certifikát vo formáte DER (binárne dáta); ak je nastavené, certifikát servera sa namiesto predvolených CA certifikátov systému overuje voči týmto CA certifikátom; spolu s `ssl_ca_file` voči certifikátom oboch; nemožno kombinovať s `ssl_ca_path` ani `ssl_trust_store`; prázdna hodnota sa považuje za nenastavenú"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.display_name": {
+          "source": "CA certificate data",
+          "message": "Údaje CA certifikátov"
+        },
+        "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2NlcnRfZGF0YQ.short_desc": {
+          "source": "CA certificate data that the server is verified against",
+          "message": "Údaje CA certifikátov, voči ktorým sa server overuje"
+        },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.desc": {
-          "source": "The path of a file with one or more CA certificates in PEM format; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system",
-          "message": "Cesta k súboru s jedným alebo viacerými certifikátmi CA vo formáte PEM; ak je nastavená, certifikát servera sa overuje voči týmto certifikátom CA namiesto predvolených certifikátov CA systému"
+          "source": "The location of a file with one or more CA certificates in PEM format; if set, the server's certificate is verified against these CA certificates instead of the default CA certificates of the system; processed with `FileLocationHandler`, so it may be a bare path or any registered scheme (`file://`, `http(s)://`, `sftp://`, ...); an empty value counts as not set",
+          "message": "Umiestnenie súboru s jedným alebo viacerými CA certifikátmi vo formáte PEM; ak je nastavené, certifikát servera sa namiesto predvolených CA certifikátov systému overuje voči týmto CA certifikátom; spracúva sa pomocou `FileLocationHandler`, takže to môže byť obyčajná cesta alebo ľubovoľná registrovaná schéma (`file://`, `http(s)://`, `sftp://`, ...); prázdna hodnota sa považuje za nenastavenú"
         },
         "connection.Q29ubmVjdGlvblByb3ZpZGVy.scheme.SHR0cENvbm5lY3Rpb24.option.c3NsX2NhX2ZpbGU.display_name": {
           "source": "CA certificate file",

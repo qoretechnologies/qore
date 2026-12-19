@@ -737,6 +737,9 @@ DLLLOCAL void qore_raise_module_programs_closed_current(ExceptionSink* xsink);
 DLLLOCAL const char* qore_module_programs_closed_desc();
 
 #ifdef DEBUG
+//! test hook: returns the number of rounds that the teardowns of Programs have made to delete the objects that only
+//! their constants hold (qore_program_private::deleteConstantOnlyObjects() calls that found an object; qore#8792)
+DLLLOCAL int64 qore_dbg_program_constant_only_rounds();
 DLLLOCAL void qore_dbg_program_plock_enter();
 DLLLOCAL void qore_dbg_program_plock_leave();
 
@@ -898,6 +901,11 @@ public:
         threads that have left the Program have not published their FINISHED event.
     */
     ProgramThreadHub* thread_hub = nullptr;
+    // Published once by the creator. Readers hold the Program for the duration of a write.
+    std::atomic<Queue*> output_queue{nullptr};
+    std::mutex output_lock;
+    // Set only in the single surviving thread of a child, before starting any new threads.
+    bool inherited_output = false;
     //! the references released by threads that deleted this Program while running its code: tid -> count
     /** A thread that deletes the Program while it runs the Program's code, or while it holds its parse lock (code
         that the parse commit runs, a constant initializer for example), cannot wait for itself to leave that code or
@@ -1343,6 +1351,8 @@ public:
         above, whose other members the parsing thread writes as well
     */
     std::atomic<bool> parsing_in_progress{false};
+    //! the number of runtime hashdecls that code of the Program created and that exist now; shared with them (#8764)
+    std::shared_ptr<std::atomic<uint64_t>> runtime_hashdecl_count = std::make_shared<std::atomic<uint64_t>>(0);
     //! true while the parse state of the Program (parsing_in_progress) is that of an expression alone
     /** An expression adds no code to the Program, so its parse does not keep threads out of it, as a parse of code
         does (refusesRuntimeEntry()); threads that run in the Program already run while it is parsed in any case.  Set
@@ -2294,6 +2304,7 @@ public:
                 | PO_BROKEN_LOOP_STATEMENT | PO_BROKEN_REFERENCES | PO_BROKEN_SPRINTF | PO_BROKEN_CAST
                 | PO_BROKEN_NAMESPACE_RESOLUTION | PO_BROKEN_RANGE | PO_BROKEN_VARARGS | PO_BROKEN_LIST_RANGE)
             | QoreParseOptions::BROKEN_SOFT_TYPES | QoreParseOptions::BROKEN_AUTO_CAST
+            | QoreParseOptions::BROKEN_GATE_INHERITANCE
             | QoreParseOptions::NO_STRING_INDEX_CHAR;
     }
 
@@ -2819,6 +2830,15 @@ protected:
         Program that created another Program to navigate it; see design/reflection-caller-privilege.md.
     */
     std::vector<qore_program_id_t> creator_ids;
+
+    //! true if the code of a user module created this Program, or a Program that module code created did (qore#8703)
+    /** Set once, with creator_ids, before the Program is shared.  A Program that module code creates does not inherit
+        PO_IN_MODULE (qore#7067), so the module's privileges do not follow it; the flag instead marks it as a Program
+        that the module keeps for all of its callers: the objects, closures and destructors of its code run for the
+        caller that uses them, as the borrower of a lent Program (see ProgramThreadCountContextHelper::setOtherProgram()
+        and QoreLentProgramInfoHelper).  Read when the thread switches to the Program, never in a call within it.
+    */
+    bool module_created = false;
 
     //! Returns true if the Program with the given ID created this Program, directly or through Programs it created
     DLLLOCAL bool isCreatedBy(qore_program_id_t pgm_id) const {
@@ -3749,7 +3769,9 @@ public:
         hold is destroyed while the global and static class variables still have their values, as when the constants
         were released first: its destructor can read and assign them.  The constants keep the deleted objects until
         they are released.  An object that the destructor of an object deleted before has stored elsewhere (its
-        reference count has risen since it was found) is not deleted: the next call looks at it again.
+        reference count has risen since it was found) is not deleted: the next call looks at it again.  An object that
+        a captured variable of a constant's closure holds is deleted only before any destructor of the call has run,
+        as one can move it out of the variable without changing its count (qore#8792).
 
         @return true if an object was deleted: an object that only a deleted object held besides the constants is
         found by the next call
@@ -8189,6 +8211,19 @@ public:
         return 0;
     }
 
+    //! Returns true if no Program created \a pgm: the embedding application runs it, and its return value
+    //! (setReturnValue()) is the exit status of the process (qore#9503)
+    /** A Program created by %Qore code, or with a parent, records its creators (creator_ids), and its return value
+        is only returned to the code that runs it.  A module's Program has no creator either, but cannot be in
+        %exec-class mode, so no return value can be set in it.  A Program that an embedding application or a binary
+        module creates through the C++ API without a parent has no creator and counts as the process's Program even
+        when its value is not the exit status: code restricted from process control cannot set its return value
+        (fails closed)
+    */
+    DLLLOCAL static bool isProcessProgram(const QoreProgram& pgm) {
+        return pgm.priv->creator_ids.empty();
+    }
+
     // called when starting a new thread before the new thread is started, to avoid race conditions
     DLLLOCAL static int preregisterNewThread(QoreProgram& pgm, ExceptionSink* xsink) {
         return pgm.priv->preregisterNewThread(xsink);
@@ -8198,6 +8233,17 @@ public:
     DLLLOCAL static bool programCreatedBy(const QoreProgram& pgm, qore_program_id_t pgm_id) {
         return pgm.priv->isCreatedBy(pgm_id);
     }
+
+    //! Returns true if module code created this Program, or a Program that module code created did (qore#8703)
+    /** see module_created
+    */
+    DLLLOCAL bool isModuleCreated() const {
+        return module_created;
+    }
+
+    DLLLOCAL bool setOutput(QoreProgram* caller, Queue* queue, ExceptionSink* xsink);
+    DLLLOCAL bool checkInheritedOutput(size_t len, ExceptionSink* xsink) const;
+    DLLLOCAL bool writeOutput(int fd, const void* data, size_t len, ExceptionSink* xsink);
 
     //! Records the Program whose code created the independent Program \a pgm
     /** An independent Program inherits nothing from the code that creates it, but that code holds it and controls
@@ -9412,6 +9458,13 @@ public:
 
     DLLLOCAL qore_program_id_t getProgramId() const {
         return programId;
+    }
+
+    //! the counter of the runtime hashdecls that code of the Program created and that exist now (qore#8764)
+    /** Each runtime hashdecl keeps the counter alive, so that it can be released after the Program is deleted
+    */
+    DLLLOCAL const std::shared_ptr<std::atomic<uint64_t>>& getRuntimeHashDeclCounter() const {
+        return runtime_hashdecl_count;
     }
 
     //! Returns @ref true only for the first caller, so cleanup callbacks run once per Program

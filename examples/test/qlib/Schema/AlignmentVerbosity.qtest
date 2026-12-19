@@ -93,6 +93,8 @@ ds.commit();
 # the log methods work again after the alignment
 Schema::DataSchema schema(ds, definition(\"1.1\", True));
 schema.alignWithInfo(False, verbose, do_msgs);
+# a drop follows the same output rules (qore#9428)
+schema.drop(True, verbose, do_msgs);
 schema.log(\"END-OF-RUN\");
 ";
 
@@ -109,7 +111,8 @@ schema.log(\"END-OF-RUN\");
         addTestCase("a negative verbosity level prints nothing with progress messages", \silentWithMessagesTest());
         addTestCase("the default level prints the alignment", \defaultTest());
         addTestCase("level 1 prints the progress of a table reconciliation", \verboseTest());
-        addTestCase("the messages of an alignment follow the message flag above a negative level", \noMessagesTest());
+        addTestCase("without progress messages, the default level prints nothing", \noMessagesTest());
+        addTestCase("without progress messages, level 1 prints its detail", \verboseNoMessagesTest());
         set_return_value(main());
     }
 
@@ -133,6 +136,7 @@ schema.log(\"END-OF-RUN\");
         assertRegex("schema is already at target version \"1.1\": no alignment necessary", out);
         assertRegex("schema is already at target version \"1.1\": forcing check", out);
         assertRegex("changes? made; schema is now at version", out);
+        assertRegex("schema has been dropped", out);
     }
 
     #! a table reconciliation prints its progress from level 1
@@ -144,13 +148,19 @@ schema.log(\"END-OF-RUN\");
         assertRegex("COMMITTED ALIGNMENT", out);
     }
 
+    #! nothing is printed: the progress characters, the version checks and the reference data verification are
+    #! progress messages too (qore#9428)
     noMessagesTest() {
         checkSqlite();
-        string out = run(0, False);
-        assertNRegex("creating Pay schema", out);
-        assertNRegex("schema is now at version", out);
-        # the checks of the version are not progress messages
-        assertRegex("schema is already at target version", out);
+        assertEq("END-OF-RUN\n", run(0, False));
+    }
+
+    #! a level above 0 prints its detail without the progress messages
+    verboseNoMessagesTest() {
+        checkSqlite();
+        string out = run(1, False);
+        assertRegex("COMMITTED ALIGNMENT", out);
+        assertRegex("added nullable canonical column payments.payment_id", out);
     }
 
     private checkSqlite() {

@@ -1106,6 +1106,11 @@ const PO_NO_TOP_LEVEL_STATEMENTS = PO_NO_TOP_LEVEL_STATEMENTS;
 //! Prohibits user classes from being imported into the new Program object
 /** @note @ref Qore::PO_NO_USER_CLASSES "PO_NO_USER_CLASSES" is a synonym of this constant
 
+    @note The user @ref typedef_keyword "typedefs" of the parent are not imported either, as a typedef can name a user class
+    (the same holds for @ref PO_NO_INHERIT_USER_HASHDECLS and @ref PO_NO_INHERIT_USER_CONSTANTS; the options apply
+    also to a %Program created for a debugger).  Without the options a public typedef gives the child the type that it
+    names, also when the class, hashdecl or enum is not public itself
+
     @since %Qore 0.8.12 to harmonize permission names
  */
 const PO_NO_INHERIT_USER_CLASSES = PO_NO_INHERIT_USER_CLASSES;
@@ -1183,6 +1188,9 @@ const PO_ALLOW_INJECTION = PO_ALLOW_INJECTION;
 //! Prohibits user constants from being imported into the new Program object
 /** @note this does not apply to class constants
 
+    @note The user enums of the parent, with their members, are not imported either, and neither are the
+    user @ref typedef_keyword "typedefs", as a typedef can name an enum
+
     @since %Qore 0.8.12
  */
 const PO_NO_INHERIT_USER_CONSTANTS = PO_NO_INHERIT_USER_CONSTANTS;
@@ -1200,6 +1208,9 @@ const PO_NO_INHERIT_SYSTEM_CONSTANTS = PO_NO_INHERIT_SYSTEM_CONSTANTS;
     - @ref PO_NO_INHERIT_USER_CLASSES
     - @ref PO_NO_INHERIT_USER_CONSTANTS
     - @ref PO_NO_INHERIT_USER_FUNC_VARIANTS
+    - @ref PO_NO_INHERIT_USER_HASHDECLS
+
+    No user @ref typedef_keyword "typedefs" and enums are imported either (see the options above)
 
     @since %Qore 0.8.12
  */
@@ -1316,7 +1327,10 @@ const PO_NO_UNCONTROLLED_APIS = PO_NO_UNCONTROLLED_APIS;
 const PO_NO_DEBUGGING = PO_NO_DEBUGGING;
 
 //! Prohibits user hashdecls from being imported into the new Program object
-/** @since %Qore 0.8.13
+/** @note The user @ref typedef_keyword "typedefs" of the parent are not imported either, as a typedef can name a user
+    hashdecl
+
+    @since %Qore 0.8.13
  */
 const PO_NO_INHERIT_USER_HASHDECLS = PO_NO_INHERIT_USER_HASHDECLS;
 
@@ -1456,7 +1470,10 @@ const PO_NO_TYPEDEF = PO_NO_TYPEDEF;
 const PO_BROKEN_NARROWED_TYPES = PO_BROKEN_NARROWED_TYPES;
 
 //! Do not allow enum declarations
-/**
+/** A child Program does not inherit the user enums of its parent (nor the names of their values, such as
+    <tt>Enum::Member</tt>) with this option either; the enums of the system are unaffected.  The typedefs of the parent
+    are not filtered by this option: a public typedef that names a user enum stays (see @ref PO_NO_INHERIT_USER_CONSTANTS).
+
     @see @ref no-enum "%no-enum"
 
     @since %Qore 3.0
@@ -5386,6 +5403,30 @@ hash<ProgramThreadSubscription> Program::subscribeThreadEvents(Qore::Thread::Que
     QoreValue rv = qore_program_private::subscribeThreadEvents(*p, queue.release(), events, xsink);
     rs.recheck(args, xsink);
     return rv;
+}
+
+//! Directs standard output and error to a queue owned by the creator
+/** Only the creating Program can set the destination, once. Keep the unbounded queue alive and drain it
+    while the Program runs. Each nonempty write enqueues a hash with integer \c program_id, string
+    \c stream (stdout or stderr) and UTF-8 string \c text. Both streams share enqueue order across threads.
+    Output is immediate and flush() does nothing. Without this setting the process streams are used.
+    After fork(), the child cannot write to an inherited destination or replace it. A nonempty write raises
+    PROGRAM-OUTPUT-ERROR. The parent keeps its destination. Use a new Program and queue for child output.
+    A child must not rely on the contents of a copied queue that was being changed at fork().
+    Native code that writes descriptors directly is outside this interface.
+
+    @param queue the output queue
+    @throw PROGRAM-OUTPUT-ERROR invalid owner, repeated assignment or bounded queue. Writes also raise this
+    exception for invalid UTF-8, more than 65536 bytes per write, 256 pending queue entries or an unavailable
+    queue. A refused write never reaches the process descriptors.
+ */
+nothing Program::setOutput(Qore::Thread::Queue[Queue] queue) [dom=THREAD_CONTROL,EMBEDDED_LOGIC] {
+    if (qore_sandbox_check_program_isolation(p, xsink, "accessing a Program")) {
+        return QoreValue();
+    }
+    if (qore_program_private::get(*p)->setOutput(getProgram(), *queue, xsink)) {
+        queue.release();
+    }
 }
 
 //! Removes a subscription made with @ref Qore::Program::subscribeThreadEvents() "subscribeThreadEvents()"

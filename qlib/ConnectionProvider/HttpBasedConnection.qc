@@ -474,11 +474,42 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
         if (ex.err == "HTTPCLIENT-TIMEOUT") {
             throw "SOCKET-TIMEOUT", ex.desc, ex.arg;
         }
-        if (ex.err == "HTTPCLIENT-CONNECT-ERROR" && ex.arg.typeCode() == NT_HASH && ex.arg.err.typeCode() == NT_STRING
-            && ex.arg.err =~ /^SOCKET-/) {
-            throw ex.arg.err, ex.arg.desc ?? ex.desc, ex.arg.arg;
+        if (*hash<ExceptionInfo> conn_err = HttpClientIoPollOperation::getConnectionError(ex)) {
+            throw conn_err.err, conn_err.desc, conn_err.arg;
         }
         throw ex.err, ex.desc, ex.arg;
+    }
+
+    #! Returns the error of the connection that caused an \c HTTPCLIENT-CONNECT-ERROR, if it is a \c SOCKET-* error
+    /** The error of an earlier attempt that the error names (\c last_attempt_error, qore#9114) is kept: the
+        description of the connection's error ends with <tt>"; the attempt before failed with <err>: <desc>"</tt>, and
+        its argument has \c last_attempt_error
+
+        @param ex the error
+
+        @return the error of the connection, or @ref nothing if \a ex is not an \c HTTPCLIENT-CONNECT-ERROR caused by a
+        \c SOCKET-* error
+    */
+    private static *hash<ExceptionInfo> getConnectionError(hash<ExceptionInfo> ex) {
+        if (ex.err != "HTTPCLIENT-CONNECT-ERROR" || ex.arg.typeCode() != NT_HASH || ex.arg.err.typeCode() != NT_STRING
+            || ex.arg.err !~ /^SOCKET-/) {
+            return;
+        }
+        hash<ExceptionInfo> rv = <ExceptionInfo>{
+            "err": ex.arg.err,
+            "desc": ex.arg.desc ?? ex.desc,
+            "arg": ex.arg.arg,
+        };
+        if (ex.arg.last_attempt_error.typeCode() == NT_HASH) {
+            hash<ExceptionInfo> before = <ExceptionInfo>{
+                "err": ex.arg.last_attempt_error.err ?? "UNKNOWN",
+                "desc": ex.arg.last_attempt_error.desc ?? "unknown",
+                "arg": ex.arg.last_attempt_error.arg,
+            };
+            rv.desc = HttpClientIo::HttpClientConnectionManager::getRetriedTimeoutDesc(rv.desc, before);
+            rv.arg = HttpClientIo::HttpClientConnectionManager::getRetriedTimeoutArg(rv.arg, before);
+        }
+        return rv;
     }
 
     #! Returns the URL of a request after checking that it has a host and an \c http or \c https scheme
@@ -519,15 +550,7 @@ public class HttpClientIoPollOperation inherits HttpClientIo::HttpClientRequestP
             ex.err = "SOCKET-TIMEOUT";
             return ex;
         }
-        if (ex.err == "HTTPCLIENT-CONNECT-ERROR" && ex.arg.typeCode() == NT_HASH && ex.arg.err.typeCode() == NT_STRING
-            && ex.arg.err =~ /^SOCKET-/) {
-            return <ExceptionInfo>{
-                "err": ex.arg.err,
-                "desc": ex.arg.desc ?? ex.desc,
-                "arg": ex.arg.arg,
-            };
-        }
-        return ex;
+        return HttpClientIoPollOperation::getConnectionError(ex) ?? ex;
     }
 
     #! Returns the output of a connect-only operation after validating it
@@ -918,6 +941,26 @@ public class HttpBasedConnection inherits AbstractConnectionWithInfo {
     */
     private bool hasBoundClient() {
         return False;
+    }
+
+    #! Returns client options with the CA certificate options converted for the client (qore#8969)
+    /** The \c ssl_ca_cert_data option, and an \c ssl_ca_file option that is a location with a scheme, which a
+        client does not read by itself, are given to the client as an \c ssl_trust_store option (see
+        @ref HttpClientIo::http_client_ca_trust_options() "http_client_ca_trust_options()"); a connection that creates
+        a client from its \c real_opts without the HttpClientIo module's own processing of the TLS client options (a
+        synchronous client that is an \c HTTPClient) gives it the options with this method
+
+        @param client_opts the options of the connection's client
+
+        @return the options of the client
+
+        @throw CONNECTION-OPTION-ERROR the CA certificate options are invalid or cannot be read; see
+        @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()"
+
+        @since ConnectionProvider 3.5
+    */
+    private hash<auto> getCaTrustClientOptions(hash<auto> client_opts) {
+        return HttpClientIo::http_client_ca_trust_options(client_opts, "CONNECTION-OPTION-ERROR");
     }
 
     #! Returns \c real_opts: the copy of the options that the clients of HTTP-based connections are created from

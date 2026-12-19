@@ -89,6 +89,59 @@ schema:
     name: MySchema            #   default: {name: <schema_name>}
 ```
 
+### The Version Table and Row
+
+The version is stored in `version_column` of the row of `version_table` that `version_where` selects
+(`DataSchema::addVersionRecord()`, run from the constructor before `init()`, and
+`DataSchema::writeVersionRow()`):
+
+- **The schema defines no version table:** a table is added to the schema data (`addVersionTable()`)
+  with a column per `version_where` key (integer for an integer value, string of 240 otherwise), which
+  form its primary key, and a string version column of 80.  Its primary key is `pk_<table>`, shortened
+  deterministically to 30 characters (prefix + `_` + 8 hex characters of SHA-256 of the table name,
+  `getVersionKeyName()`) for Oracle before 12.2.  Several string keys can exceed an index key limit
+  (MySQL: 3072 bytes with utf8mb4 for four or more); such a schema defines its table.
+- **No reference data gives the row, or only `create_only`/`insert_only` data seeds it:** the
+  alignment writes it in `finishAlignment()`, after the migrations and the reference data, inside the
+  alignment's transaction: it updates the row that `version_where` selects, or inserts it, so the
+  table needs no key.
+- **The added (generated) table is shared** by the schemas whose rows it holds:
+  - `checkExistence()` counts it only when it holds the schema's row (`hasInstalledTable()`), so the
+    first alignment of a schema in a database where it exists is a first install;
+  - an alignment creates it when it does not exist, and never aligns it when it exists
+    (`AbstractSchema::getAlignSchema()` leaves the tables of `getSharedTablesImpl()` that exist out of
+    the description given to `getAlignSql()`, which would drop what the schema does not define; it takes
+    the description as it is after the `pre_align` migrations, which can change it); the existing table
+    is checked first (`checkSharedTables()` calls `checkSharedTableImpl()`), before any SQL and before
+    the version is read, and put in the table cache so that the schema's reference data applies to it as
+    it is;
+  - `strict` reference data of the row is upserted as `normal` data, so it does not delete the rows of
+    the other schemas;
+  - `drop()` does not drop it (`getDropDefinition()`); `finishDrop()` deletes only the schema's row.
+- **A table that the schema defines** belongs to the schema, which aligns and drops it.  Other
+  schemas can share it, but its drop, its `strict` reference data and the alignment of its own
+  definition remove what they need; such a table should not have the default name.
+
+`SCHEMA-VERSION-ERROR` is raised:
+
+- at construction, when `version_where` contains the version column; when a `normal` or `strict`
+  row that `version_where` selects does not give the target version; when `strict` reference data of
+  the version table lacks the row (it would delete it); when reference data that gives the row of an
+  added table has another column; and, when the alignment writes the row or the table is added, when
+  `version_where` is empty or has a value that is not a string or an integer;
+- at construction, when the alignment writes the row into a table that the schema defines and no
+  reference data gives the row, and the table lacks a `version_where` column or the version column,
+  or has another `NOT NULL` column with no `default_value`, not `identity` and not filled by its
+  `auto_triggers` (`created`, `modified`, `sequence_columns`); the driver-specific options of the
+  connection's driver are applied first (`checkVersionTableDefinition()`);
+- at alignment, before any SQL, when an existing shared table lacks a `version_where` column or the
+  version column, has another `NOT NULL` column without a default (or identity), lacks a column of
+  the schema's reference data for it, or has no primary key, unique constraint or unique index of
+  that reference data's columns (needed by its upsert).  The error names the table and the column
+  and tells the user to define the version table in the schema or choose another `version_table`;
+- at alignment, when the schema has migrations and objects in the database but no version row
+  (`checkUpdateSchema()`, an unknown migration baseline), also with `force`.
+
 ## Column Types
 
 Supported column types:

@@ -515,10 +515,10 @@ public class HttpAsyncSocketIoController {
         - \c peer_hostname_lookup: if @ref True "True", the reverse DNS lookup of each client address is started when
           the connection is accepted and is set in the \c "peer-info-future" key of the connection context (default
           @ref False "False")
-        - \c io_operation_timeout: the time allowed for an I/O operation of a connection: reading the first request
-          of a connection, reading a request header after the idle time (\c ttl) of a keep-alive connection, and
-          waiting for progress sending an HTTP/1 response (default @ref AsyncSocketIoController::DefaultIoOperationTimeout); must be greater than
-          zero
+        - \c io_operation_timeout: the time allowed for an I/O operation of a connection: the TLS handshake of a
+          connection to an HTTPS listener, reading the first request of a connection, reading a request header
+          after the idle time (\c ttl) of a keep-alive connection, and waiting for progress sending an HTTP/1
+          response (default @ref AsyncSocketIoController::DefaultIoOperationTimeout); must be greater than zero
         - \c request_query_log_mask: a @ref HttpServer::HttpQueryLogMask "HttpQueryLogMask" object: how the
           query values of the request targets that the diagnostics log are masked (default: the values of parameters
           with a sensitive name; see @ref httpserverutil_query_log_masking)
@@ -5113,7 +5113,10 @@ public class HttpAsyncSocketIoController {
             "spop": op,
             "key": op_key,
             "owner": owner,
-            "to": -1s,  # no timeout for accepts
+            # no timeout for accepts: the operation accepts the TCP connection only (do_ssl_handshake = False); the
+            # TLS handshake runs in an operation of its own with the io_operation_timeout deadline (see
+            # handleAcceptResult()), so a peer that does not complete it holds no accept operation (qore#9470)
+            "to": -1s,
         });
     }
 
@@ -5183,6 +5186,10 @@ public class HttpAsyncSocketIoController {
         int retry_delay = 0;
         bool backoff_started = False;
         bool backoff_ended = False;
+        # an operation that accepted a connection that then failed (its setup, for example) failed for that
+        # connection, not for the listener, whatever the error (qore#9470)
+        bool connection_failed = exists result.ex && result.spop instanceof HttpAcceptPollOperationBase
+            && cast<HttpAcceptPollOperationBase>(result.spop).connectionAccepted();
         {
             AutoWriteLock al(m_pin);
             *hash<HttpListenerInfo> li = listeners{owner};
@@ -5210,7 +5217,11 @@ public class HttpAsyncSocketIoController {
             # no state behind
             if (has_listener && !server_draining && !stopped_accepting{owner}) {
                 if (result.ex) {
-                    retry_delay = accept_backoff.error(owner);
+                    # an operation that accepted a connection that then failed (its TLS handshake, for example)
+                    # failed for that connection, not for the listener, whatever the error: the failures of
+                    # connections that peers control do not delay the listener's accepts (qore#9470); the connection
+                    # is not handed off, as the exception is handled below
+                    retry_delay = accept_backoff.recordFailure(owner, connection_failed, \backoff_ended);
                     backoff_started = retry_delay > 0 && accept_backoff.getErrors(owner) == 2;
                 } else {
                     backoff_ended = accept_backoff.success(owner);
@@ -5293,11 +5304,17 @@ public class HttpAsyncSocketIoController {
                 HttpAcceptErrorBackoff::MaxDelay.durationMilliseconds());
         }
         if (backoff_ended) {
-            logIntern(LoggerLevel::INFO, "Listener %y accepts connections again", owner);
+            logIntern(LoggerLevel::INFO, "Listener %y accepts connections again, ending backoff", owner);
         }
 
         if (result.ex) {
-            logIntern(LoggerLevel::WARN, "Accept error: %s: %s", result.ex.err, result.ex.desc);
+            # the failure of an accepted connection is caused by its peer, and is no error of the listener
+            if (connection_failed) {
+                logIntern(LoggerLevel::INFO, "Connection setup error on listener %y: %s: %s", owner, result.ex.err,
+                    result.ex.desc);
+            } else {
+                logIntern(LoggerLevel::WARN, "Accept error: %s: %s", result.ex.err, result.ex.desc);
+            }
             return;
         }
 
@@ -6434,8 +6451,9 @@ public class HttpAsyncSocketIoController {
                 # can report that this one stream (or its session) died; see
                 # HttpServerAsyncIo::SseStreamCloseNotifier.
                 "register_sse_close_notify": sub (object sse_conn) {
-                    HttpServerAsyncIo::SseStreamCloseNotifier notifier(
-                        cast<HttpServerAsyncIo::AbstractSseConnection>(sse_conn),
+                    HttpServerAsyncIo::AbstractSseConnection sse = cast<HttpServerAsyncIo::AbstractSseConnection>(
+                        sse_conn);
+                    HttpServerAsyncIo::SseStreamCloseNotifier notifier(sse,
                         bool sub () {
                             return h3op.isStreamPeerClosed(session_id, stream_id);
                         },
@@ -6443,6 +6461,7 @@ public class HttpAsyncSocketIoController {
                             h3op.deregisterStreamListener(session_id, stream_id);
                         });
                     h3op.registerStreamListener(session_id, stream_id, notifier);
+                    watchSseServerEnd(new_cinfo.target, sse, notifier);
                 },
                 "register_persistent_queue": sub (string key, Queue q,
                         *code<bool(hash<auto>)> filter, *object owner) {
@@ -6941,7 +6960,9 @@ public class HttpAsyncSocketIoController {
         }
 
         if (result.ex) {
-            logIntern(LoggerLevel::ERROR, "SSL handshake error for %s: %s: %s",
+            # a failed handshake is caused by the peer (no TLS, an aborted or refused handshake, or its deadline),
+            # and is no error of the listener: it is logged at INFO, as any peer can cause it at any rate
+            logIntern(LoggerLevel::INFO, "SSL handshake error for %s: %s: %s",
                 uh, result.ex.err, result.ex.desc);
             *hash<HttpActiveConnectionInfo> cinfo;
             {
@@ -10053,6 +10074,52 @@ public class HttpAsyncSocketIoController {
         runOnHandlerPool(target, getSseCloseCall(remove cb, uh));
     }
 
+    #! Has the close notifier of a multiplexed SSE stream tear the stream down when the server ends it (qore#8903)
+    /** HTTP/2 and HTTP/3 report to the notifier only an end of the stream that the peer causes: a stream that the
+        server resets or ends itself (@ref AbstractSseConnection::abort(), @ref AbstractSseConnection::close(), as
+        when the SSE handler stops the connection) would stay registered with its handler until the client closed
+        the stream or the connection.  The end is reported on the thread that ends the stream, which can hold locks
+        (the SSE handler's lock in ServerSentEventHandler::stopOne(), for example), so the notifier runs on the
+        handler pool, like the close callback of an HTTP/1.x stream (see dispatchSseStreamEnd()).
+
+        The teardown never runs in the thread that ends the stream: when the handler pool refuses it (it is stopping)
+        and no thread can be started, it is not run, which is logged; the notifier then stays registered, and the
+        stream is torn down when its connection closes, whose end is reported to every stream of the connection.
+
+        @param target the async target of the request that set up the stream
+        @param sse the SSE stream
+        @param notifier the close notifier of the stream, which is registered with the poll operation
+    */
+    private:internal watchSseServerEnd(*HttpAsyncTarget target, AbstractSseConnection sse,
+            SseStreamCloseNotifier notifier) {
+        sse.setServerEndCallback(getSseServerEndCallback(target, notifier));
+    }
+
+    #! Returns the server-end callback of an SSE stream for watchSseServerEnd()
+    /** Created by a method of its own, so that the frame of the caller keeps no reference to it
+    */
+    private:internal code<nothing()> getSseServerEndCallback(*HttpAsyncTarget target,
+            SseStreamCloseNotifier notifier) {
+        return sub () {
+            # the end of the stream is reported in its close() or abort(), which never raises an exception because
+            # of it: a failure to hand the teardown over is logged here; the teardown must not run in this thread,
+            # which can hold the lock that it takes (the SSE handler's lock in ServerSentEventHandler::stopOne())
+            try {
+                runOnHandlerPool(target, getSseServerEndCall(notifier), False);
+            } catch (hash<ExceptionInfo> ex) {
+                logIntern(LoggerLevel::ERROR, "cannot hand over the teardown of an SSE stream that the server ended; "
+                    "it is torn down when its connection closes: %s: %s", ex.err, ex.desc);
+            }
+        };
+    }
+
+    #! Returns the call that tears down an SSE stream that the server ended; see watchSseServerEnd()
+    private:internal static code<nothing()> getSseServerEndCall(SseStreamCloseNotifier notifier) {
+        return sub () {
+            notifier.notifyIo();
+        };
+    }
+
     #! Returns the call of the close callback of an SSE stream, which logs an exception that the callback raises
     private:internal code<nothing()> getSseCloseCall(code<nothing()> cb, string uh) {
         return sub () {
@@ -10103,11 +10170,19 @@ public class HttpAsyncSocketIoController {
     }
 
     #! Runs code on a thread of the handler pool, on a thread of its own if the pool does not take it (when it is
-    #! stopping), or in the calling thread if no thread can be started
+    #! stopping), or in the calling thread if no thread can be started (unless \a run_here is False)
     /** For code that must run exactly once, such as the end of a stream.  The caller hands the code over
         (<tt>remove</tt>): a task of the handler pool that runs it releases it, not the calling thread (qore#7986).
+
+        @param target the async target whose dispatch hooks wrap the code on the handler pool; if no value, the code
+        runs on a thread of its own
+        @param c the code
+        @param run_here if @ref False "False", the code never runs in the calling thread: when no thread can be
+        started, it is released without being run and the exception is raised (qore#8903)
+
+        @throw any exception raised by the start of a thread when \a run_here is @ref False "False"
     */
-    private:internal runOnHandlerPool(*HttpAsyncTarget target, code<nothing()> c) {
+    private:internal runOnHandlerPool(*HttpAsyncTarget target, code<nothing()> c, bool run_here = True) {
         # work of the module cleanup that runs this code on another thread hands itself over to it (qore#7239,
         # qore#7339); code that cannot run on another thread (qore#7056) is then refused here, in the caller, which
         # passes only code of this module; the code is handed over to the wrapper, so that this frame keeps no
@@ -10132,6 +10207,9 @@ public class HttpAsyncSocketIoController {
         try {
             background w();
         } catch () {
+            if (!run_here) {
+                rethrow;
+            }
             # no thread can be started (a thread limit): the code must still run, so it runs here
             w();
         }
@@ -10495,8 +10573,9 @@ public class HttpAsyncSocketIoController {
                 # this one stream died; see
                 # HttpServerAsyncIo::SseStreamCloseNotifier.
                 "register_sse_close_notify": sub (object sse_conn) {
-                    HttpServerAsyncIo::SseStreamCloseNotifier notifier(
-                        cast<HttpServerAsyncIo::AbstractSseConnection>(sse_conn),
+                    HttpServerAsyncIo::AbstractSseConnection sse = cast<HttpServerAsyncIo::AbstractSseConnection>(
+                        sse_conn);
+                    HttpServerAsyncIo::SseStreamCloseNotifier notifier(sse,
                         bool sub () {
                             return dispatch_h2op.isStreamPeerClosed(dispatch_stream_id);
                         },
@@ -10504,6 +10583,7 @@ public class HttpAsyncSocketIoController {
                             dispatch_h2op.deregisterStreamListener(dispatch_stream_id);
                         });
                     dispatch_h2op.registerStreamListener(dispatch_stream_id, notifier);
+                    watchSseServerEnd(dispatch_target, sse, notifier);
                 },
                 "register_persistent_queue": sub (string key, Queue q,
                         *code<bool(hash<auto>)> filter, *object owner) {

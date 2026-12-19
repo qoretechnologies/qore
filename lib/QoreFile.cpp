@@ -2862,6 +2862,9 @@ QoreStringNode* QoreFile::getchar() {
 }
 
 int64 QoreFile::write(const void* data, size_t len, ExceptionSink* xsink) {
+    if (priv->inheritedOutput(len, xsink)) {
+        return *xsink ? -1 : 0;
+    }
     AutoLocker al(priv->m);
     if (priv->checkNonBlock(xsink) || priv->checkWriteOpen(xsink)) {
         return -1;
@@ -2875,6 +2878,9 @@ int64 QoreFile::write(const void* data, size_t len, ExceptionSink* xsink) {
 }
 
 int64 QoreFile::write(const QoreString *str, ExceptionSink* xsink) {
+    if (priv->inheritedOutput(str ? str->strlen() : 0, xsink)) {
+        return *xsink ? -1 : 0;
+    }
     AutoLocker al(priv->m);
     if (priv->checkNonBlock(xsink) || priv->checkWriteOpen(xsink)) {
         return -1;
@@ -2894,6 +2900,9 @@ int64 QoreFile::write(const QoreString *str, ExceptionSink* xsink) {
 }
 
 int64 QoreFile::write(const BinaryNode* b, ExceptionSink* xsink) {
+    if (priv->inheritedOutput(b ? b->size() : 0, xsink)) {
+        return *xsink ? -1 : 0;
+    }
     AutoLocker al(priv->m);
     if (priv->checkNonBlock(xsink) || priv->checkWriteOpen(xsink)) {
         return -1;
@@ -3058,42 +3067,35 @@ size_t QoreFile::read(void* ptr, size_t limit, int timeout_ms, ExceptionSink* xs
 }
 
 int QoreFile::writei1(char i, ExceptionSink* xsink) {
-    AutoLocker al(priv->m);
     return priv->writeCheck((char *)&i, 1, xsink);
 }
 
 int QoreFile::writei2(short i, ExceptionSink* xsink) {
-    AutoLocker al(priv->m);
     i = htons(i);
     return priv->writeCheck((char *)&i, 2, xsink);
 }
 
 int QoreFile::writei4(int i, ExceptionSink* xsink) {
-    AutoLocker al(priv->m);
     i = htonl(i);
     return priv->writeCheck((char *)&i, 4, xsink);
 }
 
 int QoreFile::writei8(int64 i, ExceptionSink* xsink) {
-    AutoLocker al(priv->m);
     i = i8MSB(i);
     return priv->writeCheck((char *)&i, 8, xsink);
 }
 
 int QoreFile::writei2LSB(short i, ExceptionSink* xsink) {
-    AutoLocker al(priv->m);
     i = i2LSB(i);
     return priv->writeCheck((char *)&i, 2, xsink);
 }
 
 int QoreFile::writei4LSB(int i, ExceptionSink* xsink) {
-    AutoLocker al(priv->m);
     i = i4LSB(i);
     return priv->writeCheck((char *)&i, 4, xsink);
 }
 
 int QoreFile::writei8LSB(int64 i, ExceptionSink* xsink) {
-    AutoLocker al(priv->m);
     i = i8LSB(i);
     return priv->writeCheck((char *)&i, 8, xsink);
 }

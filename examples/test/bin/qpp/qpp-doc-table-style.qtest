@@ -1,0 +1,94 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires ../../TestInterpreter.qm
+%requires FsUtil
+
+%exec-class QppDocTableStyleTest
+
+#! the tables that qpp writes into the documentation have header cells in the colour of the Qore logo
+/** qpp converts a pipe table of a documentation comment to an HTML table with a style block for its header cells;
+    the header colour follows the documentation theme, the crimson of the Qore logo (qore#9431)
+*/
+class QppDocTableStyleTest inherits QUnit::Test {
+    private {
+        string qpp_bin;
+
+        const Source = "/** @defgroup test_functions Test Functions
+    Test functions
+*/
+///@{
+//! returns the size of a value
+/** the sizes:
+    |!Type|!Size
+    |int|8
+    |bool|1
+
+    @return the size of the value
+*/
+int t_size(auto v) {
+    return 0;
+}
+///@}
+";
+    }
+
+    constructor() : QUnit::Test("QppDocTableStyleTest", "1.0", \ARGV) {
+        string qore_bin = TestInterpreter::qore_interpreter();
+        string bin_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+        qpp_bin = ENV.QPP ?? ENV.QORE_QPP
+            ?? (is_file(bin_dir + "/qpp") ? bin_dir + "/qpp" : dirname(qore_bin) + "/qpp");
+
+        addTestCase("table header style", \testHeaderStyle());
+        addTestCase("no table, no style", \testNoTableNoStyle());
+
+        set_return_value(main());
+    }
+
+    #! runs qpp over a source and returns its exit status, its output and the documentation it wrote
+    private hash<auto> runQpp(string source) {
+        if (!is_file(qpp_bin)) {
+            testSkip("qpp binary not found at %y; set QPP or QORE_LIBDIR", qpp_bin);
+        }
+        TmpDir tmp("qore-qpp-table-");
+        string qpp_path = tmp.path + "/tabletest.qpp";
+        string dox = tmp.path + "/tabletest.dox.h";
+        File f();
+        f.open2(qpp_path, O_WRONLY | O_CREAT | O_TRUNC);
+        f.write(source);
+        f.close();
+
+        # the exit status is written to a file, so it is the status of qpp itself
+        string status_path = tmp.path + "/status";
+        string out = backquote(sprintf("%s --javadoc=%s/java --output=%s/tabletest.cpp --dox-output=%s "
+            "--metadata=%s/tabletest.meta.json %s 2>&1; echo $? > %s", qpp_bin, tmp.path, tmp.path, dox, tmp.path,
+            qpp_path, status_path));
+        return {
+            "out": out,
+            "status": trim(ReadOnlyFile::readTextFile(status_path)).toInt(),
+            "dox": is_file(dox) ? ReadOnlyFile::readTextFile(dox) : "",
+        };
+    }
+
+    testHeaderStyle() {
+        hash<auto> r = runQpp(Source);
+        assertEq(0, r.status, r.out);
+        assertRegex("<td class=\"qore\"><b>Type</b></td>", r.dox, "the header row is converted");
+        assertRegex("td\\.qore \\{ background-color: #a11b58; color: white; \\}", r.dox,
+            "the header cells have the crimson of the Qore logo");
+        assertNRegex("#5b9409", r.dox, "the old green is gone");
+    }
+
+    testNoTableNoStyle() {
+        string source = Source;
+        source =~ s/    \|[^\n]*\n//g;
+        hash<auto> r = runQpp(source);
+        assertEq(0, r.status, r.out);
+        assertNRegex("td\\.qore", r.dox, "a comment without a table gets no style block");
+    }
+}

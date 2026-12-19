@@ -1,0 +1,52 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# PublishRelayFixture.qm relays calls of restricted code to the scheme registry with callbacks of its own, for
+# ConnectionSchemePublishRestricted.qtest (qore#9320)
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%requires ConnectionProvider >= 3.8
+
+module PublishRelayFixture {
+    version = "1.0";
+    desc = "relays calls to the scheme registry with the module's own callbacks";
+    author = "Qore Technologies";
+    url = "http://qore.org";
+    license = "MIT";
+}
+
+#! publishes with a publisher of the module that parks on a gate
+public auto sub relay_hold(int revision, Counter entered, Counter gate, timeout bound) {
+    return ConnectionSchemeCache::publishStableRegistrySnapshot(revision, string sub () {
+        entered.dec();
+        if (gate.waitForZero(bound)) {
+            return "gate not opened";
+        }
+        return "published";
+    });
+}
+
+#! publishes with a publisher of the module
+public auto sub relay_publish(int revision, Counter runs) {
+    return ConnectionSchemeCache::publishStableRegistrySnapshot(revision, string sub () {
+        runs.dec();
+        return "published";
+    });
+}
+
+#! publishes with a publisher of the module that raises an exception
+public auto sub relay_throw(int revision) {
+    return ConnectionSchemeCache::publishStableRegistrySnapshot(revision, string sub () {
+        throw "PUBLISHER-ERROR", "the publisher raised";
+    });
+}
+
+#! looks up a scheme with a loader of the module that parks on a gate
+public auto sub relay_load(string scheme, Counter entered, Counter gate, timeout bound) {
+    return ConnectionSchemeCache::getSchemeImpl(scheme, False, *hash<ConnectionSchemeInfo> sub (string s) {
+        entered.dec();
+        gate.waitForZero(bound);
+        return HttpConnection::ConnectionScheme;
+    });
+}

@@ -5,7 +5,7 @@
 
     Qore Programming Language
 
-    Copyright (C) 2003 - 2024 Qore Technologies, s.r.o.
+    Copyright (C) 2003 - 2026 Qore Technologies, s.r.o.
 
     Permission is hereby granted, free of charge, to any person obtaining a
     copy of this software and associated documentation files (the "Software"),
@@ -63,9 +63,15 @@ QoreProgramHelper::QoreProgramHelper(const QoreParseOptions& parse_options, Exce
 }
 
 //! waits until all background threads in the Qore library have terminated and until the QoreProgram object is done executing and then dereferences the object
-/** QoreProgram objects are deleted when there reference count reaches 0.
+/** The reference is released with QoreProgram::waitForTerminationAndDeref(), which clears the Program; the
+    QoreProgram object is deleted once nothing else depends on it (see QoreProgram::deref())
  */
 QoreProgramHelper::~QoreProgramHelper() {
+    // a thread that cannot register any more, as exit() has begun, leaves the Program as it is, and does not touch the
+    // library's state, which libc exit() can destroy (qore#8294)
+    if (q_thread_refused_at_exit()) {
+        return;
+    }
     // the exit hooks can stop threads that would otherwise run forever
     qore_run_exit_hooks(nullptr);
 
@@ -74,6 +80,11 @@ QoreProgramHelper::~QoreProgramHelper() {
 
     // issue #4228: ensure we are running in a qore thread
     QoreForeignThreadHelper qfth;
+    if (!qfth && !is_valid_qore_thread()) {
+        // the registration was refused, as exit() has begun (qore#8294): the Program cannot be entered, and is left
+        // as it is, as the process is ending
+        return;
+    }
 
     // the end of the process waits for the foreign threads that run in the Program at most as long as exit() waits
     // for the threads that are ending, and then leaves the Program as it is to them: a call of a thread of another

@@ -1300,11 +1300,19 @@ static inline MethodVariantBase* new_method_variant(const QoreProgramLocation* l
         if (const_method && !strcmp(name, "memberNotification")) {
             parseException(*loc, "CONST-METHOD-ERROR", "%s() methods cannot be declared const", name);
         }
-        if (mod & OFM_FINAL) {
-            parse_error(*loc, "%s() methods cannot be declared final; they are not inherited anyway", name);
+        // user-defined gates are inherited by subclasses, unless %broken-gate-inheritance is in effect (qore#9375)
+        bool broken_gate_inheritance = (bool)(parse_get_parse_options() & QoreParseOptions::BROKEN_GATE_INHERITANCE);
+        if ((mod & OFM_FINAL) && broken_gate_inheritance) {
+            parse_error(*loc, "%s() methods cannot be declared final while %%broken-gate-inheritance is in effect; "
+                "they are not inherited", name);
         }
         if (is_override) {
-            parse_error(*loc, "%s() methods cannot be declared @override; they are not inherited anyway", name);
+            if (broken_gate_inheritance) {
+                parse_error(*loc, "%s() methods cannot be declared @override while %%broken-gate-inheritance is in "
+                    "effect; they are not inherited", name);
+            } else {
+                parse_error(*loc, "%s() methods cannot be declared @override", name);
+            }
             is_override = false;
         }
     }

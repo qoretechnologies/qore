@@ -852,6 +852,27 @@ public:
         SocketAcceptPollSocketOperationBase::abort(xsink);
     }
 
+    //! Accepts the TCP connection only, without the TLS handshake that a listening socket with a certificate starts
+    /** For a caller that runs the handshake of the accepted socket itself, as an operation with its own deadline
+        (see HttpAcceptPollOperationBase with \c perform_ssl_handshake = @ref False): a handshake run in this
+        operation is bound to no deadline of its own, and a peer that never completes it holds the operation
+        (qore#9470).
+
+        Call it before the operation is submitted: completesInLastAttempt() reads the goal without the lock, which is
+        safe only as long as no I/O thread runs the operation yet.
+
+        @return 0 if the operation accepts without TLS, -1 if it has already accepted a connection or started its
+        handshake, so its goal is unchanged
+    */
+    DLLLOCAL int acceptWithoutTls() {
+        AutoLocker al(sock->priv->m);
+        if (accepted_socket || state == SPS_ACCEPTING_SSL || state == SPS_ACCEPTED) {
+            return -1;
+        }
+        sgoal = SPG_ACCEPT;
+        return 0;
+    }
+
     DLLLOCAL virtual bool goalReached() const override {
         return state == SPS_ACCEPTED;
     }
@@ -881,6 +902,16 @@ public:
         native_output = true;
     }
 
+    //! Returns true once the operation has accepted a connection from the backlog
+    /** It stays true when the TLS handshake of the connection then fails, and after the socket was taken or released:
+        a failure of the operation with it is a failure of the accepted connection, not of the listening socket
+        (qore#9470)
+    */
+    DLLLOCAL bool connectionAccepted() const {
+        AutoLocker al(sock->priv->m);
+        return connection_accepted;
+    }
+
     //! Returns the accepted socket, which the caller then owns (one reference), or nullptr if none was accepted
     DLLLOCAL QoreSocketObject* takeAcceptedSocket(ExceptionSink* xsink) {
         QoreObject* wrapper;
@@ -906,6 +937,8 @@ protected:
     SocketSource* source = nullptr;
     //! True if the accepted socket is taken with takeAcceptedSocket(); see setNativeOutput()
     bool native_output = false;
+    //! True once a connection was accepted from the backlog (see connectionAccepted()); with the socket's lock held
+    bool connection_accepted = false;
 
     //! Called in the constructor
     DLLLOCAL virtual int preVerify(ExceptionSink* xsink) {
@@ -2517,6 +2550,8 @@ private:
         bool want_write = false;
         //! see QORE_QUIC_TEST_DROP_CLIENT_DATAGRAMS
         int test_datagram_seq = 0;
+        //! set once QORE_QUIC_TEST_INJECT_ECONNREFUSED has refused the attempt (debug builds)
+        bool test_refusal_injected = false;
 
         DLLLOCAL QuicConnectAttempt() = default;
         QuicConnectAttempt(const QuicConnectAttempt&) = delete;
@@ -2661,7 +2696,10 @@ private:
     //! seen at least one ICMP port-unreachable (ECONNREFUSED on a connected
     //! UDP recv) is failed with QUIC-CONNECT-REFUSED.  Set on the first
     //! ECONNREFUSED in @ref recvAndProcessPacket; checked at the top of
-    //! @ref continuePoll.  0 = no ECONNREFUSED observed yet.
+    //! @ref continuePoll, which reads the datagrams queued on the socket
+    //! before it fails the handshake, so that a pass made after the deadline
+    //! does not fail a handshake whose peer has answered.  0 = no
+    //! ECONNREFUSED observed yet.
     //!
     //! Linux rate-limits ICMP destination-unreachable to ~1 per second per
     //! peer, so a "consecutive count" approach can't distinguish a permanently
@@ -2676,6 +2714,8 @@ private:
 
     //! Number of datagrams this operation produced; see QORE_QUIC_TEST_DROP_CLIENT_DATAGRAMS (debug builds)
     int test_datagram_seq_ = 0;
+    //! Set once QORE_QUIC_TEST_INJECT_ECONNREFUSED has refused the handshake (debug builds)
+    bool test_refusal_injected_ = false;
 
 
     //! The sandbox that governs the remote address and the bind of an unbound socket, resolved on the thread that

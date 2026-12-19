@@ -105,7 +105,7 @@
     _QORE_HAS_STARTUP_ENVIRONMENT, the read-only copy of the environment at library initialization (#8215);
     QORE_MODULE_ISOLATED_DEPENDENCIES and qore_module_dependencies_isolated() with their feature macro
     _QORE_HAS_MODULE_ISOLATED_DEPENDENCIES, the isolation of the library dependencies of a module (#8402);
-    TypedHashDecl::createRuntime(), addRuntimeMember(), sealRuntime() and isRuntime() with their feature macro
+    TypedHashDecl::createRuntime(), addRuntimeMember(), sealRuntime(), isRuntime(), getRuntimeCount() and getProgramRuntimeCount() (#8764) with their feature macro
     _QORE_HAS_RUNTIME_HASHDECL, the hashdecls created at runtime from field metadata (#2152);
     the host attestation API with its feature macro _QORE_HAS_HOST_ATTESTATION (QoreAttestationReason,
     qore_check_call_chain_trusted(), qore_check_host_attestation(), qore_get_host_attestation() and the new class
@@ -128,6 +128,15 @@
     the three overloads of qore_program_find_decl_namespace() (for a class, a typed hash and an enum), and
     TypedHashDecl::getProgramDepRef() with its feature macro _QORE_HAS_TYPED_HASH_DECL_PROGRAM_DEP_REF, for reflection
     of declarations whose Program can be deleted in another thread (#8591);
+    QoreString::needsEncodingConversion() with its feature macro _QORE_HAS_STRING_NEEDS_ENCODING_CONVERSION, which the
+    inline TempEncodingHelper now calls for a string already in the encoding asked for (other than UTF-8), so that a
+    string in a generic Unicode encoding that starts with a byte order mark is converted to its own encoding as by
+    QoreString::convertEncoding() (#8722): a module built with these headers needs a library that exports the new
+    function, even an earlier unreleased 2.4 build, and a module built with the earlier headers keeps using such a
+    string as it is until it is rebuilt;
+    QoreEnumMember::getIdentity() and the identity field it reads, which grows the layout of QoreEnumMember (#8633; no
+    feature macro): earlier 2.4 libraries, whose members do not have the field, are incompatible with a module built
+    with these headers that calls getIdentity(); a module built with the earlier headers is not affected;
     QoreDeclarationValuesForCheck, whose constructor, destructor and methods are exported, with its feature macro
     QORE_HAVE_DECLARATION_VALUES_FOR_CHECK, and qore_register_sandbox_held_class_descriptor() with its feature macro
     QORE_HAVE_SANDBOX_HELD_CLASS_DESCRIPTOR, which hold the Program of a declaration that a reflection object designates

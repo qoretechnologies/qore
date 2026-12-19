@@ -2344,6 +2344,10 @@ struct IRCallFrame {
         }
         cleanup.clear();
         locals_slot_cache.releaseAll(xsink);
+        // the pins of the weak-reference loads that no use or statement end released (an exception left the frame)
+        if (!weak_load_pins.empty()) [[unlikely]] {
+            releaseWeakLoadPins();
+        }
     }
 
     //! the sizes of the frame's last reset: a frame taken again for the same sizes is reset in place (qore#6627)
@@ -2495,6 +2499,76 @@ struct IRCallFrame {
     //! reflective frame (and on an exception branch), and not reset for a call: a value left by an earlier call of the
     //! pooled frame only makes a reflective frame invalidate its caches once more, so that other frames pay nothing
     bool reflective_release_pending = false;
+    //! the objects that the weak-reference loads in weak_load_temp_slots borrow, each pinned with QoreObject::tRef()
+    //! until the slot of its load is released (qore#9249)
+    /** The slot of such a load borrows the object from the weak reference that the variable holds, and a later
+        operand of the operator that uses it (the right operand of a binary operator, an argument of a call) can
+        clear the variable and the last strong reference, which frees the object while the slot still refers to it.
+        The pin keeps the object's memory, as the AST interpreter's left operand keeps an object borrowed through a
+        weak reference (QoreLeftOperandEvalHolder, qore#8997) and its statement keeps a closure-bound variable's
+        (QoreStatementTempScope::holdWeakRead()): only its memory, so the object is destroyed when its last strong
+        reference is released, as in the AST interpreter.  The release of a pin runs no Qore code
+        (QoreObject::tDeref()).  Empty unless the frame read an object through a weak reference; last, so that the
+        members used in every call keep their offsets.
+    */
+    std::vector<std::pair<uint32_t, QoreObject*>> weak_load_pins;
+
+    //! pins the object \a obj that the weak-reference load \a id borrows (see weak_load_pins)
+    /** A pin that the load made before (in a loop) is released; the slot's overwrite releases it as well
+
+        @param id the value id of the load
+        @param obj the object borrowed
+        @param referenced true if the load took the weak reference of the pin already (under the lock of a
+        closure-bound variable: ClosureVarValue::evalWeakBorrowed()), which the pin then owns
+    */
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void pinWeakLoad(uint32_t id, QoreObject* obj,
+            bool referenced = false) {
+        if (!referenced) {
+            obj->tRef();
+        }
+        for (auto& pin : weak_load_pins) {
+            if (pin.first == id) {
+                QoreObject* old = pin.second;
+                pin.second = obj;
+                old->tDeref();
+                return;
+            }
+        }
+        try {
+            weak_load_pins.emplace_back(id, obj);
+        } catch (...) {
+            obj->tDeref();
+            throw;
+        }
+    }
+
+    //! releases the pin of the weak-reference load \a id, if any (see weak_load_pins)
+    QORE_INTERN_ALWAYS_INLINE void releaseWeakLoadPin(uint32_t id) {
+        if (!weak_load_pins.empty()) [[unlikely]] {
+            releaseWeakLoadPinIntern(id);
+        }
+    }
+
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void releaseWeakLoadPinIntern(uint32_t id) {
+        for (size_t i = 0, e = weak_load_pins.size(); i < e; ++i) {
+            if (weak_load_pins[i].first == id) {
+                QoreObject* obj = weak_load_pins[i].second;
+                weak_load_pins[i] = weak_load_pins.back();
+                weak_load_pins.pop_back();
+                obj->tDeref();
+                return;
+            }
+        }
+    }
+
+    //! releases every pin of a weak-reference load (see weak_load_pins), when the frame ends
+    DLLLOCAL QORE_INTERN_NOINLINE QORE_INTERN_COLD void releaseWeakLoadPins() {
+        while (!weak_load_pins.empty()) {
+            QoreObject* obj = weak_load_pins.back().second;
+            weak_load_pins.pop_back();
+            obj->tDeref();
+        }
+    }
 };
 #endif // QORE_IR_INTERPRETER_GIVEN_ARGS_UNIT
 
@@ -2523,6 +2597,42 @@ static QORE_IR_COLD_NOINLINE void qore_ir_hold_weak_receiver(QoreValue obj, IRCl
     obj.refSelf();
     cleanup.push_back(id);
 }
+
+//! Holds the weak reference (QoreObject::tRef()) that a load of a closure-bound variable took to the object of a weak
+//! reference until a pin of the frame takes it over (IRCallFrame::pinWeakLoad()), and releases it otherwise (qore#9249)
+class QoreIRWeakLoadRef {
+public:
+    DLLLOCAL QoreIRWeakLoadRef() = default;
+
+    DLLLOCAL ~QoreIRWeakLoadRef() {
+        if (obj) {
+            obj->tDeref();
+        }
+    }
+
+    QoreIRWeakLoadRef(const QoreIRWeakLoadRef&) = delete;
+    QoreIRWeakLoadRef& operator=(const QoreIRWeakLoadRef&) = delete;
+
+    //! takes the weak reference that the caller took to \a o
+    DLLLOCAL void set(QoreObject* o) {
+        assert(!obj);
+        obj = o;
+    }
+
+    DLLLOCAL QoreObject* get() const {
+        return obj;
+    }
+
+    //! gives the weak reference to the caller
+    DLLLOCAL QoreObject* release() {
+        QoreObject* rv = obj;
+        obj = nullptr;
+        return rv;
+    }
+
+private:
+    QoreObject* obj = nullptr;
+};
 
 //! Releases the object that the load of a weak-assigned local kept for a call whose receiver it is (qore#6590)
 /** @return true if its destructor raised an exception, which the call raises, as in the AST interpreter
@@ -4796,35 +4906,6 @@ static bool qore_ir_reads_variable_for_call_arg(QoreIROpcode op) {
     }
 }
 
-// returns true for an operator whose value holds no reference to its operands, so that an operand read from a local
-// can be borrowed from it for the operator: a conversion to bool, a negation, a comparison, a type test, exists,
-// elements and keys; not a comparison that may dispatch to a plugin operation (EqPlugin...GePlugin), whose result
-// can hold a reference to its operands (qore#5911)
-static bool qore_ir_operator_keeps_no_operand(QoreIROpcode op) {
-    switch (op) {
-        case QoreIROpcode::ToBool:
-        case QoreIROpcode::Not:
-        case QoreIROpcode::IsNullOrNothing:
-        case QoreIROpcode::InstanceOfBool:
-        case QoreIROpcode::ExistsAny:
-        case QoreIROpcode::ExistsBool:
-        case QoreIROpcode::ElementsAny:
-        case QoreIROpcode::ElementsInt:
-        case QoreIROpcode::EqAny:
-        case QoreIROpcode::NeAny:
-        case QoreIROpcode::EqHard:
-        case QoreIROpcode::NeHard:
-        case QoreIROpcode::LtAny:
-        case QoreIROpcode::LeAny:
-        case QoreIROpcode::GtAny:
-        case QoreIROpcode::GeAny:
-        case QoreIROpcode::CmpAny:
-            return true;
-        default:
-            return false;
-    }
-}
-
 //! The definitions of the values of a function, which buildValueUseCounts() finds for buildInterpreterAnalysis()
 struct IRValueDefinitions {
     //! the instruction defining each value
@@ -5031,12 +5112,21 @@ static bool buildValueUseCounts(const QoreIRFunction& func,
             // (foldl $1 + $2, l) is then replaced, and the previous one released, for each element, as in the AST
             // interpreter, and the fold's value is released by a call that takes it (qore#5801); setPhiValue() takes a
             // reference only from a value that has a cleanup entry
+            // the read of a local that the Phi uses once, and that is otherwise used only in its own block (before the
+            // Phi), gives the Phi the reference that the read owns (the read in a branch of ?: or the right operand of
+            // ??), so that the Phi holds the only reference of the statement to the value, as native code's Phi does:
+            // the release of the Phi before a later write of the local in the statement then releases it, as the AST
+            // interpreter, which borrows the value from the variable, releases it at the write (qore#8998, see
+            // QoreIRFunction::releasePlainLocalReadsBeforeWrites()); a value read through a reference stays in the
+            // read's slot (see setPhiValue)
             if (inc.value.isValid() && inc.value.id < counts.size()
                     && (def_by_call[inc.value.id] || (def_inst[inc.value.id]
                         && (def_inst[inc.value.id]->opcode == QoreIROpcode::IteratorNext
                             || def_inst[inc.value.id]->opcode == QoreIROpcode::AddAny
                             || def_inst[inc.value.id]->opcode == QoreIROpcode::SubAny
-                            || is_new_container(def_inst[inc.value.id]->opcode))))
+                            || is_new_container(def_inst[inc.value.id]->opcode)
+                            || (def_inst[inc.value.id]->opcode == QoreIROpcode::LoadLocal
+                                && !static_cast<const QoreIRLocalInstruction*>(def_inst[inc.value.id])->is_closure))))
                     && phi_uses[inc.value.id] == 1 && !used_elsewhere[inc.value.id]
                     && !qore_ir_phi_released_with_element(def_inst[inc.value.id], phi->result.id)) {
                 phi_takes_incoming[inc.value.id] = 1;
@@ -11716,7 +11806,7 @@ static QORE_INTERN_NOINLINE int executeOnBlockExitHandlersIntern(std::vector<IRO
                     if (type == OBE_Error && xsink) {
                         QoreException* except = qore_exception_sink_ops(xsink).getException();
                         if (except) {
-                            ex_helper.reset(new CatchExceptionHelper(except));
+                            ex_helper.reset(new CatchExceptionHelper(except, xsink));
                             argv_helper.reset(new SingleArgvContextHelper(except->makeExceptionObject(), xsink));
                         }
                     }
@@ -11941,6 +12031,9 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_dismiss_clear_slo
         return;
     }
     bool had_borrowed_value = dc.weak_load_temp_slots->erase(id) > 0;
+    if (had_borrowed_value) {
+        f.releaseWeakLoadPin(id);
+    }
     if (id < f.borrowed_temp_remaining.size() && f.borrowed_temp_remaining[id] > 0) {
         f.borrowed_temp_remaining[id] = 0;
         --f.borrowed_temp_active;
@@ -11985,7 +12078,9 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) void qore_ir_dismiss_release_t
         }
         slot.discard(dc.xsink);
         slot = QoreValue();
-        dc.weak_load_temp_slots->erase(id);
+        if (dc.weak_load_temp_slots->erase(id)) {
+            f.releaseWeakLoadPin(id);
+        }
         // as releaseBorrowedTemp()
         if (id < f.borrowed_temp_remaining.size() && f.borrowed_temp_remaining[id] > 0) {
             f.borrowed_temp_remaining[id] = 0;
@@ -12045,7 +12140,7 @@ static QORE_INTERN_NOINLINE __attribute__((cold)) bool qore_ir_dismiss_call(Qore
                     auto entry = catches.back();
                     catches.pop_back();
                     if (entry.caught) {
-                        catch_swap_exception(entry.saved);
+                        catch_restore_exception(entry.saved);
                         entry.caught->del(dc.xsink);
                     }
                 }
@@ -12226,7 +12321,7 @@ static QORE_INTERN_NOINLINE bool qore_ir_dbg_report_enclosing(QoreIRDebugFrameSt
                 auto& entry = (*n.catches)[i - 1];
                 if (QoreException* caught = entry.caught) {
                     entry.caught = nullptr;
-                    catch_swap_exception(entry.saved);
+                    catch_restore_exception(entry.saved);
                     caught->del(xsink);
                 }
             }
@@ -13048,7 +13143,7 @@ static QORE_INTERN_NOINLINE bool qore_ir_catch_exit_cleanup(const QoreIRFunction
         IRCatchEntry entry = stack.back();
         stack.pop_back();
         if (entry.caught) {
-            catch_swap_exception(entry.saved);
+            catch_restore_exception(entry.saved);
             entry.caught->del(xsink);
         }
     }
@@ -13077,7 +13172,7 @@ static QORE_INTERN_NOINLINE void qore_ir_close_catch_scopes_pending(std::vector<
         IRCatchEntry entry = stack.back();
         stack.pop_back();
         if (entry.caught) {
-            catch_swap_exception(entry.saved);
+            catch_restore_exception(entry.saved);
             entry.caught->del(xsink);
         }
     }
@@ -14075,7 +14170,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                 auto entry = stack.back();
                 stack.pop_back();
                 if (entry.caught) {
-                    catch_swap_exception(entry.saved);
+                    catch_restore_exception(entry.saved);
                     entry.caught->del(xsink);
                 }
             }
@@ -14131,7 +14226,7 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
                             if (type == OBE_Error && xsink) {
                                 QoreException* except = qore_exception_sink_ops(xsink).getException();
                                 if (except) {
-                                    ex_helper.reset(new CatchExceptionHelper(except));
+                                    ex_helper.reset(new CatchExceptionHelper(except, xsink));
                                     argv_helper.reset(new SingleArgvContextHelper(
                                         except->makeExceptionObject(), xsink));
                                 }
@@ -14905,6 +15000,8 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     if (!weak_load_temp_slots.empty()) {
         weak_load_temp_slots.clear();
     }
+    // the frame guard of the last call of the pooled frame released every pin
+    assert(frame.weak_load_pins.empty());
     auto& borrowed_temp_remaining = frame.borrowed_temp_remaining;
     auto& borrowed_temp_active = frame.borrowed_temp_active;
     using TempCleanupMark = IRCallFrame::TempCleanupMark;
@@ -14930,7 +15027,9 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
         bool held = removeAllCleanupEntries(cleanup, id);
         QoreValue val = values[id];
         values[id] = QoreValue();
-        weak_load_temp_slots.erase(id);
+        if (weak_load_temp_slots.erase(id)) {
+            frame.releaseWeakLoadPin(id);
+        }
         return held && qore_ir_release_weak_receiver(val, xsink);
     };
 
@@ -14940,6 +15039,9 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             return;
         }
         bool had_borrowed_value = weak_load_temp_slots.erase(id) > 0;
+        if (had_borrowed_value) {
+            frame.releaseWeakLoadPin(id);
+        }
         if (id < borrowed_temp_remaining.size() && borrowed_temp_remaining[id] > 0) {
             borrowed_temp_remaining[id] = 0;
             --borrowed_temp_active;
@@ -14994,33 +15096,42 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
     // reference (see QoreIRFunction::interpreter_phi_takes_incoming), which makes the Phi a temporary that a call
     // consumes as its argument; any other value is referenced again
     const std::vector<uint8_t>& phi_takes_incoming = func.interpreter_phi_takes_incoming;
+    // the frame's vectors are reached through the frame, one capture, which the closure stores at the start of each
+    // call of execute()
     auto setPhiValue = [&](const QoreIRPhiInstruction* phi, QoreIRValue incoming) {
         QoreValue val = getIRValue(values, incoming);
         uint32_t id = incoming.id;
+        // a value read through a reference stays in the slot of the read, which the AST interpreter keeps to the end
+        // of the statement (QoreStatementTempScope::holdRead()): the Phi takes a reference of its own to it
         if (val.needsRef() && id < phi_takes_incoming.size() && phi_takes_incoming[id]
-                && id < values.size() && !weak_load_temp_slots.count(id)
-                && !(id < borrowed_temp_remaining.size() && borrowed_temp_remaining[id] > 0)
-                && removeAllCleanupEntries(cleanup, id)) {
+                && id < values.size() && !frame.weak_load_temp_slots.count(id)
+                && !(id < frame.local_owned_slots.size()
+                    && (frame.local_owned_slots[id] & IRCallFrame::ReadThroughReference))
+                && !(id < frame.borrowed_temp_remaining.size() && frame.borrowed_temp_remaining[id] > 0)
+                && removeAllCleanupEntries(frame.cleanup, id)) {
             values[id] = QoreValue();
             setValueSlot(values, phi->result.id, val, xsink);
-            cleanup.push_back(phi->result.id);
+            frame.cleanup.push_back(phi->result.id);
             return;
         }
         QoreValue stored = val.needsRef() ? val.refSelf() : val;
         setValueSlot(values, phi->result.id, stored, xsink);
         if (stored.needsRef()) {
-            cleanup.push_back(phi->result.id);
+            frame.cleanup.push_back(phi->result.id);
         }
     };
 
-    auto trackWeakLoadTemp = [&](uint32_t id) {
+    // returns true if the load's value has a later use, whose last use releases it
+    auto trackWeakLoadTemp = [&](uint32_t id) -> bool {
         if (id >= func.interpreter_operand_use_counts.size()) {
-            return;
+            return false;
         }
         int32_t remaining_uses = func.interpreter_operand_use_counts[id];
         if (remaining_uses > 0) {
             weak_load_temp_slots[id] = remaining_uses;
+            return true;
         }
+        return false;
     };
 
     // Returns true if the release of the object kept for a call raised an exception (see releaseWeakLoadTemp())
@@ -15111,7 +15222,9 @@ bool QoreIRInterpreter::execute(const QoreIRFunction& func, QoreValue& return_va
             }
             slot.discard(eff_xsink);
             slot = QoreValue();
-            weak_load_temp_slots.erase(id);
+            if (weak_load_temp_slots.erase(id)) {
+                frame.releaseWeakLoadPin(id);
+            }
             releaseBorrowedTemp(id);
         }
         temp_cleanup_marks.erase(temp_cleanup_marks.begin() + mark_index + (keep_mark ? 1 : 0),
@@ -16823,7 +16936,7 @@ dbg_dismissed_exit:
                                     if (type == OBE_Error && xsink) {
                                         QoreException* except = qore_exception_sink_ops(xsink).getException();
                                         if (except) {
-                                            ex_helper.reset(new CatchExceptionHelper(except));
+                                            ex_helper.reset(new CatchExceptionHelper(except, xsink));
                                             argv_helper.reset(new SingleArgvContextHelper(
                                                 except->makeExceptionObject(), xsink));
                                         }
@@ -16942,7 +17055,7 @@ dbg_dismissed_exit:
                     auto entry = catch_exception_stack.back();
                     catch_exception_stack.pop_back();
                     if (entry.caught) {
-                        catch_swap_exception(entry.saved);
+                        catch_restore_exception(entry.saved);
                         entry.caught->del(xsink);
                     }
                 }
@@ -17374,11 +17487,17 @@ load_local_done:
                         // reference is released at the last use of the value, the call (releaseWeakLoadTemp()), or
                         // as a temporary of the statement on an exception (qore#6590)
                         uint32_t rid = local_inst->result.id;
-                        if (rid < func.interpreter_local_call_receivers.size()
-                                && func.interpreter_local_call_receivers[rid] && out.getType() == NT_OBJECT) {
+                        bool receiver = rid < func.interpreter_local_call_receivers.size()
+                            && func.interpreter_local_call_receivers[rid] && out.getType() == NT_OBJECT;
+                        if (receiver) {
                             qore_ir_hold_weak_receiver(out, cleanup, rid);
                         }
-                        trackWeakLoadTemp(rid);
+                        // any other use keeps the object's memory until its last use: a later operand of the
+                        // operator that uses it can clear the weak reference and the last strong reference, which
+                        // would free the object that the slot borrows (qore#9249)
+                        if (trackWeakLoadTemp(rid) && !receiver && out.getType() == NT_OBJECT) {
+                            frame.pinWeakLoad(rid, out.get<QoreObject>());
+                        }
                     } else if (out.needsRef()) {
                         // Every non-owned node result borrows its local's reference.
                         // Clear the slot after its final consumer so scope cleanup
@@ -17479,6 +17598,9 @@ load_local_done:
                 auto* local_inst = static_cast<QoreIRLocalInstruction*>(inst);
                 QoreValue out;
                 bool is_weak_ref_local = false;
+                // the object of a weak reference that the variable gave with a weak reference of its own, taken under
+                // its lock (qore#9249)
+                QoreIRWeakLoadRef weak_pinned;
                 bool result_slot_owned = false;
                 if (!inst->operands.empty() && closure) {
                     QoreValue idx_val = getIRValue(values, inst->operands[0]);
@@ -17513,8 +17635,11 @@ load_local_done:
                         if (cv) {
                             // the type is read with the value, under the variable's lock: a closure or a
                             // reference to the variable can change it in another thread
-                            QoreValue val = cv->evalWeakBorrowed(is_weak_ref_local, xsink);
+                            QoreValue val = cv->evalWeakBorrowed(is_weak_ref_local, xsink, true);
                             if (is_weak_ref_local) {
+                                if (val.getType() == NT_OBJECT) {
+                                    weak_pinned.set(val.get<QoreObject>());
+                                }
                                 if (xsink && *xsink) {
                                     if (branchToExceptionTarget(inst)) {
                                         break;
@@ -17563,7 +17688,14 @@ load_local_done:
                                 }
                                 // If needs_deref is false, we need to refSelf for the value slot
                                 if (is_weak_ref_local) {
-                                    // keep the borrowed weak target unowned
+                                    // keep the borrowed weak target unowned; its memory is kept as for a variable
+                                    // in the closure environment (qore#9249): the variable is the frame's own, so
+                                    // no other thread can clear it first
+                                    if (!needs_deref && out.getType() == NT_OBJECT) {
+                                        QoreObject* obj = out.get<QoreObject>();
+                                        obj->tRef();
+                                        weak_pinned.set(obj);
+                                    }
                                 } else if (!needs_deref && out.needsRef()) {
                                     out = out.refSelf();
                                     result_slot_owned = true;
@@ -17587,12 +17719,17 @@ load_local_done:
                         // the receiver of a call keeps the object of a weak reference until the call returns, as
                         // LoadLocal keeps it (qore#6590)
                         uint32_t rid = local_inst->result.id;
-                        if (rid < func.interpreter_local_call_receivers.size()
-                                && func.interpreter_local_call_receivers[rid] && out.getType() == NT_OBJECT) {
+                        bool receiver = rid < func.interpreter_local_call_receivers.size()
+                            && func.interpreter_local_call_receivers[rid] && out.getType() == NT_OBJECT;
+                        if (receiver) {
                             qore_ir_hold_weak_receiver(out, cleanup, rid);
                         }
-                        trackWeakLoadTemp(rid);
+                        // any other use keeps the object's memory until its last use, as LoadLocal does (qore#9249)
+                        if (trackWeakLoadTemp(rid) && !receiver && weak_pinned.get()) {
+                            frame.pinWeakLoad(rid, weak_pinned.release(), true);
+                        }
                     }
+                    // a weak reference that no pin took is released by weak_pinned
                 }
                 if (result_slot_owned && out.needsRef() && local_inst->auto_ref) {
                     cleanup.push_back(local_inst->result.id);
@@ -22021,7 +22158,7 @@ load_local_done:
                                     if (type == OBE_Error && xsink) {
                                         QoreException* except = qore_exception_sink_ops(xsink).getException();
                                         if (except) {
-                                            ex_helper.reset(new CatchExceptionHelper(except));
+                                            ex_helper.reset(new CatchExceptionHelper(except, xsink));
                                             argv_helper.reset(new SingleArgvContextHelper(except->makeExceptionObject(), xsink));
                                         }
                                     }
@@ -25879,7 +26016,7 @@ load_local_done:
                         auto entry = catch_exception_stack.back();
                         catch_exception_stack.pop_back();
                         if (entry.caught) {
-                            catch_swap_exception(entry.saved);
+                            catch_restore_exception(entry.saved);
                             entry.caught->del(xsink);
                         }
                     }
@@ -26613,7 +26750,9 @@ QoreValue QoreIRInterpreter::evalBinary(QoreIROpcode op, const QoreValue& left, 
             // a char operand is added as its one-character string is (qore_plus_equals_int_operand())
             return QoreValue(qore_int_add(left.getAsBigInt(), qore_plus_equals_int_operand(right)));
         case QoreIROpcode::AddAssignFloat:
-            return QoreValue(left.getAsFloat() + right.getAsFloat());
+            // a char operand is added as its one-character string is (qore_plus_equals_float_operand()): the operand
+            // can be the result of a call through a code<float()> reference, which its signature does not prove
+            return QoreValue(left.getAsFloat() + qore_plus_equals_float_operand(right));
         case QoreIROpcode::AddAssignAny:
             // the value the AST interpreter gives the lvalue (see qore_compound_assign_value())
             return qore_compound_assign_value(LVCompoundOp::AddAssign, left, right, xsink);

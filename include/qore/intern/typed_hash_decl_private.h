@@ -49,6 +49,13 @@ class typed_hash_decl_private;
 
 //! the number of runtime hashdecls that exist now (qore#2152)
 DLLLOCAL extern std::atomic<uint64_t> qore_runtime_hashdecl_count;
+
+//! the counter of the runtime hashdecls that a Program created and that exist now, or nullptr for no Program (qore#8764)
+/** The counter belongs to the Program and is shared with each of its runtime hashdecls, which outlive the Program when
+    a value keeps one, so there is no process-wide registry to lock (nor to make fork-safe): the count is an atomic
+    that the Program and its hashdecls keep alive
+*/
+DLLLOCAL std::shared_ptr<std::atomic<uint64_t>> qore_program_runtime_hashdecl_counter(QoreProgram* pgm);
 class NamedScope;
 
 DLLLOCAL const typed_hash_decl_private* parse_get_hashdecl_type_param_context();
@@ -179,6 +186,9 @@ public:
         assert(!refs.reference_count());
         if (runtime_decl) {
             --qore_runtime_hashdecl_count;
+            if (runtime_pgm_count) {
+                --*runtime_pgm_count;
+            }
         }
         // the parent and the source that it held without a reference as a member of a group are referenced again, as
         // they are released below (qore#8817)
@@ -807,6 +817,11 @@ public:
     */
     DLLLOCAL void markRuntime() {
         assert(!runtime_decl && !members.size());
+        // the Program whose code creates the hashdecl is the one that the count of the Program is kept for
+        runtime_pgm_count = qore_program_runtime_hashdecl_counter(qore_thread_current_program_if_any());
+        if (runtime_pgm_count) {
+            ++*runtime_pgm_count;
+        }
         runtime_decl = true;
         from_module.clear();
         ++qore_runtime_hashdecl_count;
@@ -1276,6 +1291,8 @@ protected:
     QoreProgram* src_pgm = nullptr;
     //! the ID of \a src_pgm, which tells it from a later Program at the same address
     qore_program_id_t src_pgm_id = 0;
+    //! the count of the Program whose code created a runtime hashdecl, which the hashdecl keeps alive (qore#8764)
+    std::shared_ptr<std::atomic<uint64_t>> runtime_pgm_count;
     //! true once the initializers have found that \a src_pgm has module lifetime; never cleared
     mutable std::atomic<bool> src_pgm_module_lifetime{false};
     //! the cached result of hasCodeInit(): -1 if not yet computed, 0 or 1

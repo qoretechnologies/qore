@@ -1600,8 +1600,17 @@ struct qore_qf_private {
 #endif
 
 
-    // unlocked, assumes file is open
+    // A vanished writer can hold m in a forked child. Only the immutable standard File identity and its
+    // descriptor are needed to refuse an inherited destination. All other writes still take the normal checks.
+    DLLLOCAL bool inheritedOutput(size_t len, ExceptionSink* xsink) const {
+        return isStandardStream() && qore_program_inherited_output(fd, len, xsink);
+    }
+
     DLLLOCAL ssize_t writeCheck(const void* buf, size_t len, ExceptionSink* xsink) const {
+        if (inheritedOutput(len, xsink)) {
+            return 0;
+        }
+        AutoLocker al(m);
         if (checkNonBlock(xsink)) {
             return 0;
         }
@@ -1631,6 +1640,9 @@ struct qore_qf_private {
         // must be called with the lock held
         assert(m.trylock());
 
+        if (isStandardStream() && qore_program_output(fd, buf, len, xsink)) {
+            return *xsink ? -1 : static_cast<ssize_t>(len);
+        }
         const char* ptr = static_cast<const char*>(buf);
         size_t remaining = len;
         size_t total_written = 0;

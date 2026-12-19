@@ -181,15 +181,6 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
         #! Customization timestamp
         *date customization_timestamp;
 
-        #! optional code for default post-processing of objects created by getImpl()
-        /** must take the connection object and the object created as arguments
-
-            @deprecated use setPostProcessing(), whose code sandboxed code cannot read: any code can read this public
-            member, also the code of sandboxed tenants, which would get the host's code (qore#6749); code set with
-            setPostProcessing() is used instead of the code set here
-        */
-        static *code post_processing;
-
         #! enabled/disabled indicator flag
         bool enabled = True;
 
@@ -285,6 +276,12 @@ public class AbstractConnection inherits Qore::Serializable, Logger::LoggerWrapp
     }
 
     private:internal {
+        #! The default post-processing code of the objects that every connection creates (see setPostProcessing())
+        /** Process-wide; only this class's own methods reach it: not subclasses, other classes or code outside the
+            module (qore#6749, qore#9491)
+        */
+        static *code default_post_processing;
+
         #! Shortest sensitive value (in bytes) matched as a substring inside a header value
         const int MinimumRedactedSecretLength = 4;
 
@@ -733,22 +730,23 @@ conn.checkSandboxAccess(True);
         @throw SANDBOX-REGISTRATION-ERROR the calling code is sandboxed or acts for sandboxed code: the code is
         process-wide and runs for every caller
 
-        @note code set here is used instead of the code of the deprecated @ref post_processing member, which any code
-        can read
+        @note the public static member \c post_processing that this method replaces was removed: any code could
+        write it, also the code of sandboxed tenants, which would then get the objects that every connection creates
+        for every caller (qore#9491)
 
         @since ConnectionProvider 3.1
     */
     static setPostProcessing(*code callback) [dom=PROCESS_CONTROL] {
         # process-wide: it runs for every caller, of other tenants and of trusted code (qore#6749)
         SandboxManager::checkProcessWideRegistrationOf("set the default post-processing code of connections", callback);
-        ConnectionPostProcessing::callback = callback;
+        default_post_processing = callback;
     }
 
     # process-wide registry getter (qore#8245)
     #! Returns the default post-processing code of the objects that every connection creates
-    /** @return the code set with setPostProcessing(), else the code of the deprecated @ref post_processing member, or
-        @ref nothing "NOTHING" if neither is set or if the calling code is sandboxed or acts for sandboxed code, which
-        does not get the host's code (see @ref sandbox_process_wide_registries)
+    /** @return the code set with setPostProcessing(), or @ref nothing "NOTHING" if none is set or if the calling code
+        is sandboxed or acts for sandboxed code, which does not get the host's code (see
+        @ref sandbox_process_wide_registries)
 
         @since ConnectionProvider 3.1
     */
@@ -757,7 +755,7 @@ conn.checkSandboxAccess(True);
         if (!SandboxManager::isProcessWideRegistrationAllowed()) {
             return;
         }
-        return ConnectionPostProcessing::callback ?? post_processing;
+        return default_post_processing;
     }
 
     #! Checks if the calling code may receive a connection or its credentials from an object holding it
@@ -2396,7 +2394,7 @@ class MyDataProvider inherits AbstractDataProvider {
     #! Calls the default post-processing code, if any, with the object created (see setPostProcessing())
     private:internal postProcess(object o) {
         # read here, as the code that the host set is used for every caller
-        *code pp = ConnectionPostProcessing::callback ?? post_processing;
+        *code pp = default_post_processing;
         if (pp) {
             pp(self, o);
         }
@@ -3578,7 +3576,41 @@ scheme://user:pass@hostname:port/path
                     name, ex.desc);
             }
         }
+        AbstractConnection::checkCaTrustOptions(name, rv);
         return rv;
+    }
+
+    #! Checks the CA certificate data of a connection when it is created (qore#8969)
+    /** An \c ssl_ca_cert_data option is parsed now, so that data that holds no CA certificate is refused when the
+        connection is created, not at its first TLS handshake; the data is in the options, so no file is read.  The
+        option cannot be combined with a non-empty \c ssl_ca_path or \c ssl_trust_store option, which would be replaced
+        by it, as a trust store replaces the CA locations (\c ssl_ca_file can be combined, and gives its certificates
+        too).
+
+        @param conn_name the name of the connection
+        @param options the validated options
+
+        @throw CONNECTION-OPTION-ERROR the data holds a private key, no certificate or a malformed certificate, or
+        is larger than 8 MiB, or the option is combined with a non-empty \c ssl_ca_path or \c ssl_trust_store
+        option; the exception names the options but not their content
+    */
+    private:internal static checkCaTrustOptions(string conn_name, hash<auto> options) {
+        try {
+            if (!HttpClientIo::http_client_check_ca_cert_data(options.ssl_ca_cert_data, "CONNECTION-OPTION-ERROR")) {
+                return;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            throw "CONNECTION-OPTION-ERROR", sprintf("connection %s: %s",
+                DataProvider::AbstractDataProvider::getErrorName(conn_name), ex.desc);
+        }
+        foreach string other in (("ssl_ca_path", "ssl_trust_store")) {
+            if (exists options{other} && options{other} !== "") {
+                throw "CONNECTION-OPTION-ERROR", sprintf("connection %s: the \"ssl_ca_cert_data\" option cannot be "
+                    "combined with the %y option, which it would replace; use \"ssl_ca_file\" and "
+                    "\"ssl_ca_cert_data\" to give several CA certificate sources",
+                    DataProvider::AbstractDataProvider::getErrorName(conn_name), other);
+            }
+        }
     }
 
     #! Common construtor implementation
@@ -3674,6 +3706,53 @@ scheme://user:pass@hostname:port/path
             }
         }
         return rv;
+    }
+
+    #! Returns the trust store of the CA trust options of a connection or of a protocol client
+    /** The CA trust options give the CA certificates that verify the server of a TLS connection:
+        - \c ssl_ca_file: a location of a file of CA certificates in PEM format, read with the
+          \c FileLocationHandler module (a bare path or any registered scheme), as the \c ssl_cert_path option is
+        - \c ssl_ca_cert_data: CA certificates in PEM format (string) or one in DER format (binary)
+
+        An empty value (ex: an empty form field) counts as not set.  If both options are set, the trust store has the
+        certificates of both.  The result is the only trust of the client that it is given to: it does not add to the
+        CA certificates of the system, and it does not change the verification of the host name or the verification
+        mode (a client that gives the trust store to a socket sets the verification mode of its \c ssl_verify_cert
+        option, see @ref Qore::Socket::setSslTrustStore() "Socket::setSslTrustStore()").  The in-memory store is
+        shared by every object made from the same set of certificates.
+
+        This is the one processing of the options for every connection scheme and client that takes them (see
+        @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()"), so that they all give the
+        same results and errors.  An error names the option, but neither a location nor any content, as a file given
+        by mistake can hold a secret.
+
+        @param opts the options of the connection or client; only \c ssl_ca_file and \c ssl_ca_cert_data are used
+        @param err the error code of an invalid option or content (a location that cannot be read raises the error
+        of the read, with a description that names the option)
+
+        @return the trust store, or @ref nothing if neither option has a value
+
+        @throw err an option is not a string (\c ssl_ca_file) or a string or binary (\c ssl_ca_cert_data); a file or
+        data holds a private key, no certificate in PEM format (or, for binary data, in DER format), a malformed
+        certificate, or is larger than 8 MiB
+        @throw FILE-OPEN2-ERROR (or another error of the read) the location of \c ssl_ca_file cannot be read
+        @throw PERMISSION-DENIED the calling code may not read the location (a sandbox restriction of the calling code)
+
+        @since ConnectionProvider 3.5
+    */
+    static *SSLTrustStore getCaTrustStore(*hash<auto> opts, string err = "CONNECTION-OPTION-ERROR") {
+        return HttpClientIo::http_client_ca_trust_store(opts, err);
+    }
+
+    #! Returns @ref True if the options give CA certificates with a non-empty \c ssl_ca_file or \c ssl_ca_cert_data
+    /** @param opts the options of the connection or client
+
+        @return @ref True if \c ssl_ca_file is a non-empty string or \c ssl_ca_cert_data a non-empty string or binary
+
+        @since ConnectionProvider 3.5
+    */
+    static bool hasCaTrustOptions(*hash<auto> opts) {
+        return HttpClientIo::http_client_has_ca_trust_options(opts);
     }
 
     #! Called by the constructor to set the real URL
@@ -3945,14 +4024,4 @@ scheme://user:pass@hostname:port/path
     }
 }
 
-#! The default post-processing code of connections (not public: only the module's own code uses it)
-/** Set by trusted code with AbstractConnection::setPostProcessing(); AbstractConnection::getPostProcessing() does not
-    hand it to sandboxed code (qore#6749)
-*/
-class ConnectionPostProcessing {
-    public {
-        #! the code, if any
-        static *code callback;
-    }
-}
 } # ConnectionProvider namespace

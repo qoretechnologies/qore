@@ -11237,8 +11237,8 @@ QoreModuleLoadLockHelper::QoreModuleLoadLockHelper() {
     //     ModuleLoadEntry/waiter loop) + the AOT shared shadow-Program init barrier
     //     (AotModuleState::shadow_init_state) + per-Program / per-module state; and
     //   - "lock ordering vs. the target parse lock" is covered by the cross-thread cycle detector
-    //     (module_wait_for) — AOT init takes no cross-Program parse-ownership lock, so no parse-lock
-    //     ABBA can form.
+    //     (the wait-for graph of QoreWaitGraph.h) — AOT init takes no cross-Program parse-ownership lock, so no
+    //     parse-lock ABBA can form.
     //
     // The depth counter and the assertion below are retained as a debug regression net: they detect
     // a module-inner lock (e.g. module-jni's class-map lock, marked via QoreModuleInnerLockHelper)
@@ -13494,6 +13494,8 @@ static void runAOTModuleDelClosure(const std::string& mod_name, const std::strin
         if (!xsink) {
             // the module's code runs in its own Program, as the init closure does
             ProgramCallContextHelper call_ctx(pgm);
+            // the compiled body leaves the thread's runtime location at its last statement (see executeInitFunctions())
+            QoreRuntimeLocationRestoreHelper loc_restore;
             // the unloading Program does not run the del closure on its own behalf: it runs with the module's
             // options, with the module's name and path as its context, as the init closure does
             QoreModuleLifecycleBarrierHelper lifecycle_barrier;
@@ -15164,6 +15166,10 @@ static int executeInitFunctions(
         ExceptionSink xsink;
         uint64_t raw_result = 0;
         {
+            // the compiled body sets the thread's runtime location as it runs and leaves it there (the caller of
+            // AOT code restores it, see QoreNativeCallStackLocation): restore the loader's location, or native code
+            // that runs Qore code next (QoreProgram::runClass(), for one) reports it as the caller's location
+            QoreRuntimeLocationRestoreHelper loc_restore;
             // Switch current_pgm to the shadow program (the module's own program)
             // during the init call so that reflection APIs (e.g. TypedHash::forName)
             // resolve types in the module's pgm — whose parse is complete — rather
@@ -16243,11 +16249,23 @@ extern "C" DLLEXPORT QoreStringNode* qore_aot_module_init_v3(
             refused |= inherited_po & QoreParseOptions(QORE_UNCONTROLLED_API_RESTRICTION_DOMAINS);
         }
         if (refused) {
-            QoreStringNode* err = new QoreStringNodeMaker("AOT module '%s' (%s) uses functionality that the parse "
-                "options of the Program loading it do not allow (restricted options: 0x%llx:0x%llx)",
-                mod_name ? mod_name : "<unknown>", module_context_desc.c_str(),
-                static_cast<unsigned long long>(refused.getHi()), static_cast<unsigned long long>(refused.getLo()));
+            // the error names the refused domains and the options that refuse them, as the errors of the source
+            // module's parse do (qore#152); every functional domain is in the low word of the options
+            // (qore_describe_source_domains()), so bits that name no domain can only come from a damaged image, and
+            // are given as a mask; the Program is released first, so that it is released also if building the
+            // message fails
             local_pgm->waitForTerminationAndDeref(nullptr);
+            std::string desc = qore_describe_source_domains(refused.getLo());
+            QoreParseOptions unnamed = refused & ~QoreParseOptions(QDOM_ALL);
+            if (unnamed || desc.empty()) {
+                QoreStringMaker mask("%sother restricted options: 0x%llx:0x%llx", desc.empty() ? "" : "; ",
+                    static_cast<unsigned long long>(unnamed.getHi()),
+                    static_cast<unsigned long long>(unnamed.getLo()));
+                desc += mask.c_str();
+            }
+            QoreStringNode* err = new QoreStringNodeMaker("AOT module '%s' (%s) uses functionality that the parse "
+                "options of the Program loading it do not allow; functional domain: %s",
+                mod_name ? mod_name : "<unknown>", module_context_desc.c_str(), desc.c_str());
             // the refusal has its own error code (see qore_aot_raise_init_error())
             aot_module_init_error().desc = err;
             aot_module_init_error().err = "AOT-MODULE-RESTRICTED";

@@ -1,0 +1,415 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Permission is hereby granted, free of charge, to any person obtaining a
+# copy of this software and associated documentation files (the "Software"),
+# to deal in the Software without restriction, including without limitation
+# the rights to use, copy, modify, merge, publish, distribute, sublicense,
+# and/or sell copies of the Software, and to permit persons to whom the
+# Software is furnished to do so, subject to the following conditions:
+#
+# The above copyright notice and this permission notice shall be included in
+# all copies or substantial portions of the Software.
+#
+# THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+# IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+# FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+# AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+# LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+# FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+# DEALINGS IN THE SOFTWARE.
+
+%modern
+%enable-all-warnings
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+
+%exec-class PipelineMetricsBusyFlushTest
+
+#! the longest time that a test waits for an event, in milliseconds; it is reached only when the event does not happen
+const HangTimeout = 20000;
+
+#! the longest time that a processor holds a record, in milliseconds: longer than the test waits for an event
+const HoldTimeout = 3 * HangTimeout;
+
+#! the number of records in a block
+const BlockSize = 20;
+
+#! the number of blocks submitted
+const Blocks = 4;
+
+#! queue 0's processor: passes blocks on; spends at least the given time on each block, and holds the second block
+#! until the third block has been submitted, so that the queue has a block to process when it has processed the
+#! second one, and does not go idle
+class BusyProcessor inherits DataProvider::AbstractDataProcessor {
+    public {
+        #! zero when the first three blocks have been submitted
+        Counter submitted(3);
+        #! the result of the wait for submitted
+        int wait_rc = -1;
+    }
+
+    private {
+        int busy_us;
+        int blocks = 0;
+    }
+
+    constructor(int busy_us) {
+        self.busy_us = busy_us;
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        int start = clock_get_monotonic_us();
+        if (++blocks == 2) {
+            wait_rc = submitted.waitForZero(HoldTimeout);
+        }
+        # the time that the block takes is the input of the time interval; it does not synchronize anything
+        while ((clock_get_monotonic_us() - start) < busy_us) {
+        }
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return True;
+    }
+}
+
+#! the child queue's processor: holds its first block until it is released, so that queue 0 is held back by the full
+#! child queue after its third block
+class GateProcessor inherits DataProvider::AbstractDataProcessor {
+    public {
+        Counter go(1);
+        int wait_rc = -1;
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        if (wait_rc == -1) {
+            wait_rc = go.waitForZero(HoldTimeout);
+        }
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return True;
+    }
+}
+
+#! queue 0's processor: does not return from a record until the next record has been submitted, so that queue 0
+#! (which holds one record) always has a record to process when it has processed one, and does not go idle
+class NextRecordProcessor inherits DataProvider::AbstractDataProcessor {
+    public {
+        #! a token for each record submitted after the first one
+        Queue submitted();
+        #! the records that did not see the next record submitted
+        int timeouts = 0;
+    }
+
+    private {
+        int records;
+        int seen = 0;
+    }
+
+    constructor(int records) {
+        self.records = records;
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        if (++seen < records) {
+            try {
+                submitted.get(HoldTimeout);
+            } catch (hash<ExceptionInfo> ex) {
+                ++timeouts;
+            }
+        }
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! queue 0's processor: does not return from a record until the next record has been submitted, so that queue 0
+#! does not go idle; its 100th record ends half an interval before the collector's report is due, so that the queue's
+#! report after 100 records does not make the collector report, and its 101st record ends when the report is due
+class DeadlineProcessor inherits NextRecordProcessor {
+    public {
+        #! the monotonic time when the 100th record ended
+        int end_100_us;
+    }
+
+    private {
+        int due_us;
+        int interval_us;
+        int count = 0;
+    }
+
+    constructor(int records, int due_us, int interval_us) : NextRecordProcessor(records) {
+        self.due_us = due_us;
+        self.interval_us = interval_us;
+    }
+
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        ++count;
+        # the time that the record takes places it before or at the collector's report time; it does not
+        # synchronize anything
+        if (count == 100) {
+            while (clock_get_monotonic_us() < due_us - interval_us / 2) {
+            }
+            end_100_us = clock_get_monotonic_us();
+        } else if (count == 101) {
+            while (clock_get_monotonic_us() < due_us) {
+            }
+        }
+        NextRecordProcessor::submitImpl(enqueue, _data);
+    }
+}
+
+#! passes records on
+class PassProcessor inherits DataProvider::AbstractDataProcessor {
+    private submitImpl(code<nothing(auto)> enqueue, auto _data) {
+        enqueue(_data);
+    }
+
+    private bool supportsBulkApiImpl() {
+        return False;
+    }
+}
+
+#! records its snapshots in a queue that the test reads
+class QueueCollector inherits DataProvider::AbstractPipelineMetricsCollector {
+    public {
+        Queue snapshots();
+    }
+
+    private {
+        int interval_ms;
+        int record_interval;
+    }
+
+    constructor(int interval_ms, int record_interval) {
+        self.interval_ms = interval_ms;
+        self.record_interval = record_interval;
+    }
+
+    int getIntervalMs() {
+        return interval_ms;
+    }
+
+    int getRecordInterval() {
+        return record_interval;
+    }
+
+    reportMetrics(hash<PipelineMetricsSnapshot> snapshot) {
+        snapshots.push(snapshot);
+    }
+
+    shutdown() {
+    }
+
+    reset() {
+    }
+}
+
+public class PipelineMetricsBusyFlushTest inherits QUnit::Test {
+    constructor() : Test("PipelineMetricsBusyFlush", "1.0") {
+        addTestCase("a busy queue reports its metrics at the collector's time interval (qore#9484)",
+            \timeIntervalTest());
+        addTestCase("a busy queue reports its metrics at the collector's record interval (qore#9484)",
+            \recordIntervalTest());
+        addTestCase("the collector's intervals are available to the pipeline (qore#9484)", \intervalGettersTest());
+        addTestCase("a report of a busy queue covers the collector's record interval (qore#9484)",
+            \recordIntervalCoverageTest());
+        addTestCase("a report of a busy queue with two processors covers the collector's record interval (qore#9484)",
+            \recordIntervalCoverageTwoProcessorsTest());
+        addTestCase("a busy queue reports when the collector's time interval falls due after a report of 100 records "
+            "(qore#9484)", \timeIntervalDeadlineTest());
+
+        set_return_value(main());
+    }
+
+    timeIntervalTest() {
+        # an interval of 1 ms; each block takes at least 2 ms
+        busyQueueTest(new QueueCollector(1, 0), 2000, "time interval");
+    }
+
+    recordIntervalTest() {
+        # an interval of one block
+        busyQueueTest(new QueueCollector(0, BlockSize), 0, "record interval");
+    }
+
+    intervalGettersTest() {
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "interval-getters",
+            "metrics_collector": new QueueCollector(250, 7),
+        });
+        pipe.append(new BusyProcessor(0));
+        int before = clock_get_monotonic_us();
+        PipelineMetricsCollector mc = pipe.getMetricsCollector();
+        assertEq(250, mc.getIntervalMs());
+        assertEq(7, mc.getRecordInterval());
+        # the collector's report is due an interval after its collection started, when the pipeline was created
+        int due = mc.getReportDueMonoUs();
+        assertGt(0, due);
+        assertLe(before + 250000, due, "the report time is an interval after the start of the collection");
+
+        DataProviderPipeline records_only(<PipelineOptionInfo>{
+            "name": "interval-getters-records",
+            "metrics_collector": new QueueCollector(0, 7),
+        });
+        assertEq(0, records_only.getMetricsCollector().getReportDueMonoUs(), "no time interval");
+    }
+
+    recordIntervalCoverageTest() {
+        recordIntervalCoverage(1);
+    }
+
+    #! queue 0 processes records one at a time without going idle; it reports its first 100 records half an interval
+    #! before the collector's time interval falls due, which does not make the collector report; the record after them
+    #! ends when the interval falls due: the collector reports with it, and not an interval after the report of the
+    #! 100 records
+    timeIntervalDeadlineTest() {
+        const int Records = 150;
+        const int IntervalMs = 1000;
+        QueueCollector collector(IntervalMs, 0);
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "time-interval-deadline",
+            "metrics_collector": collector,
+        });
+        # the collector's report is due an interval after its collection started, when the pipeline was created: not
+        # later than an interval from now
+        int due_us = clock_get_monotonic_us() + IntervalMs * 1000;
+        DeadlineProcessor proc(Records, due_us, IntervalMs * 1000);
+        pipe.append(proc);
+        for (int i = 0; i < Records; ++i) {
+            pipe.submit({"a": i});
+            if (i) {
+                proc.submitted.push(True);
+            }
+        }
+        pipe.waitDone();
+        assertEq(0, proc.timeouts, "every record but the last saw the next record submitted");
+        assertLt(due_us, proc.end_100_us, "the 100th record ended before the report time");
+
+        list<hash<PipelineMetricsSnapshot>> snaps();
+        while (collector.snapshots.size()) {
+            push snaps, collector.snapshots.get();
+        }
+        assertGt(1, snaps.size(), "a report during the run, and the report at its end");
+        assertEq("RUNNING", snaps[0].status);
+        assertEq(101, snaps[0].total_records_completed, "the first report comes with the record that ends when the "
+            "report is due");
+        assertEq(Records, snaps.last().total_records_completed);
+    }
+
+    recordIntervalCoverageTwoProcessorsTest() {
+        recordIntervalCoverage(2);
+    }
+
+    #! queue 0 processes records one at a time without going idle; it reports its metrics after 100 records, before
+    #! the collector reaches its record interval, and then when the collector reaches it: a report covers the record
+    #! interval and not more; the collector counts a record once for each processor that it enters
+    private recordIntervalCoverage(int processors) {
+        const int Records = 700;
+        const int Interval = 250;
+        QueueCollector collector(0, Interval);
+        NextRecordProcessor proc(Records);
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "record-interval-coverage-" + processors,
+            "metrics_collector": collector,
+        });
+        pipe.append(proc);
+        for (int i = 1; i < processors; ++i) {
+            pipe.append(new PassProcessor());
+        }
+        for (int i = 0; i < Records; ++i) {
+            pipe.submit({"a": i});
+            if (i) {
+                proc.submitted.push(True);
+            }
+        }
+        pipe.waitDone();
+        assertEq(0, proc.timeouts, "every record but the last saw the next record submitted");
+
+        list<hash<PipelineMetricsSnapshot>> snaps();
+        while (collector.snapshots.size()) {
+            push snaps, collector.snapshots.get();
+        }
+        # the reports during the run (at least two), and the report at its end
+        assertGt(2, snaps.size());
+        int total = 0;
+        for (int i = 0; i < snaps.size(); ++i) {
+            int completed = snaps[i].delta.records_completed;
+            total += completed;
+            if (i < snaps.size() - 1) {
+                assertEq(Interval / processors, completed, sprintf("report %d covers the record interval", i));
+            }
+        }
+        assertEq(Records, total);
+    }
+
+    #! queue 0 processes blocks without going idle while its child queue holds the first block: a snapshot taken
+    #! during the run shows queue 0's element with the records of more than one block
+    private busyQueueTest(QueueCollector collector, int busy_us, string label) {
+        BusyProcessor busy(busy_us);
+        GateProcessor gate();
+        DataProviderPipeline pipe(<PipelineOptionInfo>{
+            "name": "busy-flush-" + label,
+            "metrics_collector": collector,
+        });
+        pipe.append(busy);
+        int q = pipe.appendQueue(0);
+        pipe.append(q, gate);
+
+        Counter producer_done(1);
+        *hash<ExceptionInfo> submit_error;
+        background sub () {
+            on_exit producer_done.dec();
+            try {
+                for (int i = 0; i < Blocks; ++i) {
+                    pipe.submit({"a": map $1 + i * BlockSize, xrange(BlockSize)});
+                    if (i < 3) {
+                        busy.submitted.dec();
+                    }
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                submit_error = ex;
+            }
+        }();
+
+        # the child queue holds its first block until a snapshot shows queue 0's records of two blocks
+        int max_seen = 0;
+        while (True) {
+            try {
+                hash<PipelineMetricsSnapshot> snap = collector.snapshots.get(HangTimeout);
+                int processed = snap.element_metrics."0:0".records_processed ?? 0;
+                if (processed > max_seen) {
+                    max_seen = processed;
+                }
+                if (max_seen >= 2 * BlockSize) {
+                    break;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # no more snapshots while the child queue holds its block
+                break;
+            }
+        }
+        gate.go.dec();
+
+        assertGe(2 * BlockSize, max_seen, label + ": queue 0's records in a snapshot during the run");
+
+        assertEq(0, producer_done.waitForZero(HangTimeout), label + ": the blocks were submitted");
+        assertEq(NOTHING, submit_error);
+        pipe.waitDone();
+        assertEq(0, busy.wait_rc, label + ": the third block was submitted while queue 0 held the second one");
+        assertEq(0, gate.wait_rc, label + ": the test released the child queue");
+        hash<PipelineMetricsSnapshot> snap = pipe.getMetrics();
+        assertEq(Blocks * BlockSize, snap.element_metrics."0:0".records_processed);
+        assertEq(Blocks * BlockSize, snap.element_metrics."1:0".records_processed);
+        assertEq(Blocks * BlockSize, snap.total_records_completed);
+    }
+}

@@ -736,6 +736,28 @@ if (CMAKE_HOST_APPLE)
     target_link_options(quiescentwaitprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
 endif()
 
+# --- the module that charges sandbox memory between the registration of its wakeup descriptor and its wait --------
+# (see sandbox-limit-wake/sandboxlimitwakeprobe-module.cpp and sandbox-limit-wake/sandbox-limit-wake.qtest; qore#9440)
+
+add_library(sandboxlimitwakeprobe MODULE sandbox-limit-wake/sandboxlimitwakeprobe-module.cpp)
+add_dependencies(sandboxlimitwakeprobe libqore)
+target_include_directories(sandboxlimitwakeprobe PRIVATE
+    ${CMAKE_BINARY_DIR}
+    ${CMAKE_BINARY_DIR}/include
+    ${CMAKE_SOURCE_DIR}/include)
+target_compile_definitions(sandboxlimitwakeprobe PRIVATE
+    BUILDING_DLL=1
+    HAVE_UNIX_CONFIG_H
+    PACKAGE_VERSION="${VERSION}"
+    $<$<BOOL:${HAVE_GCC_VISIBILITY}>:HAVE_GCC_VISIBILITY=1>)
+set_target_properties(sandboxlimitwakeprobe PROPERTIES
+    PREFIX ""
+    SUFFIX "${_cppapi_test_module_suffix}"
+    LIBRARY_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/modules/sandboxlimitwakeprobe")
+if (CMAKE_HOST_APPLE)
+    target_link_options(sandboxlimitwakeprobe PRIVATE -Wl,-undefined -Wl,dynamic_lookup)
+endif()
+
 # --- the module whose builtin class keeps its private data until the destructors of the object have run -----------
 # (see private-data-dtor/privdtorprobe-module.cpp and private-data-dtor/private-data-dtor.qtest; qore#8753)
 
@@ -806,7 +828,7 @@ endif()
 set(_cppapi_test_modules cppapitest cppapiuser cmdctxaware cmdctxlegacy uncontrolledprobe uncontrolledenforce
     uncontrolledaddmethod dsoptprobe dbitargetprobe restrictedbuiltinprobe callsiteprobe parsesinkprobe
     tlpdprobe forkexita forkexitb apicur apiold tdpgmowner aotv1fail aotv1ok pluginordera pluginorderb
-    ancestryprobe aotparentprobe aotspnprobe aotspnconflict pendingprobe quiescentwaitprobe privdtorprobe moddepbase
+    ancestryprobe aotparentprobe aotspnprobe aotspnconflict pendingprobe quiescentwaitprobe sandboxlimitwakeprobe privdtorprobe moddepbase
     moddepuser exportprobe basectorprobe descprobe ${_isomod_modules})
 foreach(_cppapi_test_module ${_cppapi_test_modules})
     if (NOT TARGET ${_cppapi_test_module})

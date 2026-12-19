@@ -41,6 +41,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires Mime
 %requires Logger
 %requires HttpServerUtil
@@ -125,6 +126,11 @@ class Client {
 
 class WebSocketHandlerPoolTest inherits QUnit::Test {
     private {
+        # Only this test's requests can register with the counted handlers after port reuse.
+        static string route = "/" + TestConnectionCount::makeToken();
+    }
+
+    private {
         Logger mLogger;
 
         #! The threads of the server's handler pool
@@ -175,22 +181,22 @@ class WebSocketHandlerPoolTest inherits QUnit::Test {
             "max_handler_threads": PoolThreads,
         });
         ctx.handler = new EchoHandler({"logger": mLogger});
-        ctx.server.setHandler("ws-handler", "/ws", NOTHING, ctx.handler);
+        ctx.server.setHandler("ws-handler", route + "/ws", NOTHING, ctx.handler);
         ctx.server.setHandler("probe", "/probe", NOTHING, new ProbeHandler());
         ctx.probe_port = ctx.server.addListener(<HttpListenerOptionInfo>{
-            "node": "localhost",
+            "node": "127.0.0.1",
             "service": 0,
         }).port;
         hash<auto> ws_info;
         if (proto == "h1") {
             ws_info = ctx.server.addListener(<HttpListenerOptionInfo>{
-                "node": "localhost",
+                "node": "127.0.0.1",
                 "service": 0,
             });
         } else {
             try {
                 ws_info = ctx.server.addListener(<HttpListenerOptionInfo>{
-                    "node": "localhost",
+                    "node": "127.0.0.1",
                     "service": 0,
                     "cert": new SSLCertificate(TestCertificates::CertPem),
                     "key": new SSLPrivateKey(TestCertificates::KeyPem),
@@ -212,13 +218,13 @@ class WebSocketHandlerPoolTest inherits QUnit::Test {
     private hash<auto> clientOptions(ServerCtx ctx, string proto) {
         if (proto == "h1") {
             return {
-                "url": sprintf("ws://localhost:%d/ws", ctx.ws_port),
+                "url": sprintf("ws://127.0.0.1:%d", ctx.ws_port) + route + "/ws",
                 "logger": mLogger,
                 "http_version": "1.1",
             };
         }
         return {
-            "url": sprintf("wss://localhost:%d/ws", ctx.ws_port),
+            "url": sprintf("wss://127.0.0.1:%d", ctx.ws_port) + route + "/ws",
             "logger": mLogger,
             "http_version": proto == "h2" ? "2.0" : "3.0",
             "ssl_verify_cert": False,
@@ -268,7 +274,7 @@ class WebSocketHandlerPoolTest inherits QUnit::Test {
     #! Sends an ordinary request
     private probe(ServerCtx ctx, string msg) {
         HTTPClient hc({
-            "url": sprintf("http://localhost:%d", ctx.probe_port),
+            "url": sprintf("http://127.0.0.1:%d", ctx.probe_port),
             "timeout": HangTimeout,
             "connect_timeout": HangTimeout,
         });

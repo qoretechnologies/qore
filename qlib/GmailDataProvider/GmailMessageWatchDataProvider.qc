@@ -45,8 +45,24 @@ public class GmailMessageWatchDataProvider inherits GmailMessageWatchDataProvide
         });
     }
 
-    private {
-        static GmailMessageEventDataType gmailMessageEventDataType;
+    private:internal {
+        #! The message event type, shared by every caller; built on first use as library code (qore#8971)
+        static *GmailMessageEventDataType gmailMessageEventDataType;
+
+        #! Why the capability that builds the type could not be created, if it could not
+        static *string event_type_build_error;
+
+        #! The capability that builds the type as trusted library code, for any caller
+        static *code event_type_build = GmailMessageWatchDataProvider::initEventTypeBuild(
+            \GmailMessageWatchDataProvider::buildMessageEventType());
+
+        #! Serializes the store of the type
+        static Mutex event_type_lck();
+
+%ifdef QoreDebug
+        #! Called by the build before it builds the type, to hold concurrent builds at one point (tests; debug builds)
+        static *code event_type_build_hook;
+%endif
     }
 
     #! Creates the object from a REST connection
@@ -65,8 +81,56 @@ public class GmailMessageWatchDataProvider inherits GmailMessageWatchDataProvide
     }
 
     #! Returns the message event data type
+    /** The type is built from the module's own data (the Gmail Discovery document shipped with
+        GoogleDataProvider) and is shared by every caller: it is built as library code, so a first call by code
+        that the sandbox of an isolation domain governs, or by restricted code, gets the same type that trusted
+        code's first call builds, which no tenant owns (see DataProvider::runLibraryBuild()); two callers that
+        build it at once get the type that was stored first
+    */
     static AbstractDataProviderType getMessageEventType() {
-        return gmailMessageEventDataType ?? (gmailMessageEventDataType = new GmailMessageEventDataType());
+        return gmailMessageEventDataType ?? cast<GmailMessageEventDataType>(DataProvider::runLibraryBuild(
+            event_type_build, \GmailMessageWatchDataProvider::buildMessageEventType(), NOTHING,
+            event_type_build_error));
+    }
+
+%ifdef QoreDebug
+    #! Sets the hook that the builds of the message event type call before they build it (debug builds only)
+    /** For tests that hold concurrent builds at one point; the hook runs in the trusted builds that every later
+        caller starts, so only code that no sandbox governs sets it
+
+        @throw PERMISSION-DENIED the caller is sandboxed or restricted
+    */
+    static setEventTypeBuildHook(*code hook) {
+        if (SandboxManager::isSandboxed() || SandboxManager::isRestricted()) {
+            throw "PERMISSION-DENIED", "code that a sandbox governs cannot set the build hook";
+        }
+        event_type_build_hook = hook;
+    }
+%endif
+
+    #! Builds the message event type, and keeps the first one that is stored; the build has no input from the caller
+    private:internal static GmailMessageEventDataType buildMessageEventType() {
+%ifdef QoreDebug
+        *code hook = event_type_build_hook;
+        if (hook) {
+            hook();
+        }
+%endif
+        # built before the lock is taken, as it takes the locks of the Google schema caches
+        GmailMessageEventDataType type();
+        # shared by every caller, which cannot change it (qore#6843)
+        type.freeze();
+        AutoLock al(event_type_lck);
+        return gmailMessageEventDataType ?? (gmailMessageEventDataType = type);
+    }
+
+    #! Creates the capability that builds the type as library code; records why if it cannot be created
+    private:internal static *code initEventTypeBuild(code callback) {
+        try {
+            return call_static_method("SandboxManager", "createTrustedBuildCall", callback);
+        } catch (hash<ExceptionInfo> ex) {
+            event_type_build_error = sprintf("%s: %s", ex.err, ex.desc);
+        }
     }
 
     #! Returns a hash of all supported event types
@@ -213,14 +277,19 @@ public class GmailMessageEventDataType inherits HashDataType {
 
     constructor() : HashDataType("GmailWatchMessage") {
         HashDataType t = GoogleDataProviderBase::getInputTypeForSchema(GoogleDiscoveryGmailApiName, "Message");
-        *hash<string, AbstractDataField> fields = t.getFields();
+        # the type and the fields of Google's type are shared by every caller and frozen: they are never changed here;
+        # each field and type that this type changes is a copy that replaces the original in a copy of its holder
+        # (qore#8971)
+        hash<string, AbstractDataField> fields = t.getFields() ?? {};
 
         if (QoreDataField payload = fields.payload) {
-            HashDataType pt = payload.getType();
+            payload = payload.copy();
+            HashDataType pt = payload.getType().copy();
             *hash<string, AbstractDataField> pfields = pt.getFields();
 
             # update type for "parts" fields
             if (QoreDataField parts = pfields.parts) {
+                parts = parts.copy();
                 ListDataType part_type = parts.getType();
                 HashDataType part_element_type = part_type.getElementType().copy();
                 *hash<string, AbstractDataField> pefields = part_element_type.getFields();
@@ -240,10 +309,12 @@ public class GmailMessageEventDataType inherits HashDataType {
 
                 part_type = part_type.copyWithElementType(part_element_type);
                 parts.updateFieldType(part_type);
+                pt.replaceField(parts);
             }
 
             # update type for "headers" field
             if (QoreDataField headers = pfields.headers) {
+                headers = headers.copy();
                 HashDataType header_type();
                 header_type.setDefaultOtherFieldType(AbstractDataProviderTypeMap."string");
                 headers.updateFieldType(header_type);
@@ -252,7 +323,11 @@ public class GmailMessageEventDataType inherits HashDataType {
                 map header_type.addField(new QoreDataField({
                     "name": $1.key,
                 } + $1.value)), Fields.pairIterator();
+                pt.replaceField(headers);
             }
+
+            payload.updateFieldType(pt);
+            fields.payload = payload;
         }
 
         map addField($1), fields.iterator();

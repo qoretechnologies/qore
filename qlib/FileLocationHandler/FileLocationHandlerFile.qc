@@ -26,6 +26,11 @@
 public namespace FileLocationHandler {
 #! The class for handling "file://" locations
 class FileLocationHandlerFile inherits AbstractFileLocationHandler {
+    private:internal {
+        #! the mode of a file that the handler creates, the default value of the \c file_permissions option
+        const DefaultFilePermissions = 0644;
+    }
+
     public {
         #! Valid common file location options
         /**
@@ -70,8 +75,8 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
             },
             "file_permissions": <FileHandlerOptionInfo>{
                 "type": "int",
-                "default_value": 0644,
-                "desc": "file permissions (default: 0664)",
+                "default_value": DefaultFilePermissions,
+                "desc": "file permissions, as an int such as the octal 0660 (default: 0644)",
             },
         };
     }
@@ -245,7 +250,9 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
         AbstractFileLocationHandler::callMasked(location, sub (string path) {
             File f();
             int open_flags = O_CREAT | O_WRONLY | (opts.append ? O_APPEND : O_TRUNC);
-            int file_permissions = opts.file_permissions;
+            # the declared default when the option is left out, as for a handler called without a location string,
+            # which is given only the options of its caller (qore#8909)
+            int file_permissions = opts.file_permissions ?? DefaultFilePermissions;
             f.open2(path, open_flags, file_permissions, opts.encoding);
             f.write(contents);
         });
@@ -265,8 +272,8 @@ class FileLocationHandlerFile inherits AbstractFileLocationHandler {
     */
     private OutputStreamWrapper getOutputStreamImpl(string scheme, string location, *hash<auto> opts) {
         return AbstractFileLocationHandler::callMasked(location, OutputStreamWrapper sub (string path) {
-            return new OutputStreamWrapper(new FileOutputStream(path, opts.append, opts.file_permissions,
-                opts.encoding), new WaitGroup());
+            return new OutputStreamWrapper(new FileOutputStream(path, opts.append,
+                opts.file_permissions ?? DefaultFilePermissions, opts.encoding), new WaitGroup());
         });
     }
 

@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof before handling HTTP client connections
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 # The header of an HTTP/1.x message ends at its first empty line, where a line ends with LF, which a CR can precede
@@ -13,6 +14,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires Logger
 %requires HttpServerUtil
@@ -100,7 +102,7 @@ class ScriptedServer {
                 # the listener was closed by stop()
                 break;
             }
-            if (!s) {
+            if (!s || TestConnectionCount::rejectForeign(s)) {
                 continue;
             }
             int n = ++conn_count;
@@ -320,7 +322,7 @@ class HttpClientHeaderLineEndsTest inherits QUnit::Test {
         background sub () {
             on_exit done.dec();
             try {
-                Socket s = listener.accept(Timeout);
+                Socket s = TestConnectionCount::acceptOwn(listener, Timeout);
                 on_exit s.close();
                 s.send("HTTP/1.1 200 OK\nContent-Length: 2\n\nok" + "HTTP/1.1 204 No Content\r\nX: a\r\n\n"
                     + "HTTP/1.1 200 OK\nX: b\n\r\n" + "HTTP/1.1 200 OK\r\nX: c\n\n");

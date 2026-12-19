@@ -3634,7 +3634,7 @@ std::string qore_aot_encode_static_method_ref(const char* method_name,
                 rv += qore_aot_encode_class_ref(variant_class);
             }
             rv += "\n";
-            rv += sig->getSignatureText();
+            rv += sig->getAOTSignatureText();
         }
     } else if (arg_types && !arg_types->empty()) {
         rv += "\n";
@@ -3669,7 +3669,7 @@ std::string qore_aot_get_function_call_signature_ref(const FunctionCallNode* cal
     if (const AbstractQoreFunctionVariant* v = call->getVariant()) {
         if (AbstractFunctionSignature* sig = const_cast<AbstractQoreFunctionVariant*>(v)->getSignature()) {
             rv = "sig:";
-            rv += sig->getSignatureText();
+            rv += sig->getAOTSignatureText();
         }
     }
     // the explicit type arguments of the call (f<T>()), which serialized IR also carries (qore#5865)
@@ -3686,7 +3686,7 @@ std::string qore_aot_dot_method_ref(const char* name, const QoreMethod* method,
             ref += "\n";
             ref += qore_aot_encode_class_ref(variant->getClass(), pseudo);
             ref += "\n";
-            ref += sig->getSignatureText();
+            ref += sig->getAOTSignatureText();
         }
     }
     return ref;
@@ -5845,7 +5845,15 @@ QoreValue QoreAOTBinaryReader::readValueIntern(const uint8_t*& ptr, const uint8_
             }
             const AbstractQoreZoneInfo* zone = ambient_literal_zone ? *ambient_literal_zone
                 : (loading_pgm ? loading_pgm->currentTZ() : currentTZ());
-            return QoreValue(DateTimeNode::makeAbsolute(zone, year, month, day, hour, minute, second, us));
+            // qcc reading an image (a module that the code it compiles imports) keeps the literal without a zone, as
+            // the parser does for one in the source, so that code compiled with it is resolved in the zone of the
+            // process that runs it, and not with the compiler's zone (qore#9119)
+            if (qore_aot_is_compiler_process()) {
+                return QoreValue(new QoreAmbientDateLiteral(zone, year, month, day, hour, minute, second, us));
+            }
+            // outside qcc it is resolved in the zone of the process and keeps the fields as spelled for the signature
+            // text of a default value (qore#9119)
+            return QoreValue(new QoreResolvedAmbientDate(zone, year, month, day, hour, minute, second, us));
         }
 
         case QoreAOTValueTag::VT_ABS_DATE: {
@@ -8883,7 +8891,7 @@ static bool aotResolveBCAListForSerialization(const QoreClass* qc, const UserCon
         if (!aotBCANeedsParseResolution(bca)) {
             continue;
         }
-        if (bca->parseInit(priv->scl, qc->getName())) {
+        if (bca->parseInit(*qc)) {
             if (error) {
                 *error = "cannot resolve base-constructor arguments for class '";
                 *error += qc->getName();
@@ -22786,14 +22794,18 @@ void QoreAOTBinaryDeserializer::commitClassPrepareOf(uint32_t i) {
     // from AbstractDataProviderType; calling the Type overload at runtime
     // raises RUNTIME-OVERLOAD-ERROR because the ilist only sees the derived
     // variant. Runs in topo order — parent hm is populated first.
-    // Special methods (constructor/destructor/copy) are skipped by
-    // initializeHierarchy; mirror that via checkSpecial().
+    // Special methods (constructor/destructor/copy and the gates) are skipped by
+    // initializeHierarchy (checkSpecial()), and are skipped here too: a gate
+    // method calls its own variant only, so that a private:internal gate is
+    // not replaced by the gate of a parent class when the runtime calls it
+    // from outside the class, as with the source (qore#9375)
     if (priv->scl) {
         // the access of the ancestors is computed once for the lists of the methods (qore#7410)
         AncestorAccessCache ancestor_access;
         for (auto& mi : priv->hm) {
             const char* mn = mi.second->getName();
-            if (strcmp(mn, "constructor") && strcmp(mn, "destructor") && strcmp(mn, "copy")) {
+            if (strcmp(mn, "constructor") && strcmp(mn, "destructor") && strcmp(mn, "copy")
+                    && strcmp(mn, "methodGate") && strcmp(mn, "memberGate") && strcmp(mn, "memberNotification")) {
                 priv->parseAddAncestors(mi.second, &ancestor_access);
             }
         }

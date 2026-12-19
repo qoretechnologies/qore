@@ -69,6 +69,12 @@ public class DataSchema inherits AbstractVersionedSchema {
 
         #! Stored verbose level for use in checkUpgrade (set by alignIntern)
         int align_verbose = 0;
+
+        #! True if the alignment writes the version row, which the schema's reference data does not give (qore#9426)
+        bool write_version_row;
+
+        #! Generated bookkeeping can hold rows for several independent schemas
+        bool generated_version_table;
     }
 
     #! Creates the schema from a file path
@@ -145,11 +151,395 @@ public class DataSchema inherits AbstractVersionedSchema {
         @since Schema 1.1
     */
     private initDataSchema(Qore::SQL::AbstractDatasource ds, *hash<SchemaOptionInfo> opts) {
+        addVersionRecord(ds);
         init(ds, opts);
         # Set versioned schema fields (normally done in AbstractVersionedSchema constructor)
         version_table = getVersionTable();
         version_column = getVersionColumn();
         version_where = getVersionWhere();
+    }
+
+    #! Adds the version table when the schema does not define it, and checks the version row (qore#9426)
+    /** The version of the schema is stored in the row of the version table that the version where clause selects
+        (see @ref schema_data_version); without it, the schema has no version in the database, and an upgrade
+        cannot tell which migrations to run.  A version table that the schema does not define is added with a
+        primary key of the columns of the version where clause (integer columns for integer values, strings
+        otherwise); it is shared with the other schemas whose version rows it holds (see getSharedTablesImpl()).
+        When no reference data section of the schema gives the version row, the alignment writes it after migrations
+        and reference data (see finishAlignment()).
+
+        It runs from the constructor, before a subclass constructor: the version table is added to
+        \c schema_data.tables, so a subclass that reimplements getTablesImpl() without returning the tables of the
+        schema data is not supported when the version table is added.
+
+        @param ds the datasource of the schema, whose driver selects the driver-specific options of the columns of a
+        version table that the schema defines
+
+        @throw SCHEMA-VERSION-ERROR the schema does not give the version row and the version where clause is empty or
+        has a value that is not a string or an integer, which cannot be written as a row; the strict reference
+        data of the version table does not have the version row, which it would delete; the reference data that
+        gives the version row has other columns than the version row's, and the schema does not define the table; or
+        the alignment writes the version row into a version table that the schema defines without a column of the
+        version where clause or the version column, or with another column that is \c NOT \c NULL and has no default
+        value (see checkVersionTableDefinition())
+    */
+    private addVersionRecord(Qore::SQL::AbstractDatasource ds) {
+        string vt = getVersionTableImpl();
+        string vc = getVersionColumnImpl();
+        hash<auto> vw = getVersionWhereImpl();
+
+        if (vw.hasKey(vc)) {
+            throw "SCHEMA-VERSION-ERROR", sprintf("schema %y: the version where clause cannot include the version "
+                "column %y", schema_data.schema.name, vc);
+        }
+
+        # Check every synchronized owner row, even if another section also supplies one.
+        bool supplied = False;
+        foreach string section in (("strict", "normal", "create_only", "insert_only")) {
+            *list<auto> data = schema_data.reference_data{section}{vt};
+            bool seed = section == "create_only" || section == "insert_only";
+            if (data && hasVersionRow(data, vw, vc, seed)) {
+                if (supplied) {
+                    continue;
+                }
+                supplied = True;
+                if (!schema_data.tables{vt}) {
+                    # the table can be added only with the columns that the version row needs
+                    foreach string col in (data[0]) {
+                        if (!vw.hasKey(col) && col != vc) {
+                            throw "SCHEMA-VERSION-ERROR", sprintf("schema %y: the %s reference data of the version "
+                                "table %y has the column %y, but the schema does not define the table",
+                                schema_data.schema.name, section, vt, col);
+                        }
+                    }
+                    addVersionTable(vt, vc, vw);
+                }
+                # These sections only seed the row. They cannot advance it on subsequent upgrades.
+                write_version_row = seed;
+                if (write_version_row || generated_version_table) {
+                    validateVersionKey(vw);
+                }
+            }
+        }
+        if (supplied) {
+            return;
+        }
+        if (schema_data.reference_data.strict{vt}) {
+            throw "SCHEMA-VERSION-ERROR", sprintf("schema %y: the strict reference data of the version table %y does "
+                "not have the version row, which it would delete", schema_data.schema.name, vt);
+        }
+
+        validateVersionKey(vw);
+        write_version_row = True;
+
+        if (!schema_data.tables{vt}) {
+            addVersionTable(vt, vc, vw);
+        } else {
+            checkVersionTableDefinition(ds, vt, vc, vw);
+        }
+    }
+
+    #! Checks that the alignment can write the version row into the version table that the schema defines (qore#9426)
+    /** The table must have each column of the version where clause and the version column, and every other column
+        that is \c NOT \c NULL must get a value without one in the row: a \c default_value, an identity column
+        (\c identity), or a column that the table's \c auto_triggers fill (\c created, \c modified or a column of
+        \c sequence_columns).  The driver-specific options of the database's driver are applied to the columns as the
+        alignment applies them.  The check runs when the schema is created, so that a version row that cannot be
+        written is refused before the alignment changes the database.
+
+        @throw SCHEMA-VERSION-ERROR the table has no column of the version where clause or no version column, or
+        another column is \c NOT \c NULL without a default value
+    */
+    private checkVersionTableDefinition(Qore::SQL::AbstractDatasource ds, string vt, string vc, hash<auto> vw) {
+        hash<auto> table = schema_data.tables{vt};
+        list<string> drv = SqlUtil::AbstractSqlUtilBase::getDatasourceDriverOptionKeys(ds);
+
+        # the columns of the table with the options of the driver, as SqlUtil applies them
+        hash<auto> columns = {} + table.columns;
+        if (columns.driver.typeCode() == NT_HASH) {
+            *hash<auto> h = remove columns.driver{SqlUtil::SqlUtilDrivers + drv};
+            foreach string key in (drv) {
+                if (h{key}.typeCode() == NT_HASH) {
+                    columns += h{key};
+                }
+            }
+            if (!columns.driver) {
+                remove columns.driver;
+            }
+        }
+        foreach string name in (keys columns) {
+            if (columns{name}.typeCode() != NT_HASH) {
+                continue;
+            }
+            hash<auto> col = {} + columns{name};
+            foreach string key in (drv) {
+                if (col.driver{key}.typeCode() == NT_HASH) {
+                    col += col.driver{key};
+                }
+            }
+            remove col.driver;
+            columns{name} = col;
+        }
+
+        foreach string col in ((keys vw) + vc) {
+            if (columns{col}.typeCode() != NT_HASH) {
+                throw "SCHEMA-VERSION-ERROR", sprintf("schema %y: the version table %y that the schema defines has no "
+                    "column %y, which the version row needs", schema_data.schema.name, vt, col);
+            }
+        }
+
+        # the columns that the auto triggers of the table fill
+        hash<string, bool> filled;
+        if (table.auto_triggers.created.toBool()) {
+            filled.created = True;
+        }
+        if (table.auto_triggers.modified.toBool()) {
+            filled.modified = True;
+        }
+        map filled{$1} = True, keys table.auto_triggers.sequence_columns;
+
+        foreach hash<auto> i in (columns.pairIterator()) {
+            if (i.value.typeCode() != NT_HASH || vw.hasKey(i.key) || i.key == vc || filled{i.key}) {
+                continue;
+            }
+            if (i.value.notnull.toBool() && !exists i.value.default_value && !i.value.identity.toBool()) {
+                throw "SCHEMA-VERSION-ERROR", sprintf("schema %y: the column %y of the version table %y that the "
+                    "schema defines is NOT NULL and has no default value, so the alignment cannot write the version "
+                    "row; give the column a default value, make it nullable, or give the version row in strict or "
+                    "normal reference data", schema_data.schema.name, i.key, vt);
+            }
+        }
+    }
+
+    #! Require an owner key for generated tables and automatic version writes
+    private validateVersionKey(hash<auto> vw) {
+        # the row of the schema cannot be told from the rows of other schemas without a where clause
+        if (!vw) {
+            throw "SCHEMA-VERSION-ERROR", sprintf("schema %y: the version where clause is empty",
+                schema_data.schema.name);
+        }
+        foreach hash<auto> i in (vw.pairIterator()) {
+            if (i.value.typeCode() != NT_STRING && i.value.typeCode() != NT_INT) {
+                throw "SCHEMA-VERSION-ERROR", sprintf("schema %y: the version where clause has the value %y for "
+                    "column %y; the version row can only be written with string or integer values",
+                    schema_data.schema.name, i.value, i.key);
+            }
+        }
+    }
+
+    #! Adds the version table to the schema: a primary key of the where clause's columns and the version column
+    /** The added table is shared with the other schemas whose version rows it holds: an alignment creates it when it
+        does not exist and never aligns it when it exists, but checks it (see getSharedTablesImpl() and
+        checkSharedTableImpl()).  Its primary key is named <tt>pk_</tt><em>table</em>, shortened to 30 characters
+        with a hash of the table name for a long name (see getVersionKeyName()).
+    */
+    private addVersionTable(string vt, string vc, hash<auto> vw) {
+        generated_version_table = True;
+        hash<auto> columns = map {$1.key: $1.value.typeCode() == NT_INT
+            ? {"qore_type": "integer", "notnull": True}
+            : {"qore_type": "string", "size": 240, "notnull": True}}, vw.pairIterator();
+        columns{vc} = {"qore_type": "string", "size": 80, "notnull": True};
+        schema_data.tables{vt} = {
+            "columns": columns,
+            "primary_key": {"name": DataSchema::getVersionKeyName(vt), "columns": keys vw},
+        };
+    }
+
+    #! Returns the name of the primary key of an added version table: within 30 characters, the same for every schema
+    private static string getVersionKeyName(string vt) {
+        # the identifier limit of Oracle before 12.2
+        int max_len = 30;
+        string name = "pk_" + vt;
+        if (name.length() <= max_len) {
+            return name;
+        }
+        # the prefix of the name and a hash of the full name, so that names with the same prefix differ
+        string suffix = "_" + SHA256(vt).substr(0, 8);
+        return name.substr(0, max_len - suffix.length()) + suffix;
+    }
+
+    #! Returns the version table if it was added to the schema, as it is shared with other schemas (qore#9426)
+    /** @return the name of the added version table, or @ref nothing if the schema defines its version table
+
+        @since Schema 1.13.0
+    */
+    private *hash<string, bool> getSharedTablesImpl() {
+        if (generated_version_table) {
+            return {version_table: True};
+        }
+    }
+
+    #! Checks that the version table in the database, which the schema shares with other schemas, can hold its row
+    /** The alignment does not align the version table that was added to the schema when it exists in the database,
+        as it would drop what the other schemas need in it (qore#9426).  The table must have each column of the
+        version where clause and the version column, and every other \c NOT \c NULL column must have a default value
+        (or be an identity column); the reference data of the schema for the table must give only columns of the
+        table, and the table must have a primary key, unique constraint or unique index of columns of the reference
+        data, which updates the rows.  It is called before the alignment runs any SQL.
+
+        @param name the name of the shared table
+        @param t the table in the database
+
+        @throw SCHEMA-VERSION-ERROR the table in the database cannot hold the version row of the schema; the error
+        names the table and the column; define the version table in the schema, or choose another version table
+
+        @since Schema 1.13.0
+    */
+    private checkSharedTableImpl(string name, AbstractTable t) {
+        if (!generated_version_table || name != version_table) {
+            return;
+        }
+        string vc = getVersionColumnImpl();
+        hash<auto> vw = getVersionWhereImpl();
+        string advice = "define the version table in the schema, or choose another version_table";
+
+        # the columns of the table in the database, by their names in lower case
+        hash<string, AbstractColumn> cols = map {$1.name.lwr(): $1}, t.describe().iterator();
+        foreach string col in ((keys vw) + vc) {
+            if (!cols{col.lwr()}) {
+                throw "SCHEMA-VERSION-ERROR", sprintf("schema %y: the version table %y in the database, which the "
+                    "schema shares with other schemas, has no column %y, which the version row needs; %s",
+                    schema_data.schema.name, name, col, advice);
+            }
+        }
+        hash<string, bool> row_cols = map {$1.lwr(): True}, (keys vw) + vc;
+        foreach AbstractColumn c in (hash_values(cols)) {
+            if (row_cols{c.name.lwr()}) {
+                continue;
+            }
+            if (!c.nullable && !exists c.def_val && !c.identity_driver) {
+                throw "SCHEMA-VERSION-ERROR", sprintf("schema %y: the column %y of the version table %y in the "
+                    "database, which the schema shares with other schemas, is NOT NULL and has no default value, so "
+                    "the version row cannot be written; %s", schema_data.schema.name, c.name, name, advice);
+            }
+        }
+
+        # the reference data of the schema for the table is upserted into it (strict reference data of an added
+        # version table is upserted as normal reference data)
+        foreach string section in (("strict", "normal", "insert_only", "create_only")) {
+            *list<auto> data = schema_data.reference_data{section}{name};
+            if (!data) {
+                continue;
+            }
+            hash<string, bool> data_cols = map {$1.lwr(): True}, data[0];
+            foreach string col in (data[0]) {
+                if (!cols{col.lwr()}) {
+                    throw "SCHEMA-VERSION-ERROR", sprintf("schema %y: the version table %y in the database, which "
+                        "the schema shares with other schemas, has no column %y of the %s reference data of the "
+                        "schema; %s", schema_data.schema.name, name, col, section, advice);
+                }
+            }
+            if (!DataSchema::hasUniqueKey(t, data_cols)) {
+                throw "SCHEMA-VERSION-ERROR", sprintf("schema %y: the version table %y in the database, which the "
+                    "schema shares with other schemas, has no primary key, unique constraint or unique index of the "
+                    "columns of the %s reference data of the schema (%y), which its rows are written with; %s",
+                    schema_data.schema.name, name, section, data[0], advice);
+            }
+        }
+    }
+
+    #! Returns True if the table has a primary key, unique constraint or unique index of the given columns only
+    /** As the upsert of reference data needs it
+    */
+    private static bool hasUniqueKey(AbstractTable t, hash<string, bool> cols) {
+        code covered = bool sub (Columns key_cols) {
+            if (key_cols.empty()) {
+                return False;
+            }
+            foreach string col in (key_cols.keys()) {
+                if (!cols{col.lwr()}) {
+                    return False;
+                }
+            }
+            return True;
+        };
+        if (covered(t.getPrimaryKey())) {
+            return True;
+        }
+        foreach AbstractConstraint c in (t.getConstraints().iterator()) {
+            if (c instanceof AbstractUniqueConstraint && covered(cast<AbstractUniqueConstraint>(c))) {
+                return True;
+            }
+        }
+        foreach AbstractIndex ix in (t.getIndexes().iterator()) {
+            if (ix.unique && covered(ix.columns)) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Writes the version row when the schema's reference data does not give it (qore#9426)
+    /** The row that the version where clause selects is updated, or inserted if there is none; the version table
+        needs no primary key for it
+    */
+    private writeVersionRow(int verbose) {
+        AbstractTable t = (new Table(getDatasource(), version_table)).getTable();
+        hash<auto> set = {version_column: getVersion()};
+        if (!t.update(set, version_where)) {
+            t.insert(version_where + set);
+        }
+        if (verbose > 0) {
+            logpf("version %s recorded in %s.%s", getVersion(), version_table, version_column);
+        }
+    }
+
+    #! Returns True if the reference data of the version table has the row that the version where clause selects
+    private bool hasVersionRow(list<auto> data, hash<auto> vw, string vc, bool seed) {
+        bool found = False;
+        list<auto> header = data[0];
+        hash<string, int> pos;
+        for (int i = 0; i < header.size(); ++i) {
+            pos{header[i]} = i;
+        }
+        foreach string col in (keys vw) {
+            if (!pos.hasKey(col)) {
+                return False;
+            }
+        }
+        for (int i = 1; i < data.size(); ++i) {
+            bool match = True;
+            foreach hash<auto> w in (vw.pairIterator()) {
+                if (data[i][pos{w.key}] != w.value) {
+                    match = False;
+                    break;
+                }
+            }
+            if (match) {
+                if (!seed && (!pos.hasKey(vc) || data[i][pos{vc}] !== getVersionImpl())) {
+                    throw "SCHEMA-VERSION-ERROR", sprintf("schema %y: the version row must specify the target version "
+                        "%y in column %y", schema_data.schema.name, getVersionImpl(), vc);
+                }
+                found = True;
+            }
+        }
+        return found;
+    }
+
+    #! A shared table alone tells us nothing about this owner
+    private bool hasInstalledTable(string table_name) {
+        if (generated_version_table && table_name == version_table) {
+            return exists getSchemaVersion();
+        }
+        return AbstractSchema::hasInstalledTable(table_name);
+    }
+
+    #! Drop only this owner's objects and keep the generated table, even on a forced drop
+    hash getDropDefinition() {
+        hash def = schema;
+        if (generated_version_table) {
+            remove def.tables{version_table};
+        }
+        return def;
+    }
+
+    private finishDrop() {
+        if (generated_version_table) {
+            Table t(getDatasource(), version_table);
+            if (t.checkExistence()) {
+                t.del(version_where);
+            }
+        }
     }
 
     #! Returns the schema name
@@ -242,12 +632,21 @@ public class DataSchema inherits AbstractVersionedSchema {
 
     #! Returns strict reference data with DPQL expressions evaluated
     private *hash<auto> getStrictReferenceDataHashImpl() {
-        return evalReferenceData(schema_data.reference_data.strict);
+        *hash<auto> data = schema_data.reference_data.strict;
+        if (generated_version_table && data{version_table}) {
+            # A strict synchronization would delete other owners. Upsert this entry with normal data.
+            remove data{version_table};
+        }
+        return evalReferenceData(data);
     }
 
     #! Returns normal reference data with DPQL expressions evaluated
     private *hash<auto> getReferenceDataHashImpl() {
-        return evalReferenceData(schema_data.reference_data.normal);
+        *hash<auto> data = schema_data.reference_data.normal;
+        if (generated_version_table && schema_data.reference_data.strict{version_table}) {
+            data{version_table} = schema_data.reference_data.strict{version_table};
+        }
+        return evalReferenceData(data);
     }
 
     #! Returns create-only reference data with DPQL expressions evaluated
@@ -310,6 +709,11 @@ public class DataSchema inherits AbstractVersionedSchema {
         @since Schema 1.9
     */
     private bool checkUpdateSchema(bool force, reference<hash<auto>> initial_schema_info) {
+        # Existing objects with no stored version give no safe starting point for migration.
+        if (schema_data.migrations && !getSchemaVersion()) {
+            throw "SCHEMA-VERSION-ERROR", sprintf("schema %y: unknown migration baseline, restore the verified "
+                "version row before upgrading", getName());
+        }
         bool rv = AbstractVersionedSchema::checkUpdateSchema(force, \initial_schema_info);
         if (rv) {
             addReconciledIndexes();
@@ -415,6 +819,12 @@ public class DataSchema inherits AbstractVersionedSchema {
                 verbose, NOTHING, ddl_change_callback);
             executor.executeMigrations(schema_data.migrations, initial_schema_info.current_version,
                 getVersion(), "post_align", table_cache, initial_schema_info);
+        }
+    }
+
+    private finishAlignment(int verbose) {
+        if (write_version_row) {
+            writeVersionRow(verbose);
         }
     }
 

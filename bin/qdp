@@ -703,8 +703,9 @@ class QdpCmd {
                     printf("    %s\n", opt.value.short_desc);
                 }
                 if (opt.value.allowed_values) {
+                    # quoted and escaped, as a value can have control characters such as a line end (qore#9429)
                     printf("    %s: %s\n", color.dim("values"),
-                        (map $1.value, opt.value.allowed_values).join(", "));
+                        (map sprintf("%y", $1.value), opt.value.allowed_values).join(", "));
                 }
                 if (exists opt.value.default_value) {
                     printf("    %s: %y\n", color.dim("default"), opt.value.default_value);

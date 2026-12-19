@@ -251,6 +251,7 @@ public class DebugCmdLineTest inherits QUnit::Test {
         addTestCase("a command that resumes the current thread while a pause of another thread is shown",
             \goShownPauseTests());
         addTestCase("data breakpoint events", \dataBreakpointEventTests());
+        addTestCase("the exit event of a program run", \exitEventTests());
         set_return_value(main());
     }
 
@@ -1337,6 +1338,27 @@ public class DebugCmdLineTest inherits QUnit::Test {
         dcl.outputLines = ();
         dcl.processCmdLine("help watch");
         assertRegex("data breakpoints", dcl.outputLines.join(""));
+    }
+
+    #! The end of the code of a program run (DebugEventCmd::Exit) is not shown, as text or as JSON (qore#9438)
+    exitEventTests() {
+        hash<auto> ev = {"type": DebugResponseType::Event, "cmd": DebugEventCmd::Exit, "pgmid": 8, "tid": 2,
+            "threadname": "qore/2", "stamp": now_us(), "result": NOTHING};
+        TestDebugCommandLine dcl();
+        assertEq(NOTHING, dcl.formatEvent(ev));
+        dcl.printData(ev);
+        assertEq((), dcl.outputLines);
+        # with a result
+        dcl.printData(ev + {"result": 1});
+        assertEq((), dcl.outputLines);
+        # the events around it are still shown
+        dcl.printData({"type": DebugResponseType::Event, "cmd": DebugEventCmd::Output, "stamp": now_us(),
+            "category": "stdout", "output": "done"});
+        assertEq(("done",), dcl.outputLines);
+
+        TestJsonCommandLine jdcl();
+        jdcl.printData(ev);
+        assertEq((), jdcl.objects);
     }
 
     #! The events of data breakpoints and the stops that they make (qore#5565)

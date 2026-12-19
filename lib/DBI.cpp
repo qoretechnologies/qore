@@ -1733,6 +1733,11 @@ QoreHashNode* parseDatasource(const char* ds, ExceptionSink* xsink) {
             }
         }
     }
+    // the '/' that separates the user name from the password comes before the '@' that ends the credentials; one
+    // after the last '@' is part of the database name, as in a path (qore#9425)
+    if (p && !strrchr(p + 1, '@')) {
+        p = nullptr;
+    }
     if (p) {
         *p = '\0';
         if (*str) {

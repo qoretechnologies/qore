@@ -163,7 +163,7 @@ const hash<string, bool> DpqlDeterministicOperators = {
     structures. It implements a recursive descent parser for the DPQL grammar.
 
     The parser supports:
-    - Comparison operators: ==, !=, <, <=, >, >=
+    - Comparison operators: ==, !=, ===, !==, <, <=, >, >=
     - Logical operators: &&, ||, !
     - Range operators: between X and Y
     - Collection operators: in (val1, val2, ...)
@@ -1241,6 +1241,22 @@ scoped = map DpqlParser::isItemScopedArg(exp, $#), exp.args;
                 skipWhitespace();
                 return <DataProviderExpression>{
                     "exp": DP_SEARCH_OP_NE,
+                    "args": (left, parseAdditiveExpr()),
+                };
+
+            case DPQL_TOK_OP_STRICT_EQ:
+                nextToken();
+                skipWhitespace();
+                return <DataProviderExpression>{
+                    "exp": DP_OP_ABSOLUTE_EQ,
+                    "args": (left, parseAdditiveExpr()),
+                };
+
+            case DPQL_TOK_OP_STRICT_NE:
+                nextToken();
+                skipWhitespace();
+                return <DataProviderExpression>{
+                    "exp": DP_OP_ABSOLUTE_NE,
                     "args": (left, parseAdditiveExpr()),
                 };
 

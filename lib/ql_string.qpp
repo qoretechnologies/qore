@@ -1986,8 +1986,7 @@ string convert_encoding(string str, string encoding) [flags=RET_VALUE_ONLY,NAMED
    const QoreEncoding* enc = QEM.findCreate(encoding);
    // a string in a generic Unicode encoding (ex: "UTF-16", "UTF-32") that starts with a byte order mark is converted
    // to its own encoding too, which resolves the byte order mark (qore#8709)
-   if (enc == str->getEncoding() && (!qore_encoding_private::get(*enc)->isGenericUnicode()
-         || !qore_encoding_private::get(*enc)->startsWithBom(str->c_str(), str->size()))) {
+   if (!qore_string_private::get(*str)->needsEncodingConversion(enc)) {
       // the string is not converted, but it must be valid in its encoding as converted text is
       qore_offset_t off = q_string_invalid_offset(*str);
       if (off >= 0) {
@@ -2855,7 +2854,15 @@ rtrim(\str);
 string column = trunc_str(str, 80, dsp.getOSEncoding());
     @endcode
 
-    @throw ENCODING-CONVERSION-ERROR this exception could be thrown if an explicit @ref character_encoding "character encoding" was given and an error occurs during encoding conversion
+    The result has the encoding of the text that is truncated: a string in a generic Unicode encoding (\c "UTF-16" or
+    \c "UTF-32") that starts with a byte order mark is converted to its own encoding first, also without an
+    \a encoding argument, and a converted text whose first character is a literal \c U+FEFF or \c U+FFFE is tagged
+    with the explicit big-endian encoding (ex: \c "UTF-16BE"), so that the character is not read as a byte order mark
+    (see @ref utf16_byte_order)
+
+    @throw ENCODING-CONVERSION-ERROR an explicit @ref character_encoding "character encoding" was given and an error
+    occurs during encoding conversion, or the string is in a generic Unicode encoding and starts with a byte order
+    mark, and the text after it is not valid (also without an \a encoding argument)
     @throw INVALID-ENCODING the part of the string within the length is not valid in its multi-byte @ref character_encoding "character encoding"
 
     @since %Qore 3.0 a string with an invalid character within the length raises \c INVALID-ENCODING instead of being truncated before it
@@ -2868,6 +2875,9 @@ string trunc_str(softstring str, softint length, *string encoding) [flags=RET_VA
    TempEncodingHelper tmp(str, enc, xsink);
    if (!tmp)
       return QoreValue();
+   // the encoding of the text: a converted text whose first character looks like a byte order mark is tagged with
+   // the explicit big-endian form of a generic Unicode encoding, which the result keeps (qore#8722)
+   const QoreEncoding* tenc = tmp->getEncoding();
 
    // the whole string is within the length
    bool whole = tmp->strlen() <= static_cast<size_t>(length);
@@ -2934,7 +2944,7 @@ string trunc_str(softstring str, softint length, *string encoding) [flags=RET_VA
       if (!size || (size < 0 && whole)) {
          // an invalid character within the length (qore#6604), as for the other string functions (qore#6595)
          xsink->raiseException("INVALID-ENCODING", "trunc_str(): the string is not valid %s: invalid byte sequence "
-            "at byte offset " QLLD, enc->getCode(), sl);
+            "at byte offset " QLLD, tenc->getCode(), sl);
          return QoreValue();
       }
       if (size < 0 || ((sl + size) > length)) {
@@ -2945,7 +2955,7 @@ string trunc_str(softstring str, softint length, *string encoding) [flags=RET_VA
       ++i;
    }
 
-   return new QoreStringNode(tmp->c_str(), sl, enc);
+   return new QoreStringNode(tmp->c_str(), sl, tenc);
 }
 
 //! Returns a new string with a repeated string element and optionally removing trailing characters
@@ -3488,7 +3498,9 @@ flush();
     @endcode
  */
 nothing flush() [dom=TERMINAL_IO] {
-   fflush(stdout);
+   if (!qore_program_output(1, nullptr, 0, xsink)) {
+      fflush(stdout);
+   }
 }
 
 //! tries to parse a string value as a boolean

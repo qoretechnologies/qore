@@ -1218,7 +1218,7 @@ printf("open_parens: %d, close_parens: %d\n", counts.open_parens, counts.close_p
             bool header = !inTable;
             if (header) {
                 if (!css) {
-                    str = "    @htmlonly <style><!-- td.qore { background-color: #5b9409; color: white; } --></style> @endhtmlonly\n";
+                    str = "    @htmlonly <style><!-- td.qore { background-color: #a11b58; color: white; } --></style> @endhtmlonly\n";
                     css = True;
                 }
                 str += "    <table>\n";

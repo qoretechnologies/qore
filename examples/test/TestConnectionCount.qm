@@ -1,0 +1,424 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#! @file TestConnectionCount.qm counts only a test's own connections using stable peer, socket, or connection identity
+
+/*  TestConnectionCount.qm Copyright (C) 2026 Qore Technologies, s.r.o.
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+*/
+
+%modern
+
+module TestConnectionCount {
+    version = "1.0";
+    desc    = "counts only a test's own connections using stable 4-tuple, socket-object, or connection-ID identity";
+    author  = "David Nichols <david@qore.org>";
+    url     = "http://qore.org";
+    license = "MIT";
+}
+
+/** In parallel test runs, another process can occasionally connect to an ephemeral port that this test now owns
+    (qore#9166, qore#9154).  Asserting an unfiltered \c connections.size() or \c handler.getConnectionIds().size()
+    counts such foreign connections alongside the test's own — and can even mask a missing own connection.
+
+    This test-only module provides deterministic primitives with no sleeps and no DNS lookups:
+    - **4-tuple connection-endpoint matching** (\c endpointKey(), \c connectionKey(), \c clientEndpointSet(),
+      \c matchingConnectionKeys(), \c countMatchingConnections()): matches live server-side sockets (or
+      \c HttpAsyncSocketIoController entries with a \c sock member) against normalized
+      \c "peer_addr:peer_port->local_addr:local_port" 4-tuples of the test's own client sockets.
+      IPv4-mapped IPv6 addresses (\c ::ffff:a.b.c.d) normalize to \c a.b.c.d, while \c ::1 and \c 127.0.0.1 remain
+      distinct even on the same port, and distinct listener destinations remain distinct even when two connections
+      reuse the same client local endpoint.
+    - **Exact socket-object matching** (\c matchingSocketKeys(), \c countSocketObjects()): matches entries in a
+      connection map by exact object identity (\c ===).  Unlike peer-endpoint matching, this remains valid
+      **after** the socket is closed, so tests asserting that a closed/rejected socket was removed from a map
+      still detect a closed-but-retained entry.
+    - **Connection-ID filtering** (\c filterOwnIds(), \c countOwnIds(), \c makeToken(), \c TokenHeader): restricts a
+      handler's active \c getConnectionIds() list to the IDs recorded for the test's own clients.
+    - **Peer-verified accept** (\c acceptMatching()): accepts from a listener until the accepted socket's peer
+      endpoint matches a specific connected client socket, closing any unrelated connections accepted first.
+      For opaque HTTP clients, \c rejectForeign() and \c acceptOwn() check ownership by the test process.
+*/
+public namespace TestConnectionCount {
+    #! Request header name used by HTTP/SSE/WebSocket test fixtures to tag their own client connections
+    public const TokenHeader = "X-Test-Conn-Token";
+
+    #! Lowercase form of @ref TokenHeader as stored in HttpServer request header hashes
+    public const TokenHeaderLower = "x-test-conn-token";
+
+    #! Returns a canonical endpoint key for a socket or peer info hash, or \c NOTHING if address or port is invalid
+    /** @param info a hash from @ref Qore::Socket::getSocketInfo() or @ref Qore::Socket::getPeerInfo() (pass
+        \c False to avoid reverse DNS lookups), or \c cx."peer-info"
+
+        @return \c "addr:port" for IPv4 (and IPv4-mapped IPv6 \c ::ffff:a.b.c.d) or \c "[addr]:port" for IPv6,
+        or \c NOTHING when \c address is empty or \c port is missing or \c <= 0
+    */
+    public *string sub endpointKey(hash<auto> info) {
+        *string addr = info.address.typeCode() == NT_STRING ? info.address : NOTHING;
+        *int port = info.port.typeCode() == NT_INT ? info.port : NOTHING;
+        if (!addr.val() || !exists port || port <= 0) {
+            return NOTHING;
+        }
+        addr = addr.lwr();
+        if (addr =~ /^::ffff:[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$/) {
+            addr = addr.substr(7);
+        }
+        if (addr.find(":") >= 0) {
+            return sprintf("[%s]:%d", addr, port);
+        }
+        return sprintf("%s:%d", addr, port);
+    }
+
+    #! Returns a canonical 4-tuple connection key \c "peer->local" (client endpoint -> server endpoint)
+    /** Two TCP connections to different listener destinations can share the same client local endpoint under
+        \c SO_REUSEADDR; pairing the client endpoint with the server destination endpoint disambiguates them.
+
+        @return \c "peer->local", or \c NOTHING if either endpoint is invalid
+    */
+    public *string sub connectionKey(hash<auto> peer_info, hash<auto> local_info) {
+        *string p = endpointKey(peer_info);
+        *string l = endpointKey(local_info);
+        if (!exists p || !exists l) {
+            return NOTHING;
+        }
+        return sprintf("%s->%s", p, l);
+    }
+
+    #! Returns the Socket contained in a connection-map entry (either a Socket itself or \c entry.sock)
+    *Socket sub extractSocket(auto entry) {
+        if (entry instanceof Socket) {
+            return entry;
+        }
+        if (entry.typeCode() == NT_HASH && entry.sock instanceof Socket) {
+            return entry.sock;
+        }
+        return NOTHING;
+    }
+
+    #! Builds a lookup set of canonical 4-tuple connection keys (\c "local->peer") for open connected client sockets
+    /** Closed or unconnected client sockets (or sockets without valid IPv4/IPv6 endpoints) are skipped cleanly.
+        If a test closes a client socket before checking whether its server-side entry is gone, call this
+        function before closing the client and pass the resulting set to @ref matchingConnectionKeys() or
+        @ref countMatchingConnections().
+    */
+    public hash<string, bool> sub clientEndpointSet(list<Socket> clients) {
+        hash<string, bool> rv = {};
+        foreach Socket s in (clients) {
+            try {
+                *string key = connectionKey(s.getSocketInfo(False), s.getPeerInfo(False));
+                if (exists key) {
+                    rv{key} = True;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # a client socket that is closed or unconnected has no live 4-tuple
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the keys in \a connections whose live 4-tuple \c "peer->local" is in \a endpoints
+    /** @param connections a map of connection key to either a @ref Qore::Socket or a hash containing a \c sock
+        @ref Qore::Socket (such as \c HttpAsyncSocketIoController::connections)
+        @param endpoints a canonical 4-tuple lookup set returned by @ref clientEndpointSet()
+
+        Entries whose socket has closed concurrently (so \c getPeerInfo(False) or \c getSocketInfo(False) fails)
+        are skipped because their kernel 4-tuple is no longer queryable.  When asserting that a closed socket is
+        not retained in a map, use @ref matchingSocketKeys() or @ref countSocketObjects() instead.
+    */
+    public list<string> sub matchingConnectionKeys(*hash<string, auto> connections, hash<string, bool> endpoints) {
+        list<string> rv = ();
+        if (!endpoints || !connections) {
+            return rv;
+        }
+        foreach string key in (keys connections) {
+            *Socket sock = extractSocket(connections{key});
+            if (!sock) {
+                continue;
+            }
+            try {
+                *string conn_key = connectionKey(sock.getPeerInfo(False), sock.getSocketInfo(False));
+                if (exists conn_key && endpoints{conn_key}) {
+                    push rv, key;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                # a connection that closed concurrently has no live kernel 4-tuple
+            }
+        }
+        return rv;
+    }
+
+    #! Convenience overload taking a list of open connected client sockets
+    public list<string> sub matchingConnectionKeys(*hash<string, auto> connections, list<Socket> clients) {
+        return matchingConnectionKeys(connections, clientEndpointSet(clients));
+    }
+
+    #! Returns the number of live entries in \a connections whose 4-tuple is in \a endpoints
+    public int sub countMatchingConnections(*hash<string, auto> connections, hash<string, bool> endpoints) {
+        return matchingConnectionKeys(connections, endpoints).size();
+    }
+
+    #! Convenience overload taking a list of open connected client sockets
+    public int sub countMatchingConnections(*hash<string, auto> connections, list<Socket> clients) {
+        return matchingConnectionKeys(connections, clientEndpointSet(clients)).size();
+    }
+
+    #! Unwraps a server-owned socket alias (qore#7338) to its underlying connection Socket; works after close()
+    Socket sub unwrapServerSocket(Socket s) {
+        try {
+            if (s.isServerAlias()) {
+                *Socket orig = s.getServerSocket();
+                if (orig) {
+                    return orig;
+                }
+            }
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        return s;
+    }
+
+    #! Returns the keys in \a connections whose Socket represents the same object (\c ===) as any entry in \a sockets
+    /** Unwraps @ref Qore::Socket::isServerAlias() aliases created by \c HttpAsyncSocketIoController (qore#7338) so
+        a stored alias still matches the original accepted socket.  Works even when the target socket has already
+        been closed, so tests asserting that a closed/rejected socket was not retained in \a connections cannot
+        suffer a false negative from a closed-but-retained entry.
+    */
+    public list<string> sub matchingSocketKeys(*hash<string, auto> connections, list<Socket> sockets) {
+        list<string> rv = ();
+        if (!connections || !sockets) {
+            return rv;
+        }
+        list<Socket> canonical_targets = map unwrapServerSocket($1), sockets;
+        foreach string key in (keys connections) {
+            *Socket sock = extractSocket(connections{key});
+            if (!sock) {
+                continue;
+            }
+            Socket canonical_sock = unwrapServerSocket(sock);
+            foreach Socket target in (canonical_targets) {
+                if (canonical_sock === target) {
+                    push rv, key;
+                    break;
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! Returns the number of entries in \a connections whose Socket is the exact same object (\c ===) as any in \a sockets
+    public int sub countSocketObjects(*hash<string, auto> connections, list<Socket> sockets) {
+        return matchingSocketKeys(connections, sockets).size();
+    }
+
+    #! Accepts from \a listener until the accepted socket's peer 4-tuple matches the connected \a client socket
+    /** Any unrelated connection accepted before \a client is closed and skipped within the remaining deadline \a t.
+        Raises \c TEST-ACCEPT-ERROR if \a client has no valid connected 4-tuple, or \c TEST-ACCEPT-TIMEOUT if \a t
+        expires before \a client's connection is accepted.
+    */
+    public Socket sub acceptMatching(Socket listener, Socket client, timeout t = 10s) {
+        *string expected;
+        try {
+            expected = connectionKey(client.getSocketInfo(False), client.getPeerInfo(False));
+        } catch (hash<ExceptionInfo> ex) {
+            throw "TEST-ACCEPT-ERROR", sprintf("client socket has no connected endpoint: %s: %s", ex.err, ex.desc);
+        }
+        if (!exists expected) {
+            throw "TEST-ACCEPT-ERROR", "client socket has no valid IPv4/IPv6 connected 4-tuple";
+        }
+        return acceptVerified(listener, expected, t);
+    }
+
+    #! Skips unrelated connections within a single timeout for a one-shot IPv4 loopback listener
+    public Socket sub acceptOwn(Socket listener, timeout t) {
+        return acceptVerified(listener, NOTHING, t);
+    }
+
+    Socket sub acceptVerified(Socket listener, *string expected, timeout t) {
+        date deadline = microseconds(clock_get_monotonic_us()) + t;
+        while (True) {
+            date rem = deadline - microseconds(clock_get_monotonic_us());
+            if (rem <= 0us) {
+                throw "TEST-ACCEPT-TIMEOUT", sprintf("timed out waiting to accept connection from %s",
+                    expected ?? "this process");
+            }
+            *Socket s;
+            try {
+                s = listener.accept(rem);
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "SOCKET-TIMEOUT") {
+                    continue;
+                }
+                rethrow;
+            }
+            if (!s) {
+                continue;
+            }
+            if (!exists expected) {
+                if (rejectForeign(s)) {
+                    continue;
+                }
+                return s;
+            }
+            *string got;
+            try {
+                got = connectionKey(s.getPeerInfo(False), s.getSocketInfo(False));
+            } catch (hash<ExceptionInfo> ex) {
+            }
+            if (got == expected) {
+                return s;
+            }
+            try {
+                s.close();
+            } catch (hash<ExceptionInfo> ex) {
+            }
+        }
+    }
+
+    #! Returns only the IDs in \a active_ids that belong to the \a own_ids lookup set
+    public list<string> sub filterOwnIds(*list<string> active_ids, hash<string, bool> own_ids) {
+        if (!active_ids || !own_ids) {
+            return ();
+        }
+        return select active_ids, own_ids{$1};
+    }
+
+    #! Returns only the IDs in \a active_ids that appear in \a own_ids
+    public list<string> sub filterOwnIds(*list<string> active_ids, list<string> own_ids) {
+        if (!active_ids || !own_ids) {
+            return ();
+        }
+        hash<string, bool> set = map {$1: True}, own_ids;
+        return select active_ids, set{$1};
+    }
+
+    #! Returns only \a own_id if it appears in \a active_ids
+    public list<string> sub filterOwnIds(*list<string> active_ids, string own_id) {
+        if (!active_ids) {
+            return ();
+        }
+        return select active_ids, $1 == own_id;
+    }
+
+    #! Returns the number of IDs in \a active_ids that belong to the \a own_ids lookup set
+    public int sub countOwnIds(*list<string> active_ids, hash<string, bool> own_ids) {
+        return filterOwnIds(active_ids, own_ids).size();
+    }
+
+    #! Returns the number of IDs in \a active_ids that appear in \a own_ids
+    public int sub countOwnIds(*list<string> active_ids, list<string> own_ids) {
+        return filterOwnIds(active_ids, own_ids).size();
+    }
+
+    #! Returns 1 if \a own_id appears in \a active_ids, otherwise 0
+    public int sub countOwnIds(*list<string> active_ids, string own_id) {
+        return filterOwnIds(active_ids, own_id).size();
+    }
+
+    #! Returns the IPv4 endpoint as printed by Linux in /proc/net/tcp
+    string sub procEndpoint(hash<auto> info) {
+        # On the supported x86_64 and arm64 Linux hosts the address is little-endian.
+        list<string> a = info.address.split(".");
+        if (a.size() != 4) {
+            throw "TEST-ACCEPT-ERROR", "expected an IPv4 loopback socket";
+        }
+        return sprintf("%02X%02X%02X%02X:%04X", int(a[3]), int(a[2]), int(a[1]), int(a[0]), info.port);
+    }
+
+    #! Closes and rejects an accepted IPv4 TCP socket unless this process owns the client end
+    /** For loopback fixtures whose HTTP client hides its socket and which must identify the peer before
+        reading any data (even before TLS). Use acceptMatching() when the client socket is available.
+        Check the reverse 4-tuple: the server end alone always belongs to this process. The client must
+        stay open through accept. A client closed earlier cannot be attributed and is rejected as well.
+        Use IPv4 on all platforms: Linux checks /proc/self/net/tcp only. Although lsof can also list IPv6
+        on macOS, the fixtures do not rely on that.
+    */
+    public bool sub rejectForeign(Socket accepted) {
+        hash<auto> peer;
+        hash<auto> local;
+        try {
+            peer = accepted.getPeerInfo(False);
+            local = accepted.getSocketInfo(False);
+        } catch () {
+            # Already disconnected.
+            accepted.close();
+            return True;
+        }
+        try {
+            if (ownsClient(peer, local)) {
+                return False;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            # The server often runs in a background thread with no exception channel to the test.
+            # A broken ownership check invalidates the entire fixture. Do not leave the client waiting.
+            try { accepted.close(); } catch () {}
+            stderr.printf("TEST-ACCEPT-ERROR: cannot identify TCP peer: %s: %s\n", ex.err, ex.desc);
+            exit(1);
+        }
+        accepted.close();
+        return True;
+    }
+
+    bool sub ownsClient(hash<auto> peer, hash<auto> local) {
+        if (PlatformOS == "Linux") {
+            string table = ReadOnlyFile::readTextFile("/proc/self/net/tcp");
+            int pos = table.find(procEndpoint(peer) + " " + procEndpoint(local) + " ");
+            if (pos >= 0) {
+                # Starting at local_address: remote, state, queues, timer, retries, uid, timeout, inode.
+                list<string> fields = (map $1, table.substr(pos, table.find("\n", pos) - pos).split(" "), $1 !== "");
+                string target = "socket:[" + fields[8] + "]";
+                foreach string fd in (glob("/proc/self/fd/*") ?? ()) {
+                    try {
+                        if (readlink(fd) == target) {
+                            return True;
+                        }
+                    } catch () {
+                        # A descriptor can disappear after glob().
+                    }
+                }
+            }
+        } else {
+            int rc;
+            string out = backquote(sprintf("lsof -nP -a -p %d -iTCP:%d -Fn 2>/dev/null", getpid(), local.port), \rc);
+            if (rc != 0 && rc != 1) {
+                throw "TEST-ACCEPT-ERROR", sprintf("lsof failed with status %d", rc);
+            }
+            string expected = "n" + connectionKey(peer, local);
+            foreach string line in (out.split("\n")) {
+                if (line == expected) {
+                    return True;
+                }
+            }
+        }
+        return False;
+    }
+
+    #! Reduces unrelated traffic for raw loopback fixtures (always verify the peer as well)
+    /** Linux routes the entire 127/8 block to loopback. Keep the listener off the addresses other tests
+        normally use. Other systems may only have 127.0.0.1 configured (as in RestClientH3ServerRestart).
+    */
+    public string sub loopbackAddress() {
+        if (PlatformOS != "Linux") {
+            return "127.0.0.1";
+        }
+        return sprintf("127.%d.%d.%d", 1 + rand() % 254, rand() % 256, 1 + rand() % 254);
+    }
+
+    #! Generates a per-test opaque ASCII token for tagging HTTP/SSE/WebSocket requests via @ref TokenHeader
+    public string sub makeToken() {
+        return sprintf("%d-%s", getpid(), get_random_bytes(16).toHex());
+    }
+}

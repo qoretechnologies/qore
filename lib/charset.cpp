@@ -118,7 +118,12 @@ QoreEncoding::~QoreEncoding() {
 }
 
 size_t QoreEncoding::getLength(const char* p, const char* end, bool& invalid) const {
-    return priv->flength ? priv->flength(p, end, invalid) : strlen(p);
+    if (priv->flength) {
+        return priv->flength(p, end, invalid);
+    }
+    // a single-byte encoding has no invalid byte sequences: the flag is always set (qore#8917)
+    invalid = false;
+    return strlen(p);
 }
 
 size_t QoreEncoding::getLength(const char* p, const char* end, ExceptionSink* xsink) const {
@@ -135,7 +140,12 @@ size_t QoreEncoding::getLength(const char* p, const char* end, ExceptionSink* xs
 }
 
 size_t QoreEncoding::getByteLen(const char* p, const char* end, size_t c, bool& invalid) const {
-    return priv->fend ? priv->fend(p, end, c, invalid) : c;
+    if (priv->fend) {
+        return priv->fend(p, end, c, invalid);
+    }
+    // a single-byte encoding has no invalid byte sequences: the flag is always set (qore#8917)
+    invalid = false;
+    return c;
 }
 
 size_t QoreEncoding::getByteLen(const char* p, const char* end, size_t c, ExceptionSink* xsink) const {
@@ -157,7 +167,12 @@ size_t QoreEncoding::getByteLen(const char* p, const char* end, size_t c, Except
 }
 
 size_t QoreEncoding::getCharPos(const char* p, const char* end, bool& invalid) const {
-    return priv->fpos ? priv->fpos(p, end, invalid) : end - p;
+    if (priv->fpos) {
+        return priv->fpos(p, end, invalid);
+    }
+    // a single-byte encoding has no invalid byte sequences: the flag is always set (qore#8917)
+    invalid = false;
+    return end - p;
 }
 
 size_t QoreEncoding::getCharPos(const char* p, const char* end, ExceptionSink* xsink) const {

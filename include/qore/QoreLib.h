@@ -237,6 +237,13 @@ typedef std::vector<int> sig_vec_t;
 */
 #define _QORE_HAS_QCF_CONDITIONAL_ACCESS 1
 
+//! QoreClass::setVariantCallableObjectCheck() is available
+/** The check of a variant with QCF_CONDITIONAL_ACCESS can get the object that the call is made for (qore#8566)
+
+    @since %Qore 3.0
+*/
+#define _QORE_HAS_VARIANT_CALLABLE_OBJECT_CHECK 1
+
 // composite flags
 
 //! the call yields a value and has no side effects the caller need care about; discarding the result is almost certainly an error
@@ -1307,7 +1314,12 @@ DLLEXPORT bool q_libqore_initalized();
 DLLEXPORT bool q_libqore_shutdown();
 
 //! returns true if the Qore library is exiting without a shutdown
-/** @since %Qore 0.9.5
+/** A thread of another runtime that has registered with q_register_foreign_thread() can rely on this check only as a
+    hint: exit() sets the flag when it begins, with the same lock that refuses registrations until it has decided how
+    to end the process, and it counts a thread that registered before then, in which case it ends the process with
+    \c _Exit(), runs no static destructors, and accepts registrations again; otherwise they stay refused (qore#8294)
+
+    @since %Qore 0.9.5
  */
 DLLEXPORT bool q_libqore_exiting();
 
