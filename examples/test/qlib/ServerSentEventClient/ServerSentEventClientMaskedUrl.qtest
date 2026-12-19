@@ -176,6 +176,23 @@ public class ServerSentEventClientMaskedUrlTest inherits QUnit::Test {
                 CapturingLoggerAppender cap();
                 Logger logger("sse-err-" + label + "-" + target.name, LoggerLevel::getLevelDebug());
                 logger.addAppender(cap);
+                if (label == "tab") {
+                    # Control characters (tab) in userinfo are rejected by parse_url() (qore#9545)
+                    try {
+                        new ServerSentEventClient({
+                            "url": sprintf("sse://user:%s@127.0.0.1:%d%s", pw, target.port, target.path),
+                            "logger": logger,
+                        });
+                        fail(sprintf("expected PARSE-URL-ERROR for %s (%s)", target.name, label));
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("PARSE-URL-ERROR", ex.err);
+                        assertEq(-1, ex.desc.find(Secret),
+                            sprintf("SSE %s exception must not leak password (%s)", target.name, label));
+                        assertEq(-1, ex.desc.find(basic),
+                            sprintf("SSE %s exception must not leak basic auth (%s)", target.name, label));
+                    }
+                    continue;
+                }
                 ServerSentEventClient sse({
                     "url": sprintf("sse://user:%s@127.0.0.1:%d%s", pw, target.port, target.path),
                     "logger": logger,
@@ -219,9 +236,12 @@ public class ServerSentEventClientMaskedUrlTest inherits QUnit::Test {
             });
             try {
                 sse.connect();
-                fail(sprintf("expected 404 after redirect %s", rpath));
+                fail(sprintf("expected error after redirect %s", rpath));
             } catch (hash<ExceptionInfo> ex) {
-                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err);
+                # /redir-tab carries a control character in Location userinfo and is refused as an invalid redirect
+                # target (qore#9082, qore#9545)
+                string expected_err = rpath == "/redir-tab" ? "HTTP-CLIENT-REDIRECT-ERROR" : "HTTP-CLIENT-RECEIVE-ERROR";
+                assertEq(expected_err, ex.err);
                 assertEq(-1, ex.desc.find(Secret),
                     sprintf("SSE redirect %s exception must not leak password", rpath));
             }

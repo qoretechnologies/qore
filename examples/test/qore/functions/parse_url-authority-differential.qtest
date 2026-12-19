@@ -148,6 +148,8 @@ class ParseUrlAuthorityDifferentialTest inherits QUnit::Test {
             \refusedUserinfoTest());
         addTestCase("parse_url/parseURL refuse backslash and control chars in host",
             \refusedHostTest());
+        addTestCase("parse_url with QURL_DECODE refuses percent-decoded backslash and control chars in host",
+            \decodedHostRefusalTest());
         addTestCase("refused URLs never leak secrets in errors or get_masked_url",
             \secretMaskingTest());
         addTestCase("HTTPClient, FtpClient and HttpClientConnectionManager refuse authority differentials",
@@ -193,6 +195,38 @@ class ParseUrlAuthorityDifferentialTest inherits QUnit::Test {
             assertEq("PARSE-URL-ERROR", ex2.err, "parse_url(url, QURL_DECODE) refused: " + url);
             assertNothing(parseURL(url), "parseURL() returns NOTHING: " + url);
         }
+    }
+
+    decodedHostRefusalTest() {
+        string secret = "s3kr1t-" + get_random_string(10);
+        list<string> decoded_host_urls = (
+            "https://good.example%5Cevil/",
+            "https://good.example%5cevil/path",
+            "https://good.example%0d%0aX/",
+            "https://good.example%09X/",
+            "https://good.example%0aX/",
+            "https://good.example%7fX/",
+            "https://u:" + secret + "@good.example%5Cevil/p",
+            "https://u:" + secret + "@good.example%0d%0aX/p",
+            "good.example%5Cevil:8080/p",
+        );
+        foreach string url in (decoded_host_urls) {
+            foreach int opt in ((QURL_DECODE, QURL_DECODE_PATH)) {
+                *hash<ExceptionInfo> ex = getException(\parse_url(), (url, opt));
+                assertEq("PARSE-URL-ERROR", ex.err, sprintf("parse_url(%y, %d) refused", url, opt));
+                assertEq(-1, ex.desc.find(secret), "decoded host refusal error does not leak secret");
+                assertEq(-1, ex.desc.find("good.example"), "decoded host refusal error does not leak host text");
+            }
+        }
+        # Positive controls under QURL_DECODE: percent-encoded userinfo, UTF-8 host, socket=, file:// host preserved
+        assertEq({"protocol": "https", "username": "u\\x", "password": "p\\y", "host": "good.example", "path": "/p"},
+            parse_url("https://u%5Cx:p%5Cy@good.example/p", QURL_DECODE));
+        assertEq({"protocol": "https", "host": "münchen.example", "path": "/"},
+            parse_url("https://m%C3%BCnchen.example/", QURL_DECODE));
+        assertEq({"protocol": "http", "host": "/tmp/foo.sock", "path": "/p"},
+            parse_url("http://socket=%2Ftmp%2Ffoo.sock/p", QURL_DECODE));
+        assertEq({"protocol": "file", "host": "myhost\\share", "path": "/p"},
+            parse_url("file://myhost%5Cshare/p", QURL_DECODE));
     }
 
     secretMaskingTest() {

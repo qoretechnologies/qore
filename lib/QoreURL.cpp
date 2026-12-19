@@ -425,6 +425,19 @@ private:
                 }
                 return;
             }
+            // percent-decoding a host can reintroduce a backslash or ASCII control character (ex: "%5C", "%0D%0A");
+            // apply the same non-file, non-socket host check after decoding while keeping decoded userinfo allowed
+            // (qore#9545)
+            if (host && !socket_host && !ip_literal_host
+                    && ((protocol && qore_ascii_strcasecmp(protocol->c_str(), "file"))
+                        || username || password || port_given)
+                    && q_url_has_invalid_authority_char(host->c_str(), host->size())) {
+                if (xsink) {
+                    xsink->raiseException("PARSE-URL-ERROR", "URL %s", q_url_invalid_host_text);
+                }
+                invalidate();
+                return;
+            }
         }
 
         // a decoded "socket=" host that is an IPv6 address must have a zone that a URL can carry, as a host that the

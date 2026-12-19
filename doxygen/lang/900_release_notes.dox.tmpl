@@ -90,6 +90,12 @@
     @endparblock
 
     @subsection qore_3_0_0_compatibility Changes That Can Affect Backwards-Compatibility
+    @par URL Parsers Refuse Raw Backslashes and Control Characters in Authority
+    @ref Qore::parse_url() "parse_url()", @ref Qore::HTTPClient "HTTPClient", and
+    @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" now refuse raw backslashes and ASCII
+    control characters in user information (ex: \c DOMAIN\\user:pass@host — percent-encode as \c "%5C") and non-\c file
+    hosts, including decoded hosts under @ref Qore::QURL_DECODE "QURL_DECODE" (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>).
+
     @par AbstractConnection::post_processing Removed
     The public static member \c AbstractConnection::post_processing of the ConnectionProvider module, which any code
     could set, also sandboxed code, was removed; set the default post-processing code of connections with
@@ -4614,11 +4620,6 @@
     - @ref zohoinvoicerestclientintro "ZohoInvoiceRestClient": REST client for the Zoho Invoice API
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
-
-    - @ref Qore::parse_url() "parse_url()" and @ref Qore::HTTPClient "HTTPClient" /
-      @ref HttpClientIo::HttpClientConnectionManager "HttpClientConnectionManager" now refuse raw backslashes and
-      ASCII control characters in URL user information and non-\c file hosts to prevent authority differentials with
-      other URL parsers (<a href="https://github.com/qoretechnologies/qore/issues/9545">issue 9545</a>)
 
     - HTTP redirect handling in @ref Qore::HTTPClient "HTTPClient" and @ref HttpUtil::HttpRedirectFollower
       "HttpRedirectFollower" now refuses redirect targets whose authority contains invalid user-information characters
