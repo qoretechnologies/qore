@@ -1,9 +1,11 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof before handling client connections
 
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires QoreRagTypes
@@ -137,6 +139,9 @@ class LlamaProxyRecorder {
                 if (stopping || !c) {
                     return;
                 }
+            }
+            if (TestConnectionCount::rejectForeign(c)) {
+                continue;
             }
             try {
                 hash<auto> h = c.readHTTPHeader(30s);

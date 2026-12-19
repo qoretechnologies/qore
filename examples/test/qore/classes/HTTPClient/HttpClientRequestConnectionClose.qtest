@@ -15,6 +15,7 @@
 
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires Logger
 %requires HttpServerUtil
@@ -77,7 +78,7 @@ class HttpClientRequestConnectionCloseTest inherits QUnit::Test {
             completed.push(result);
         }
         try {
-            first = listener.accept(Timeout);
+            first = TestConnectionCount::acceptOwn(listener, Timeout);
             if (!first) {
                 throw "TEST-TIMEOUT", "the first HTTP connection was not established";
             }
@@ -102,7 +103,7 @@ class HttpClientRequestConnectionCloseTest inherits QUnit::Test {
                 return;
             }
             first.close();
-            second = listener.accept(Timeout);
+            second = TestConnectionCount::acceptOwn(listener, Timeout);
             if (!second) {
                 throw "TEST-TIMEOUT", "the second HTTP connection was not established";
             }

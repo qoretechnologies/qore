@@ -34097,6 +34097,63 @@ static QoreValue f_dbg_force_ssl_error_ssl(const QoreListNode* params, RuntimeCo
     return QoreValue();
 }
 
+//! Debug-only: the next accept() of a listening socket fails with the given error
+/** The accept() fails before it takes a connection from the queue, so a connection waiting in the queue stays there,
+    and the error is handled as an error that accept() returned; tests use it to check how a listener handles accept()
+    errors, such as \c ECONNABORTED for a queued connection that its peer reset (qore#9470).  The error must be
+    positive.  DEBUG builds only.
+*/
+static QoreValue f_dbg_force_accept_error(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreSocketObject> sock(obj
+        ? reinterpret_cast<QoreSocketObject*>(const_cast<QoreObject*>(obj)->getReferencedPrivateData(CID_SOCKET,
+            xsink))
+        : nullptr, xsink);
+    if (*xsink || !sock) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_force_accept_error() requires a Socket argument");
+        }
+        return QoreValue();
+    }
+    int64 err = get_param_value(params, 1).getAsBigInt();
+    if (err <= 0 || err > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_force_accept_error() requires a positive error number; got "
+            QLLD, err);
+        return QoreValue();
+    }
+    qore_socket_object_private(sock).dbgForceAcceptError(static_cast<int>(err));
+    return QoreValue();
+}
+
+//! Debug-only: the setup of the next connections that HTTP accept operations accept from a listening socket fails
+/** dbg_force_accept_setup_error(listener, count): for each of the next \a count connections accepted from
+    \a listener by an HTTP accept operation (HttpAcceptPollOperationBase), the operation fails with
+    SOCKET-SETSOCKOPT-ERROR after it took the connection from the queue, as when the peer reset the connection right
+    after it was accepted; tests use it to check that such a failure is not counted as an error of the listener
+    (qore#9470).  0 disarms it; \a count must not be negative.  DEBUG builds only.
+*/
+static QoreValue f_dbg_force_accept_setup_error(const QoreListNode* params, RuntimeConfig& rc, ExceptionSink* xsink) {
+    const QoreObject* obj = get_param_value(params, 0).get<const QoreObject>();
+    ReferenceHolder<QoreSocketObject> sock(obj
+        ? reinterpret_cast<QoreSocketObject*>(const_cast<QoreObject*>(obj)->getReferencedPrivateData(CID_SOCKET,
+            xsink))
+        : nullptr, xsink);
+    if (*xsink || !sock) {
+        if (!*xsink) {
+            xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_force_accept_setup_error() requires a Socket argument");
+        }
+        return QoreValue();
+    }
+    int64 count = get_param_value(params, 1).getAsBigInt();
+    if (count < 0 || count > INT_MAX) {
+        xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_force_accept_setup_error() requires a count from 0 to %d; "
+            "got " QLLD, INT_MAX, count);
+        return QoreValue();
+    }
+    qore_socket_object_private(sock).dbgForceAcceptSetupError(static_cast<int>(count));
+    return QoreValue();
+}
+
 //! Debug-only: the next TLS read of a socket fails with SSL_ERROR_SSL and an empty OpenSSL error queue
 /** That is how OpenSSL 4.0 refuses an operation on a TLS connection that an earlier fatal error ended (qore#8477);
     the read must raise SOCKET-SSL-ERROR and close the socket.  DEBUG builds only.
@@ -62350,6 +62407,12 @@ void init_debug_functions(QoreNamespace& qns) {
         QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_tcp_peer_window", f_dbg_tcp_peer_window, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         bigIntTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
+    qns.addBuiltinVariant("dbg_force_accept_error", f_dbg_force_accept_error, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
+        nothingTypeInfo, 2, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock", bigIntTypeInfo, QORE_PARAM_NO_ARG,
+        "err");
+    qns.addBuiltinVariant("dbg_force_accept_setup_error", f_dbg_force_accept_setup_error, QCF_NO_FLAGS,
+        QDOM_DEBUG_HOOK, nothingTypeInfo, 2, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "listener", bigIntTypeInfo,
+        QORE_PARAM_NO_ARG, "count");
     qns.addBuiltinVariant("dbg_force_ssl_error_ssl", f_dbg_force_ssl_error_ssl, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,
         nothingTypeInfo, 1, QC_SOCKET->getTypeInfo(), QORE_PARAM_NO_ARG, "sock");
     qns.addBuiltinVariant("dbg_force_ssl_read_refused", f_dbg_force_ssl_read_refused, QCF_NO_FLAGS, QDOM_DEBUG_HOOK,

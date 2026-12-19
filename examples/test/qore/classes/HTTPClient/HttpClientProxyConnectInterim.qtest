@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof at the test proxy
 # Copyright 2026 Qore Technologies, s.r.o.
 
 # The interim (1xx other than 101) responses of a proxy to CONNECT are skipped, and the proxy's final response
@@ -20,6 +21,7 @@
 %requires HttpServer
 %requires HttpClientIo
 
+%requires ../../../TestConnectionCount.qm
 %include ../TestConnectProxy.qc
 
 %exec-class HttpClientProxyConnectInterimTest

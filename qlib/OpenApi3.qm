@@ -41,7 +41,7 @@
 %requires(reexport) HttpServerUtil >= 0.3.12
 %requires(reexport) RestSchemaValidator >= 2.7
 %requires(reexport) FileLocationHandler
-%requires(reexport) DataProvider >= 3.23
+%requires(reexport) DataProvider >= 3.24
 
 %allow-weak-references
 # a schema object holds the type it caches as a union alternative through an opaque reference while its document

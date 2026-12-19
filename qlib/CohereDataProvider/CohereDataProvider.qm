@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.23
+%requires(reexport) DataProvider >= 3.24
 %requires(reexport) CohereRestClient
 %requires RestClientIo
 %requires RestSchemaActions
@@ -146,7 +146,7 @@ module CohereDataProvider {
     - the actions of the module are registered in one list with
       @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
       so that the types that they share are published together, in one publication walk; the module requires
-      DataProvider 3.23 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+      DataProvider 3.24 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection coheredataproviderv1_1 CohereDataProvider v1.1
     - initial release

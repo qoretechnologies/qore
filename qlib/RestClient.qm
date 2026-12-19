@@ -54,7 +54,7 @@
 %requires json
 
 module RestClient {
-    version = "2.11";
+    version = "2.12";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -341,11 +341,15 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 /** @page restclientrelnotes Release Notes
 
 
-    @section restclientv2_11 RestClient v2.11
+    @section restclientv2_12 RestClient v2.12
     - a client no longer sets its base path (the \c swagger_base_path option) or its logger in its schema validator,
       which can be shared or published and immutable: the validator uses them in the client's view of it (see
       @ref RestClient::RestClient::runInValidatorView() "RestClient::runInValidatorView()";
       <a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+
+    @section restclientv2_11 RestClient v2.11
+    - the \c oauth2_token_args connection option is declared sensitive, as the arguments of a token request can carry
+      a credential (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
 
     @section restclientv2_10 RestClient v2.10
     - a REST connection takes the \c ssl_ca_cert_data option, CA certificates in PEM or DER format that its clients
@@ -3547,7 +3551,7 @@ RestClient rest({"url": "http://localhost:8001/rest"});
 
         @return the value that \a code returns
 
-        @since RestClient 2.11
+        @since RestClient 2.12
     */
     auto runInValidatorView(code code) {
         if (!exists validator) {
@@ -8203,6 +8207,8 @@ public class AbstractRestConnection inherits ConnectionProvider::HttpBasedConnec
                     "desc": "Optional extra arguments for token refresh requests; if this option is set as well as "
                         "`oauth2_alt_token_url`, then the `oauth2_token_url` value will be added to this as well "
                         "when the request is made to the `oauth2_alt_token_url`",
+                    # the arguments of a token request can carry a credential, such as a client assertion (qore#9297)
+                    "sensitive": True,
                 },
                 "oauth2_token_auth_secret_only": <ConnectionOptionInfo>{
                     "display_name": "OAuth2 token auth client secret only?",

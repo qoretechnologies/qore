@@ -34,6 +34,7 @@
 %no-child-restrictions
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Logger
 %requires HttpServerUtil
@@ -183,7 +184,7 @@ class HeldTlsServer {
         for (int i = 0; i < conns; ++i) {
             Socket s;
             try {
-                s = listener.accept(HangGuard);
+                s = TestConnectionCount::acceptOwn(listener, HangGuard);
             } catch (hash<ExceptionInfo> ex) {
                 return;
             }
@@ -211,6 +212,8 @@ class HeldTlsServer {
 #! answers the request of its second connection with 200, recording its header fields
 class RetryServer {
     public {
+        #! The callback must keep the first client open until the server can identify its socket
+        Counter verified(1);
         int port;
         #! the header fields of each request, or the error of the server
         Queue requests();
@@ -242,7 +245,10 @@ class RetryServer {
         for (int i = 1; i <= 2; ++i) {
             Socket s;
             try {
-                s = listener.accept(HangGuard);
+                s = TestConnectionCount::acceptOwn(listener, HangGuard);
+                if (i == 1) {
+                    verified.dec();
+                }
             } catch (hash<ExceptionInfo> ex) {
                 requests.push(ex.err);
                 return;
@@ -271,6 +277,8 @@ class RetryServer {
 #! A plain server on a raw socket that accepts one connection and records what it receives on it until it is closed
 class OneConnectionServer {
     public {
+        #! The callback must keep the first client open until the server can identify its socket
+        Counter verified(1);
         int port;
         #! what the connection received, or the error of the server
         Queue received();
@@ -301,7 +309,8 @@ class OneConnectionServer {
         on_exit done.dec();
         Socket s;
         try {
-            s = listener.accept(HangGuard);
+            s = TestConnectionCount::acceptOwn(listener, HangGuard);
+            verified.dec();
         } catch (hash<ExceptionInfo> ex) {
             received.push(ex.err);
             return;
@@ -508,6 +517,9 @@ class HttpClientIoConnectionReadyTest inherits QUnit::Test {
                 # the connection of the first attempt is closed after the callback: the request cannot be sent on it,
                 # and the attempt is retried on a new connection
                 if (streams.size() == 1) {
+                    if (srv.verified.waitForZero(HangGuard)) {
+                        throw "TEST-ACCEPT-TIMEOUT", "server did not verify the connection";
+                    }
                     stream.getConnection().close();
                 }
                 return {"x-app": "from-ready", "X-Attempt": streams.size()};
@@ -537,6 +549,9 @@ class HttpClientIoConnectionReadyTest inherits QUnit::Test {
                 *hash<auto> sub (HttpClientStreamHandle stream) {
                     ++calls;
                     id = stream.getConnection().getConnectionId();
+                    if (srv.verified.waitForZero(HangGuard)) {
+                        throw "TEST-ACCEPT-TIMEOUT", "server did not verify the connection";
+                    }
                     throw "TEST-READY-ERROR", "the callback failed", {"n": calls};
                 });
             fail("acquireAndStartStreaming() succeeded with a callback that fails");

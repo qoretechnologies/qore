@@ -43,7 +43,7 @@ module QoreModelRegistry {
     # initOnnxTool()), and binds ONNX device outputs behind explicit SandboxManager::isUncontrolledApiAllowed()
     # and isLentToRestricted(DOM_UNCONTROLLED_API | UNCONTROLLED_API_RESTRICTION_DOMAINS) checks
     domains = "PROCESS_CONTROL,UNCONTROLLED_API,DATABASE";
-    version = "1.1.0";
+    version = "1.2.0";
     desc = "user module providing an ML model registry with pluggable storage backends for versioning, tagging, and deployment management";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -373,6 +373,11 @@ reg.loadExecutable("torch-source", vid);
     @endcode
 */
 /** @page qoremodelregistryreleasenotes QoreModelRegistry Module Release Notes
+
+    @section qoremodelregistry_1_2 QoreModelRegistry Module Version 1.2
+    - the \c datasource option of the model registry data provider is declared sensitive, as a connection string
+      holds the password of the database (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue
+      9297</a>)
 
     @section qoremodelregistry_1_1 QoreModelRegistry Module Version 1.1
     - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database

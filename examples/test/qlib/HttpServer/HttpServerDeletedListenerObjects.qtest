@@ -428,7 +428,11 @@ class HttpServerDeletedListenerObjectsTest inherits QUnit::Test {
             True, "1.1", False);
         Socket client();
         client.connect("127.0.0.1:" + ls.getSocketInfo().port);
-        op.continuePoll();
+        # connect() can return before the connection is in the listener's queue (macOS hands loopback packets to
+        # the listening side asynchronously), so the accept waits for its socket event until it takes the connection
+        for (*hash<SocketPollInfo> info = op.continuePoll(); info; info = op.continuePoll()) {
+            assertTrue(Socket::poll((info,), 60s).size() > 0, "the accept has a socket event");
+        }
         assertTrue(op.goalReached(), "the local connection was accepted");
         Socket accepted = op.getOutput().sock;
 

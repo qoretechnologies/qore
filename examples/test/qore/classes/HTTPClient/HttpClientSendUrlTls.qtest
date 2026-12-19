@@ -15,6 +15,7 @@
 %requires HttpServer
 %requires ../../../ServiceTlsTestPki.qm
 
+%requires ../../../TestConnectionCount.qm
 %include ../TestConnectProxy.qc
 
 %exec-class HttpClientSendUrlTlsTest

@@ -1,0 +1,154 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-exec-mode: children - its checks run in child processes that set their own execution modes
+
+%modern
+%no-child-restrictions
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+%requires ../ExecModeHarness.qm
+%requires ../TestInterpreter.qm
+%requires FsUtil
+
+# A ternary with a branch of a native int out of the 48-bit range, assigned to a member: the code generator boxes
+# the branch's value into a node for the Phi of the ternary, and the Phi's cleanup slot took no reference of it, so
+# the assignment, which takes the Phi's value over from its slot, gave the member a reference that the boxing's own
+# cleanup released at the end of the method: the member was left with a freed node (qore#9500).  The member's value
+# is read after other allocations, which take the freed memory, so the use after free shows as a wrong value also
+# where it does not crash.
+
+# the test's files are in a temporary directory of its own, which is removed also when a check fails, as exit()
+# runs no destructors (qore#7817)
+TmpDir tmp("qore-aot-ternary-member-boxed-int-");
+
+sub test_exit(int rc) {
+    remove_tree(tmp.path);
+    exit(rc);
+}
+
+#! runs a qcc executable and returns its output (qore#7805)
+/** @return the output on stdout followed by the output on stderr, apart from the module loader's
+    warnings and the native compilation trace, which are not output of the program (see
+    ExecModeHarness::run_command())
+*/
+string sub run_executable(string cmd) {
+    return ExecModeHarness::run_command(cmd).out;
+}
+
+string qore_bin = TestInterpreter::qore_interpreter();
+string libqore_dir = ENV.QORE_LIBDIR ?? dirname(qore_bin);
+*string qcc_bin = TestInterpreter::qcc_compiler();
+
+string root = tmp.path + "/ternary-member";
+mkdir(root);
+string source_path = root + "/case.qr";
+string source = "%modern
+
+class Timer {
+    private {
+        int deadline = 0;
+        float fdeadline = 0.0;
+        auto any;
+    }
+
+    # the forms of the ternary that the member gets: a big int from a call, a big int from arithmetic on the
+    # argument, a float, and a member without a type
+    setFromCall(int t) {
+        deadline = t ? base() + t * 1000 : 0;
+    }
+
+    setFromArg(int t) {
+        deadline = t ? 1000000000000000 + t * 1000 : 0;
+    }
+
+    setFloat(int t) {
+        fdeadline = t ? base() * 1.5 + t : 0.0;
+    }
+
+    setAny(int t) {
+        any = t ? base() + t : 0;
+    }
+
+    int get() {
+        return deadline;
+    }
+
+    float getFloat() {
+        return fdeadline;
+    }
+
+    auto getAny() {
+        return any;
+    }
+
+    # a value out of the 48-bit range of an inline int, which the code generator boxes into a node
+    static int base() {
+        return 1000000000000000;
+    }
+}
+
+Timer timer();
+int bad = 0;
+for (int i = 1; i <= 2000; ++i) {
+    timer.setFromCall(i);
+    # allocations of the size of the freed node take its memory
+    list<string> churn = map sprintf(\"%d-%d\", i, $1), xrange(8);
+    if (timer.get() != 1000000000000000 + i * 1000) {
+        ++bad;
+    }
+    timer.setFromArg(i);
+    churn = map sprintf(\"%d-%d\", i, $1), xrange(8);
+    if (timer.get() != 1000000000000000 + i * 1000) {
+        ++bad;
+    }
+    timer.setFloat(i);
+    churn = map sprintf(\"%d-%d\", i, $1), xrange(8);
+    if (timer.getFloat() != 1000000000000000 * 1.5 + i) {
+        ++bad;
+    }
+    timer.setAny(i);
+    churn = map sprintf(\"%d-%d\", i, $1), xrange(8);
+    if (timer.getAny() != 1000000000000000 + i) {
+        ++bad;
+    }
+}
+# the other branch: an inline int
+timer.setFromCall(0);
+timer.setAny(0);
+printf(\"%d %d %d %d\\n\", bad, timer.get(), timer.getAny(), int(timer.getFloat()));
+";
+
+File file();
+file.open2(source_path, O_WRONLY | O_CREAT | O_TRUNC);
+file.write(source);
+file.close();
+
+string expected = "0 0 0 1500000000002000\n";
+
+foreach string mode in (("ast", "ir", "tiered", "jit")) {
+    string actual = ExecModeHarness::run(sprintf("LD_LIBRARY_PATH=%s %s -b --exec-mode=%s %s", libqore_dir,
+        qore_bin, mode, source_path));
+    if (actual != expected) {
+        printf("mismatch in %s\nexpected:\n%sactual:\n%s", mode, expected, actual);
+        test_exit(2);
+    }
+}
+
+if (!qcc_bin) {
+    printf("SKIP: qcc is unavailable for the selected interpreter %s\n", qore_bin);
+    return 0;
+}
+
+# the script as an executable, and the class in a module that a script uses
+string exe = root + "/case";
+string compile_out = backquote(sprintf("LD_LIBRARY_PATH=%s %s -O3 -o %s %s 2>&1", libqore_dir, qcc_bin, exe,
+    source_path));
+if (!is_file(exe)) {
+    printf("AOT compile failed:\n%s", compile_out);
+    test_exit(2);
+}
+string actual = run_executable(sprintf("LD_LIBRARY_PATH=%s %s", libqore_dir, exe));
+if (actual != expected) {
+    printf("AOT executable mismatch\nexpected:\n%sactual:\n%s", expected, actual);
+    test_exit(2);
+}
+printf("OK\n");

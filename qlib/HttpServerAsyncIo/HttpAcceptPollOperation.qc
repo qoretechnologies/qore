@@ -84,10 +84,12 @@ public class HttpAcceptPollOperation inherits HttpAcceptPollOperationBase {
         @param ssl_accept_all_certs if True, accept all client certificates including self-signed ones
         @param http_version HTTP version mode: "auto" (default), "1.0", "1.1", "2.0", or "h2c"
                            - "h2c" enables HTTP/2 cleartext (prior knowledge) on non-SSL connections
-        @param do_ssl_handshake if False, defer SSL handshake to the caller. When deferred, the caller
-               must complete the handshake using Socket::upgradeServerToSSL() poll operation before
-               proceeding with HTTP communication. This allows the EventLoop to handle the SSL handshake
-               with proper socket monitoring.
+        @param do_ssl_handshake if False, defer SSL handshake to the caller. When deferred, the operation accepts the
+               TCP connection only, also when \a listener has a certificate (which otherwise makes the accept run
+               the handshake), and the caller must complete the handshake with the poll operation from
+               @ref Qore::Socket::startPollUpgradeServerToSSL() "Socket::startPollUpgradeServerToSSL()" before
+               proceeding with HTTP communication.  This allows the caller to give each handshake a deadline of its
+               own, so that a peer that does not complete its handshake does not hold the accept operation.
 
         @throw HTTP-ACCEPT-POLL-ERROR \a listener has no value (it was deleted, for example)
     */

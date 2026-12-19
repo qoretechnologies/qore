@@ -25,7 +25,7 @@
 %requires qore >= 2.0
 %modern
 
-%requires(reexport) DataProvider >= 3.23
+%requires(reexport) DataProvider >= 3.24
 %requires(reexport) ExaRestClient
 %requires(reexport) RestSchemaActions
 %requires OpenApi3
@@ -187,7 +187,7 @@ hash<auto> result = exa.getChildProviderEx("get-agent-run").doRequest({"id": run
     - the actions of the module are registered in one list with
       @ref DataProvider::DataProviderActionCatalog::registerActions() "DataProviderActionCatalog::registerActions()",
       so that the types that they share are published together, in one publication walk; the module requires
-      DataProvider 3.23 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
+      DataProvider 3.24 (<a href="https://github.com/qoretechnologies/qore/issues/6947">issue 6947</a>)
 
     @subsection ExaDataProviderv1_1 ExaDataProvider v1.1
     - added the \c tls_options constructor option accepting the standard TLS client options validated by

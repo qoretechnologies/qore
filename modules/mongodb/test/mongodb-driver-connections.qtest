@@ -7,6 +7,7 @@
 %no-child-restrictions
 %prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 
+%requires ../../../examples/test/TestConnectionCount.qm
 %requires QUnit
 %requires Util
 %requires FsUtil
@@ -71,7 +72,7 @@ class FakeMongoServer {
             # the timeout only lets the loop see a stop; a TLS handshake has its own (long) time limit, so that a slow
             # machine (valgrind) never loses a client in its handshake
             *Socket s = listener.accept(100ms);
-            if (!s) {
+            if (!s || TestConnectionCount::rejectForeign(s)) {
                 continue;
             }
             if (tls) {
@@ -200,7 +201,7 @@ class CountingListener {
                 }
             }
             *Socket s = listener.accept(100ms);
-            if (s) {
+            if (s && !TestConnectionCount::rejectForeign(s)) {
                 accepted.push(True);
                 s.close();
             }
