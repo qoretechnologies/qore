@@ -3246,6 +3246,15 @@ pgm.setTempDir(tmp);
     rule also applies in nested calls into other lent %Programs; every other check of the %Program's code (its file
     system and network access, for example) and the host's own calls into the %Program are unchanged.
 
+    A %Program that module code creates (with <tt>new Program</tt> or a child %Program, also one that such a %Program
+    creates) is lent to every caller of the module in the same way, without a call of the %Program object's methods:
+    the methods, closures and destructors of its objects, and its call references, answer for the code that uses them
+    when that code is restricted from external information, also when the module keeps and hands them out.  The module's
+    own privileges do not follow such a %Program (it does not inherit \c PO_IN_MODULE), and a sandbox of its own (a
+    @ref Qore::SandboxManager "SandboxManager") adds to the sandbox of a restricted caller instead of replacing it: the
+    file system and network access of its code stay within what the caller's own sandbox allows.  A %Program that C++
+    code of a module creates with no %Program on the stack is not recognized.
+
     Only the calls made through the %Program object's methods listed above answer as the borrower, as for a lent
     object (see @ref sandbox_program_capability): a value that the %Program's code hands out (a closure, a call
     reference, an object of a class of the %Program, a function imported from the %Program) answers for the host when
