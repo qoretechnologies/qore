@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.16.0";
+    version = "3.17.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -413,7 +413,7 @@ module SqlUtil {
     @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" gets them as code with no sandbox does, while tenants, code that a
     sandbox at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs and restricted
     code get \c PERMISSION-DENIED, unless the host grants them with a policy barrier or a system-policy
-    capability (since %SqlUtil 3.16.0, qore#9385).
+    capability (since %SqlUtil 3.17.0, qore#9385).
 
     The process-wide callbacks that the library calls with the datasources of every caller or that choose them (the
     table resolver, the datasource serializer, deserializer and credential resolver, and the table and datasource
@@ -846,13 +846,9 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
 
-    @section sqlutilv3_16_0 SqlUtil v3.16.0
-    - a registered datasource serializer refuses code restricted from external information or database access,
-      restricted code, tenants and code at tenant isolation (\c PERMISSION-DENIED) only for an object that the
-      calling code created itself; an object that
-      another %Program's code created and lent it (a table of the host, for example) is serialized with the
-      serializer, and whether an object was lent is decided from the %Program that created or restored it, which
-      restored data cannot set (see @ref SqlUtil::sqlutil_register_ds_serializer() "sqlutil_register_ds_serializer()";
+    @section sqlutilv3_17_0 SqlUtil v3.17.0
+    - code that a registered datasource serializer refuses for an object of its own is code restricted from external
+      information or database access, restricted code, tenants and code at tenant isolation (\c PERMISSION-DENIED;
       <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>)
     - the datasource that a registered datasource deserializer gives, the credentials that a registered credential
       resolver gives and the data of a registered datasource serializer are given to trusted code that only sandboxes
@@ -862,6 +858,14 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       @ref Qore::Serializable::deserializeTrusted() "Serializable::deserializeTrusted()"; tenants, code that a sandbox
       at the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs and code that a
       restricting sandbox governs are still refused (see @ref sqlutil_sandbox_connection_host_secrets;
+      <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>)
+
+    @section sqlutilv3_16_0 SqlUtil v3.16.0
+    - a registered datasource serializer refuses code restricted from external information or database access and
+      sandboxed code (\c PERMISSION-DENIED) only for an object that the calling code created itself; an object that
+      another %Program's code created and lent it (a table of the host, for example) is serialized with the
+      serializer, and whether an object was lent is decided from the %Program that created or restored it, which
+      restored data cannot set (see @ref SqlUtil::sqlutil_register_ds_serializer() "sqlutil_register_ds_serializer()";
       <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>)
 
     @section sqlutilv3_15_0 SqlUtil v3.15.0
