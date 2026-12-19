@@ -249,6 +249,12 @@ gate - qlib/DataProvider/AbstractDataField.qc AbstractDataField::checkChange
 helper - qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::checkNotRestricted
 entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::clearGenericApiCallChildBuilder
 entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::clearTemplateCallbacks
+reader - qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::evalGenericExpression
+getter handed-out-live:f+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::getExtraExpressionImplementations extra-expressions
+getter handed-out-live:f+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::getExtraExpressionInfo extra-expressions
+reader - qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::getLiteralArgIssues
+entry handed-out-live:f+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::registerExpressionImplementation extra-expressions
+entry handed-out-live:f+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::removeExpressionImplementation extra-expressions
 entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::setDynamicValueCallbacks
 entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::setGenericApiCallChildBuilder
 entry never-handed-out+code qlib/DataProvider/AbstractDataProvider.qc AbstractDataProvider::setTemplateCallbacks

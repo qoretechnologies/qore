@@ -1751,11 +1751,7 @@ public const DataProviderGenericExpressions = cast<hash<string, hash<DataProvide
 public hash<string, hash<DataProviderExpressionInfo>> sub dp_get_all_expression_info(*string locale,
         *hash<auto> discovery_opts) {
     hash<string, hash<DataProviderExpressionInfo>> rv = DataProviderGenericExpressions;
-    if (*hash<auto> extra = AbstractDataProvider::ExtraExpressionImplementations) {
-        rv += cast<hash<string, hash<DataProviderExpressionInfo>>>(
-            map {$1.key: $1.value."exp"}, extra.pairIterator()
-        );
-    }
+    rv += AbstractDataProvider::getExtraExpressionInfo();
     if (locale.val()) {
         DataProviderPresentationCatalog catalog(DataProviderPresentation::defaultCatalogDomain(QoreApp::AppName),
             locale, discovery_opts);
@@ -1862,12 +1858,16 @@ list<string> sub dp_get_all_typed_hash_member_names(TypedHash th) {
 
 #! The AbstractDataProvider class
 public class AbstractDataProvider inherits Logger::LoggerWrapper, Qore::Serializable, AbstractDataProcessor {
-    public {
-        #! Extra expression implementations added at module init time (module-dependent expressions)
-        /** @since DataProvider 3.3
+    private:internal {
+        #! The extra expression implementations (process-wide): the module-dependent ones that the module registers at
+        #! initialization and those that trusted code registers
+        /** Only this class's own methods reach it: not subclasses, other classes or code outside the module; see
+            registerExpressionImplementation() (qore#9497)
         */
-        static hash<auto> ExtraExpressionImplementations = {};
+        static hash<auto> extra_expression_implementations = {};
+    }
 
+    public {
         #! Generic expression implementations for data providers without native search functionality
         const GenericExpressionImplementations = ExtendedExpressionImplementations + {
             DP_OP_AND: {
@@ -6721,6 +6721,89 @@ if (provider.supportsRequestObservation()) {
         return val;
     }
 
+    # process-wide registry (qore#8245, qore#9497)
+    #! Registers an extra expression implementation, or replaces the one with the same name
+    /** The implementation is process-wide: it is used for the expressions of every caller, also of other sandboxes
+        and of trusted code, so code that is sandboxed or acts for sandboxed code cannot register one (see
+        @ref sandbox_process_wide_registries)
+
+        @param name the name of the expression
+        @param impl the implementation: a hash with the keys \c exp (a @ref DataProviderExpressionInfo hash) and
+        \c impl (the code that evaluates it), as in @ref GenericExpressionImplementations
+
+        @throw DATA-PROVIDER-EXPRESSION-ERROR \a impl has no @ref DataProviderExpressionInfo hash under \c exp named
+        \a name or no code under \c impl
+        @throw SANDBOX-REGISTRATION-ERROR the calling code is sandboxed or acts for sandboxed code, or the
+        implementation holds code or objects that sandboxed code created
+
+        @note this method and the others of this registry replace the public static member
+        \c ExtraExpressionImplementations, which was removed: any code could write it (qore#9497)
+
+        @since DataProvider 3.24
+    */
+    static registerExpressionImplementation(string name, hash<auto> impl) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("register a data provider expression implementation", impl);
+        # an invalid implementation would fail the expressions of every caller when they are evaluated
+        if (!(impl.exp instanceof hash<DataProviderExpressionInfo>) || impl.exp.name != name) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("the implementation of expression %y has no "
+                "DataProviderExpressionInfo hash with the same name under \"exp\"", name);
+        }
+        if (!(impl.impl instanceof code)) {
+            throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("the implementation of expression %y has no code under "
+                "\"impl\"", name);
+        }
+        extra_expression_implementations{name} = impl;
+    }
+
+    # process-wide registry (qore#8245, qore#9497)
+    #! Removes an extra expression implementation
+    /** @param name the name of the expression
+
+        @return @ref True if an implementation with the name was registered and is removed
+
+        @throw SANDBOX-REGISTRATION-ERROR the calling code is sandboxed or acts for sandboxed code
+
+        @since DataProvider 3.24
+    */
+    static bool removeExpressionImplementation(string name) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("remove a data provider expression implementation");
+        return exists remove extra_expression_implementations{name};
+    }
+
+    # process-wide registry getter (qore#8245)
+    #! Returns the extra expression implementations: the module's and those of registerExpressionImplementation()
+    /** @return the implementations, a hash of expression names to hashes with the keys \c exp and \c impl, or
+        @ref nothing "NOTHING" if none is registered or if the calling code is sandboxed or acts for sandboxed code,
+        which does not get the host's code (see @ref sandbox_process_wide_registries); getExtraExpressionInfo() gives
+        the descriptions of the expressions to any code
+
+        @since DataProvider 3.24
+    */
+    static *hash<auto> getExtraExpressionImplementations() [dom=PROCESS_CONTROL] {
+        if (!SandboxManager::isProcessWideRegistrationAllowed()) {
+            return;
+        }
+        if (extra_expression_implementations) {
+            return extra_expression_implementations;
+        }
+    }
+
+    # process-wide registry getter (qore#8245)
+    #! Returns the descriptions of the extra expressions (see getExtraExpressionImplementations())
+    /** @return a hash of expression names to their descriptions; the code of the implementations is not given, and
+        the type objects of the descriptions are those of the implementations, as dp_get_all_expression_info() gives
+        them
+
+        @since DataProvider 3.24
+    */
+    static hash<string, hash<DataProviderExpressionInfo>> getExtraExpressionInfo() {
+        hash<string, hash<DataProviderExpressionInfo>> rv = {};
+        foreach hash<auto> i in (extra_expression_implementations.pairIterator()) {
+            rv{i.key} = i.value."exp";
+        }
+        return rv;
+    }
+
     #! Applies key access to a value (used by DP_FUNC_KEY expression operator)
     /** @param value the value to access (must be a hash, or a list to map over)
         @param key_list the keys to access
@@ -6787,15 +6870,15 @@ if (provider.supportsRequestObservation()) {
                     ?? AbstractDataProvider::GenericExpressionImplementations{OperatorAliasMap{exp.exp}};
             }
             # Check module-conditional extra expressions (YAML/JSON/XML)
-            if (!expinfo && ExtraExpressionImplementations) {
-                expinfo = ExtraExpressionImplementations{exp.exp}
-                    ?? ExtraExpressionImplementations{OperatorAliasMap{exp.exp}};
+            if (!expinfo && extra_expression_implementations) {
+                expinfo = extra_expression_implementations{exp.exp}
+                    ?? extra_expression_implementations{OperatorAliasMap{exp.exp}};
             }
         }
         if (!expinfo) {
             throw "INVALID-OPERATION", sprintf("operator %s is unknown; supported "
                 "operators: %y", DataProvider::AbstractDataProvider::getErrorName(exp.exp), keys GenericExpressionImplementations
-                    + (ExtraExpressionImplementations ? keys ExtraExpressionImplementations : ()));
+                    + (extra_expression_implementations ? keys extra_expression_implementations : ()));
         }
         # an error that evaluating the expression raises keeps its own description; only a result that the return
         # type does not accept is an error in the return value type
@@ -7082,8 +7165,8 @@ hash<DataProviderExpression> exp = AbstractDataProvider::translateFieldReference
                 impl = AbstractDataProvider::GenericExpressionImplementations{name}
                     ?? AbstractDataProvider::GenericExpressionImplementations{alias};
             }
-            if (!impl && ExtraExpressionImplementations) {
-                impl = ExtraExpressionImplementations{name} ?? ExtraExpressionImplementations{alias};
+            if (!impl && extra_expression_implementations) {
+                impl = extra_expression_implementations{name} ?? extra_expression_implementations{alias};
             }
             info = impl.exp;
         }
@@ -7759,9 +7842,9 @@ AbstractDataProvider::checkFieldPathOption("CONSTRUCTOR-ERROR", "fields", fields
             impl = AbstractDataProvider::GenericExpressionImplementations{exp.exp}
                 ?? AbstractDataProvider::GenericExpressionImplementations{OperatorAliasMap{exp.exp}};
         }
-        if (!impl && ExtraExpressionImplementations) {
-            impl = ExtraExpressionImplementations{exp.exp}
-                ?? ExtraExpressionImplementations{OperatorAliasMap{exp.exp}};
+        if (!impl && extra_expression_implementations) {
+            impl = extra_expression_implementations{exp.exp}
+                ?? extra_expression_implementations{OperatorAliasMap{exp.exp}};
         }
         if (!impl) {
             throw "DATA-PROVIDER-EXPRESSION-ERROR", sprintf("expression %y is unknown", exp.exp);

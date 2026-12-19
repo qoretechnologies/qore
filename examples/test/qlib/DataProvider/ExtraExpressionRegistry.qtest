@@ -1,0 +1,346 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires DataProvider
+%requires ../../TestInterpreter.qm
+
+%exec-class ExtraExpressionRegistryTest
+
+#! Tests for qore#9497: the process-wide registry of the extra expression implementations of DataProvider
+class ExtraExpressionRegistryTest inherits QUnit::Test {
+    public {
+        #! the parse header of the Programs of the tests
+        const Header = "%new-style\n%strict-args\n%require-types\n%requires DataProvider\n%requires reflection\n";
+
+        #! the implementations that the module registers when json and yaml are available
+        const ModuleExpressions = ("make_json", "parse_json", "make_yaml", "parse_yaml");
+
+        #! the name of the expression that the tests register
+        const TestName = "test_9497_expression";
+
+        #! the kinds of restricted code
+        const RestrictedKinds = ("sandboxed", "tenant", "no-process-control");
+    }
+
+    constructor() : Test("ExtraExpressionRegistryTest", "1.0", \ARGV) {
+        addTestCase("the module registers its implementations", \moduleImplementationsTest());
+        addTestCase("trusted code registers, replaces and removes an implementation", \trustedRegistrationTest());
+        addTestCase("restricted code cannot change the registry or get its code", \restrictedRefusedTest());
+        addTestCase("host code that restricted code calls cannot change the registry", \hostCalledByRestrictedTest());
+        addTestCase("the removed public static member and the holder cannot be named", \removedMemberTest());
+        addTestCase("restricted code cannot change the holder through reflection", \reflectionTest());
+        addTestCase("governed code cannot register the code of its sandboxed Program", \sandboxedCodeValueTest());
+        addTestCase("an implementation is validated when it is registered", \invalidImplementationTest());
+        addTestCase("the module registers its implementations when sandboxed code loads it first",
+            \sandboxedFirstLoadTest());
+        set_return_value(main());
+    }
+
+    #! returns an implementation of the test expression that returns the given value
+    static hash<auto> makeImpl(string rv) {
+        return {
+            "exp": <DataProviderExpressionInfo>{
+                "type": DET_Function,
+                "name": TestName,
+                "display_name": TestName,
+                "short_desc": "test",
+                "desc": "test",
+                "symbol": TestName + "()",
+                "groups": "Test",
+                "args": (),
+                "return_type": AbstractDataProviderTypeMap."string",
+            },
+            "impl": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) {
+                return rv;
+            },
+        };
+    }
+
+    #! evaluates the given expression with no arguments other than those given
+    static auto eval(string name, *list<auto> args) {
+        return AbstractDataProvider::evalGenericExpression({}, <DataProviderExpression>{"exp": name, "args": args});
+    }
+
+    #! returns the argument quoted for the shell
+    static string shellQuote(string arg) {
+        return "'" + replace(arg, "'", "'\\''") + "'";
+    }
+
+    #! returns the error of an exception that the code raises, or "no exception"
+    static string errorOf(code c) {
+        try {
+            c();
+        } catch (hash<ExceptionInfo> ex) {
+            return ex.err;
+        }
+        return "no exception";
+    }
+
+    #! returns a Program of the given kind of restricted code with the given function body (function t())
+    /** @return the Program, or the error of its parse ("parse " + the error) as a string
+    */
+    static auto restricted(string kind, string body, *string args) {
+        int po = PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS;
+        if (kind == "no-process-control") {
+            po |= PO_NO_PROCESS_CONTROL;
+        }
+        Program p(po, True);
+        if (kind == "sandboxed") {
+            p.setSandboxManager(new SandboxManager());
+        } else if (kind == "tenant") {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setIsolationDomain("tenant-9497");
+            p.setSandboxManager(sm);
+        }
+        try {
+            p.parse(sprintf("%sauto sub t(%s) { try { %s } catch (hash<ExceptionInfo> ex) { return ex.err; } }\n",
+                Header, args ?? "", body), "restricted-" + kind);
+        } catch (hash<ExceptionInfo> ex) {
+            return "parse " + ex.err;
+        }
+        return p;
+    }
+
+    #! runs the body in restricted code of the given kind and returns its result
+    static auto runRestricted(string kind, string body, *string args, *softlist<auto> call_args) {
+        auto p = ExtraExpressionRegistryTest::restricted(kind, body, args);
+        if (p.typeCode() == NT_STRING) {
+            return p;
+        }
+        return p.callFunctionArgs("t", call_args);
+    }
+
+    moduleImplementationsTest() {
+        hash<auto> impls = AbstractDataProvider::getExtraExpressionImplementations();
+        hash<string, hash<DataProviderExpressionInfo>> info = AbstractDataProvider::getExtraExpressionInfo();
+        hash<string, hash<DataProviderExpressionInfo>> all = dp_get_all_expression_info();
+        foreach string name in (ModuleExpressions) {
+            assertTrue(impls{name}.impl.callp(), name + " impl");
+            assertEq(name, impls{name}.exp.name, name + " exp");
+            assertEq(name, info{name}.name, name + " info");
+            assertEq(name, all{name}.name, name + " in dp_get_all_expression_info()");
+        }
+        assertEq(keys impls, keys info);
+        # the implementations are used for expressions
+        assertEq("{\"a\":1}", ExtraExpressionRegistryTest::eval("make_json", ({"a": 1},)));
+        assertEq({"a": 1}, ExtraExpressionRegistryTest::eval("parse_json", ("{\"a\":1}",)));
+    }
+
+    trustedRegistrationTest() {
+        on_exit AbstractDataProvider::removeExpressionImplementation(TestName);
+        assertFalse(AbstractDataProvider::removeExpressionImplementation(TestName));
+        assertEq("INVALID-OPERATION", ExtraExpressionRegistryTest::errorOf(
+            sub () { ExtraExpressionRegistryTest::eval(TestName); }));
+
+        AbstractDataProvider::registerExpressionImplementation(TestName, ExtraExpressionRegistryTest::makeImpl("one"));
+        assertEq("one", ExtraExpressionRegistryTest::eval(TestName));
+        assertEq(TestName, AbstractDataProvider::getExtraExpressionInfo(){TestName}.name);
+        assertEq(TestName, dp_get_all_expression_info(){TestName}.name);
+
+        # replaced
+        AbstractDataProvider::registerExpressionImplementation(TestName, ExtraExpressionRegistryTest::makeImpl("two"));
+        assertEq("two", ExtraExpressionRegistryTest::eval(TestName));
+
+        # removed
+        assertTrue(AbstractDataProvider::removeExpressionImplementation(TestName));
+        assertFalse(AbstractDataProvider::removeExpressionImplementation(TestName));
+        assertNothing(AbstractDataProvider::getExtraExpressionInfo(){TestName});
+        assertEq("INVALID-OPERATION", ExtraExpressionRegistryTest::errorOf(
+            sub () { ExtraExpressionRegistryTest::eval(TestName); }));
+        # the module's implementations are intact
+        assertEq("{\"a\":1}", ExtraExpressionRegistryTest::eval("make_json", ({"a": 1},)));
+    }
+
+    restrictedRefusedTest() {
+        on_exit AbstractDataProvider::removeExpressionImplementation(TestName);
+        hash<auto> before = AbstractDataProvider::getExtraExpressionImplementations();
+        string impl = "{\"exp\": <DataProviderExpressionInfo>{\"type\": DET_Function, \"name\": \"make_json\", "
+            "\"display_name\": \"x\", \"short_desc\": \"x\", \"desc\": \"x\", \"symbol\": \"x\", \"groups\": \"x\", "
+            "\"args\": (), \"return_type\": AbstractDataProviderTypeMap.\"string\"}, "
+            "\"impl\": auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) { return \"x\"; }}";
+        foreach string kind in (RestrictedKinds) {
+            # code that a sandbox governs is refused at runtime; code without process control does not parse
+            string refused = kind == "no-process-control" ? "parse PARSE-EXCEPTION" : "SANDBOX-REGISTRATION-ERROR";
+            # add
+            assertEq(refused, ExtraExpressionRegistryTest::runRestricted(kind, sprintf(
+                "AbstractDataProvider::registerExpressionImplementation(%y, %s); return \"registered\";", TestName,
+                impl)), kind + " add");
+            # replace one of the module
+            assertEq(refused, ExtraExpressionRegistryTest::runRestricted(kind, sprintf(
+                "AbstractDataProvider::registerExpressionImplementation(\"make_json\", %s); return \"replaced\";",
+                impl)), kind + " replace");
+            # remove one of the module
+            assertEq(refused, ExtraExpressionRegistryTest::runRestricted(kind,
+                "return AbstractDataProvider::removeExpressionImplementation(\"make_json\") ? \"removed\" : \"no\";"),
+                kind + " remove");
+            # the code of the registry
+            if (kind == "no-process-control") {
+                assertEq(refused, ExtraExpressionRegistryTest::runRestricted(kind,
+                    "return AbstractDataProvider::getExtraExpressionImplementations();"), kind + " get");
+            } else {
+                assertEq("no implementations", ExtraExpressionRegistryTest::runRestricted(kind,
+                    "return AbstractDataProvider::getExtraExpressionImplementations() ? \"got the code\" "
+                    ": \"no implementations\";"), kind + " get");
+            }
+            # the descriptions and the evaluation of the expressions are for any code
+            assertEq("make_json", ExtraExpressionRegistryTest::runRestricted(kind,
+                "return AbstractDataProvider::getExtraExpressionInfo().make_json.name;"), kind + " info");
+            assertEq("{\"a\":1}", ExtraExpressionRegistryTest::runRestricted(kind,
+                "return AbstractDataProvider::evalGenericExpression({}, <DataProviderExpression>{\"exp\": "
+                "\"make_json\", \"args\": ({\"a\": 1},)});"), kind + " eval");
+        }
+        # nothing changed
+        hash<auto> after = AbstractDataProvider::getExtraExpressionImplementations();
+        assertEq(keys before, keys after);
+        foreach string name in (keys before) {
+            assertTrue(before{name}.impl == after{name}.impl, name + " unchanged");
+        }
+        assertEq("{\"a\":1}", ExtraExpressionRegistryTest::eval("make_json", ({"a": 1},)));
+    }
+
+    hostCalledByRestrictedTest() {
+        on_exit AbstractDataProvider::removeExpressionImplementation(TestName);
+        # host code that changes the registry, given to sandboxed code that calls it: the change is refused, as the
+        # caller is sandboxed
+        code reg = sub () {
+            AbstractDataProvider::registerExpressionImplementation(TestName,
+                ExtraExpressionRegistryTest::makeImpl("x"));
+        };
+        code rem = sub () {
+            AbstractDataProvider::removeExpressionImplementation("make_json");
+        };
+        foreach string kind in ("sandboxed", "tenant") {
+            assertEq("SANDBOX-REGISTRATION-ERROR", ExtraExpressionRegistryTest::runRestricted(kind,
+                "c(); return \"registered\";", "code c", reg), kind + " add through host code");
+            assertEq("SANDBOX-REGISTRATION-ERROR", ExtraExpressionRegistryTest::runRestricted(kind,
+                "c(); return \"removed\";", "code c", rem), kind + " remove through host code");
+        }
+        assertNothing(AbstractDataProvider::getExtraExpressionInfo(){TestName});
+        assertEq("{\"a\":1}", ExtraExpressionRegistryTest::eval("make_json", ({"a": 1},)));
+    }
+
+    removedMemberTest() {
+        list<string> bodies;
+        foreach string member in ("ExtraExpressionImplementations", "extra_expression_implementations") {
+            bodies += (
+                sprintf("AbstractDataProvider::%s.x = {}; return \"written\";", member),
+                sprintf("remove AbstractDataProvider::%s.make_json; return \"removed\";", member),
+                sprintf("return exists AbstractDataProvider::%s ? \"read\" : \"none\";", member),
+            );
+        }
+        foreach string body in (bodies) {
+            foreach string kind in ("sandboxed", "tenant") {
+                assertEq("parse PARSE-EXCEPTION", ExtraExpressionRegistryTest::runRestricted(kind, body),
+                    kind + ": " + body);
+            }
+            Program trusted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+            assertEq("PARSE-EXCEPTION", ExtraExpressionRegistryTest::errorOf(sub () {
+                trusted.parse(sprintf("%sauto sub t() { %s }\n", Header, body), "trusted");
+            }), "trusted: " + body);
+        }
+        # nor does a subclass in trusted code reach the holder
+        Program trusted(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS);
+        assertEq("PARSE-EXCEPTION", ExtraExpressionRegistryTest::errorOf(sub () {
+            trusted.parse(Header + "class T9497 inherits AbstractDataProvider {\n"
+                "static *hash<auto> get() { return extra_expression_implementations; }\n}\n", "trusted-subclass");
+        }), "subclass");
+    }
+
+    reflectionTest() {
+        hash<auto> before = AbstractDataProvider::getExtraExpressionImplementations();
+        string body = "auto m = Class::forName(\"DataProvider::AbstractDataProvider\")"
+            ".getMember(\"extra_expression_implementations\");";
+        foreach string kind in ("sandboxed", "no-process-control") {
+            assertEq("REFLECTION-ACCESS-ERROR", ExtraExpressionRegistryTest::runRestricted(kind, body
+                + " return m.getValue() ? \"read\" : \"empty\";"), kind + " get");
+            assertEq("REFLECTION-ACCESS-ERROR", ExtraExpressionRegistryTest::runRestricted(kind, body
+                + " m.setValue({}); return \"set\";"), kind + " set");
+        }
+        # a tenant that may use uncontrolled APIs cannot change it either
+        assertEq("MODULE-VARIABLE-READ-ONLY", ExtraExpressionRegistryTest::runRestricted("tenant", body
+            + " m.setValue({}); return \"set\";"), "tenant set");
+        hash<auto> after = AbstractDataProvider::getExtraExpressionImplementations();
+        assertEq(keys before, keys after);
+    }
+
+    sandboxedCodeValueTest() {
+        on_exit AbstractDataProvider::removeExpressionImplementation(TestName);
+        # code that a trusted (governed) sandbox governs may register an implementation of library code, but not one
+        # that holds code of its own sandboxed Program (checkProcessWideRegistrationOf()): that code would run for
+        # every caller, with the sandbox's limits and accounting
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS, True);
+        p.setSandboxManager(sm);
+        p.parse(Header + "string sub reg(string name, *hash<auto> impl) {
+    try {
+        AbstractDataProvider::registerExpressionImplementation(name, impl ?? {\"exp\": "
+            "AbstractDataProvider::getExtraExpressionInfo().make_json + {\"name\": name}, \"impl\": "
+            "auto sub (hash<auto> rec, hash<DataProviderExpression> exp, *hash<auto> tc) { return \"governed\"; }});
+        return \"registered\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}", "governed");
+        # its own closure: refused
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("reg", TestName), "governed closure");
+        assertEq("SANDBOX-REGISTRATION-ERROR", p.callFunction("reg", "make_json"), "governed closure for make_json");
+        assertNothing(AbstractDataProvider::getExtraExpressionInfo(){TestName});
+        # an implementation of the host's code: allowed
+        assertEq("registered", p.callFunction("reg", TestName, ExtraExpressionRegistryTest::makeImpl("host")),
+            "host implementation");
+        assertEq("host", ExtraExpressionRegistryTest::eval(TestName));
+        assertEq("{\"a\":1}", ExtraExpressionRegistryTest::eval("make_json", ({"a": 1},)));
+    }
+
+    invalidImplementationTest() {
+        on_exit AbstractDataProvider::removeExpressionImplementation(TestName);
+        hash<auto> good = ExtraExpressionRegistryTest::makeImpl("x");
+        list<hash<auto>> bad = (
+            {},
+            good - "impl",
+            good - "exp",
+            good + {"impl": "not code"},
+            good + {"exp": {"name": TestName}},
+            good + {"exp": good.exp + {"name": "another"}},
+        );
+        foreach hash<auto> impl in (bad) {
+            assertEq("DATA-PROVIDER-EXPRESSION-ERROR", ExtraExpressionRegistryTest::errorOf(sub () {
+                AbstractDataProvider::registerExpressionImplementation(TestName, impl);
+            }), sprintf("%y", keys impl));
+        }
+        assertNothing(AbstractDataProvider::getExtraExpressionInfo(){TestName});
+    }
+
+    sandboxedFirstLoadTest() {
+        # the module's initialization registers its implementations through the checked API: library initialization is
+        # allowed whatever code loads the module first, also sandboxed code; the script runs in a process of its own,
+        # where no code has loaded DataProvider
+        string script = get_script_dir() + "/ExtraExpressionRegistryFirstLoad.q";
+        # this tree's qlib first, then the module path that the test runs with: run_tests.sh gives the binary modules
+        # of the build there and sets QORE_MODULE_DIR_ONLY, which the child inherits, so that only this path is used
+        string qlib = realpath(get_script_dir() + "/../../../../qlib");
+        string module_dir = qlib + (ENV.QORE_MODULE_DIR ? ":" + ENV.QORE_MODULE_DIR : "");
+        string cmd = "QORE_MODULE_DIR=" + ExtraExpressionRegistryTest::shellQuote(module_dir) + " "
+            + ExtraExpressionRegistryTest::shellQuote(TestInterpreter::qore_interpreter()) + " "
+            + TestInterpreter::quoted_child_interpreter_options(get_script_path()) + " "
+            + ExtraExpressionRegistryTest::shellQuote(script) + " 2>&1";
+        int rc;
+        string out = backquote(cmd, \rc);
+        assertEq(0, rc, out);
+        assertRegex("(^|\n)sandboxed: make_json \\{\"a\":1\\}\n", out, out);
+        *string host = (out =~ x/^host: (.*)$/m)[0];
+        assertTrue(exists host, out);
+        list<string> names = host.split(",");
+        foreach string name in (ModuleExpressions) {
+            assertTrue(inlist(name, names), name + ": " + out);
+        }
+    }
+}
