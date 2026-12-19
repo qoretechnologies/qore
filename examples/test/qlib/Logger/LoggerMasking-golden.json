@@ -30,7 +30,7 @@
       "https://user:<masked>@example.com/path?api_key=<masked>",
       "https://user:@SECRET@@example.com/path?api_key=<masked>",
       "https://user:@SECRET@@example.com/path?api_key=<masked>",
-      "https://user:<masked>@example.com/path?api_key=<masked>",
+      "https://<masked>@example.com/path?api_key=<masked>",
       "string of 67 bytes",
       "https://<masked>@example.com/path?api_key=@SECRET@",
       true,

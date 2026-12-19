@@ -45,7 +45,7 @@ public class LoggerMaskingTest inherits QUnit::Test {
     constructor() : QUnit::Test("LoggerMasking", "1.0", \ARGV) {
         addTestCase("the Logger masking functions mask credentials", \maskTest());
         addTestCase("the description of an exception of any type is masked", \exceptionDescTest());
-        addTestCase("the Logger and HttpServerUtil masking functions give the results of HttpServerUtil 1.9",
+        addTestCase("the Logger and HttpServerUtil masking functions give the results of HttpServerUtil 1.9 or stricter",
             \wrapperTest());
         set_return_value(main());
     }
@@ -105,7 +105,8 @@ public class LoggerMaskingTest inherits QUnit::Test {
 
     wrapperTest() {
         # the results of the HttpServerUtil 1.9 functions, which implemented the masking before it was moved to the
-        # Logger module, for the values of this test (LoggerMasking-golden.json, with the credential as a placeholder)
+        # Logger module, for the values of this test (LoggerMasking-golden.json, with the credential as a placeholder);
+        # since qore#9392, the excerpt of a URL with user information masks the user information whole
         string json = ReadOnlyFile::readTextFile(get_script_dir() + "LoggerMasking-golden.json");
         hash<auto> golden = parse_json(replace(json, "@SECRET@", Secret));
         foreach string value in (Values) {
