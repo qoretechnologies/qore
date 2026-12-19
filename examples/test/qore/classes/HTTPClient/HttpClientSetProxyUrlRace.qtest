@@ -1,0 +1,227 @@
+#!/usr/bin/env qore
+# test-platform: macos - HTTPClient requests through plain HTTP proxies over loopback TCP connections
+# HttpClientSetProxyUrlRace.qtest Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# A request of an HTTPClient takes one consistent copy of the client's proxy URL and its credentials, with the copy of
+# the client's URL, and uses only that copy, so that a setProxyURL() in another thread meanwhile cannot combine the
+# target of one proxy with the Proxy-Authorization value of the other, which would send credentials to a proxy that
+# they were not configured for (qoretechnologies/qore#9291)
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpClientSetProxyUrlRaceTest
+
+#! a proxy that answers with the Proxy-Authorization header that it received and records every request; a request
+#! whose credentials are not the ones of this proxy is a mismatch
+class RecordingProxy inherits AbstractHttpRequestHandler {
+    public {
+        #! the user name and password that this proxy's URL carries, ex: "ua:pa"
+        string expected;
+        Mutex m();
+        int requests = 0;
+        list<string> mismatches();
+    }
+
+    constructor(string expected) {
+        self.expected = expected;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string auth = hdr."proxy-authorization";
+        string got = auth ?? "<none>";
+        string want = "Basic " + expected.toBase64();
+        AutoLock al(m);
+        ++requests;
+        if (got != want) {
+            mismatches += got;
+        }
+        return makeResponse(200, got, {"Content-Type": "text/plain"});
+    }
+}
+
+#! a proxy that rejects the Basic credentials that the client sends with 407 and a Digest challenge, then records the
+#! user name of the Digest answer
+class DigestProxy inherits AbstractHttpRequestHandler {
+    public {
+        #! the user name that this proxy's URL carries
+        string user;
+        Mutex m();
+        int requests = 0;
+        list<string> users();
+    }
+
+    constructor(string user) {
+        self.user = user;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *string auth = hdr."proxy-authorization";
+        AutoLock al(m);
+        ++requests;
+        if (auth && auth =~ /^Digest /i) {
+            *list<string> m = (auth =~ x/username="([^"]*)"/);
+            users += m[0] ?? "<none>";
+            return makeResponse(200, "ok", {"Content-Type": "text/plain"});
+        }
+        return makeResponse(407, "challenge", {
+            "Proxy-Authenticate": "Digest realm=\"r\", nonce=\"abcdef\", qop=\"auth\", algorithm=MD5",
+            "Content-Type": "text/plain",
+        });
+    }
+}
+
+class HttpClientSetProxyUrlRaceTest inherits QUnit::Test {
+    private {
+        HttpServer server_a(<HttpServerOptionInfo>{});
+        HttpServer server_b(<HttpServerOptionInfo>{});
+        HttpServer server_c(<HttpServerOptionInfo>{});
+        HttpServer server_d(<HttpServerOptionInfo>{});
+        RecordingProxy proxy_a("ua:pa");
+        RecordingProxy proxy_b("ub:pb");
+        DigestProxy digest_a("ua");
+        DigestProxy digest_b("ub");
+        string proxy_url_a;
+        string proxy_url_b;
+        string digest_url_a;
+        string digest_url_b;
+        # the origin is never contacted: a plain HTTP proxy answers for it
+        const Origin = "http://127.0.0.1:9";
+    }
+
+    constructor() : QUnit::Test("HttpClientSetProxyUrlRace", "1.0") {
+        on_error {
+            server_a.stop();
+            server_b.stop();
+            server_c.stop();
+            server_d.stop();
+        }
+        server_a.setDefaultHandler("a", proxy_a);
+        server_b.setDefaultHandler("b", proxy_b);
+        server_c.setDefaultHandler("c", digest_a);
+        server_d.setDefaultHandler("d", digest_b);
+        foreach HttpServer s in (server_a, server_b, server_c, server_d) {
+            s.waitForAsyncIo();
+        }
+        int port_a = server_a.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        int port_b = server_b.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        int port_c = server_c.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        int port_d = server_d.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        foreach HttpServer s in (server_a, server_b, server_c, server_d) {
+            s.waitForAsyncIo();
+        }
+        proxy_url_a = sprintf("http://ua:pa@127.0.0.1:%d", port_a);
+        proxy_url_b = sprintf("http://ub:pb@127.0.0.1:%d", port_b);
+        digest_url_a = sprintf("http://ua:pa@127.0.0.1:%d", port_c);
+        digest_url_b = sprintf("http://ub:pb@127.0.0.1:%d", port_d);
+
+        addTestCase("setProxyURL() between the copy of the proxy and the headers", \testSetProxyDuringRequest());
+        addTestCase("setProxyURL() between the copy of the proxy and the headers of a poll operation",
+            \testSetProxyDuringPollRequest());
+        addTestCase("setProxyURL() between the copy of the proxy and the answer to a 407 challenge",
+            \testSetProxyDuringChallenge());
+        set_return_value(main());
+        server_a.stop();
+        server_b.stop();
+        server_c.stop();
+        server_d.stop();
+    }
+
+    private resetCounts() {
+        foreach RecordingProxy h in (proxy_a, proxy_b) {
+            AutoLock al(h.m);
+            h.requests = 0;
+            h.mismatches = ();
+        }
+    }
+
+    #! a setProxyURL() that happens right after the request copied the client's proxy does not change the request: it
+    #! goes through the proxy that it started with and carries that proxy's credentials; only the next request uses
+    #! the new proxy
+    testSetProxyDuringRequest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build (dbg_http_client_set_proxy_after_snapshot())");
+        }
+        resetCounts();
+        HTTPClient hc({"url": Origin, "proxy": proxy_url_a, "timeout": 30s, "connect_timeout": 30s});
+        on_exit {
+            hc.disconnect();
+            call_function("dbg_http_client_set_proxy_after_snapshot", "");
+        }
+
+        call_function("dbg_http_client_set_proxy_after_snapshot", proxy_url_b);
+        hash<auto> resp = hc.send(NOTHING, "GET", "/first");
+        assertEq(200, resp.status_code);
+        assertEq("Basic " + string("ua:pa").toBase64(), resp.body,
+            "the request that was in progress sent the credentials of the proxy that it started with");
+        assertEq(1, proxy_a.requests, "the request went through the old proxy");
+        assertEq(0, proxy_b.requests, "no request went through the new proxy");
+        assertEq((), proxy_a.mismatches);
+
+        resp = hc.send(NOTHING, "GET", "/second");
+        assertEq("Basic " + string("ub:pb").toBase64(), resp.body, "the next request uses the new proxy's credentials");
+        assertEq(1, proxy_b.requests, "the next request went through the new proxy");
+        assertEq((), proxy_b.mismatches);
+        assertEq(1, proxy_a.requests);
+    }
+
+    #! the answer to a 407 challenge uses the credentials of the proxy that the request started with, not those of the
+    #! proxy that setProxyURL() set meanwhile
+    testSetProxyDuringChallenge() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("needs a debug build (dbg_http_client_set_proxy_after_snapshot())");
+        }
+        foreach DigestProxy h in (digest_a, digest_b) {
+            AutoLock al(h.m);
+            h.requests = 0;
+            h.users = ();
+        }
+        HTTPClient hc({"url": Origin, "proxy": digest_url_a, "timeout": 30s, "connect_timeout": 30s});
+        on_exit {
+            hc.disconnect();
+            call_function("dbg_http_client_set_proxy_after_snapshot", "");
+        }
+        call_function("dbg_http_client_set_proxy_after_snapshot", digest_url_b);
+        hash<auto> resp = hc.send(NOTHING, "GET", "/challenge");
+        assertEq(200, resp.status_code, "the Digest answer was accepted");
+        assertEq(("ua",), digest_a.users, "the answer to the challenge carried the user of the proxy that sent it");
+        assertEq(2, digest_a.requests, "the request and its retry went through the old proxy");
+        assertEq(0, digest_b.requests, "no request went through the new proxy");
+    }
+
+    #! the same for a poll operation
+    testSetProxyDuringPollRequest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("the hook that sets the proxy at that point is in debug builds of the library only");
+        }
+        resetCounts();
+        HTTPClient hc({"url": Origin, "proxy": proxy_url_a, "timeout": 30s, "connect_timeout": 30s});
+        on_exit {
+            hc.disconnect();
+            call_function("dbg_http_client_set_proxy_after_snapshot", "");
+        }
+        call_function("dbg_http_client_set_proxy_after_snapshot", proxy_url_b);
+        AbstractPollOperation op = hc.startPollSendRecv("GET", "/poll");
+        int deadline = clock_get_monotonic_us() + get_duration_microseconds(30s);
+        while (!op.goalReached()) {
+            *hash<SocketPollInfo> pi = op.continuePoll();
+            int remaining = (deadline - clock_get_monotonic_us()) / 1000;
+            if (remaining <= 0) {
+                op.abort();
+                throw "TEST-TIMEOUT", "the poll operation did not complete";
+            }
+            if (pi) {
+                Socket::poll((pi,), remaining);
+            }
+        }
+        hash<auto> out = op.getOutput();
+        assertEq("Basic " + string("ua:pa").toBase64(), out."response-body".toString(),
+            "the poll request sent the credentials of the proxy that it started with");
+        assertEq(1, proxy_a.requests);
+        assertEq(0, proxy_b.requests);
+        assertEq((), proxy_a.mismatches);
+    }
+}
