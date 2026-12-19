@@ -28,6 +28,7 @@ class MlSharedObjectMutatorsTest inherits QUnit::Test {
         addTestCase("clustering, anomaly, trees, neighbors, SVM, NB, time-series", \estimatorsTest());
         addTestCase("MLPipeline step additions and fitting", \pipelineTest());
         addTestCase("ONNX classes (OnnxRunOptions, OnnxIoBinding, OnnxModel, OnnxSessionPool, OnnxSessionLease)", \onnxTest());
+        addTestCase("shared Tensor views and tenant-parsed mutator calls (B1, N2)", \sharedTensorViewsAndTenantParsedTest());
         set_return_value(main());
     }
 
@@ -509,6 +510,134 @@ auto sub run_call(code fn, auto obj) {
         assertTrue(lease.isHeld(), "OnnxSessionLease still held after refused release");
         lease.release();
         assertFalse(lease.isHeld());
+    }
+
+    sharedTensorViewsAndTenantParsedTest() {
+        # Parse mutator calls directly inside the restricted Program (realistic tenant path, N2)
+        Program tenant(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        tenant.setSandboxManager(new SandboxManager());
+        tenant.parse('
+%modern
+%requires ml
+
+*string sub mutate_adwin(ML::ADWIN a) {
+    try {
+        a.add(99.0);
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+*string sub mutate_scaler(ML::StandardScaler s) {
+    try {
+        s.fitMatrix(((100.0, 200.0), (300.0, 400.0)));
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+*string sub mutate_pipeline(ML::MLPipeline p) {
+    try {
+        p.fitMatrix(((100.0, 200.0), (300.0, 400.0)));
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+string sub attack_tensor_view(ML::OnnxModel m, ML::Tensor t, string how) {
+    ML::Tensor v;
+    switch (how) {
+        case "direct":
+            v = t;
+            break;
+        case "reshape":
+            v = t.reshape((1, 1));
+            break;
+        case "flatten":
+            v = t.flatten().reshape((1, 1));
+            break;
+        case "squeeze":
+            v = t.squeeze().reshape((1, 1));
+            break;
+        case "unsqueeze":
+            v = t.unsqueeze(0).reshape((1, 1));
+            break;
+        case "sliceRows":
+            v = t.sliceRows(0, 1, True);
+            break;
+        case "materialize":
+            v = t.materialize();
+            break;
+        case "chained":
+            v = t.reshape((1, 1)).sliceRows(0, 1, True).flatten().unsqueeze(0).reshape((1, 1));
+            break;
+        case "buffer":
+            v = new ML::Tensor(t.getBuffer(), (1, 1), "float32", True);
+            break;
+        case "fromBuffer":
+            v = ML::Tensor::fromBuffer(t.getBuffer(), (1, 1), True);
+            break;
+        default:
+            throw "TEST-ERROR", sprintf("unknown view mode %y", how);
+    }
+    ML::OnnxIoBinding b = m.createBinding();
+    b.bindInputs({"a_in": ((666.0,),), "b_in": ((2.0,),)});
+    try {
+        b.bindOutputTensor("a_out", v);
+    } catch (hash<ExceptionInfo> ex) {
+        return "refused:" + ex.err;
+    }
+    b.bindOutput("b_out");
+    b.run();
+    return "ran";
+}
+', "tenant-direct-ml");
+
+        # Tenant-parsed direct mutator calls
+        ML::ADWIN adwin({"delta": 0.002});
+        adwin.add(1.0);
+        shareObj(adwin);
+        assertEq("SHARED-OBJECT-ERROR", tenant.callFunction("mutate_adwin", adwin), "tenant-parsed ADWIN::add");
+        assertEq(1, adwin.getTotal());
+
+        ML::StandardScaler ss();
+        ss.fitMatrix(((1.0, 2.0), (3.0, 4.0)));
+        list<float> mean_before = ss.getMean();
+        shareObj(ss);
+        assertEq("SHARED-OBJECT-ERROR", tenant.callFunction("mutate_scaler", ss), "tenant-parsed StandardScaler::fitMatrix");
+        assertEq(mean_before, ss.getMean());
+
+        ML::MLPipeline pipe();
+        pipe.addStandardScaler("s", new ML::StandardScaler());
+        pipe.fitMatrix(((1.0, 2.0), (3.0, 4.0)));
+        shareObj(pipe);
+        assertEq("SHARED-OBJECT-ERROR", tenant.callFunction("mutate_pipeline", pipe), "tenant-parsed MLPipeline::fitMatrix");
+
+        if (!ML::ml_get_capabilities().has_onnx) {
+            return;
+        }
+        ML::OnnxModel model(identityModel(), <ML::OnnxSessionConfig>{"providers": ()});
+
+        # Zero-copy views of a shared Tensor must be refused by bindOutputTensor() with SHARED-OBJECT-ERROR
+        foreach string how in (("direct", "reshape", "flatten", "squeeze", "unsqueeze", "sliceRows", "materialize", "chained")) {
+            ML::Tensor host_t(data: ((1.0,),), dtype: "float32");
+            shareObj(host_t);
+            string res = tenant.callFunction("attack_tensor_view", model, host_t, how);
+            assertEq("refused:SHARED-OBJECT-ERROR", res, sprintf("shared Tensor view '%s' must be refused", how));
+            assertEq(((1.0,),), host_t.toList(), sprintf("shared Tensor data unchanged after '%s'", how));
+        }
+
+        # getBuffer() on a shared Tensor hands restricted code a detached copy, so zero-copy Tensor constructors
+        # over that buffer cannot mutate the shared Tensor
+        foreach string how in (("buffer", "fromBuffer")) {
+            ML::Tensor host_t(data: ((1.0,),), dtype: "float32");
+            shareObj(host_t);
+            tenant.callFunction("attack_tensor_view", model, host_t, how);
+            assertEq(((1.0,),), host_t.toList(), sprintf("shared Tensor data unchanged after '%s' via getBuffer()", how));
+        }
     }
 
     private binary identityModel() {

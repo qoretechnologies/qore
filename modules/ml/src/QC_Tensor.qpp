@@ -784,6 +784,9 @@ Tensor Tensor::reshape(list<int> shape) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     if (*xsink) {
         return QoreValue();
     }
+    if (tensor->isSharedOrBackedByShared(self)) {
+        holder->setSharedBacking(true);
+    }
     return qore_ml_tensor_to_object(holder.release(), getProgram(), xsink);
 }
 
@@ -810,6 +813,9 @@ Tensor Tensor::flatten() [flags=RET_VALUE_ONLY] {
     }
     ReferenceHolder<QoreTensor> holder(new QoreTensor(tensor->getBuffer(),
         {static_cast<int64_t>(tensor->getElementCount())}), xsink);
+    if (tensor->isSharedOrBackedByShared(self)) {
+        holder->setSharedBacking(true);
+    }
     return qore_ml_tensor_to_object(holder.release(), getProgram(), xsink);
 }
 
@@ -956,6 +962,9 @@ Tensor Tensor::squeeze() [flags=RET_VALUE_ONLY] {
         }
     }
     ReferenceHolder<QoreTensor> holder(new QoreTensor(tensor->getBuffer(), std::move(n_shape)), xsink);
+    if (tensor->isSharedOrBackedByShared(self)) {
+        holder->setSharedBacking(true);
+    }
     return qore_ml_tensor_to_object(holder.release(), getProgram(), xsink);
 }
 
@@ -983,6 +992,9 @@ Tensor Tensor::unsqueeze(int axis) [flags=RET_VALUE_ONLY,NAMED_ARGS] {
     std::vector<int64_t> n_shape = tensor->getShape();
     n_shape.insert(n_shape.begin() + static_cast<std::vector<int64_t>::difference_type>(resolved_axis), 1);
     ReferenceHolder<QoreTensor> holder(new QoreTensor(tensor->getBuffer(), std::move(n_shape)), xsink);
+    if (tensor->isSharedOrBackedByShared(self)) {
+        holder->setSharedBacking(true);
+    }
     return qore_ml_tensor_to_object(holder.release(), getProgram(), xsink);
 }
 
@@ -1002,6 +1014,9 @@ Tensor Tensor::sliceRows(int offset, int count, bool zero_copy = True) [flags=RE
     ReferenceHolder<QoreTensor> holder(tensor->sliceRows(offset, count, zero_copy, xsink), xsink);
     if (*xsink) {
         return QoreValue();
+    }
+    if (zero_copy && tensor->isSharedOrBackedByShared(self)) {
+        holder->setSharedBacking(true);
     }
     return qore_ml_tensor_to_object(holder.release(), getProgram(), xsink);
 }
@@ -1401,6 +1416,11 @@ int Tensor::size() [flags=CONSTANT] {
 /** @return a \c buffer<T> containing the flat tensor data
 */
 auto Tensor::getBuffer() [flags=RET_VALUE_ONLY] {
+    // Restricted callers receive a detached copy when the tensor is shared or shares backing storage with a shared
+    // tensor so zero-copy constructors or buffer writes cannot mutate the shared tensor (qore#9139)
+    if (tensor->isSharedOrBackedByShared(self) && !qore_caller_creates_shared_objects()) {
+        return tensor->getBuffer()->copy(xsink);
+    }
     return tensor->refBuffer();
 }
 
@@ -1476,6 +1496,9 @@ Tensor Tensor::materialize() {
         return QoreValue();
     }
     ReferenceHolder<QoreTensor> holder(new QoreTensor(tensor->getBuffer(), tensor->getShape()), xsink);
+    if (tensor->isSharedOrBackedByShared(self)) {
+        holder->setSharedBacking(true);
+    }
     return qore_ml_tensor_to_object(holder.release(), getProgram(), xsink);
 }
 

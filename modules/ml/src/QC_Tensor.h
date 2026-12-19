@@ -132,9 +132,25 @@ public:
         return static_cast<int64_t>(shape.size());
     }
 
+    //! Returns true if this tensor shares backing storage with a shared Tensor object (qore#9139)
+    DLLLOCAL bool hasSharedBacking() const {
+        return shared_backing;
+    }
+
+    //! Marks this tensor as sharing backing storage with a shared Tensor object (qore#9139)
+    DLLLOCAL void setSharedBacking(bool v = true) {
+        shared_backing = v;
+    }
+
+    //! Returns true if \a self is shared or this tensor shares backing storage with a shared Tensor (qore#9139)
+    DLLLOCAL bool isSharedOrBackedByShared(const QoreObject* self) const {
+        return shared_backing || qore_object_is_shared(self);
+    }
+
 private:
     QoreBufferNode* buffer = nullptr;
     std::vector<int64_t> shape;
+    bool shared_backing = false;
 
     DLLLOCAL static int parseShape(const QoreListNode* shape, std::vector<int64_t>& out,
         ExceptionSink* xsink);

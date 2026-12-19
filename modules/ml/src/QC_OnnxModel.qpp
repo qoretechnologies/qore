@@ -269,8 +269,16 @@ nothing OnnxIoBinding::bindOutputsDevice(*hash<auto> device) [flags=NAMED_ARGS; 
     tensors whose buffer layout matches ONNX Runtime. Bool and string outputs
     should use bindOutput() so ONNX Runtime can allocate the output.
 
+    @note Calling @ref OnnxIoBinding::run() or @ref OnnxModel::runBound() on a
+    shared binding remains allowed for restricted callers and writes the
+    trusted model outputs into the output tensors bound by trusted code;
+    rebinding or passing a shared @ref ML::Tensor (or a zero-copy view of one)
+    from restricted code raises \c SHARED-OBJECT-ERROR.
+
     @throw ML-ONNX-BINDING-ERROR if the output name is unknown or has a NUL character, or the tensor does not match
     the output
+    @throw SHARED-OBJECT-ERROR if restricted code calls this method on a shared binding or passes a shared
+    @ref ML::Tensor or a zero-copy view of one
 */
 nothing OnnxIoBinding::bindOutputTensor(string name, Tensor output) [flags=NAMED_ARGS] {
     if (qore_check_shared_object_change(self, "bind an output tensor on OnnxIoBinding", xsink)) {
@@ -278,6 +286,19 @@ nothing OnnxIoBinding::bindOutputTensor(string name, Tensor output) [flags=NAMED
     }
     if (qore_check_shared_object_change(output, "write ONNX output into Tensor", xsink)) {
         return QoreValue();
+    }
+    if (output && !qore_caller_creates_shared_objects()) {
+        ReferenceHolder<QoreTensor> out_tensor(
+            static_cast<QoreTensor*>(output->getReferencedPrivateData(CID_TENSOR, xsink)), xsink);
+        if (*xsink) {
+            return QoreValue();
+        }
+        if (out_tensor && out_tensor->hasSharedBacking()) {
+            xsink->raiseException("SHARED-OBJECT-ERROR",
+                "code that is sandboxed or acts for sandboxed code cannot write ONNX output into a view of a shared "
+                "Tensor");
+            return QoreValue();
+        }
     }
     // ONNX Runtime names a tensor by a NUL-terminated string
     if (q_check_no_nul(name->c_str(), name->size(), "ONNX output tensor name", "ONNX tensor names",

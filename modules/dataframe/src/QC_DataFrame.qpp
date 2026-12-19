@@ -1327,6 +1327,9 @@ string DataFrame::toString(int max_rows = 10) [flags=RET_VALUE_ONLY] {
     @throw DATAFRAME-COLUMN-ERROR if column already exists or row count mismatch
 */
 nothing DataFrame::addColumn(string name, list<auto> data) {
+    if (qore_check_shared_object_change(self, "add a column to DataFrame", xsink)) {
+        return QoreValue();
+    }
     df->addColumn(*self, dataFrameStdString(name), data, xsink);
 }
 
@@ -1335,6 +1338,9 @@ nothing DataFrame::addColumn(string name, list<auto> data) {
     @throw DATAFRAME-COLUMN-ERROR if column not found
 */
 nothing DataFrame::dropColumn(string name) {
+    if (qore_check_shared_object_change(self, "drop a column from DataFrame", xsink)) {
+        return QoreValue();
+    }
     df->dropColumn(*self, dataFrameStdString(name), xsink);
 }
 
@@ -1344,6 +1350,9 @@ nothing DataFrame::dropColumn(string name) {
     @throw DATAFRAME-COLUMN-ERROR if old column not found or new name already exists
 */
 nothing DataFrame::renameColumn(string old_name, string new_name) {
+    if (qore_check_shared_object_change(self, "rename a column in DataFrame", xsink)) {
+        return QoreValue();
+    }
     df->renameColumn(dataFrameStdString(old_name), dataFrameStdString(new_name), xsink);
 }
 
