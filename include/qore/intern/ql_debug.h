@@ -829,6 +829,9 @@ enum class QoreDbgHttpHoldPoint : unsigned char {
     //! Http1ClientPollOperationPriv::startBufferedFullDuplex() armed req_recv_start_us via markRecvStart() while the
     //! buffered request body is still sending, before entering handleFullDuplex() (I/O thread, no lock held; qore#9399)
     Http1AfterDuplexRecvArmed,
+    //! a request of an HTTPClient is about to get its connection manager (after the HTTP/3 upgrade decision of a
+    //! request that makes one; qore#9509)
+    ConnMgr,
     //! the number of hold points
     Count,
 };
