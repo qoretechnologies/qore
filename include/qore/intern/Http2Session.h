@@ -1489,6 +1489,9 @@ private:
     //! Watched streams whose END_STREAM frame was serialized in the current sendPendingData() collection pass
     std::vector<int32_t> response_end_streams_serialized;
 
+    //! Handler-pushed bounded streams whose DATA frame was serialized in the current sendPendingData() pass (qore#9520)
+    std::vector<int32_t> bound_data_frames_serialized;
+
     //! Transmission results awaiting takeResponseSendResults(); accessed under m
     std::vector<std::pair<int32_t, bool>> response_send_results;
 
@@ -1825,8 +1828,15 @@ private:
         //! the connection's writes until the RST_STREAM frame has been written
         bool reset_pending = false;
         bool end_pos_set = false;
+        //! true for a stream whose data is pushed directly via sendStreamData() (not a single submitResponse() body
+        //! or InputStream): waits for the client only while data is pending in pending_body_data or serialized in
+        //! send_buffer, and is idle between chunks once drained (qore#9520)
+        bool handler_pushed = false;
         //! the absolute position in the outgoing byte stream after the END_STREAM frame
         uint64_t end_pos = 0;
+        //! the absolute position in the outgoing byte stream after the last serialized DATA frame of a
+        //! handler_pushed body (0 when drained) (qore#9520)
+        uint64_t data_end_pos = 0;
     };
     //! the response bodies charged to their clients by stream ID, registered while the bounds are set; a body is
     //! removed when its END_STREAM frame has been written to the socket, when its stream is reset or closes without
@@ -1865,8 +1875,8 @@ private:
     */
     DLLLOCAL void endSendRateWaitUnlocked(int32_t stream_id);
 
-    //! Registers a response body for the bounds if they are set (qore#7653)
-    DLLLOCAL void addBoundBody(int32_t stream_id);
+    //! Registers a response body for the bounds if they are set (qore#7653, qore#9520)
+    DLLLOCAL void addBoundBody(int32_t stream_id, bool handler_pushed = false);
     //! Removes a body from the bounds (qore#7653)
     DLLLOCAL void eraseBoundBody(int32_t stream_id);
 
