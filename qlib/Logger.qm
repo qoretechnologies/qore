@@ -80,6 +80,8 @@ module Logger {
     - @ref Logger::log_mask_value() "log_mask_value()": a copy of a value with the values of sensitive keys masked
     - @ref Logger::log_mask_url() "log_mask_url()": a string with every query, fragment and path parameter value
       and the user information of its URLs masked
+    - @ref Logger::log_mask_text_url_user_info() "log_mask_text_url_user_info()": a string, such as free text or the
+      value of a custom header, with the user information of every URL in it masked
     - @ref Logger::log_get_value_summary() "log_get_value_summary()" and
       @ref Logger::log_get_masked_excerpt() "log_get_masked_excerpt()": the shape of a value without its data, and a
       masked excerpt of a value of any size
@@ -315,6 +317,10 @@ if (laq.isFull()) {
       functions of the \c HttpServerUtil module, so that a module can mask the errors that it logs without requiring
       a module of the network stack
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - added @ref Logger::log_mask_text_url_user_info() "log_mask_text_url_user_info()", which masks the user
+      information of every URL in a string, also in free text, and the masking functions mask the user information
+      of URLs in the values of all headers and in all strings, and in the forms of URL header values that are not
+      parsed as URLs (<a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
 
     @section logger_v1_2 v1.2
     - @ref Logger::LoggerUtil::getArgSummary() "LoggerUtil::getArgSummary()" now bounds nested container traversal
@@ -5790,6 +5796,11 @@ LogUrlKeyKind sub log_url_key_kind(string key) {
 # returned unchanged; the caller processes the result with log_mask_url() (qore#8885)
 string sub log_premask_single_url(string str) {
     if (str !~ /^\s*+(?:[a-z][a-z0-9+.-]*+:)?\/\//i) {
+        # a value without "//" in the shape "user:password@host", which is not an absolute URL, but which a client
+        # can take for one: the text before its last "@" before the first "/" or "\\" is masked, as a password can
+        # hold any other character; a value that starts with "/" or "\\" is a path; a quote or an angle bracket
+        # before the value is kept (qore#9392)
+        str =~ s/^(\s*+["'<]?+\s*+)(?=[^\s\/\\])[^\/\\]*@/$1<masked>@/;
         return str;
     }
     str = get_masked_url(str);
@@ -5803,7 +5814,15 @@ string sub log_premask_single_url(string str) {
 string sub log_premask_refresh_url(string str) {
     *list<*string> m = (str =~ x/^([^;,]*+[;,]\s*+url\s*+=\s*+["']?)(.*)$/is);
     if (!m) {
-        return str;
+        # a value without "url=", whose URL a client can take from the text after the delay (qore#9392)
+        m = (str =~ x/^([^;,]*+[;,]\s*+)(.*)$/s);
+        if (!m) {
+            # a delay followed by white space ("5 user:password@host")
+            m = (str =~ x/^(\s*+[0-9.]++\s++(?:url\s*+=\s*+["']?)?)(.*)$/is);
+            if (!m) {
+                return str;
+            }
+        }
     }
     return m[0] + log_premask_single_url(m[1]);
 }
@@ -5838,13 +5857,17 @@ string sub log_premask_url_value(string str, LogUrlKeyKind kind) {
     }
 }
 
-#! Masks the user information of the URLs of the value of a header that can carry a URL with credentials
-/** For a \c Location, \c Content-Location, \c Referer or \c Destination header, the user information of the URL
-    of the value is masked whole; for a \c Refresh header, that of the URL after \c url=; for a \c Link header, that
-    of each URL in angle brackets. Each URL is processed with @ref Qore::get_masked_url() "get_masked_url()" first,
-    and its user information is then replaced with \c "<masked>", so that a password with white space, a quote, an
-    angle bracket or \c "@#" cannot leak. The rest of the value, such as the query of the URL, is not changed; use
-    @ref log_mask_value() to mask a header value for a log message.
+#! Masks the user information of the URLs of the value of a header
+/** The user information of every URL in the value of any header is masked as by
+    @ref log_mask_text_url_user_info(), as a header that is not a URL
+    header, such as a custom one, can carry a URL with credentials in free text.  In addition, for a \c Location,
+    \c Content-Location, \c Referer or \c Destination header, the user information of the URL of the value is masked
+    whole, also without \c "//" (\c "user:password@host"); for a \c Refresh header, that of the URL after \c url=; for
+    a \c Link header, that of each URL in angle brackets. Each such URL is processed with
+    @ref Qore::get_masked_url() "get_masked_url()" first, and its user information is then replaced with
+    \c "<masked>", so that a password with white space, a quote, an angle bracket or \c "@#" cannot leak. The rest of
+    the value, such as the query of the URL, is not changed; use @ref log_mask_value()
+    to mask a header value for a log message.
 
     @par Example:
     @code{.py}
@@ -5854,9 +5877,9 @@ string loc = log_mask_url_header_user_info("Location", hdr.location);
     @param name the name of the header, in any case
     @param value the value of the header
 
-    @return the value with the user information of its URLs masked; the value unchanged if the header does not carry
-    a URL or if no URL of the value has user information; \c "<masked>" if the value of a header that carries a URL
-    has an invalid encoding
+    @return the value with the user information of its URLs masked; the value unchanged if no URL of the value has
+    user information; \c "<masked>" if the value of a URL header has an invalid encoding, and a message giving its
+    size if the value of another header has one
 
     @note this function does not throw exceptions
 
@@ -5865,12 +5888,96 @@ string loc = log_mask_url_header_user_info("Location", hdr.location);
 public string sub log_mask_url_header_user_info(string name, string value) {
     LogUrlKeyKind kind = log_url_key_kind(name);
     if (kind == LogUrlKeyKind::None) {
-        return value;
+        return log_mask_text_url_user_info(value);
     }
     if (!value.isEncodingValid()) {
         return "<masked>";
     }
-    return log_premask_url_value(value, kind);
+    return log_mask_url_header_user_info_intern(value, kind);
+}
+
+# masks the user information of the URLs of the valid value of a URL header of the given kind
+string sub log_mask_url_header_user_info_intern(string value, LogUrlKeyKind kind) {
+    # a URL in a form that the premask does not parse (quoted, in angle brackets, in a parameter, a Refresh value
+    # without "url=", with backslashes) has its user information masked by the rule for free text (qore#9392); it is
+    # applied first, as the premask can mask a part of a URL that ends early (as at a ">" in a password) and remove
+    # the "//" that the rule needs to find the rest of its user information
+    return log_premask_url_value(log_mask_text_url_user_info(value), kind);
+}
+
+#! Masks the user information of every URL in a string, also in free text
+/** The user information of a URL starts after the \c "//" of its authority and ends at the last \c "@" before the
+    end of the authority.  In free text, such as the value of a header that is not a URL header, the end of a URL is not
+    known, and a password can hold white space, quotes, angle brackets, \c "?", \c "#" and \c "@", so the text after
+    each \c "//" (also \c "\\\\", \c "/\\" and \c "\\/", which some clients take for \c "//") up to the last \c "@" before
+    the next \c "/", \c "\\", carriage return or line feed is replaced with \c "<masked>".  As a URL parser takes any
+    number of slashes or backslashes (also none) after a special scheme (\c http, \c https, \c ws, \c wss, \c ftp)
+    for the start of the authority, the text after such a scheme and one or no \c "/" or \c "\\" is masked in the same
+    way (\c "http:user:password@host", \c "http:/user:password@host").  Text between a \c "//" and a later \c "@" on
+    the same line is masked too when it is not a URL: a value is masked rather than given when it cannot be told from
+    user information.
+
+    A URL without \c "//" (\c "user:password@host", which is not an absolute URL) is not recognized in free text; see
+    @ref log_mask_url_header_user_info() for the values of URL headers.
+
+    @par Example:
+    @code{.py}
+# "see http://<masked>@example.com/x"
+string str = log_mask_text_url_user_info("see http://user:pass word@example.com/x");
+    @endcode
+
+    @param str the string to mask
+
+    @return the string with the user information of its URLs replaced with \c "<masked>"; a string that is not valid
+    in its encoding is replaced by a message giving its size, as it cannot be searched
+
+    @note
+    - this function does not throw exceptions
+    - the time taken is linear in the size of the string
+
+    @see
+    - @ref log_mask_url_header_user_info()
+    - @ref log_mask_value()
+
+    @since Logger 1.3
+*/
+public string sub log_mask_text_url_user_info(string str) {
+    if (!str.isEncodingValid()) {
+        return sprintf("<masked: invalid string of %d bytes>", str.size());
+    }
+    # the text is taken in segments separated by "/", "\\", CR and LF: the user information of a URL ends at the last
+    # "@" of a segment, and starts at the start of a segment after two of "/" and "\\" or after a special scheme
+    # (http, https, ws, wss, ftp) and one of them, or after a special scheme in the segment, as a URL parser takes any
+    # number of slashes or backslashes after a special scheme for the start of the authority ("http:u:p@h",
+    # "http:/u:p@h", "http:\\u:p@h")
+    # INVARIANT: the time taken is linear in the size of the string: a match of the first pattern can only start at
+    # the start of a segment and backtracks only within the segment, to its last "@"; a scheme in a segment without
+    # "@" after it skips the rest of the segment ((*SKIP)), and a match consumes the segment up to its last "@"
+    int size = str.size();
+    try {
+        str = log_mask_text_url_user_info_intern(str);
+        # a URL parser removes the tabs of a URL before parsing it ("ht\ttp:/\t/u:p@h"): if the text without its tabs
+        # has user information that the text has not, the text without its tabs is given, masked
+        if (str.find("\t") >= 0 && str.find("@") >= 0) {
+            string untabbed = replace(str, "\t", "");
+            string masked = log_mask_text_url_user_info_intern(untabbed);
+            if (masked != untabbed) {
+                return masked;
+            }
+        }
+    } catch () {
+        return sprintf("<masked: string of %d bytes>", size);
+    }
+    return str;
+}
+
+# masks the user information of the URLs of a valid string; see log_mask_text_url_user_info()
+string sub log_mask_text_url_user_info_intern(string str) {
+    {
+        str =~ s/((?<![A-Za-z0-9_])(?:[Hh][Tt][Tt][Pp][Ss]?|[Ww][Ss][Ss]?|[Ff][Tt][Pp]):)(?:(?:[^\/\\\r\n@]*+@)++|[^\/\\\r\n]*+(*SKIP)(*FAIL))/$1<masked>@/g;
+        str =~ s/(?<=[\/\\][\/\\]|[Hh][Tt][Tt][Pp]:[\/\\]|[Hh][Tt][Tt][Pp][Ss]:[\/\\]|[Ww][Ss]:[\/\\]|[Ww][Ss][Ss]:[\/\\]|[Ff][Tt][Pp]:[\/\\])[^\/\\\r\n]*@/<masked>@/g;
+    }
+    return str;
 }
 
 # returns True if a key names a request target, whose query can hold credentials; see log_mask_value()
@@ -5949,11 +6056,16 @@ auto sub log_mask_value_intern(auto value, int depth, LogUrlKeyKind url, bool ta
                 if (url != LogUrlKeyKind::None) {
                     # log_mask_url() gives a string that is not valid text by its size
                     if (value.isEncodingValid()) {
-                        value = log_premask_url_value(value, url);
+                        value = log_mask_url_header_user_info_intern(value, url);
                     }
                     value = log_mask_url(value);
-                } else if (target) {
-                    value = log_mask_url_query_values_intern(value, query_mode, query_names);
+                } else {
+                    # the user information of a URL anywhere in a string, as in a header that is not a URL header
+                    # (qore#9392)
+                    value = log_mask_text_url_user_info(value);
+                    if (target) {
+                        value = log_mask_url_query_values_intern(value, query_mode, query_names);
+                    }
                 }
                 return log_mask_data(value);
             } catch () {

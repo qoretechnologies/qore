@@ -44,6 +44,7 @@
 %requires AsyncSocketIo
 %requires HttpClientIo
 %requires HttpUtil
+%requires HttpServerUtil >= 1.12
 %requires Util
 
 %requires json
@@ -101,6 +102,10 @@ module DiscordWebSocketClient {
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
       \c Logger module, as they can carry credentials
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of the gateway discovery has the masked headers under
+      \c headers if they cannot be masked as a hash, and the status message has the user information of its URLs
+      masked, in the description and in the argument
+      (<a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
 
     @subsection discordwebsocketclientv1_3 DiscordWebSocketClient v1.3
     - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of the gateway discovery has the response headers
@@ -1948,10 +1953,15 @@ public class DiscordWebSocketConnection inherits WebSocketClient::WebSocketConne
             "Accept": MimeTypeJson,
         });
         if (resp.status_code < 200 || resp.status_code >= 300) {
-            # the response headers can hold a URL with credentials, as in a Location header (qore#8885)
+            # the response headers can hold a URL with credentials, as in a Location header (qore#8885);
+            # http_mask_value() gives a string if it cannot mask them (qore#9392)
+            auto masked_hdr = http_mask_value(resp.headers ?? {});
+            # the status message can hold a URL with credentials too (qore#9392)
+            *string msg = exists resp.status_message ? http_mask_text_url_user_info(resp.status_message) : NOTHING;
             throw "HTTP-CLIENT-RECEIVE-ERROR", sprintf("HTTP status code %d received: message: %s",
-                resp.status_code, resp.status_message ?? "<no message>"), http_mask_value(resp.headers ?? {})
-                + resp{"status_code", "status_message", "body"};
+                resp.status_code, msg ?? "<no message>"),
+                (masked_hdr.typeCode() == NT_HASH ? masked_hdr : {"headers": masked_hdr})
+                + resp{"status_code", "body"} + {"status_message": msg};
         }
         *data body = resp.body;
         auto info;

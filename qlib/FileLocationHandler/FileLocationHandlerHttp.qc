@@ -1270,6 +1270,24 @@ class HttpIoSupport {
         }
     }
 
+    #! Returns the status message of a response with the user information of its URLs masked (qore#9392)
+    /** The message is masked with @ref HttpServer::http_mask_text_url_user_info() "http_mask_text_url_user_info()";
+        the module is loaded at run time, as it requires this module
+
+        @param msg the status message
+
+        @return the message masked; if the masking function cannot be loaded, \c "<masked>"
+    */
+    static string maskStatusMessage(string msg) {
+        try {
+            load_module("HttpServerUtil");
+            return call_function("HttpServer::http_mask_text_url_user_info", msg);
+        } catch () {
+            # fails closed
+            return "<masked>";
+        }
+    }
+
     #! Raises \c HTTP-CLIENT-RECEIVE-ERROR if the response has an error status, like @ref Qore::HTTPClient "HTTPClient"
     /** @param resp the response
 
@@ -1281,7 +1299,8 @@ class HttpIoSupport {
         if (code >= 100 && code < 300) {
             return;
         }
-        string msg = getStatusMessage(resp);
+        # the status message can hold a URL with credentials too (qore#9392)
+        string msg = maskStatusMessage(getStatusMessage(resp));
         throw "HTTP-CLIENT-RECEIVE-ERROR", sprintf("HTTP status code %d received: message: %s", code, msg),
             HttpIoSupport::maskResponseHeaders(resp.headers) + {
                 "status_code": code,

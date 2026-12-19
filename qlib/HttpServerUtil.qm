@@ -498,6 +498,15 @@ class MyHandler inherits AbstractHttpRequestHandler {
       results, so that modules can mask what they log without requiring this module; the error of an IP address
       check is logged masked
       (<a href="https://github.com/qoretechnologies/qore/issues/9272">issue 9272</a>)
+    - added @ref HttpServer::http_mask_text_url_user_info() "http_mask_text_url_user_info()", which masks the user
+      information of every URL in a string, also in free text
+      (<a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
+    - @ref HttpServer::http_mask_value() "http_mask_value()" and
+      @ref HttpServer::http_mask_url_header_user_info() "http_mask_url_header_user_info()" mask the user information
+      of URLs in the values of all headers and in all strings, and in the forms of URL header values that are not
+      parsed as URLs (quoted, in a parameter, a \c Refresh value without \c url=, with backslashes, or without
+      \c "//" in a \c Location header)
+      (<a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
 
     @section httputil1_11 HttpServerUtil 1.11
     - the handler tables of the server modules (the persistent-thread handlers, the handler thread contexts and the
@@ -2973,13 +2982,17 @@ public string sub http_mask_url(string str) {
     return log_mask_url(str);
 }
 
-#! Masks the user information of the URLs of the value of a header that can carry a URL with credentials
-/** For a \c Location, \c Content-Location, \c Referer or \c Destination header, the user information of the URL
-    of the value is masked whole; for a \c Refresh header, that of the URL after \c url=; for a \c Link header, that
-    of each URL in angle brackets. Each URL is processed with @ref Qore::get_masked_url() "get_masked_url()" first,
-    and its user information is then replaced with \c "<masked>", so that a password with white space, a quote, an
-    angle bracket or \c "@#" cannot leak. The rest of the value, such as the query of the URL, is not changed; use
-    @ref HttpServer::http_mask_value() "http_mask_value()" to mask a header value for a log message.  Implemented by
+#! Masks the user information of the URLs of the value of a header
+/** The user information of every URL in the value of any header is masked as by
+    @ref HttpServer::http_mask_text_url_user_info() "http_mask_text_url_user_info()", as a header that is not a URL
+    header, such as a custom one, can carry a URL with credentials in free text.  In addition, for a \c Location,
+    \c Content-Location, \c Referer or \c Destination header, the user information of the URL of the value is masked
+    whole, also without \c "//" (\c "user:password@host"); for a \c Refresh header, that of the URL after \c url=; for
+    a \c Link header, that of each URL in angle brackets. Each such URL is processed with
+    @ref Qore::get_masked_url() "get_masked_url()" first, and its user information is then replaced with
+    \c "<masked>", so that a password with white space, a quote, an angle bracket or \c "@#" cannot leak. The rest of
+    the value, such as the query of the URL, is not changed; use @ref HttpServer::http_mask_value() "http_mask_value()"
+    to mask a header value for a log message.  Implemented by
     @ref Logger::log_mask_url_header_user_info() "log_mask_url_header_user_info()" in the \c Logger module.
 
     @par Example:
@@ -2990,16 +3003,63 @@ string loc = http_mask_url_header_user_info("Location", hdr.location);
     @param name the name of the header, in any case
     @param value the value of the header
 
-    @return the value with the user information of its URLs masked; the value unchanged if the header does not carry
-    a URL or if no URL of the value has user information; \c "<masked>" if the value of a header that carries a URL
-    has an invalid encoding
+    @return the value with the user information of its URLs masked; the value unchanged if no URL of the value has
+    user information; \c "<masked>" if the value of a URL header has an invalid encoding, and a message giving its
+    size if the value of another header has one
 
-    @note this function does not throw exceptions
+    @note
+    - this function does not throw exceptions
+    - since HttpServerUtil 1.12, the user information of URLs is masked in the values of all headers, and in the
+      forms of the values of URL headers that are not parsed as URLs (quoted, in a parameter, a \c Refresh value
+      without \c url=, with backslashes for slashes)
 
     @since HttpServerUtil 1.8
 */
 public string sub http_mask_url_header_user_info(string name, string value) {
     return log_mask_url_header_user_info(name, value);
+}
+
+#! Masks the user information of every URL in a string, also in free text
+/** The user information of a URL starts after the \c "//" of its authority and ends at the last \c "@" before the
+    end of the authority.  In free text, such as the value of a header that is not a URL header, the end of a URL is not
+    known, and a password can hold white space, quotes, angle brackets, \c "?", \c "#" and \c "@", so the text after
+    each \c "//" (also \c "\\\\", \c "/\\" and \c "\\/", which some clients take for \c "//") up to the last \c "@" before
+    the next \c "/", \c "\\", carriage return or line feed is replaced with \c "<masked>".  As a URL parser takes any
+    number of slashes or backslashes (also none) after a special scheme (\c http, \c https, \c ws, \c wss, \c ftp)
+    for the start of the authority, the text after such a scheme and one or no \c "/" or \c "\\" is masked in the same
+    way (\c "http:user:password@host", \c "http:/user:password@host").  Text between a \c "//" and a later \c "@" on
+    the same line is masked too when it is not a URL: a value is masked rather than given when it cannot be told from
+    user information.
+
+    A URL without \c "//" (\c "user:password@host", which is not an absolute URL) is not recognized in free text; see
+    @ref HttpServer::http_mask_url_header_user_info() "http_mask_url_header_user_info()" for the values of URL headers.
+
+    @par Example:
+    @code{.py}
+# "see http://<masked>@example.com/x"
+string str = http_mask_text_url_user_info("see http://user:pass word@example.com/x");
+    @endcode
+
+    @param str the string to mask
+
+    @return the string with the user information of its URLs replaced with \c "<masked>"; a string that is not valid
+    in its encoding is replaced by a message giving its size, as it cannot be searched
+
+    @note
+    - this function does not throw exceptions
+    - the time taken is linear in the size of the string
+
+    @see
+    - @ref HttpServer::http_mask_url_header_user_info() "http_mask_url_header_user_info()"
+    - @ref HttpServer::http_mask_value() "http_mask_value()"
+
+    Implemented by @ref Logger::log_mask_text_url_user_info() "log_mask_text_url_user_info()" in the \c Logger
+    module.
+
+    @since HttpServerUtil 1.12
+*/
+public string sub http_mask_text_url_user_info(string str) {
+    return log_mask_text_url_user_info(str);
 }
 
 #! returns a listener option info hash from flat arguments

@@ -418,6 +418,15 @@ static void HTTPClient_deserializer(QoreObject& self, const QoreHashNode* sdata,
     sendAndStream(), the chunks read with readHTTPChunk() and the bodies read with readHTTPChunkedBody() and
     readHTTPChunkedBodyBinary() give the trailer fields under \c "trailers" only.
 
+    The \c arg of an \c HTTP-CLIENT-RECEIVE-ERROR exception for an error status is the response with the user
+    information of the URLs in its status message and in its header and trailer values masked, as by
+    @ref HttpServer::http_mask_text_url_user_info() "http_mask_text_url_user_info()" of the HttpServerUtil module, in
+    any field, as a server can send a URL with credentials in a header that is not a URL header; the values of the
+    \c Location, \c Content-Location, \c Referer, \c Destination and \c Refresh headers also have the user
+    information of a URL without \c "//" (\c "user:password@host") masked, as by
+    @ref HttpServer::http_mask_url_header_user_info() "http_mask_url_header_user_info()".  The status message in the
+    description of the exception is masked in the same way.  The response body is given as received (qore#9392).
+
     @code{.py}
 HTTPClient hc({"url": "https://example.com", "http_fields_at_top_level": False});
 hash<auto> resp = hc.send(NOTHING, "GET", "/data");
