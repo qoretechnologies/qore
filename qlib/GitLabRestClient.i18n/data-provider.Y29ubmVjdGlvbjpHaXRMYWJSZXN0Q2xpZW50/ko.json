@@ -12,8 +12,8 @@
           "message": "GitLab REST 연결"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.desc": {
-          "source": "The base URL of the GitLab installation this connection works against, ex: `https://gitlab.com` or `https://gitlab.example.com`.\n\nThis is the connection's defining option: the target URL and both OAuth2 endpoints are derived from it, and a stored URL that disagrees with it is ignored rather than allowed to decide where requests go.\n\nA bare host is given `https`.",
-          "message": "이 연결이 작동하는 GitLab 설치의 기본 URL입니다. 예: `https://gitlab.com` 또는 `https://gitlab.example.com`.\n\n이 옵션이 연결의 핵심입니다. 대상 URL과 두 개의 OAuth2 엔드포인트는 이로부터 유도되며, 이와 다른 저장된 URL은 허용되지 않고 요청이 어디로 가야 할지 결정하는 데 사용되지 않습니다.\n\n단순한 호스트는 `https`로 제공됩니다."
+          "source": "The base URL of the GitLab installation this connection works against, ex: `https://gitlab.com` or `https://gitlab.example.com`.\n\nIt supplies both OAuth2 endpoints and the default API endpoint. A bare host is given `https`.",
+          "message": "이 연결이 작동하는 GitLab 설치의 기본 URL입니다. 예: `https://gitlab.com` 또는 `https://gitlab.example.com`.\n\n두 OAuth2 엔드포인트와 기본 API 엔드포인트를 제공합니다.단순한 호스트는 `https`로 제공됩니다."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.display_name": {
           "source": "GitLab hostname",

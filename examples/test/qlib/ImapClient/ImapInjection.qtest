@@ -261,7 +261,8 @@ class ImapInjectionTest inherits QUnit::Test {
             assertThrows("IMAP-CONFIG-ERROR", "^IMAP password contains a NUL character", sub () {
                 ImapClient imap(server.getUrl(), {"username": "user", "password": "pass\x00word"});
             });
-            assertThrows("IMAP-URL-ERROR", "IMAP password contains a line break", sub () {
+            # the user information of a URL is checked when it is decoded (qore#9290)
+            assertThrows("IMAP-URL-ERROR", "^invalid URL password: it has a control character", sub () {
                 ImapClient imap(sprintf("imap://user:pass\nA1 DELETE INBOX@127.0.0.1:%d", server.getPort()));
             });
             # a ^A character would end a field of the bearer-token message

@@ -3472,7 +3472,7 @@ public *string sub decode_url_userinfo(*string str, bool password = False, strin
         throw err, sprintf("invalid %s: it is not valid text in its encoding", what);
     }
     if (control) {
-        throw err, sprintf("invalid %s: it has a control character, which cannot be sent in a request header", what);
+        throw err, sprintf("invalid %s: it has a control character, which cannot be sent in credentials", what);
     }
     if (!password && rv.find(":") >= 0) {
         throw err, "invalid URL user name: it has a ':' character after percent-decoding, which HTTP basic "

@@ -379,7 +379,7 @@ public class ConvertApiRestConnection inherits RestClient::RestConnection {
             hash<auto> attributes = {}, hash<auto> options = {})
             : RestConnection(name, description,
                 RestConnection::selectEndpointUrl(url, ConvertApiRestConnection::getConnectionUrl(options),
-                    (DefaultConnectionUrl,), name),
+                    ConvertApiRestConnection::getPlaceholderUrls(), name),
                 attributes, options) {
     }
 
@@ -411,7 +411,7 @@ public class ConvertApiRestConnection inherits RestClient::RestConnection {
     private static hash<auto> getConfig(hash<auto> config) {
         return config + {
             "url": RestConnection::selectEndpointUrl(config.url,
-                ConvertApiRestConnection::getConnectionUrl(config.opts), (DefaultConnectionUrl,), config.name),
+                ConvertApiRestConnection::getConnectionUrl(config.opts), ConvertApiRestConnection::getPlaceholderUrls(), config.name),
         };
     }
 
@@ -431,6 +431,16 @@ public class ConvertApiRestConnection inherits RestClient::RestConnection {
         return regex_subst(url, "^https:", "convertapi:");
     }
 
+    #! Returns the URLs that stand for the endpoint of the region: the default URL and the endpoints of all regions
+    /** A connection URL of another region was derived from an earlier \c region option, so the endpoint of the
+        current region replaces it; a URL with a host or a port of its own is kept
+        (see @ref RestClient::RestConnection::selectEndpointUrl() "RestConnection::selectEndpointUrl()")
+    */
+    static list<string> getPlaceholderUrls() {
+        return (DefaultConnectionUrl,) + (map regex_subst($1, "^https:", "convertapi:"),
+            ConvertApiRestClientBase::RegionUrls.iterator());
+    }
+
     #! Sets the update options code for the connection
     /** The closure or call reference must have the following signature:
         <tt>update_options(hash<auto> options)</tt>
@@ -440,7 +450,7 @@ public class ConvertApiRestConnection inherits RestClient::RestConnection {
         # update the URL immediately if necessary; the URL is derived from the region option
         if (update_options) {
             string expected_url = getConnectionUrl(opts);
-            string selected_url = RestConnection::selectEndpointUrl(url, expected_url, (DefaultConnectionUrl,),
+            string selected_url = RestConnection::selectEndpointUrl(url, expected_url, ConvertApiRestConnection::getPlaceholderUrls(),
                 getName());
             if (url != selected_url) {
                 # NOTE: do not update the URL or real URL values here, or the external update will fail, because it

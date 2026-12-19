@@ -181,7 +181,8 @@ ImapClient imap("imaps://imap.example.com", {
 
         @throw PARSE-URL-ERROR the URL could not be parsed
         @throw IMAP-URL-ERROR the scheme is unknown, or no target or username was given, or the username or
-        password in the URL cannot be sent as it is (see @ref checkCredentials())
+        password in the URL cannot be percent-decoded or has a control character, such as a line break (see
+        @ref Util::decode_url_userinfo()), or cannot be sent as it is (see @ref checkCredentials())
         @throw IMAP-CONFIG-ERROR conflicting or incomplete authentication options were given, or the \c username,
         \c password or \c token option cannot be sent as it is (see @ref checkCredentials()), or the
         \c ssl_verify_cert option is not a boolean, or the \c ssl_ca_file or \c ssl_ca_cert_data option is invalid:

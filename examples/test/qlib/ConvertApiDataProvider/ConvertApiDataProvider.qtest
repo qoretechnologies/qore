@@ -491,16 +491,28 @@ public class ConvertApiDataProviderTest inherits QUnit::Test {
         assertEq("https://v2.convertapi.com", conn.getAsync(False).getUrl());
         assertTrue(conn.getDataProvider() instanceof ConvertApiDataProvider::ConvertApiDataProvider);
 
-        # the connection URL is derived from the region option, as the URL of an auto_url connection is not shown
+        # the connection URL is derived from the region option, as the URL of an auto_url connection is not shown: the
+        # endpoint of another region, derived from an earlier region option, gives way to the region's (qore#9264)
         assertEq("global", scheme.options.region.default_value);
         assertEq(keys ConvertApiRestClient::ConvertApiRestClientBase::RegionUrls,
             (map $1.value, scheme.options.region.allowed_values));
         foreach hash<auto> i in (ConvertApiRestClient::ConvertApiRestClientBase::RegionUrls.pairIterator()) {
-            ConvertApiRestClient::ConvertApiRestConnection rconn({"name": i.key, "desc": "regional connection",
-                "url": "convertapi://other.example.com", "opts": {"apikey": "fake-key-for-test", "region": i.key}},
-                {"monitor": False});
-            assertEq(i.value, rconn.getAsync(False).getUrl(), i.key);
+            foreach string other in (ConvertApiRestClient::ConvertApiRestClientBase::RegionUrls.iterator()) {
+                ConvertApiRestClient::ConvertApiRestConnection rconn({"name": i.key, "desc": "regional connection",
+                    "url": regex_subst(other, "^https:", "convertapi:"),
+                    "opts": {"apikey": "fake-key-for-test", "region": i.key}}, {"monitor": False});
+                assertEq(i.value, rconn.getAsync(False).getUrl(), i.key + " from " + other);
+            }
         }
+        # a URL with a host of its own, or a region's host with a port of its own, is kept (qore#9264)
+        ConvertApiRestClient::ConvertApiRestConnection explicit_conn({"name": "explicit", "desc": "stand-in",
+            "url": "convertapi://other.example.com", "opts": {"apikey": "fake-key-for-test", "region": "eu"}},
+            {"monitor": False});
+        assertEq("https://other.example.com", explicit_conn.getAsync(False).getUrl());
+        explicit_conn = new ConvertApiRestClient::ConvertApiRestConnection({"name": "explicit-port",
+            "desc": "stand-in", "url": "convertapi://us-v2.convertapi.com:8443",
+            "opts": {"apikey": "fake-key-for-test", "region": "eu"}}, {"monitor": False});
+        assertEq("https://us-v2.convertapi.com:8443", explicit_conn.getAsync(False).getUrl());
         ConvertApiRestClient::ConvertApiRestConnection default_conn({"name": "default", "desc": "default connection",
             "opts": {"apikey": "fake-key-for-test"}}, {"monitor": False});
         assertEq("https://v2.convertapi.com", default_conn.getAsync(False).getUrl());

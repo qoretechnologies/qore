@@ -378,7 +378,8 @@ Pop3Client pop3("pop3s://pop.gmail.com", {
 
         @throw PARSE-URL-ERROR the URL given could not be parsed
         @throw POP3-URL-ERROR the protocol given was unknown, no target, username or password in URL, or the
-        username or password in the URL cannot be sent as it is (see @ref checkCredentials())
+        username or password in the URL cannot be percent-decoded or has a control character, such as a line break
+        (see @ref Util::decode_url_userinfo()), or cannot be sent as it is (see @ref checkCredentials())
         @throw POP3-CONFIG-ERROR conflicting credentials were given, or the \c username, \c password or \c token
         option cannot be sent as it is (see @ref checkCredentials()), or the \c ssl_verify_cert option is not a
         boolean

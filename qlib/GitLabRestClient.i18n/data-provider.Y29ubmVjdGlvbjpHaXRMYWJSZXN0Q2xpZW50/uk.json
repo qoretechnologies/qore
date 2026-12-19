@@ -12,8 +12,8 @@
           "message": "З’єднання з REST API GitLab"
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.desc": {
-          "source": "The base URL of the GitLab installation this connection works against, ex: `https://gitlab.com` or `https://gitlab.example.com`.\n\nThis is the connection's defining option: the target URL and both OAuth2 endpoints are derived from it, and a stored URL that disagrees with it is ignored rather than allowed to decide where requests go.\n\nA bare host is given `https`.",
-          "message": "Базовий URL встановлення GitLab, з яким працює це з’єднання, наприклад, `https://gitlab.com` або `https://gitlab.example.com`.\n\nЦе визначальна опція з’єднання: цільовий URL і обидва точки входу OAuth2 виводяться з неї, і збережений URL, що не відповідає їй, ігнорується замість того, щоб вирішувати, куди надсилати запити.\n\nБезпосередній хост отримує `https`."
+          "source": "The base URL of the GitLab installation this connection works against, ex: `https://gitlab.com` or `https://gitlab.example.com`.\n\nIt supplies both OAuth2 endpoints and the default API endpoint. A bare host is given `https`.",
+          "message": "Базовий URL встановлення GitLab, з яким працює це з’єднання, наприклад, `https://gitlab.com` або `https://gitlab.example.com`.\n\nВона задає обидві точки входу OAuth2 і типову точку входу API. Безпосередній хост отримує `https`."
         },
         "connection.R2l0TGFiUmVzdENsaWVudA.scheme.R2l0TGFiUmVzdENvbm5lY3Rpb24.option.aG9zdG5hbWU.display_name": {
           "source": "GitLab hostname",
