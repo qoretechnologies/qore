@@ -45,13 +45,13 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.13.0";
+    version = "3.15.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
     # the module's own code waits before restarting a transaction with sleep() (RestartableTransaction)
-    domains = "PROCESS_CONTROL";
+    domains = "DATABASE,PROCESS_CONTROL";
 }
 
 # version history is included below in the docs
@@ -157,7 +157,11 @@ module SqlUtil {
 
     The objects of %SqlUtil (tables and databases) can be serialized (@ref Qore::Serializable "Serializable"); their
     datasource is serialized by a serializer registered with
-    @ref SqlUtil::sqlutil_register_ds_serializer() "sqlutil_register_ds_serializer()", or by the default serializer,
+    @ref SqlUtil::sqlutil_register_ds_serializer() "sqlutil_register_ds_serializer()", whose data can hold credentials
+    and which is therefore called only for code that may receive the host's secrets (\c PERMISSION-DENIED for code
+    restricted from external information or database access and for sandboxed code, see
+    @ref sandbox_ambient_host_data), or by the
+    default serializer,
     which keeps no credentials of the datasource in the serialized data: it keeps the masked configuration of the
     datasource (see @ref datasource_mask_options), which identifies it by its driver, database, character encoding,
     host, port and option names, with the password removed and the user name masked as \c "****", and every option
@@ -176,7 +180,8 @@ module SqlUtil {
     - a deserializer registered with @ref SqlUtil::sqlutil_register_ds_deserializer()
       "sqlutil_register_ds_deserializer()", which gets the string of the serializer; for data with no credentials, it
       gets @ref SqlUtil::SqlUtilNoCredentials "SqlUtilNoCredentials" (an empty string), never masked credentials,
-      which would make it log in with them
+      which would make it log in with them; only for code that may receive the host's secrets, as the datasource that
+      it gives holds them (\c PERMISSION-DENIED for code restricted from external information and for sandboxed code)
     - the configuration with its credentials that the default serializer of an earlier version kept, which is still
       restored; the object is serialized again without the credentials
     - otherwise \c DATASOURCE-DESERIALIZATION-ERROR is raised, naming the masked datasource whose credentials are
@@ -390,6 +395,22 @@ module SqlUtil {
     datasource give it the connection.  The exception is decided by the code that runs, not by restricted code that
     calls it, so a closure that trusted code at the level @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" created gives
     the connection also when a tenant calls it, a known limit of the exception (see @ref sandbox_lent_connections).
+
+    The process-wide callbacks that the library calls with the datasources of every caller or that choose them (the
+    table resolver, the datasource serializer, deserializer and credential resolver, and the table and datasource
+    lookups of @ref dbdataproviderintro "DbDataProvider") are registered, replaced, removed and read (@ref SqlUtil::sqlutil_get_table_resolver() "sqlutil_get_table_resolver()")
+    only by code that may take the connection of an object that it does not own and that has access of its own to the
+    application's data (\c DATA-PROVIDER-REGISTRATION-DENIED; see
+    @ref SqlUtil::sqlutil_check_connection_callback_registration() "sqlutil_check_connection_callback_registration()"),
+    and the library does not call a callback whose code is restricted (a closure or call reference of a restricted
+    %Program or that restricted code created, also when trusted code registered it) with a datasource
+    (\c PERMISSION-DENIED; see @ref SqlUtil::sqlutil_check_connection_callback_code()
+    "sqlutil_check_connection_callback_code()"), so such code gets no datasource of the host through a callback of its
+    own either (since %SqlUtil 3.14.0, qore#9385).  A callback that trusted code registered is the trusted code's: it
+    gets the datasource of every query that reaches it, also of the host's tables that restricted code, a tenant or a
+    mounted group was lent, as before.  A host that registers a closure of a %Program restricted only from external
+    information (which no sandbox governs) gives that %Program the datasources that the callback gets; the library
+    cannot yet tell such code from trusted code (qore#9492).
 
     @anchor sqlutil_sandbox_connection_sql_text
     @par SQL Text and Description Objects of a Lent Object
@@ -805,6 +826,36 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 */
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
+
+    @section sqlutilv3_15_0 SqlUtil v3.15.0
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
+      (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a table or database object that the host lent it gets the same
+      outcome whether or not the object has already read its description from the database
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
+    - an identity column whose \c identity_generation is not \c "by default", \c "always" or
+      \c "by default on null" raises \c COLUMN-ERROR when its SQL is generated
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
+
+    @section sqlutilv3_14_0 SqlUtil v3.14.0
+    - code that may not take the connection of an object that it does not own (code restricted from external
+      information, \c PO_NO_EXTERNAL_INFO, with or without a sandbox, code restricted from database access, restricted
+      code, tenants and code of a sandbox of tenant isolation) cannot register, replace or remove the process-wide
+      table resolver, datasource serializer, deserializer or credential resolver
+      (\c DATA-PROVIDER-REGISTRATION-DENIED) nor get
+      the table resolver (@ref SqlUtil::sqlutil_get_table_resolver() "sqlutil_get_table_resolver()"), which are called
+      with the host's datasources, and the library calls no such callback whose code is restricted with a datasource
+      (\c PERMISSION-DENIED); added @ref SqlUtil::sqlutil_check_connection_callback_registration()
+      "sqlutil_check_connection_callback_registration()" and @ref SqlUtil::sqlutil_check_connection_callback_code()
+      "sqlutil_check_connection_callback_code()" for the library (see @ref sqlutil_sandbox_connection_host_secrets;
+      <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>)
+    - data is restored with the datasource that a registered datasource deserializer gives, and an object is
+      serialized with a registered datasource serializer, whose data can hold credentials, only for code that may
+      receive the host's secrets, as with the credentials of a credential resolver: code restricted from external
+      information or database access and sandboxed code get \c PERMISSION-DENIED (see
+      @ref SqlUtil::sqlutil_register_ds_deserializer() "sqlutil_register_ds_deserializer()" and
+      @ref SqlUtil::sqlutil_register_ds_serializer()
+      "sqlutil_register_ds_serializer()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>)
 
     @section sqlutilv3_13_0 SqlUtil v3.13.0
     - a tenant of an isolation domain can use a table object, also one that the host lent it: the column types that
@@ -9634,22 +9685,70 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         @ref SqlUtil::SqlUtilNoCredentials "SqlUtilNoCredentials" (an empty string), and is not called if a credential
         resolver is registered (see sqlutil_register_ds_credential_resolver()).
 
-        @note The callback is not called for code that is restricted from the \c DATABASE domain
-        (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"): restoring serialized data raises \c PERMISSION-DENIED for it, as
-        for the other ways that a datasource is given to restored data
+        @note
+        - The callback is not called for code that is restricted from the \c DATABASE domain
+          (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"): restoring serialized data raises \c PERMISSION-DENIED for it,
+          as for the other ways that a datasource is given to restored data
+        - The callback gets the serialized configurations of every caller's datasources, which the string of a
+          registered serializer can hold the credentials of, and gives the datasources of the restored data: it is
+          registered, replaced or removed only by code that may take the connection of an object that it does not own
+          (see sqlutil_check_connection_callback_registration()), and it is not called if its code is restricted
+          (\c PERMISSION-DENIED, see sqlutil_check_connection_callback_code()) (since %SqlUtil 3.14.0)
+        - The datasource that the callback gives holds the host's credentials, as the credentials that a credential
+          resolver gives do: data is restored with it only for code that may receive the host's secrets (see
+          @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()" and
+          @ref sandbox_ambient_host_data); code restricted from external information and sandboxed code get
+          \c PERMISSION-DENIED, unless the host grants them with a policy barrier or a system-policy capability
+          (since %SqlUtil 3.14.0)
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, or a
+        sandbox governs it and the callback records the provenance of a sandbox or runs the code of a sandboxed
+        %Program; or the calling code may not take the connection of an object that it does not own, such as code
+        restricted from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), with or without a
+        sandbox (since %SqlUtil 3.14.0)
     */
     public sub sqlutil_register_ds_deserializer(*code new_ds_get) [dom=PROCESS_CONTROL] {
         # the deserializer is process-wide and is given every caller's datasource configuration (qore#6747); code
         # that a trusted (governed) sandbox governs sets only one with no code or provenance of a sandbox (qore#7838)
         DataProvider::checkSharedRegistrationOf("SqlUtil configuration", "datasource deserializer", "", new_ds_get,
             !exists new_ds_get);
+        # it gets the serialized configurations of every caller's datasources and gives their datasources: only for
+        # code that may take the connection of an object that it does not own (qore#9385)
+        sqlutil_check_connection_callback_registration("SqlUtil configuration", "datasource deserializer",
+            !exists new_ds_get);
         ds_get = new_ds_get;
     }
 
-    #! registers a closure or call reference taking a string type and string datasource configuration that will return an AbstractDatasource
+    #! registers a closure or call reference taking an AbstractDatasource that returns the serialized data of the datasource
+    /** The callback is called with the datasource of every SqlUtil object that is serialized, for every caller, and
+        so gets the host's datasources and their credentials: it is registered, replaced or removed only by code that
+        may take the connection of an object that it does not own (see
+        sqlutil_check_connection_callback_registration()), and it is not called if its code is restricted
+        (\c PERMISSION-DENIED, see sqlutil_check_connection_callback_code()) (since %SqlUtil 3.14.0)
+
+        The data that it gives can hold the credentials of the datasource and is returned to the code that serializes
+        the object: it is called only for code that may receive the host's secrets (see
+        @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()" and
+        @ref sandbox_ambient_host_data) and that is not restricted from database access; code restricted from external
+        information or database access and sandboxed code get \c PERMISSION-DENIED when they serialize an object while
+        a serializer is registered (since %SqlUtil 3.14.0)
+
+        @param new_ds_do the callback, or @ref nothing to remove it
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, or a
+        sandbox governs it and the callback records the provenance of a sandbox or runs the code of a sandboxed
+        %Program; or the calling code may not take the connection of an object that it does not own, such as code
+        restricted from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), with or without a
+        sandbox (since %SqlUtil 3.14.0)
+
+        @see @ref sqlutil_serialization
+    */
     public sub sqlutil_register_ds_serializer(*code new_ds_do) [dom=PROCESS_CONTROL] {
         # the serializer is process-wide and is given every caller's datasources (qore#6747, qore#7838)
         DataProvider::checkSharedRegistrationOf("SqlUtil configuration", "datasource serializer", "", new_ds_do,
+            !exists new_ds_do);
+        # it is called with every caller's datasources (qore#9385)
+        sqlutil_check_connection_callback_registration("SqlUtil configuration", "datasource serializer",
             !exists new_ds_do);
         ds_do = new_ds_do;
     }
@@ -9678,13 +9777,16 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         }
     }
 
-    # private variable to store the closure used to resolve the credentials of serialized datasources (if any)
-    our *code ds_resolve;
+    # private: the credential resolver and the proof of the code that registered it, which the datasources of the
+    # resolver's configurations are created with, so that they are the host's choice (qore#8320); one value, so that a
+    # caller reads the callback and its proof together (qore#9385); never returned or passed to other code
+    hashdecl SqlUtilCredentialResolverInfo {
+        code resolve;
+        DatasourceCreatorProof proof;
+    }
 
-    # private variable: the proof of the code that registered the credential resolver, which the datasources of the
-    # resolver's configurations are created with, so that they are the host's choice (qore#8320); never returned or
-    # passed to other code
-    our *DatasourceCreatorProof ds_resolve_proof;
+    # private variable to store the credential resolver of serialized datasources (if any)
+    our *hash<SqlUtilCredentialResolverInfo> ds_resolve;
 
     #! the options of the masked datasource configuration that serialized data keeps: it identifies the connection
     const SqlUtilMaskOptions = {"show_db": True, "show_options": True};
@@ -9730,8 +9832,21 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         which comes from the serialized data and so from the caller; a resolver that passes them through connects the
         host's credentials to a target that the caller chose (qore#8320)
 
+        The callback gets the masked configuration of every caller's serialized datasources (the driver, host, port,
+        database and option names that identify the connection) and chooses the datasources of the restored data, which
+        are created as the registering code's choice: it is registered, replaced or removed only by code that may take
+        the connection of an object that it does not own (see sqlutil_check_connection_callback_registration()), and it
+        is not called if its code is restricted (\c PERMISSION-DENIED, see sqlutil_check_connection_callback_code())
+        (since %SqlUtil 3.14.0)
+
         @param new_ds_resolve the callback, with the signature
         <tt>hash<auto>|string sub (string type, hash<auto> masked_config)</tt>, or @ref nothing to remove it
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, or a
+        sandbox governs it and the callback records the provenance of a sandbox or runs the code of a sandboxed
+        %Program; or the calling code may not take the connection of an object that it does not own, such as code
+        restricted from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO") or from database
+        access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), with or without a sandbox (since %SqlUtil 3.14.0)
 
         @see @ref sqlutil_serialization
 
@@ -9741,9 +9856,14 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         # the resolver is process-wide and gives the credentials of every caller's datasources (qore#7838)
         DataProvider::checkSharedRegistrationOf("SqlUtil configuration", "datasource credential resolver", "",
             new_ds_resolve, !exists new_ds_resolve);
-        ds_resolve = new_ds_resolve;
+        # it gets the masked configuration of every caller's serialized datasources and chooses the datasources of the
+        # restored data, which the registering code creates (qore#9385)
+        sqlutil_check_connection_callback_registration("SqlUtil configuration", "datasource credential resolver",
+            !exists new_ds_resolve);
         # the registering code chose the targets that the resolver gives (qore#8320)
-        ds_resolve_proof = exists new_ds_resolve ? new DatasourceCreatorProof() : NOTHING;
+        ds_resolve = exists new_ds_resolve
+            ? <SqlUtilCredentialResolverInfo>{"resolve": new_ds_resolve, "proof": new DatasourceCreatorProof()}
+            : NOTHING;
     }
 
     # private function: returns a datasource of the named connection of the given type (qore#7016)
@@ -9768,15 +9888,18 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
     }
 
     # private function: returns the datasource that the credential resolver gives for the masked configuration
-    AbstractDatasource sub sqlutil_resolve_ds(string type, hash<auto> masked) {
-        auto config = ds_resolve(type, masked);
+    AbstractDatasource sub sqlutil_resolve_ds(hash<SqlUtilCredentialResolverInfo> resolver, string type,
+            hash<auto> masked) {
+        # it chooses the datasource of the restored data: never if its code is restricted (qore#9385)
+        sqlutil_check_connection_callback_code(resolver.resolve, "datasource credential resolver");
+        auto config = resolver.resolve(type, masked);
         if (config.typeCode() != NT_HASH && config.typeCode() != NT_STRING) {
             throw "DATASOURCE-DESERIALIZATION-ERROR", sprintf("the datasource credential resolver returned %s for "
                 "datasource %s; expecting a datasource hash or string", config.type(),
                 mask_datasource(masked, SqlUtilMaskOptions));
         }
         # the resolver is authoritative for the target: the datasource is the registering code's choice (qore#8320)
-        return sqlutil_new_ds(type, config, ds_resolve_proof);
+        return sqlutil_new_ds(type, config, resolver.proof);
     }
 
     # private function: creates a datasource of the given type from its configuration; with a proof, for the choice of
@@ -9814,7 +9937,10 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
             check_caller_database();
             return sqlutil_get_connection_ds(dsh.connection, type);
         }
-        if (exists dsh.ds_masked && ds_resolve) {
+        # each registered callback is read once, so that the callback that is checked is the one that is called, also
+        # when another thread registers another one (qore#9385)
+        *hash<SqlUtilCredentialResolverInfo> resolver = ds_resolve;
+        if (exists dsh.ds_masked && resolver) {
             # data with no credentials: the credential resolver gives them, also when a deserializer is registered
             check_caller_database();
             # the credentials that the host's resolver gives are the host's secrets (qore#6844)
@@ -9823,15 +9949,25 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
                     "resolver gives are not available to the calling code; deserialize the data with a datasource "
                     "that the host provides", mask_datasource(dsh.ds_masked, SqlUtilMaskOptions));
             }
-            return sqlutil_resolve_ds(type, dsh.ds_masked);
+            return sqlutil_resolve_ds(resolver, type, dsh.ds_masked);
         }
-        if (ds_get) {
+        *code deserializer = ds_get;
+        if (deserializer) {
             # the deserializer gives the host's datasource, a connection that code restricted from the DATABASE domain
             # must not get from data that it supplies
             check_caller_database();
             # a registered deserializer never gets masked credentials, which would make it log in with them: for data
             # with no credentials, it gets the empty string (SqlUtilNoCredentials)
-            return ds_get(type, exists dsh.ds_masked ? SqlUtilNoCredentials : dsh.ds ?? "");
+            # it gets the serializer's string, which can hold credentials: never if its code is restricted (qore#9385)
+            sqlutil_check_connection_callback_code(deserializer, "datasource deserializer");
+            # the datasource that the host's deserializer gives holds the host's credentials, as the credentials that
+            # the host's resolver gives do (qore#9385)
+            if (!SandboxManager::callerMayReceiveHostSecrets()) {
+                throw "PERMISSION-DENIED", sprintf("the datasource of type %s that the host's datasource deserializer "
+                    "gives is not available to the calling code; deserialize the data with a datasource that the host "
+                    "provides", DataProvider::AbstractDataProvider::getErrorName(type));
+            }
+            return deserializer(type, exists dsh.ds_masked ? SqlUtilNoCredentials : dsh.ds ?? "");
         }
 
         # a deserialized configuration opens a connection of its own
@@ -9855,8 +9991,20 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
 
     # private function used to serialize datasources
     hash<auto> sub sqlutil_ds(AbstractDatasource ds) {
-        if (ds_do) {
-            return ds_do(ds);
+        # read once: the serializer that is checked is the one that is called (qore#9385)
+        *code serializer = ds_do;
+        if (serializer) {
+            # the serializer gets the datasource: never if its code is restricted (qore#9385)
+            sqlutil_check_connection_callback_code(serializer, "datasource serializer");
+            # the host's serializer can write the datasource's credentials in the data that the caller gets: only for
+            # code that may receive the host's secrets and that is not restricted from database access, which cannot
+            # read the credentials of a datasource itself, as for the host's deserializer (qore#9385)
+            if (SandboxManager::isCallerRestricted(DOM_DATABASE) || !SandboxManager::callerMayReceiveHostSecrets()) {
+                throw "PERMISSION-DENIED", sprintf("the data that the host's datasource serializer gives for a "
+                    "datasource of type %s is not available to the calling code; serialize the object with the "
+                    "default serializer, which keeps no credentials", ds.className());
+            }
+            return serializer(ds);
         }
 
         # a datasource of a named connection is restored by the name of the connection (qore#7016)
@@ -10067,6 +10215,21 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
           provided by this module instead
         - the resolver is process-wide; register it during initialization, before any thread generates SQL
         - resolved tables are shared between threads, so a resolver must be thread-safe
+        - the resolver is called with the datasource of every caller's query, also of the host's tables that other
+          code was lent, and so gets the host's datasources and their credentials: it is registered, replaced or
+          removed only by code that may take the connection of an object that it does not own (see
+          sqlutil_check_connection_callback_registration()), and it is not called if its code is restricted: the
+          resolution of the name raises \c PERMISSION-DENIED then (see sqlutil_check_connection_callback_code())
+          (since %SqlUtil 3.14.0).  A resolver that trusted code registered is called for every query that reaches
+          it, also for the host's tables that restricted code, a tenant or a mounted group was lent and on datasources
+          that such code owns, and gets the query's datasource, as before
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code is restricted or acts for restricted code, or a
+        sandbox governs it and the resolver records the provenance of a sandbox or runs the code of a sandboxed
+        %Program; or the calling code may not take the connection of an object that it does not own: code restricted
+        from external information (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), with or without a sandbox,
+        code restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), code of a tenant or of a
+        sandbox of tenant isolation (since %SqlUtil 3.14.0)
 
         @see
         - sqlutil_get_table_resolver()
@@ -10079,6 +10242,10 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         # the resolver is process-wide and is given every caller's datasources (qore#6747, qore#7838)
         DataProvider::checkSharedRegistrationOf("SqlUtil configuration", "table resolver", "", new_table_resolve,
             !exists new_table_resolve);
+        # it is called with every caller's datasources, also those of the host's tables that other code was lent:
+        # only for code that may take the connection of an object that it does not own (qore#9385)
+        sqlutil_check_connection_callback_registration("SqlUtil configuration", "table resolver",
+            !exists new_table_resolve);
         table_resolve = new_table_resolve;
     }
 
@@ -10087,8 +10254,11 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
     /** @return the registered resolver, or @ref nothing if none has been registered or if the caller is code that a
         sandbox governs, also a trusted (governed) sandbox, or code that has no access of its own to the application's
         data (see @ref sqlutil_sandbox_table_names): code that is restricted or acts for restricted code, or code
-        restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"): the resolver is code of the
-        application that registered it, which runs with that code's access and returns tables that access the database
+        restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), or code that may not take the
+        connection of an object that it does not own, such as code restricted from external information
+        (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), with or without a sandbox (since %SqlUtil 3.14.0; see
+        @ref sqlutil_sandbox_connection_host_secrets): the resolver is code of the application that registered it,
+        which runs with that code's access and returns tables that access the database
 
         @see sqlutil_register_table_resolver()
 
@@ -10098,7 +10268,10 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
         # the resolver is host code that runs with its own Program's access: it is not handed out to code that any
         # sandbox governs, also a trusted one (qore#8800), nor to code without access of its own to the application's
         # data (qore#8947)
-        if (!SandboxManager::isProcessWideRegistrationAllowed() || sqlutil_caller_lacks_host_data_access()) {
+        # nor to code that may not take the connection of an object that it does not own, such as code restricted from
+        # external information: the resolver gives tables of every connection (qore#9385)
+        if (!SandboxManager::isProcessWideRegistrationAllowed() || sqlutil_caller_lacks_host_data_access()
+            || !sqlutil_caller_may_take_unowned_connection()) {
             return;
         }
         return table_resolve;
@@ -10248,6 +10421,95 @@ sqlutil_register_table_resolver(\MyTableRegistry::getTable());
             return False;
         }
         return SandboxManager::callerMayReceiveHostSecrets() || !SandboxManager::isTenantIsolated();
+    }
+
+    #! Refuses a process-wide registration of a callback that the library hands connections to, to code that may not take the connection of an object that it does not own (for the library)
+    /** A callback that is registered process-wide and that the library calls with the connections of every caller
+        (the table resolver of sqlutil_register_table_resolver(), the datasource serializer and deserializer of
+        sqlutil_register_ds_serializer() and sqlutil_register_ds_deserializer(), the table lookup of
+        @ref DbDataProvider::DbDataProviderBase::setTableLookup() "DbDataProviderBase::setTableLookup()") gets the
+        host's datasources and so the host's credentials (with @ref Qore::SQL::Datasource::getPassword()
+        "Datasource::getPassword()", for example), also those of the host's tables that other code was lent; a
+        callback that chooses the connections of every caller (the credential resolver of
+        sqlutil_register_ds_credential_resolver(), which also gets the masked configuration of every caller's
+        serialized datasources, and the datasource lookup of
+        @ref DbDataProvider::DbDataProviderBase::setDatasourceLookup() "DbDataProviderBase::setDatasourceLookup()")
+        decides where the host's data goes.  Such a
+        callback is registered, replaced or removed only by code that may take the connection of an object that it does
+        not own (see @ref sqlutil_sandbox_connection_host_secrets) and that has access of its own to the application's
+        data (see @ref sqlutil_sandbox_table_names): not by code restricted from external information
+        (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" or @ref Qore::PO_LOCKDOWN "PO_LOCKDOWN"), with or
+        without a sandbox, code restricted from database access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"),
+        restricted code, code of a tenant, or code that a sandbox at the enforcement level
+        @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs.  The registries of the library call this
+        function in addition to their check of the process-wide registration (see
+        @ref DataProvider::DataProvider::checkSharedRegistrationOf() "DataProvider::checkSharedRegistrationOf()"),
+        which refuses restricted code and the code of a sandboxed %Program; the function is for the classes of the
+        library: an application does not call it
+
+        @param registry the registry, for the error
+        @param what the kind of callback, for the error
+        @param removal @ref True if the callback is removed, for the error
+
+        @throw DATA-PROVIDER-REGISTRATION-DENIED the calling code may not take the connection of an object that it does
+        not own, or has no access of its own to the application's data: code restricted from external information
+        (@ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" or @ref Qore::PO_LOCKDOWN "PO_LOCKDOWN") or from database
+        access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), with or without a sandbox, restricted code and code that
+        acts for it, code of a tenant (also code that mixes the code of several tenants), and code that any sandbox at
+        the enforcement level @ref Qore::QSEL_TENANT_ISOLATION "QSEL_TENANT_ISOLATION" governs, also a trusted
+        (governed) sandbox that allows uncontrolled APIs, which the check of the process-wide registration
+        (@ref DataProvider::DataProvider::checkSharedRegistrationOf() "DataProvider::checkSharedRegistrationOf()")
+        allows a value without sandbox code; code that only sandboxes at the level
+        @ref Qore::QSEL_CODE_SAFETY "QSEL_CODE_SAFETY" govern and that is not restricted from external information
+        passes
+
+        @see sqlutil_check_connection_callback_code()
+
+        @since %SqlUtil 3.14.0
+    */
+    public nothing sub sqlutil_check_connection_callback_registration(string registry, string what, *bool removal) {
+        if (sqlutil_caller_lacks_host_data_access() || !sqlutil_caller_may_take_unowned_connection()) {
+            throw "DATA-PROVIDER-REGISTRATION-DENIED", sprintf("code that may not take the connection of an object "
+                "that it does not own (code restricted from external information or from database access, restricted "
+                "code, code of a tenant or of a sandbox of tenant isolation) cannot %s the %s in the process-wide %s: "
+                "the library calls it with the datasources of every caller (qore#9385)",
+                removal ? "remove" : "register", what, registry);
+        }
+    }
+
+    #! Refuses to hand a connection to a registered callback whose code is restricted (for the library)
+    /** The library calls a callback that is registered process-wide with the connections of every caller (see
+        sqlutil_check_connection_callback_registration()) only if no sandbox that does not trust its code governs the
+        code of the callback (see @ref Qore::SandboxManager::isCodeFromRestrictedProgram()
+        "SandboxManager::isCodeFromRestrictedProgram()"): a closure or a call reference of a restricted %Program or
+        that restricted code created, also when trusted code registered it, and also when a sandbox that restricts the
+        %Program of its code was set after it was registered, never gets a datasource or a serialized configuration
+        through it.  The decision is made at each call, before the callback gets the connection, and fails closed; the
+        caller reads the registered callback once and calls the callback that it checked, so that a registration by
+        another thread between the check and the call does not reach a callback that was not checked.  A sandbox that
+        is set for the %Program of the callback's code after the check and before the call is not seen by the call
+        that is under way.  The check covers code that a sandbox restricts: the code of a %Program that is restricted
+        only by its parse options (such as @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" or
+        @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") and that no sandbox governs is not detected, so a host that
+        registers a callback of such a %Program gives it the connections that the callback gets (no API tells the
+        parse options of the %Program of a closure or call reference yet: qore#9492).  The function is for the
+        classes of the library: an application does not call it
+
+        @param callback the registered callback that the library would call
+        @param what the kind of callback, for the error
+
+        @throw PERMISSION-DENIED a sandbox that does not trust its code governs the code of \a callback
+
+        @see sqlutil_check_connection_callback_registration()
+
+        @since %SqlUtil 3.14.0
+    */
+    public nothing sub sqlutil_check_connection_callback_code(code callback, string what) {
+        if (SandboxManager::isCodeFromRestrictedProgram(callback)) {
+            throw "PERMISSION-DENIED", sprintf("the registered %s is the code of a restricted Program or was created by "
+                "restricted code, so the library does not call it with a datasource or its configuration (qore#9385)",
+                what);
+        }
     }
 
     #! Returns @ref True if the calling code may give SQL text through the library to run on a connection
@@ -11394,8 +11656,12 @@ sqlutil_clear_table_cache(ds, "my_table");
     }
 
     AbstractTable sub sqlutil_resolve_table(AbstractDatasource ds, string name) {
-        if (table_resolve) {
-            return table_resolve(ds, name);
+        # read once: the resolver that is checked is the one that is called (qore#9385)
+        *code resolver = table_resolve;
+        if (resolver) {
+            # the resolver gets the query's datasource: never if its code is restricted (qore#9385)
+            sqlutil_check_connection_callback_code(resolver, "table resolver");
+            return resolver(ds, name);
         }
         return new Table(ds, name).getTable();
     }
@@ -12726,6 +12992,10 @@ column.setDdlName("order");
 
         #! SQL standard identity clause; drivers with a different syntax override this method
         private string getIdentitySql(AbstractTable t) {
+            if (!inlist(identity_generation, ("by default", "always", "by default on null"))) {
+                throw "COLUMN-ERROR", sprintf("column %y: invalid identity_generation %y; expecting \"by default\", "
+                    "\"always\", or \"by default on null\"", name, identity_generation);
+            }
             string clause = " generated " + identity_generation + " as identity";
             if (identity_start != 1 || identity_increment != 1) {
                 clause += sprintf(" (start with %d increment by %d)", identity_start, identity_increment);

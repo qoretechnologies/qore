@@ -420,11 +420,11 @@ bool sub provider_ds(string dsn) {
         assertEq("DATASOURCE-ACCESS-DENIED", governedOpen(p, pool_cfg), "a pool");
         assertEq(0, DbiTargetProbe::opens(), "the driver did not connect");
 
-        # a host deserializer that creates the datasource while code that a denying sandbox governs deserializes
-        # creates it for that code (see "Host APIs that create datasources lazily" in
-        # design/sandbox-raw-datasource-policy.md): refused at open, which SqlUtil reports as a driver error when it
-        # reads the driver's real name
+        # the datasource of a host deserializer holds the host's credentials: code that a sandbox governs restores
+        # no data with it (qore#9385), before the deserializer creates a datasource for it
+        int deser_calls = 0;
         sqlutil_register_ds_deserializer(AbstractDatasource sub (string type, string config) {
+            ++deser_calls;
             return new Datasource(Config);
         });
         {
@@ -435,8 +435,8 @@ bool sub provider_ds(string dsn) {
             } catch (hash<ExceptionInfo> ex0) {
                 ex = ex0;
             }
-            assertEq("DATABASE-DRIVER-ERROR", ex.err, "a datasource of a host deserializer");
-            assertRegex("DATASOURCE-ACCESS-DENIED", ex.desc, "refused at open");
+            assertEq("PERMISSION-DENIED", ex.err, "a datasource of a host deserializer");
+            assertEq(0, deser_calls, "the host deserializer was not called");
             assertEq(0, DbiTargetProbe::opens(), "the driver did not connect");
         }
 

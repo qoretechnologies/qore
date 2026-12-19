@@ -780,7 +780,7 @@ public class QLSServer {
                         } else if (msg.method && exists msg.id) {
                             registerRequest(msg.id);
                         }
-                        exitMsg = msg.method == "exit";
+                        exitMsg = msg.method == "exit" && !msg.hasKey("id") && msg.hasKey("jsonrpc");
                     }
                 }
                 messages.push(received);
@@ -1015,9 +1015,16 @@ public class QLSServer {
             return validation;
         }
 
-        # check that QLS has been initialized
-        if (!initialized && request.method != "initialize") {
-            return ErrorResponse::notInitialized(request);
+        # Before initialization only requests get a response. The reader stops at an exit
+        # notification, so the main loop must stop there too.
+        if (!initialized) {
+            if (!request.hasKey("id")) {
+                return request.method == "exit" ? meth_exit(request) : NOTHING;
+            }
+            if (request.method != "initialize") {
+                finishRequest(make_json(request.id));
+                return ErrorResponse::notInitialized(request);
+            }
         }
 
         # check that the method exists
@@ -1043,6 +1050,11 @@ public class QLSServer {
                 finishRequest(key);
                 delete currentRequestKey;
             }
+        }
+
+        # An exit request cannot stop the loop: the reader waits for an exit notification.
+        if (request.method == "exit" && request.hasKey("id")) {
+            return ErrorResponse::invalidRequest(request, "exit must be a notification");
         }
 
         # call appropriate method

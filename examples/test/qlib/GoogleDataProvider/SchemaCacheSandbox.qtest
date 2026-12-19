@@ -41,7 +41,8 @@ class SchemaCacheSandboxTest inherits QUnit::Test {
     }
 
     storageTest() {
-        foreach string member in (("info_map", "api_map", "request_map", "input_schema_map", "output_schema_map")) {
+        foreach string member in (("info_map", "api_map", "request_map", "input_schema_map", "output_schema_map", "request_build",
+            "input_schema_build", "output_schema_build", "build_error")) {
             Program p(PO_NEW_STYLE);
             try {
                 p.parse("%modern\n%requires GoogleDataProvider\n"
@@ -55,13 +56,17 @@ class SchemaCacheSandboxTest inherits QUnit::Test {
     }
 
     rebuildTest() {
-        # the rebuilders write the process-wide schema map of an API from the document that the caller gives them: a
-        # subclass and other code cannot call them
-        foreach string method in (("getInputSchemaMap", "getOutputSchemaMap")) {
+        # the rebuilders write the process-wide schema map of an API from the document that the caller gives them, and
+        # the builds run as library code with the name of an API: a subclass and other code cannot call them
+        foreach list<auto> m in ((("getInputSchemaMap", "\"t6838-rebuild\", {}"),
+                ("getOutputSchemaMap", "\"t6838-rebuild\", {}"), ("buildRequestInfo", "\"t6838-rebuild\""),
+                ("buildInputSchemas", "\"t6838-rebuild\""), ("buildOutputSchemas", "\"t6838-rebuild\""),
+                ("getCachedSchemaInfo", "\"t6838-rebuild\""), ("initBuild", "\\sub (string a) {}"))) {
+            string method = m[0];
             foreach string src in (
                     "class T inherits GoogleDataProvider::GoogleDataProviderBase { "
-                    "static set() { " + method + "(\"t6838-rebuild\", {}); } }",
-                    "sub set() { GoogleDataProvider::GoogleDataProviderBase::" + method + "(\"t6838-rebuild\", {}); }") {
+                    "static set() { " + method + "(" + m[1] + "); } }",
+                    "sub set() { GoogleDataProvider::GoogleDataProviderBase::" + method + "(" + m[1] + "); }") {
                 Program p(PO_NEW_STYLE);
                 try {
                     p.parse("%modern\n%requires GoogleDataProvider\n" + src, "rebuild");

@@ -272,6 +272,14 @@ symbol is absent the code does the same with the exports that it had before: it 
 holds with `qore_rt_load_local_raw_aot()` and moves any other value with `qore_rt_take_param_aot()`, so the behavior
 does not depend on the presence of the export.
 
+`qore_object_is_sandbox_governed()` (with the feature macro `_QORE_HAS_SANDBOX_GOVERNED_OBJECT_QUERY`,
+qore/QoreSandboxManager.h) adds an exported function under API 2.4 (#9328): whether an object itself was created while
+a sandbox governed the code that created it, the C++ counterpart of `SandboxManager::isGovernedObject()`.  It reads
+what the object records in its private data (`qore/intern`, which is not installed), so no public declaration or
+layout changes, and a module built with the previous headers does not use it.  As with every additive 2.4 export, a
+module built with the macro loads into an earlier 2.4 library (modules are opened with lazy binding) and fails with a
+symbol lookup error at its first call.
+
 ## Guard
 
 `tools/qore-module-api-headers.py` hashes the installed public header set: the files that

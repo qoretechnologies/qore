@@ -4852,14 +4852,46 @@ int get_parse_options() [flags=CONSTANT] {
 set_return_value(1);
     @endcode
 
+    The value is returned by @ref Qore::Program::run() "Program::run()" to the code that runs the Program.  For the
+    Program that the process runs (a script run with \c qore, a program built with \c qcc), which no Program created,
+    the value is the exit status of the process: there, code restricted from
+    @ref Qore::PO_NO_PROCESS_CONTROL "process control" may not set it, nor code that a restricting sandbox governs or
+    that acts for one (host code that a sandboxed Program calls).  In a Program that
+    other code created, a sandbox for example, the value is only returned to that code, so code restricted from process
+    control may set it, and a test script that calls \c set_return_value(main()) runs unchanged in a sandbox.  A
+    Program that an application embedding %Qore or a binary module creates through the C++ API without a parent
+    Program counts as the Program that the process runs, so code restricted from process control cannot set its
+    return value there either.
+
     @param value the return value for the Program
 
     @throw SETRETURNVALUE-ERROR this exception is thrown if the Program is not currently running in @ref exec-class "%exec-class" mode
+    @throw INVALID-FUNCTION-ACCESS the Program is the one that the process runs, and the calling code is restricted from
+    process control (@ref Qore::PO_NO_PROCESS_CONTROL "PO_NO_PROCESS_CONTROL")
+    @throw PROCESS-ACCESS-DENIED the Program is the one that the process runs, and a restricting sandbox governs the
+    calling code, or the calling code acts for one
 
-    @since %Qore 0.8.12
+    @since
+    - %Qore 0.8.12
+    - %Qore 3.0 code restricted from process control may set the return value of a Program that other code created;
+      the function is no longer in the @ref Qore::PO_NO_PROCESS_CONTROL "process-control" functional domain
  */
-set_return_value(auto value) [dom=PROCESS;flags=NAMED_ARGS] {
-    qore_program_private::setReturnValue(*q_get_runtime_call_program(runtime_cfg), value.refSelf(), xsink);
+set_return_value(auto value) [flags=NAMED_ARGS] {
+    QoreProgram* pgm = q_get_runtime_call_program(runtime_cfg);
+    // the return value of the Program that the process runs, which no Program created, is the exit status of the
+    // process: setting it is process control (qore#9503)
+    if (qore_program_private::isProcessProgram(*pgm)) {
+        if (qore_caller_restricts_domain(QDOM_PROCESS)) {
+            xsink->raiseException("INVALID-FUNCTION-ACCESS", "set_return_value() cannot set the exit status of the "
+                "process for code restricted from process control; functional domain: PROCESS_CONTROL (restricted "
+                "by PO_NO_PROCESS_CONTROL)");
+            return QoreValue();
+        }
+        if (qore_check_process_control("set_return_value", xsink)) {
+            return QoreValue();
+        }
+    }
+    qore_program_private::setReturnValue(*pgm, value.refSelf(), xsink);
 }
 
 //! returns a descriptive string for an exception location; the \c source and \c offset information will also be included in the string returned if present in the @ref Qore::ExceptionInfo "ExceptionInfo" hash argument

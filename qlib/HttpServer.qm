@@ -2196,6 +2196,12 @@ if (!server.acceptsHttpMethod("PROPFIND")) {
         int score = 0;
         string root_path;
         *HandlerInfo hi = handlers.findHandler(hdr, \score, False, \root_path);
+        # the full path searches the dynamic handlers too, unless a permanent handler matched the path, and a dynamic
+        # handler takes the request from a permanent one that matched less or from the default handler: a request that
+        # one could serve is left to the full path (qore#9063)
+        if (score < 3 && dhandlers.handlers) {
+            return;
+        }
         if (!hi && defaultHandler) {
             hi = defaultHandler;
         }
@@ -10551,8 +10557,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
     }
 
     #! Returns the capability of the server's dispatch, claimed by the initialization of the module, or @ref nothing
-    /** Fails closed: without it, the requests that are answered inline use the member \c auth, as the dispatch does
-        without a scope
+    /** Fails closed: without it, the requests that are answered inline use the authenticator of the handler, as the
+        dispatch does without a scope
     */
     private:internal static *object claimInlineCapability() {
         try {
@@ -10978,19 +10984,39 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         DynamicHandlerHelper objects or modifying any state.
 
         @param hdr parsed HTTP headers
+        @param header_info the header information of the request, if any
         @return the handler if found, NOTHING otherwise, including for a request that the server rejects without
-        calling a handler (see @ref HttpServer::acceptsHttpMethod() "HttpServer::acceptsHttpMethod()")
+        calling a handler (see @ref HttpServer::acceptsHttpMethod() "HttpServer::acceptsHttpMethod()"), for one whose
+        path the full path refuses, and for one that a dynamic handler could serve
 
-        @note Only returns permanent (non-dynamic) handlers. Dynamic handlers
-        require lifecycle tracking that is incompatible with the inline path.
+        @note The handler is chosen from the request head that the full path routes on (the decoded resource path
+        without its leading slash and the content type without its parameters), so that a request is answered inline
+        only by the handler that the full path would give it (qore#9063).  Only returns permanent (non-dynamic)
+        handlers. Dynamic handlers require lifecycle tracking that is incompatible with the inline path; a request
+        that a dynamic handler could serve is not answered inline.
 
         @since HttpServer 1.6
     */
-    *AbstractHttpRequestHandler findHandlerForInlineCheck(hash<auto> hdr) {
+    *AbstractHttpRequestHandler findHandlerForInlineCheck(hash<auto> hdr, *hash<auto> header_info) {
         # the full path rejects the HTTP/2 connection preface and unsupported methods before calling a handler
         if (!serv.acceptsHttpMethod(hdr.method)) {
             return;
         }
+        # the request is routed on its head as setupRequestHead() and setupRequestContentType() give it to the
+        # routing of the full path: a request that the full path refuses before it routes it has no handler here
+        if (hdr.path.typeCode() != NT_STRING) {
+            return;
+        }
+        *string err;
+        string path = decodeRequestPath(hdr.path, \err);
+        if (err || path.contains(chr(0))) {
+            return;
+        }
+        if (path =~ /^\//) {
+            splice path, 0, 1;
+        }
+        hdr.path = path;
+        setupRequestContentType(\hdr, header_info);
         int score = 0;
         string root_path;
         *HandlerInfo hi;
@@ -11029,7 +11055,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             hash<auto> header_info) {
         *hash<HttpServerAsyncIo::HttpRequestResultInfo> rv;
         *HttpServer server_hold = serv;
-        *AbstractHttpRequestHandler handler = findHandlerForInlineCheck(hdr);
+        *AbstractHttpRequestHandler handler = findHandlerForInlineCheck(hdr, header_info);
         # the authenticator that the request starts with is read once for canHandleInline() and the request (the
         # request is processed on this thread)
         *object request_scope = handler && inline_capability
@@ -11040,16 +11066,20 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
         # authenticate (a handler of restricted code could otherwise make the server serve unauthenticated requests
         # that the handler's authenticator would refuse; qore#9041), so a handler that has an authenticator when the
         # request starts, also a deleted one, gets the request on the full path, which authenticates it
-        if (handler && (request_scope ? request_scope.hasAuthenticator() : exists handler.auth)) {
+        if (handler && (request_scope ? request_scope.hasAuthenticator() : exists handler.getAuthenticator())) {
             handler = NOTHING;
         }
         # the same for a handler whose class authenticates in an overridden authenticateRequest() or
-        # preprocessRequest(), which the inline path does not call (qore#9066); decided once for the handler, after
-        # the handler's own answer so that a handler that does not ask for inline handling is not examined
+        # preprocessRequest(), which the inline path does not call (qore#9066); decided once for the handler and
+        # before canHandleInline() is called: that method is the handler's code, which must not run for a request
+        # that the inline path cannot answer
+        if (handler && handler.overridesRequestAuthentication()) {
+            handler = NOTHING;
+        }
         if (handler && (handler.handlerCodeIsRestricted()
                 ? handler.canHandleInline(handler.withholdCredentialsForDispatch(cx, hdr).cx,
                     handler.withholdCredentialsForDispatch(cx, hdr).hdr)
-                : handler.canHandleInline(cx, hdr)) && !handler.overridesRequestAuthentication()) {
+                : handler.canHandleInline(cx, hdr))) {
             rv = processInlineRequest(sock, cx, hdr, handler, header_info);
         }
         remove server_hold;

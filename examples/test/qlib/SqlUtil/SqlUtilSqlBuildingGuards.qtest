@@ -956,7 +956,8 @@ bool sub same(AbstractDatasource ds) {
     }
 
     #! code whose sandbox refuses SQL text restores no table from serialized data, whose description is the SQL that
-    #! the library writes (when the host registered a datasource deserializer); the host does
+    #! the library writes (when the host registered a datasource deserializer); the host does; a tenant that may run SQL
+    #! text gets no datasource of the host's deserializer either, which holds the host's credentials (qore#9385)
     deserializationTest() {
         if (!have_sqlite) {
             testSkip("the sqlite3 module is not available");
@@ -971,6 +972,18 @@ bool sub same(AbstractDatasource ds) {
             Sqlite3Table t(new Datasource(cs), "t_new");
             t.setupTable({"columns": {"id": {"qore_type": "integer"}}});
             data = Serializable::serializeToData(t);
+        }
+        # data whose datasource string the host's serializer gives, restored with no deserializer: the caller opens the
+        # connection itself (the default path of the raw datasource policy), so the guard of SQL text decides alone
+        hash<SerializationInfo> own_data;
+        {
+            sqlutil_register_ds_serializer(hash<auto> sub (AbstractDatasource ds) {
+                return {"ds_type": ds.className(), "ds": cs};
+            });
+            on_exit sqlutil_register_ds_serializer();
+            Sqlite3Table t(new Datasource(cs), "t_new");
+            t.setupTable({"columns": {"id": {"qore_type": "integer"}}});
+            own_data = Serializable::serializeToData(t);
         }
         string src = "%requires SqlUtil
 %requires Sqlite3SqlUtil
@@ -998,7 +1011,16 @@ string sub run(hash<SerializationInfo> data) {
                 p.setSandboxManager(sm);
                 label = sprintf("tenant, SQL text %s", raw_sql ? "allowed" : "refused");
             }
-            assertEq(raw_sql === False ? "DB-SANDBOX-ERROR" : "t_new", p.callFunction("run", data), label);
+            # the datasource of the host's deserializer holds the host's credentials: sandboxed code does not get it
+            assertEq(!exists raw_sql ? "t_new" : (raw_sql ? "PERMISSION-DENIED" : "DB-SANDBOX-ERROR"),
+                p.callFunction("run", data), label);
+            # with no deserializer, a tenant that may use SQL text restores the table on a connection of its own
+            sqlutil_register_ds_deserializer();
+            on_exit sqlutil_register_ds_deserializer(AbstractDatasource sub (string type, string config) {
+                return new Datasource(cs);
+            });
+            assertEq(exists raw_sql && !raw_sql ? "DB-SANDBOX-ERROR" : "t_new", p.callFunction("run", own_data),
+                label + ", own connection");
         }
     }
 

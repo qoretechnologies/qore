@@ -194,7 +194,7 @@ qore_object_private::qore_object_private(QoreObject* n_obj, const QoreClass* oc,
     QoreSandboxContext* undetached = nullptr;
     std::unique_ptr<QoreSandboxContext> provenance(qore_capture_sandbox_provenance(code_pgm,
         code_pgm && qc->spansPrograms(), &capability_origin, &undetached, restrictions_seen && !code_pgm && qc->sys,
-        &lent_state));
+        &lent_state, &created_unmanaged_sandboxed));
     //printd(5, "qore_object_private::qore_object_private() this: %p obj: %p '%s'\n", this, obj, oc->getName());
 #ifdef QORE_DEBUG_OBJ_REFS
     printd(QORE_DEBUG_OBJ_REFS, "qore_object_private::qore_object_private() this: %p obj: %p pgm: %p class: %s "
@@ -4281,6 +4281,11 @@ void qore_object_private::setCopyProvenance(const qore_object_private& source) {
                 detached_creator = creator;
             }
         }
+    }
+    // a copy of an object that the code of a sandboxed Program that no manager governed created is not the host's own
+    // either: it has the source's provenance, which records nothing then (qore#9328)
+    if (source.created_unmanaged_sandboxed) {
+        created_unmanaged_sandboxed = true;
     }
     QoreSandboxContext* src = source.sandbox_provenance;
     QoreSandboxContext* src_owner = source.getSandboxOwner();

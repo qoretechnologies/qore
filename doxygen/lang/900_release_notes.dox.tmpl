@@ -96,17 +96,33 @@
     @ref ConnectionProvider::AbstractConnection::setPostProcessing() "AbstractConnection::setPostProcessing()" (see
     @ref connectionprovider_3_6 "ConnectionProvider 3.6"; <a href="https://github.com/qoretechnologies/qore/issues/9491">issue 9491</a>).
 
+    @par HTTP Request Handlers Read and Change Their Authenticator Through Methods
+    The member \c AbstractHttpRequestHandler::auth is private: use the new final \c getAuthenticator() and
+    @ref HttpServer::AbstractHttpRequestHandler::setAuthenticator() "setAuthenticator()", which restricted code cannot
+    call; a host gives a handler of restricted code its authenticator in the constructor and checks it before
+    registering (<a href="https://github.com/qoretechnologies/qore/issues/9011">issue 9011</a>).
+
     @par DataFrame Matrices and Vectors Now Have Typed Elements
     @ref Qore::DataFrame::DataFrame::toMatrix() "DataFrame::toMatrix()" now returns @ref list_type "list<list<float>>"
     and @ref Qore::DataFrame::DataFrame::toVector() "DataFrame::toVector()" returns @ref list_type "list<float>",
     so rebuild AOT callers and check code that inspects result types or writes other types into rows or vectors,
     as assignments can now convert the value or raise a type error (<a href="https://github.com/qoretechnologies/qore/issues/9460">issue 9460</a>).
 
+    @par Sandboxed Code Cannot Give a Sandbox That It Creates Looser Limits Than Its Own
+    A @ref Qore::SandboxManager "SandboxManager" that sandboxed or restricted code creates starts with its creator's
+    resource limits where they are tighter, and its limit setters raise \c SANDBOX-ACCESS-ERROR for a looser limit
+    (see @ref sandbox_limit_caps; <a href="https://github.com/qoretechnologies/qore/issues/9420">issue 9420</a>).
+
     @par Chained Implied Constructor Calls Raise a Parse Error
     Chained call arguments on an implied constructor declaration such as <tt>MyClass x(1)(2);</tt> now raise
     \c INVALID-CODE-REFERENCE-CALL at parse time instead of silently discarding the first argument list on local
     declarations (see @ref variable_implicit_construction;
     <a href="https://github.com/qoretechnologies/qore/issues/9263">issue 9263</a>).
+
+    @par set_return_value() Is Allowed in Sandboxes and Checked When It Runs
+    @ref Qore::set_return_value() "set_return_value()" left the process-control domain: restricted code may set the
+    value that @ref Qore::Program::run() "Program::run()" returns to its host, but not the exit status of the process
+    (an exception at run time; <a href="https://github.com/qoretechnologies/qore/issues/9503">issue 9503</a>).
 
     @par File Polling Globs Match Whole Filenames
     File and FTP polling globs now match the whole name (<tt>*.csv</tt> excludes <tt>report.csv.part</tt>) and are
@@ -1430,11 +1446,11 @@
     a header name that is empty, not an ASCII HTTP token or a pseudo-header field name (earlier versions wrote such a
     name as given), so an HttpServer handler response with such a header name is not sent; see @ref socket_http_fields.
 
-    @par HTTPClient Refuses a Header Field Name That Is Not an ASCII HTTP Token
+    @par HTTPClient Refuses a Header Field Name That Is Not an ASCII HTTP Token or Is a Pseudo-Header Field
     A header name given to @ref Qore::HTTPClient "HTTPClient" (also as a default header) that is empty or has white
     space, a separator or a character that is not ASCII raises \c HTTP-CLIENT-HEADER-ERROR (\c HTTP-CLIENT-OPTION-ERROR
-    for a default header) instead of being sent; one that starts with \c ":" is not sent over HTTP/1.1 (earlier
-    versions sent it as given), and is not refused; see @ref httpclient_header_names.
+    for a default header) instead of being sent, and so does one that starts with \c ":" (a pseudo-header field, which
+    the client sets itself) on every protocol (earlier versions sent it as given); see @ref httpclient_header_names.
 
     @par Mail Is Sent With SMTP Transparency, and a Line Break Cannot Start Another Mail Command or Header
     Messages are always sent with SMTP transparency, header values with line breaks are encoded, and addresses,
@@ -2183,6 +2199,12 @@
     names the query parameters that a trusted authenticator reads; restricted code gets the request without them on
     every protocol, and the message body unchanged (see @ref httpserverutil_request_credentials;
     <a href="https://github.com/qoretechnologies/qore/issues/9161">issue 9161</a>).
+
+    @par Whether an Object Was Created Under a Sandbox
+    @ref Qore::SandboxManager::isGovernedObject() "SandboxManager::isGovernedObject()" tells whether an object itself
+    was created while a sandbox governed its creating code, without looking at its members or its class, and fails
+    closed (see @ref Qore::Option::HAVE_SANDBOX_GOVERNED_OBJECT_QUERY "HAVE_SANDBOX_GOVERNED_OBJECT_QUERY";
+    <a href="https://github.com/qoretechnologies/qore/issues/9328">issue 9328</a>).
 
     @par Per-Connection TLS Verification Settings
     @ref Qore::Socket::resetSslVerifyMode() "Socket::resetSslVerifyMode()", @ref Qore::FtpClient::setSslVerifyCert()
@@ -3496,7 +3518,8 @@
         code whose sandbox refuses SQL text creates no provider subclass of its own (see @ref sqlutil_sandbox_sql_text;
         <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>,
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref dbdataprovider_v2_7, @ref dbdataprovider_v2_6 and @ref dbdataprovider_v2_5 for all changes
+      - see @ref dbdataprovider_v2_8, @ref dbdataprovider_v2_7, @ref dbdataprovider_v2_6 and @ref dbdataprovider_v2_5 for
+        all changes
 
     - @ref debugcmdlineintro "DebugCmdLine" module
       - conditional breakpoints, logpoints, exception filters, the \c eval command and the commands of other
@@ -3656,14 +3679,14 @@
 
     - @ref gmaildataproviderintro "GmailDataProvider" module
       - draft, label, trash and metadata actions, and reply options for \c send-message
-      - see @ref gmaildataprovider_v1_2 for all changes
+      - see @ref gmaildataprovider_v1_3 and @ref gmaildataprovider_v1_2 for all changes
 
     - @ref googlecalendardataproviderintro "GoogleCalendarDataProvider" module
       - see @ref googlecalendardataprovider_v2_1 for all changes
 
     - @ref googledataproviderintro "GoogleDataProvider" module
       - Discovery documents are fetched with the TLS peer verified
-      - see @ref googledataprovider_v2_2 for all changes
+      - see @ref googledataprovider_v2_3 and @ref googledataprovider_v2_2 for all changes
 
     - @ref googlerestclientintro "GoogleRestClient" module
       - the clients and connections verify TLS peers by default (see @ref googlerestclient_tls_verification)
@@ -3985,7 +4008,7 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/9125">issue 9125</a>)
       - a schema object that restricted code or a tenant was only lent gives it no connection (see
         @ref sqlutil_sandbox_table_names; <a href="https://github.com/qoretechnologies/qore/issues/8977">issue 8977</a>)
-      - see @ref schema_relnotes (versions 1.5.0 to 1.10.0) for all changes
+      - see @ref schema_relnotes (versions 1.5.0 to 1.12.0) for all changes
 
     - @ref schemareverseintro "SchemaReverse" module
       - export of database schemas to YAML and JSON schema files
@@ -4073,7 +4096,7 @@
         fragments only in a structured form, gets copies of a table's description objects and creates no object of a
         subclass that it declares (see @ref sqlutil_sandbox_sql_text and @ref sqlutil_sandbox_subclasses;
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
+      - see @ref sqlutilv3_14_0, @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module
       - a mapper that restricted code or a tenant was only lent gives it no connection or statement, and code whose
@@ -5717,6 +5740,10 @@
       without the \c sql_callback_executed option, which changed the table object (ex: a column that the
       \c column_map option renamed in its indexes and columns) without the database
       (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>); see @ref sqlutilv3_12_0
+    - code restricted from external information or database access can no longer register the SqlUtil and
+      DbDataProvider callbacks that get or choose the host's datasources, and such code and sandboxed code no longer
+      use the host's datasource serializer or deserializer (see @ref sqlutil_sandbox_connection_host_secrets;
+      <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>); see @ref sqlutilv3_14_0
     - fixed @ref Qore::SQL::SQLStatement::describe() "SQLStatement::describe()" before the first execution of a statement
       with a driver that describes it without executing it (ex: oracle), which lost the values given to
       @ref Qore::SQL::SQLStatement::bind() "SQLStatement::bind()": the next fetch returned \c NULL for them

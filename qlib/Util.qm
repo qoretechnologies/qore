@@ -39,7 +39,7 @@
 %requires reflection
 
 module Util {
-    version = "3.4";
+    version = "3.5";
     desc    = "user module for generally useful routines";
     author  = "David Nichols <david@qore.org>";
     url     = "http://qore.org";
@@ -114,6 +114,12 @@ module Util {
 */
 /** @page utilrelnotes Release Notes
 
+
+    @section util_3_5 Util 3.5
+    - @ref Util::get_http_endpoint_url() "get_http_endpoint_url()" raises \c HTTP-ENDPOINT-URL-ERROR for an endpoint
+      whose path or query has an \c "\@" that follows a \c ":", which @ref Qore::parse_url() "parse_url()" refuses,
+      so that the clients cannot connect to another host than the one that was checked
+      (<a href="https://github.com/qoretechnologies/qore/issues/8845">issue 8845</a>)
 
     @section util_3_4 Util 3.4
     - @ref Util::format_url_host() "format_url_host()" writes the zone of an IPv6 address literal after the RFC 6874
@@ -3238,7 +3244,11 @@ public data sub get_file_from_ftp(string url, string path, *hash<UrlRetrievalOpt
     any credentials, is retained and never taken from default_path.
 
     @throw HTTP-ENDPOINT-URL-ERROR the URL is not an absolute HTTP(S) URL with a host, or default_path
-    is not a path, or either input contains a NUL character. Invalid URL errors do not include credentials.
+    is not a path, or either input contains a NUL character, or the path or query has an '@' that
+    @ref Qore::parse_url() "parse_url()" would take for the end of user information (an '@' that follows a ':' in the
+    path or the query), so that it reads another host than the authority of the URL; a raw \c "/" or \c "?" in a user
+    name or a password, or such an '@' in a path or a query, must be percent-encoded. Invalid URL errors do not
+    include credentials.
 
     @note The returned URL may contain credentials; use get_masked_url() when displaying it.
     Both constructors of an RPC client apply these rules before creating its connection manager.
@@ -3273,7 +3283,18 @@ public string sub get_http_endpoint_url(string url, *string default_path) {
         throw "HTTP-ENDPOINT-URL-ERROR", "default_path must be a path without a query, fragment, NUL, or URI scheme";
     }
     string path = parts[1].val() ? parts[1] : "/" + ltrim(default_path ?? "", "/");
-    return parts[0] + encode_http_request_target(path + (parts[2] ?? ""));
+    string endpoint = parts[0] + encode_http_request_target(path + (parts[2] ?? ""));
+    # The clients read the endpoint again with parse_url(), which refuses an endpoint whose path or query has an '@'
+    # after a ':' (it would end the user information after the authority, qore#8827); it is refused here as well,
+    # with no text of it, so that the host that was checked is the host that is connected to (qore#8845).  When
+    # parse_url() accepts the endpoint it reads the authority that was checked: both end at the first '/', '?' or '#'.
+    try {
+        parse_url(endpoint);
+    } catch (hash<ExceptionInfo> ex) {
+        throw "HTTP-ENDPOINT-URL-ERROR", "the endpoint has an ambiguous authority: a raw '/' or '?' in a user "
+            "name or a password must be given as %2F or %3F, and an '@' that follows a ':' in a path or a query as %40";
+    }
+    return endpoint;
 }
 
 #! Returns a host as it is written in the authority of a URL

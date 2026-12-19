@@ -142,7 +142,7 @@ class RecordingHandler inherits AbstractHttpRequestHandler {
         *hash<auto> changes;
         authenticateRestrictedRequest(listener, hdr, \dcx, \changes);
         dcx = cx + {"direct_call": "authenticator"};
-        auth.authenticateRequest(listener, hdr, \dcx);
+        getAuthenticator().authenticateRequest(listener, hdr, \dcx);
         return makeResponse(200, "OK");
     }
 }
