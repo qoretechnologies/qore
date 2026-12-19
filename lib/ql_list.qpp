@@ -149,9 +149,8 @@ list<auto> nl = sort(l);
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a merge sort, which makes O(n log n) comparisons for any input; the order of elements
+    that compare as equal is not guaranteed; use @ref sort_stable() when it must be kept
 
     @see
     - sortStable(list)
@@ -177,9 +176,8 @@ list<auto> nl = sort(l, "my_sort_function");
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a merge sort, which makes O(n log n) comparisons for any input; the order of elements
+    that compare as equal is not guaranteed; use @ref sort_stable() when it must be kept
 
     @see
     - sortStable(list, string)
@@ -208,9 +206,8 @@ list<auto> nl = sort(l, sort_func);
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a merge sort, which makes O(n log n) comparisons for any input; the order of elements
+    that compare as equal is not guaranteed; use @ref sort_stable() when it must be kept
 
     @see
     - sort_stable(list, code)
@@ -256,9 +253,8 @@ auto sortDescending(auto arg) [flags=NOOP,DEPRECATED] {
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a merge sort, which makes O(n log n) comparisons for any input; the order of elements
+    that compare as equal is not guaranteed; use @ref sort_stable() when it must be kept
 
     @see
     - sort(list)
@@ -281,9 +277,8 @@ list<auto> sortDescending(list<auto> l) [flags=CONSTANT,DEPRECATED] {
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a merge sort, which makes O(n log n) comparisons for any input; the order of elements
+    that compare as equal is not guaranteed; use @ref sort_stable() when it must be kept
 
     @see
     - sortStable(list, string)
@@ -308,9 +303,8 @@ list<auto> sortDescending(list<auto> l, string func) [flags=CONSTANT,DEPRECATED]
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a merge sort, which makes O(n log n) comparisons for any input; the order of elements
+    that compare as equal is not guaranteed; use @ref sort_stable() when it must be kept
 
     @see
     - sortStable(list, code)
@@ -364,9 +358,8 @@ list<auto> nl = sort_descending(l);
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a merge sort, which makes O(n log n) comparisons for any input; the order of elements
+    that compare as equal is not guaranteed; use @ref sort_stable() when it must be kept
 
     @see
     - sort(list)
@@ -394,9 +387,8 @@ list<auto> nl = sort_descending(l, "my_sort_function");
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a merge sort, which makes O(n log n) comparisons for any input; the order of elements
+    that compare as equal is not guaranteed; use @ref sort_stable() when it must be kept
 
     @see
     - sort_stable(list, string)
@@ -427,9 +419,8 @@ list<auto> nl = sort_descending(l, sort_func);
 
     @return the sorted list
 
-    @note This function uses an internal recursive quicksort algorithm that uses excessive stack space with large
-    lists, therefore when the list size is > 1000 element, mergesort is used instead, which is equivalent to
-    @ref sort_stable()
+    @note This function uses a merge sort, which makes O(n log n) comparisons for any input; the order of elements
+    that compare as equal is not guaranteed; use @ref sort_stable() when it must be kept
 
     @see
     - sort_stable(list, code)

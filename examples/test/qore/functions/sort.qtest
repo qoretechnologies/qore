@@ -18,6 +18,11 @@ class SortNoValue {
 }
 
 class SortTest inherits QUnit::Test {
+    public {
+        const SHAPES = ("sorted", "reverse", "equal", "organ", "random");
+        const SIZES = (10, 999, 1000, 1001, 5000);
+    }
+
     constructor() : QUnit::Test("SortTest", "1.0") {
         addTestCase("sort() test", \sortTest());
         addTestCase("sort_descending() test", \sortDescendingTest());
@@ -26,6 +31,9 @@ class SortTest inherits QUnit::Test {
         addTestCase("stability test", \stableTest());
         addTestCase("descending stability test", \descendingStableTest());
         addTestCase("no value with strict arguments", \noValueTest());
+        addTestCase("comparison count bound (qore#9332)", \comparisonCountTest());
+        addTestCase("order of every input shape (qore#9332)", \shapeOrderTest());
+        addTestCase("comparator that throws (qore#9332)", \throwingComparatorTest());
 
         set_return_value(main());
     }
@@ -229,7 +237,11 @@ class SortTest inherits QUnit::Test {
         list unstableSorted = sort(unsorted, sortFunc);
 
         assertEq(correctlySorted, stableSorted);
-        assertNeq(correctlySorted, unstableSorted);
+        # sort() does not guarantee the order of equal elements: its result is ordered by value and has the same
+        # elements (qore#9332)
+        assertEq((map $1.value, correctlySorted), (map $1.value, unstableSorted));
+        assertEq(sort_stable(unstableSorted, int sub (hash l, hash r) { return l.id <=> r.id; }),
+            sort_stable(correctlySorted, int sub (hash l, hash r) { return l.id <=> r.id; }));
     }
 
     descendingStableTest() {
@@ -271,7 +283,11 @@ class SortTest inherits QUnit::Test {
         list unstableSorted = sort_descending(unsorted, sortFunc);
 
         assertEq(correctlySorted, stableSorted);
-        assertNeq(correctlySorted, unstableSorted);
+        # sort() does not guarantee the order of equal elements: its result is ordered by value and has the same
+        # elements (qore#9332)
+        assertEq((map $1.value, correctlySorted), (map $1.value, unstableSorted));
+        assertEq(sort_stable(unstableSorted, int sub (hash l, hash r) { return l.id <=> r.id; }),
+            sort_stable(correctlySorted, int sub (hash l, hash r) { return l.id <=> r.id; }));
     }
 
     #! sort() of no value returns no value with strict arguments (%modern), as its noop variant did before
@@ -301,4 +317,146 @@ class SortTest inherits QUnit::Test {
         # another builtin whose only variant for no value is a noop variant still raises the error
         assertThrows("RUNTIME-OVERLOAD-ERROR", sub () { chr(nv.n); });
     }
+
+    #! returns a list of \a n integers in the given shape (qore#9332)
+    static list<int> makeShape(string shape, int n) {
+        list<int> rv = ();
+        switch (shape) {
+            case "sorted": {
+                for (int i = 0; i < n; ++i) {
+                    rv += i;
+                }
+                break;
+            }
+            case "reverse": {
+                for (int i = n; i > 0; --i) {
+                    rv += i;
+                }
+                break;
+            }
+            case "equal": {
+                for (int i = 0; i < n; ++i) {
+                    rv += 7;
+                }
+                break;
+            }
+            case "organ": {
+                for (int i = 0; i < n; ++i) {
+                    rv += i < n / 2 ? i : n - i;
+                }
+                break;
+            }
+            case "random": {
+                # a fixed linear congruential sequence, so that a failure can be repeated
+                int x = n;
+                for (int i = 0; i < n; ++i) {
+                    x = (x * 1103515245 + 12345) % 2147483648;
+                    rv += x % (n * 2 + 1);
+                }
+                break;
+            }
+            default: {
+                throw "SHAPE-ERROR", shape;
+            }
+        }
+        @assert(rv.size() == n);
+        return rv;
+    }
+
+    static int log2Ceil(int n) {
+        int rv = 0;
+        int p = 1;
+        while (p < n) {
+            p *= 2;
+            ++rv;
+        }
+        return rv;
+    }
+
+    static bool isOrdered(list<auto> l, bool ascending) {
+        for (int i = 1; i < l.size(); ++i) {
+            if (ascending ? l[i - 1] > l[i] : l[i - 1] < l[i]) {
+                return False;
+            }
+        }
+        return True;
+    }
+
+    comparisonCountTest() {
+        foreach string shape in (SHAPES) {
+            foreach int n in (SIZES) {
+                list<int> l = SortTest::makeShape(shape, n);
+                # n * ceil(log2(n)) bounds the comparisons of a merge sort; a quadratic sort makes n^2 / 2
+                int bound = n * SortTest::log2Ceil(n);
+                int count;
+                code asc = int sub (auto a, auto b) { ++count; return a <=> b; };
+                code desc = int sub (auto a, auto b) { ++count; return a <=> b; };
+
+                count = 0;
+                list<auto> r = sort(l, asc);
+                assertLe(bound, count, sprintf("sort() %s %d", shape, n));
+                assertTrue(SortTest::isOrdered(r, True), sprintf("sort() order %s %d", shape, n));
+
+                count = 0;
+                r = sort_descending(l, desc);
+                assertLe(bound, count, sprintf("sort_descending() %s %d", shape, n));
+                assertTrue(SortTest::isOrdered(r, False), sprintf("sort_descending() order %s %d", shape, n));
+
+                # a list of hashes sorted by a key
+                list<hash<auto>> hl = map ("k": $1), l;
+                code hcmp = int sub (hash<auto> a, hash<auto> b) { ++count; return a.k <=> b.k; };
+                count = 0;
+                list<auto> hr = sort(hl, hcmp);
+                assertLe(bound, count, sprintf("sort() hash %s %d", shape, n));
+                assertTrue(SortTest::isOrdered((map $1.k, hr), True), sprintf("sort() hash order %s %d", shape, n));
+
+                count = 0;
+                hr = sort_descending(hl, hcmp);
+                assertLe(bound, count, sprintf("sort_descending() hash %s %d", shape, n));
+                assertTrue(SortTest::isOrdered((map $1.k, hr), False),
+                    sprintf("sort_descending() hash order %s %d", shape, n));
+            }
+        }
+    }
+
+    shapeOrderTest() {
+        foreach string shape in (SHAPES) {
+            foreach int n in (SIZES) {
+                list<int> l = SortTest::makeShape(shape, n);
+                list<int> expected = sort_stable(l);
+                assertEq(expected, sort(l), sprintf("sort() %s %d", shape, n));
+                assertEq(sort_descending_stable(l), sort_descending(l), sprintf("sort_descending() %s %d", shape, n));
+                # the input is not changed
+                assertEq(SortTest::makeShape(shape, n), l);
+                # an element of each value is kept
+                assertEq(n, sort(l).size());
+            }
+        }
+    }
+
+    throwingComparatorTest() {
+        foreach int n in (10, 999, 1000, 1001) {
+            list<auto> l = map ("k": $1, "s": "v" + $1), SortTest::makeShape("random", n);
+            list<auto> orig = l;
+            foreach int limit in (0, 1, n / 2, n * 2) {
+                int count = 0;
+                code cmp = int sub (hash<auto> a, hash<auto> b) {
+                    if (count++ == limit) {
+                        throw "CMP-ERROR", sprintf("%d", limit);
+                    }
+                    return a.k <=> b.k;
+                };
+                assertThrows("CMP-ERROR", \sort(), (l, cmp));
+                count = 0;
+                assertThrows("CMP-ERROR", \sort_descending(), (l, cmp));
+                count = 0;
+                assertThrows("CMP-ERROR", \sort_stable(), (l, cmp));
+                assertEq(orig, l);
+            }
+        }
+    }
+
+    # sort() and sort_descending() without a comparator use the same merge sort as the calls with one, whose
+    # comparisons comparisonCountTest() counts; there is no wall-clock test for them, which could fail on a loaded
+    # machine or under valgrind (qore#9332)
 }

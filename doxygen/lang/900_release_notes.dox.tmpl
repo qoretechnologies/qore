@@ -4568,6 +4568,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref Qore::sort() "sort()" and @ref Qore::sort_descending() "sort_descending()" (with or without a comparator)
+      now make O(n log n) comparisons for any input: lists of up to 1000 elements were sorted with a quicksort that
+      took the first element as its pivot, so a sorted, reverse-sorted or all-equal list of 1000 elements took about
+      500,000 comparisons; all sizes now use the merge sort that larger lists already used
+      (<a href="https://github.com/qoretechnologies/qore/issues/9332">issue 9332</a>)
     - inherited member initializers that require evaluation now run in their declaring class's context (see
       @ref qore_classes), so they can access the declaring class's <tt>private:internal</tt> members and methods when
       constructing a subclass and raise \c PRIVATE-MEMBER (matching constructor bodies) if dynamically reading a

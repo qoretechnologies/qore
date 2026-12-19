@@ -1321,10 +1321,6 @@ public:
     DLLLOCAL int mergesort(const ResolvedCallReferenceNode* fr, bool ascending, ExceptionSink* xsink,
             bool copy_weak = true);
 
-    // quicksort for controlled and interruptible sorts (unstable)
-    DLLLOCAL int qsort(const ResolvedCallReferenceNode* fr, size_t left, size_t right, bool ascending,
-            ExceptionSink* xsink);
-
     DLLLOCAL void incScanCount(int dt) {
         assert(dt);
         assert(obj_count || (dt > 0));
