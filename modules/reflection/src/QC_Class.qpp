@@ -1180,7 +1180,7 @@ ConstructorMethod m = cls.getConstructorMethod();
     @return the given constructor method
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
-    @throw METHOD-ERROR the class does not implement a constructor method
+    @throw UNKNOWN-METHOD the class does not implement a constructor method
 
     @see
     - getMethod()
@@ -1216,7 +1216,7 @@ DestructorMethod m = cls.getDestructorMethod();
     @return the given destructor method
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
-    @throw METHOD-ERROR the class does not implement a destructor method
+    @throw UNKNOWN-METHOD the class does not implement a destructor method
 
     @see
     - getMethod()
@@ -1252,7 +1252,7 @@ CopyMethod m = cls.getCopyMethod();
     @return the given copy method
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
-    @throw METHOD-ERROR the class does not implement a copy method
+    @throw UNKNOWN-METHOD the class does not implement a copy method
 
     @see
     - getMethod()
