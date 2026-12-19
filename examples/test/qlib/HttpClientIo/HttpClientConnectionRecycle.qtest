@@ -373,6 +373,9 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
     const ApiAsync = "async";
     #! requestAsync(), whose HttpClientRequestPollOperation decides with resendRequest()
     const ApiPoll = "poll";
+    #! acquireAndStartStreaming() with a \c connection_ready callback, which waits with
+    #! HttpClientStreamHandle::waitForConnection()
+    const ApiStreamingReady = "streaming with connection_ready";
 
     constructor() : QUnit::Test("HttpClientConnectionRecycle", "1.0") {
         foreach string proto in ("h2", "h3") {
@@ -467,6 +470,10 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
                 \newConnectionClosed(), (api,));
         }
         addTestCase("a connection wait that times out reports the time waited", \connectWaitTimeout());
+        foreach string api in (ApiStreaming, ApiStreamingReady, ApiAsync) {
+            addTestCase(api + ": a connection wait that times out reports the time waited",
+                \connectWaitTimeoutApi(), (api,));
+        }
         set_return_value(main());
     }
 
@@ -1393,6 +1400,41 @@ class HttpClientConnectionRecycleTest inherits QUnit::Test {
             assertEq(Type::Int, ex.arg.waited_ms.type(), "the time waited is given");
             assertGe(ex.arg.timeout_ms, ex.arg.waited_ms, "the wait lasted until its limit");
             assertRegex(sprintf("after a wait of %d ms", ex.arg.waited_ms), ex.desc);
+        }
+    }
+
+    #! The wait of acquireAndStartStreaming() (also with a \c connection_ready callback, which waits with
+    #! HttpClientStreamHandle::waitForConnection()) or submitRequestAsync() for a connection that does not become
+    #! ready ends with the manager's request time (not the transport's longer connect time), and the error gives the
+    #! time waited from the start of the wait (qore#9143)
+    connectWaitTimeoutApi(string api) {
+        H2cServer server(True);
+        on_exit server.stop();
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": "h2",
+            "connect_timeout": 30s,
+            "request_timeout": 300,
+        });
+        on_exit mgr.closeAll();
+        string url = sprintf("http://127.0.0.1:%d", server.port);
+        try {
+            if (api == ApiAsync) {
+                mgr.submitRequestAsync(url, "GET", "/").future.get(20s);
+            } else {
+                *code ready_cb = api == ApiStreamingReady
+                    ? *hash<auto> sub (HttpClientStreamHandle s) { fail("the connection became ready"); }
+                    : NOTHING;
+                HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/", NOTHING, False, NOTHING,
+                    NOTHING, ready_cb);
+                on_exit stream.cancel();
+                stream.readData(20s);
+            }
+            fail(api + ": the request succeeded on a connection that never became ready");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("HTTPCLIENT-TIMEOUT", ex.err, sprintf("%s: %s: %s", api, ex.err, ex.desc));
+            assertEq(Type::Int, ex.arg.waited_ms.type(), api + ": the time waited is given");
+            assertGe(ex.arg.timeout_ms, ex.arg.waited_ms, api + ": the wait lasted until its limit");
+            assertRegex(sprintf("after a wait of %d ms", ex.arg.waited_ms), ex.desc, api);
         }
     }
 }
