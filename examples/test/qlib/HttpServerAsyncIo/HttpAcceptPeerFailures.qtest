@@ -152,6 +152,16 @@ class HttpAcceptPeerFailuresTest inherits QUnit::Test {
         return rv;
     }
 
+    #! checks that a message is the accept error of a listener for EMFILE
+    /** the text of the error is the C library's description of EMFILE, which differs between C libraries (for
+        example "Too many open files" with glibc and "No file descriptors available" with musl)
+    */
+    private assertAcceptErrorEmfile(string msg, string label) {
+        string desc = strerror(Err::EMFILE);
+        assertRegex("^Accept error: SOCKET-ACCEPT-ERROR: ", msg, label + ": the error");
+        assertTrue(msg.find(desc) >= 0, sprintf("%s: %y contains %y", label, msg, desc));
+    }
+
     failedHandshakeTest() {
         hash<auto> s = start(True);
         PeerFailureServer server = s.server;
@@ -245,8 +255,8 @@ class HttpAcceptPeerFailuresTest inherits QUnit::Test {
             # also not after their clients were served
             call_function("dbg_force_accept_error", listener, Err::EMFILE);
             assertEq(200, request(s.port, tls), sprintf("%s EMFILE: the first error is retried at once", name));
-            assertRegex("^Accept error: SOCKET-ACCEPT-ERROR: .*Too many open files", log.accept_errors.get(HangGuard),
-                name + " EMFILE: the first message");
+            # the error text is the C library's message for EMFILE, which differs between C libraries
+            assertAcceptErrorEmfile(log.accept_errors.get(HangGuard), name + " EMFILE: the first message");
             assertEq((), drain(log.accept_errors), name + " EMFILE: nothing else, no backoff");
         }
     }
@@ -315,8 +325,7 @@ class HttpAcceptPeerFailuresTest inherits QUnit::Test {
             # starts
             call_function("dbg_force_accept_error", listener, Err::EMFILE);
             assertEq(200, request(s.port, tls), name + " EMFILE: the first error is retried at once");
-            assertRegex("^Accept error: SOCKET-ACCEPT-ERROR: .*Too many open files", log.accept_errors.get(HangGuard),
-                name + " EMFILE: the next message");
+            assertAcceptErrorEmfile(log.accept_errors.get(HangGuard), name + " EMFILE: the next message");
             assertEq((), drain(log.accept_errors), name + ": no other message, no backoff");
         }
     }
