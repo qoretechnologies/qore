@@ -360,7 +360,9 @@ class TablespacesTest inherits QUnit::Test {
 
         # Restricted program (SandboxManager, database domain allowed) handed a host Database wrapper can call
         # forwarded listTablespaces/tablespaceExists while getDatasource/unlisted methods remain blocked;
-        # PO_NO_DATABASE program is refused even on a lent Database wrapper (DOM_DATABASE)
+        # a PO_NO_DATABASE program may call them on a lent Database wrapper as well: a lent database object reads its
+        # own datasource unrestricted (qore#8774; see SqlUtilLentTableCacheParity.qtest), while the program still
+        # cannot open a database itself (PO_NO_DATABASE above)
 %ifndef NoSqlite
         {
             Datasource sq_ds("sqlite3:test@:memory:");
@@ -404,8 +406,8 @@ hash<auto> sub probe(Database dw) {
     return rv;
 }", "nodb-lent-tablespace");
             hash<auto> nodb_res = nodb_use.callFunction("probe", dw);
-            assertEq("INVALID-FUNCTION-ACCESS", nodb_res.list, "sandboxed PO_NO_DATABASE blocks listTablespaces on lent wrapper");
-            assertEq("INVALID-FUNCTION-ACCESS", nodb_res.ex, "sandboxed PO_NO_DATABASE blocks tablespaceExists on lent wrapper");
+            assertEq("ALLOWED", nodb_res.list, "sandboxed PO_NO_DATABASE may call listTablespaces on a lent wrapper");
+            assertEq("ALLOWED", nodb_res.ex, "sandboxed PO_NO_DATABASE may call tablespaceExists on a lent wrapper");
         }
 %endif
 
@@ -477,7 +479,7 @@ hash<auto> sub probe(Database dw) {
 %ifdef NoSqlite
             "SKIP"
 %else
-            "False:False:PERMISSION-DENIED:INVALID-FUNCTION-ACCESS:INVALID-FUNCTION-ACCESS"
+            "False:False:PERMISSION-DENIED:ALLOWED:ALLOWED"
 %endif
         ) + ":True:True\n";
         assertEq(expected, out, "library-mode sandbox and Database forwarding verified");

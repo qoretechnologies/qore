@@ -2249,7 +2249,9 @@ authenticate();
     A host that runs the code of several tenants gives each tenant's sandboxes an isolation domain with
     @ref Qore::SandboxManager::setIsolationDomain() "SandboxManager::setIsolationDomain()", before it gives them to a
     %Program.  The domain cannot change afterwards, and only trusted code can set it.  A sandbox that sandboxed code
-    creates or copies belongs to the domain of the sandbox that governs that code.
+    creates, also with a preset (@ref Qore::SandboxManager::createLockdown() "createLockdown()" or
+    @ref Qore::SandboxManager::createWebSafe() "createWebSafe()"), or copies belongs to the domain of the sandbox that
+    governs that code.
 
     The code of one domain never runs for another: a trusted build
     (@ref Qore::SandboxManager::createTrustedBuildCall() "createTrustedBuildCall()") that sandboxed code of one domain
@@ -4892,6 +4894,12 @@ sm.setMaxStackSize(1024 * 1024);  # 1MB per call
     enclosing call's deadline stays in force), so a looser limit would not give the code more resources; the cap keeps
     the limits that a sandbox reports the ones that hold, for the code that reads them or hands the sandbox on.  Code
     that no sandbox limits, and trusted code, sets any limit.
+
+    The cap is checked for the code that calls the constructor or the setter itself: trusted code that sandboxed code
+    calls, such as a function of the host or of a module that creates or configures a sandbox on behalf of its caller,
+    is not capped, and is responsible for the limits that it sets.  A limit that sandboxed code sets on a sandbox
+    that the host gives it is capped as well: a value that is tighter than the sandbox's current limit (or than none)
+    but looser than the code's own is refused, so such code can tighten a sandbox only to its own limit or below.
 
     @code{.py}
 # in sandboxed code whose sandbox has a memory limit of 64MB

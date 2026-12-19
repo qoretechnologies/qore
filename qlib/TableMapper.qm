@@ -39,7 +39,9 @@
 %requires SqlUtil >= 3.13
 
 module TableMapper {
-    version = "1.5";
+    version = "1.6";
+    # the module\'s code operates on the datasource of its caller
+    domains = "DATABASE";
     desc = "user module providing data mapping infrastructure to an SQL Table target";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -218,6 +220,12 @@ on_error table1.rollback();
 */
 /** @page tablemapperrelnotes Release Notes
 
+
+    @section tablemapperv1_6 TableMapper v1.6
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database
+      access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a datasource, table or database object that the
+      host lent it through the classes of this module gets the same outcome whether or not a sandbox governs it
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
 
     @section tablemapperv1_5 TableMapper v1.5
     - a tenant of an isolation domain can construct a table mapper: its types are built in a tenant build scope, and

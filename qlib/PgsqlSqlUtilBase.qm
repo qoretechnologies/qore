@@ -40,11 +40,13 @@
 # enable all warnings
 
 module PgsqlSqlUtilBase {
-    version = "1.21";
+    version = "1.22";
     desc = "base user module for working with PostgreSQL SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
     license = "MIT";
+    # the module\'s code operates on the datasource of its caller
+    domains = "DATABASE";
 }
 
 # version history is included below in the docs
@@ -309,6 +311,16 @@ $function$
 */
 /** @page pgsql_relnotes Release Notes
 
+
+    @section pgsqlsqlutilbasev1_22 PgsqlSqlUtilBase v1.22
+    - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
+      (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a table or database object that the host lent it gets the same
+      outcome whether or not the object has already read its description from the database
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
+    - the SQL of an index (method, operator classes, storage parameters, order and nulls modifiers), of a routine (its
+      type) and the sequence name of a serial default are validated when the SQL is generated, as they are when the
+      object is added; a partition with subpartitions picks a dollar-quote tag that its SQL does not contain
+      (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
 
     @section pgsqlsqlutilbasev1_21 PgsqlSqlUtilBase v1.21
     - normalized equivalent PostgreSQL trigger spellings (default-schema-qualified vs unqualified table, constraint
@@ -3648,6 +3660,32 @@ public class PgsqlIndex inherits SqlUtil::AbstractIndex {
         @see pgsql_index_options for a fulfillment index example
     */
     string getCreateSql(string table_name, *hash opt) {
+        # re-validate the mutable index fields before they are interpolated into DDL
+        hash<auto> check_opt = {};
+        if (method.val()) {
+            check_opt.method = method;
+        }
+        if (opclass) {
+            check_opt.opclass = opclass;
+        }
+        if (with_options) {
+            check_opt.with = with_options;
+        }
+        if (check_opt) {
+            PgsqlTable::checkIndexOptions(name, check_opt);
+        }
+        foreach hash<auto> op in (order.pairIterator()) {
+            if (!inlist(op.value.lwr(), ("asc", "desc"))) {
+                throw "INDEX-OPTION-ERROR", sprintf("index %y: invalid order %y for column %y; expecting \"asc\" or "
+                    "\"desc\"", name, op.value, op.key);
+            }
+        }
+        foreach hash<auto> np in (nulls.pairIterator()) {
+            if (!inlist(np.value.lwr(), ("first", "last"))) {
+                throw "INDEX-OPTION-ERROR", sprintf("index %y: invalid nulls %y for column %y; expecting \"first\" or "
+                    "\"last\"", name, np.value, np.key);
+            }
+        }
         # build column list with optional per-column operator class; follow the same
         # key → ddl_name resolution as Columns::getSqlColumnNameIterator() so reserved-word
         # columns are still correctly quoted
@@ -4287,7 +4325,14 @@ list l = col.getModifySql(t, newcol);
     */
     private *string getDefaultSequence() {
         *string lit = (def_val =~ x/^nextval\(('(?:[^']|'')*')(?:::regclass)?\)$/)[0];
-        return lit ? pgsql_get_string_literal_value(lit) : NOTHING;
+        if (!lit) {
+            return NOTHING;
+        }
+        string seq = pgsql_get_string_literal_value(lit);
+        if (seq !~ /\A(?:(?:"(?:[^"\r\n\x00]|"")++"|[A-Za-z_][A-Za-z0-9_$]*)\.)?(?:"(?:[^"\r\n\x00]|"")++"|[A-Za-z_][A-Za-z0-9_$]*)\z/) {
+            throw "COLUMN-ERROR", sprintf("column %y: invalid sequence name %y in nextval() default", name, seq);
+        }
+        return seq;
     }
 
     #! Returns the name of the sequence of a serial column as PostgreSQL chooses it
@@ -4907,7 +4952,15 @@ public class PgsqlFunction inherits SqlUtil::AbstractFunction {
     /** @throw FUNCTION-NAME-ERROR the argument list of the name is not one list of types (see
         pgsql_get_sql_routine_name())
     */
+    private:internal checkRoutineType() {
+        if (!inlist(type.lwr(), ("function", "procedure"))) {
+            throw "FUNCTION-ERROR", sprintf("routine %y: invalid routine type %y; expecting \"function\" or \"procedure\"",
+                name, type);
+        }
+    }
+
     softlist<string> getCreateSql(*hash opt) {
+        checkRoutineType();
         return sprintf("create%s %s %s %s", opt.replace ? " or replace" : "", type, pgsql_get_sql_routine_name(name),
             src);
     }
@@ -4919,6 +4972,7 @@ public class PgsqlFunction inherits SqlUtil::AbstractFunction {
         @throw FUNCTION-NAME-ERROR the argument list of the name is not one list of types
     */
     string getDropSql(*hash opt) {
+        checkRoutineType();
         return sprintf("drop %s %s%s", type, pgsql_get_sql_routine_name(name), opt.force ? " cascade" : "");
     }
 
@@ -4932,6 +4986,7 @@ public class PgsqlFunction inherits SqlUtil::AbstractFunction {
         @param opt this argument is ignored
     */
     softlist<string> getRenameSql(string new_name, *hash opt) {
+        checkRoutineType();
         # RENAME TO takes the new name only: the argument list, which identifies the function, is that of the name
         # renamed; an argument list given with the new name is ignored
         *string bare = (new_name =~ x/^([^(]+)\(/)[0];
@@ -10517,7 +10572,14 @@ public class PgsqlTable inherits SqlUtil::AbstractTable {
         @assert(strategy);
         string sql = getPgAddPartitionSql(spec, getSqlName(), strategy);
         if (spec.subpartitions) {
-            return sprintf("do $qore_sqlutil$ begin\n%s;\nend $qore_sqlutil$", sql);
+            # pick a dollar-quote tag that does not appear in sql so typed string bounds or identifiers
+            # containing "$qore_sqlutil$" cannot break out of the DO block (qore#8774)
+            string tag = "$qore_sqlutil$";
+            int n = 0;
+            while (sql.find(tag) >= 0) {
+                tag = sprintf("$qore_sqlutil_%d$", ++n);
+            }
+            return sprintf("do %s begin\n%s;\nend %s", tag, sql, tag);
         }
         return sql;
     }

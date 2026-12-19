@@ -3817,8 +3817,9 @@ struct qore_httpclient_priv {
         // a header value would be sent cut at a NUL character, or corrupt the message; a name is an ASCII HTTP token
         // (RFC 9110 section 5.6.2), as the HTTP/1.1 writer and HTTP/2 and HTTP/3 require (one such as "Host " or with
         // ':' would be read as another field), checked here so that the error is this class's; a pseudo-header field
-        // name (":" first) is left to the writer, which does not send one over HTTP/1.1
-        if (q_check_http_header_values(headers, "HTTP-CLIENT-HEADER-ERROR", xsink, QHNR_TOKEN_SKIP_PSEUDO)) {
+        // name (":" first) is refused on every protocol, as the client sets the pseudo-header fields of a request
+        // itself (qore#9195)
+        if (q_check_http_header_values(headers, "HTTP-CLIENT-HEADER-ERROR", xsink, QHNR_TOKEN_NO_PSEUDO)) {
             return nullptr;
         }
         ReferenceHolder<QoreHashNode> nh(new QoreHashNode(autoTypeInfo), xsink);
@@ -3873,6 +3874,11 @@ struct qore_httpclient_priv {
 
         // add default headers if they weren't overridden
         for (auto& hdri : default_headers) {
+            // a pseudo-header field is set by the client itself (qore#9195): the Qore methods refuse one as a default
+            // header, and one set with the C++ API (setDefaultHeaderValue() or addDefaultHeaders()) is not sent
+            if (hdri.first[0] == ':') {
+                continue;
+            }
             // a default header that names or authenticates the client's origin belongs to that origin only
             if (suppress_configured_origin_headers
                     && is_origin_bound_header(hdri.first.c_str(), extra_origin_headers)) {
@@ -4991,10 +4997,10 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
                 "\"headers\" key in the options hash");
             return -1;
         }
-        // the values are sent as C strings, which would be cut at a NUL character; a name is an ASCII HTTP token, as
-        // for the headers of a request (see getRequestHeaders())
+        // the values are sent as C strings, which would be cut at a NUL character; a name is an ASCII HTTP token and
+        // not a pseudo-header field, as for the headers of a request (see getRequestHeaders())
         if (q_check_http_header_values(n.get<const QoreHashNode>(), "HTTP-CLIENT-OPTION-ERROR", xsink,
-                QHNR_TOKEN_SKIP_PSEUDO)) {
+                QHNR_TOKEN_NO_PSEUDO)) {
             return -1;
         }
         addDefaultHeaders(n.get<const QoreHashNode>());
@@ -5617,11 +5623,16 @@ QoreStringNode* QoreHttpClientObject::getHttpVersion() const {
 // copies the request headers of an extended CONNECT request into the header hash that is sent, as the other request
 // paths do with qore_httpclient_priv::addAppendHeader(): a value that is not a string is sent as a string, the
 // elements of a list as repeated headers, and an empty value is not sent; these headers were copied only if they were
-// a string or a list, so that an int header was silently dropped
+// a string or a list, so that an int header was silently dropped; a pseudo-header field is not copied, as the client
+// sets the pseudo-header fields of the request itself (the ":protocol" from the protocol argument): the Qore methods
+// refuse one with HTTP-CLIENT-HEADER-ERROR before this (qore#9195), and one given by a caller of the C++ API is not sent
 static int qore_copy_connect_request_headers(const QoreHashNode& headers, QoreHashNode& out, ExceptionSink* xsink) {
     strcase_set_t hdrs;
     ConstHashIterator hi(&headers);
     while (hi.next()) {
+        if (hi.getKey()[0] == ':') {
+            continue;
+        }
         qore_httpclient_priv::addAppendHeader(hdrs, out, hi.getKey(), hi.get(), xsink);
         if (*xsink) {
             return -1;
