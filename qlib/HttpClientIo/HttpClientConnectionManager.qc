@@ -4310,12 +4310,18 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
         registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
         Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetAttemptFailedHook(*code<nothing(hash<ExceptionInfo>, *int)> hook) [dom=PROCESS_CONTROL] {
         # the method's functional domain refuses a caller restricted from process control; restricted Programs load
         # this module, so it does not call Program::getCallerCapabilityMask(), which is of that domain itself
         SandboxManager::checkProcessWideRegistrationOf("set the attempt-failed hook of HTTP client connection "
             "managers", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the attempt-failed hook of HTTP client connection managers from a "
+                "context with restricted process control";
+        }
         dbg_attempt_failed_hook = hook;
     }
 
@@ -4327,10 +4333,16 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         microseconds; none if none) in the calling thread before the deadline is checked, or @ref nothing to remove it
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetBeforeAcquireHook(*code<nothing(string, *int)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the before-acquire hook of HTTP client connection "
             "managers", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the before-acquire hook of HTTP client connection managers from a "
+                "context with restricted process control";
+        }
         dbg_before_acquire_hook = hook;
     }
 
@@ -4341,6 +4353,10 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
     static dbgSetCreationClaimedHook(*code<nothing(string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the creation-claimed hook of HTTP client connection "
             "managers", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the creation-claimed hook of HTTP client connection managers from "
+                "a context with restricted process control";
+        }
         dbg_creation_claimed_hook = hook;
     }
 
@@ -4360,10 +4376,16 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         exception of the hook ends the request with that error, and the request leaves the queue)
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetSingleCreationHook(*code<nothing(string, string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the single-creation hook of HTTP client connection "
             "managers", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the single-creation hook of HTTP client connection managers from a "
+                "context with restricted process control";
+        }
         dbg_single_creation_hook = hook;
     }
 
@@ -4377,10 +4399,16 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         wait
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetSingleSlotWaitMs(*int ms) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the bound of the wait for a place of the limit of "
             "connections per host of HTTP client connection managers", ms);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the single-slot wait bound of HTTP client connection managers from "
+                "a context with restricted process control";
+        }
         dbg_single_slot_wait_ms = ms;
     }
 
@@ -4414,10 +4442,16 @@ foreach hash<HttpClientConnectionInfo> info in (manager.getConnectionInfo()) {
         barrier)
 
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetAsyncRaceStepHook(*code<nothing(string, string)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the async race step hook of HTTP client connection "
             "managers", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the async race step hook of HTTP client connection managers from a "
+                "context with restricted process control";
+        }
         dbg_async_race_step_hook = hook;
     }
     #! @endcond

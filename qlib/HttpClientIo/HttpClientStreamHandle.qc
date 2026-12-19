@@ -2813,11 +2813,17 @@ while (exists (auto item = q.get())) {
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
         registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
         Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetReadWaitHook(*code<nothing()> hook) [dom=PROCESS_CONTROL] {
         # the method's functional domain refuses a caller restricted from process control; restricted Programs load
         # this module, so it does not call Program::getCallerCapabilityMask(), which is of that domain itself
         SandboxManager::checkProcessWideRegistrationOf("set the read-wait hook of HTTP client streams", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the read-wait hook of HTTP client streams from a context with "
+                "restricted process control";
+        }
         dbg_read_wait_hook = hook;
     }
 
@@ -2833,9 +2839,15 @@ while (exists (auto item = q.get())) {
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
         registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
         Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetBeforeSubmitHook(*code<nothing(HttpClientConnection)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the before-submit hook of HTTP client streams", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the before-submit hook of HTTP client streams from a context with "
+                "restricted process control";
+        }
         dbg_before_submit_hook = hook;
     }
 
@@ -2851,10 +2863,16 @@ while (exists (auto item = q.get())) {
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
         registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
         Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetBeforeReadyCheckHook(*code<nothing(HttpClientConnection)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the before-ready-check hook of HTTP client streams",
             hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the before-ready-check hook of HTTP client streams from a context "
+                "with restricted process control";
+        }
         dbg_before_ready_check_hook = hook;
     }
     #! @endcond

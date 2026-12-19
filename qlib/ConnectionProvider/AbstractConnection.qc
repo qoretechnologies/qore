@@ -1183,9 +1183,22 @@ class MyDataProvider inherits AbstractDataProvider {
     #! @cond nodoc
     #! Returns the work that the redaction of header values took since the last call, and resets the count
     /** A debug build only.  For tests: the count is process-wide; it counts the units of
-        @ref MaximumHeaderRedactionWork that the checks took and the steps of the searches of their texts
+        @ref MaximumHeaderRedactionWork that the checks took and the steps of the searches of their texts, so only
+        trusted code with process control can call it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed or acts for sandboxed code
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
-    static int dbgTakeHeaderRedactionOps() {
+    static int dbgTakeHeaderRedactionOps() [dom=PROCESS_CONTROL] {
+        # the method's functional domain refuses a caller restricted with PO_NO_PROCESS_CONTROL; restricted Programs
+        # load this module, so it does not call Program::getCallerCapabilityMask(), which is of that domain itself
+        SandboxManager::checkProcessWideRegistration("read and reset the header redaction operation count of "
+            "connections");
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot read and reset the header redaction operation count of connections "
+                "from a context with restricted process control";
+        }
         AutoLock al(dbg_redaction_ops_lock);
         int rv = dbg_redaction_ops;
         dbg_redaction_ops = 0;
@@ -1193,18 +1206,38 @@ class MyDataProvider inherits AbstractDataProvider {
     }
 
     #! Makes the building of the forms of the sensitive values for header redaction fail, or succeed again
-    /** A debug build only.  For tests: the header options are then redacted as a whole (see redactHeaderOptions())
+    /** A debug build only.  For tests: the fault is process-wide; the header options are then redacted as a whole
+        (see redactHeaderOptions()), so only trusted code with process control can set it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed or acts for sandboxed code
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
-    static dbgSetHeaderRedactionContextFault(bool fault) {
+    static dbgSetHeaderRedactionContextFault(bool fault) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the header redaction context fault of connections");
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the header redaction context fault of connections from a context "
+                "with restricted process control";
+        }
         AutoLock al(dbg_redaction_ops_lock);
         dbg_redaction_context_fault = fault;
     }
 
     #! Returns the bytes of the forms built for header redaction since the last call, and resets the count
     /** A debug build only.  For tests: the count is process-wide; the forms of a connection are built only when its
-        sensitive values change (see getHeaderRedactionContext())
+        sensitive values change (see getHeaderRedactionContext()), so only trusted code with process control can call it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed or acts for sandboxed code
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
-    static int dbgTakeHeaderRedactionBuildWork() {
+    static int dbgTakeHeaderRedactionBuildWork() [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("read and reset the header redaction build work count of "
+            "connections");
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot read and reset the header redaction build work count of connections "
+                "from a context with restricted process control";
+        }
         AutoLock al(dbg_redaction_ops_lock);
         int rv = dbg_redaction_build_work;
         dbg_redaction_build_work = 0;
@@ -1212,20 +1245,40 @@ class MyDataProvider inherits AbstractDataProvider {
     }
 
     #! Makes the next builds of the forms of the sensitive values fail with an unexpected error
-    /** A debug build only.  For tests: an unexpected error is not kept with the connection, unlike the limit of the
-        forms and a sensitive value of a type that has none (see getHeaderRedactionContext())
+    /** A debug build only.  For tests: the fault is process-wide; an unexpected error is not kept with the connection,
+        unlike the limit of the forms and a sensitive value of a type that has none (see getHeaderRedactionContext()),
+        so only trusted code with process control can set it
 
         @param count the number of builds that fail
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed or acts for sandboxed code
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
-    static dbgSetHeaderRedactionBuildFault(int count) {
+    static dbgSetHeaderRedactionBuildFault(int count) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("set the header redaction build fault of connections");
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the header redaction build fault of connections from a context "
+                "with restricted process control";
+        }
         AutoLock al(dbg_redaction_ops_lock);
         dbg_redaction_build_fault = count;
     }
 
     #! Returns the number of builds of the forms of the sensitive values started since the last call, and resets it
-    /** A debug build only.  For tests: the count is process-wide; it includes the builds that fail
+    /** A debug build only.  For tests: the count is process-wide; it includes the builds that fail, so only trusted
+        code with process control can call it
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is sandboxed or acts for sandboxed code
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
-    static int dbgTakeHeaderRedactionBuilds() {
+    static int dbgTakeHeaderRedactionBuilds() [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistration("read and reset the header redaction build count of connections");
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot read and reset the header redaction build count of connections from a "
+                "context with restricted process control";
+        }
         AutoLock al(dbg_redaction_ops_lock);
         int rv = dbg_redaction_builds;
         dbg_redaction_builds = 0;
@@ -3281,10 +3334,16 @@ class MyDataProvider inherits AbstractDataProvider {
         @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
         registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
         Qore::SandboxManager::callDetached())
+        @throw PERMISSION-DENIED the caller is restricted from process control by a sandbox; a caller restricted with
+        @ref Qore::PO_NO_PROCESS_CONTROL cannot call the method (its functional domain)
     */
     static dbgSetLentTargetHook(*code<nothing(AbstractConnection)> hook) [dom=PROCESS_CONTROL] {
         # the method's functional domain refuses a caller restricted from process control
         SandboxManager::checkProcessWideRegistrationOf("set the lent-target hook of connections", hook);
+        if (SandboxManager::isCallerRestricted(DOM_PROCESS_CONTROL)) {
+            throw "PERMISSION-DENIED", "cannot set the lent-target hook of connections from a context with restricted "
+                "process control";
+        }
         dbg_lent_target_hook = hook;
     }
     #! @endcond
