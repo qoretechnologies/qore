@@ -1374,6 +1374,287 @@ static QoreHashNode* remove_http_field_copies(QoreHashNode* h, ExceptionSink* xs
     return rv.release();
 }
 
+// Returns true if a character separates the segments of a text for mask_text_url_user_info()
+static bool is_url_segment_separator(char c) {
+    return c == '/' || c == '\\' || c == '\r' || c == '\n';
+}
+
+// Returns true if a character is ASCII white space
+static bool is_ascii_space(char c) {
+    return c == ' ' || c == '\t' || c == '\r' || c == '\n' || c == '\v' || c == '\f';
+}
+
+// Returns true if a character is "/" or "\\", which a URL parser takes for "/" after a special scheme
+static bool is_url_slash(char c) {
+    return c == '/' || c == '\\';
+}
+
+// Returns true if a special scheme (http, https, ws, wss, ftp), whose authority a URL parser finds after any number
+// of slashes or backslashes, ends with the ":" at colon; with boundary, only if no letter, digit or "_" is before it
+static bool is_special_scheme_colon(const std::string& str, size_t colon, size_t min, bool boundary) {
+    static const char* schemes[] = {"https", "http", "wss", "ws", "ftp"};
+    if (str[colon] != ':') {
+        return false;
+    }
+    for (const char* scheme : schemes) {
+        size_t len = strlen(scheme);
+        if (colon < min + len) {
+            continue;
+        }
+        size_t start = colon - len;
+        if (qore_ascii_strncasecmp(str.data() + start, scheme, len)) {
+            continue;
+        }
+        if (boundary && start > 0) {
+            char c = str[start - 1];
+            if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_') {
+                continue;
+            }
+        }
+        return true;
+    }
+    return false;
+}
+
+// Masks the user information of every URL in a string, as http_mask_text_url_user_info() of the HttpServerUtil module
+// does: the text is taken in segments separated by "/", "\\", CR and LF; the user information of a URL ends at the
+// last "@" of a segment, and starts at the start of a segment after two of "/" and "\\", or after a special scheme
+// and one of them, or after the first special scheme in the segment ("http:u:p@h"); it is replaced with "<masked>";
+// returns true if the string was changed (qore#9392)
+// INVARIANT: the time taken is linear in the size of the string: each segment is scanned a constant number of times
+static bool mask_text_url_user_info_intern(std::string& str) {
+    std::string rv;
+    size_t copied = 0;
+    bool changed = false;
+    size_t n = str.size();
+    size_t s = 0;
+    while (s <= n) {
+        // find the end of the segment and its last "@"
+        size_t e = s;
+        size_t last_at = std::string::npos;
+        while (e < n && !is_url_segment_separator(str[e])) {
+            if (str[e] == '@') {
+                last_at = e;
+            }
+            ++e;
+        }
+        if (last_at != std::string::npos) {
+            size_t m = std::string::npos;
+            if (s >= 2 && is_url_slash(str[s - 1]) && is_url_slash(str[s - 2])) {
+                m = s;
+            } else if (s >= 2 && is_url_slash(str[s - 1]) && is_special_scheme_colon(str, s - 2, 0, false)) {
+                m = s;
+            } else {
+                for (size_t j = s; j < last_at; ++j) {
+                    if (is_special_scheme_colon(str, j, s, true)) {
+                        m = j + 1;
+                        break;
+                    }
+                }
+            }
+            if (m != std::string::npos) {
+                rv.append(str, copied, m - copied);
+                rv += "<masked>";
+                // the "@" is kept
+                copied = last_at;
+                changed = true;
+            }
+        }
+        s = e + 1;
+    }
+    if (!changed) {
+        return false;
+    }
+    rv.append(str, copied, std::string::npos);
+    str.swap(rv);
+    return true;
+}
+
+// Masks the user information of every URL in a string (see mask_text_url_user_info_intern()); as a URL parser removes
+// the tabs of a URL before parsing it ("ht\ttp:/\t/u:p@h"), if the text without its tabs has user information that
+// the text has not, the text without its tabs is given, masked, as http_mask_text_url_user_info() of the
+// HttpServerUtil module does; returns true if the string was changed (qore#9392)
+static bool mask_text_url_user_info(std::string& str) {
+    // a match can replace "<masked>" with itself, so a change is found by comparing the strings
+    std::string orig = str;
+    mask_text_url_user_info_intern(str);
+    if (str.find('\t') != std::string::npos && str.find('@') != std::string::npos) {
+        std::string untabbed;
+        untabbed.reserve(str.size());
+        for (char c : str) {
+            if (c != '\t') {
+                untabbed += c;
+            }
+        }
+        std::string masked = untabbed;
+        mask_text_url_user_info_intern(masked);
+        if (masked != untabbed) {
+            str.swap(masked);
+        }
+    }
+    return str != orig;
+}
+
+// Masks the user information of a URL without "//" at the given offset of the value of a header that carries a
+// URL ("user:password@host"), as http_mask_url_header_user_info() of the HttpServerUtil module does: the text before
+// the last "@" before the first "/" or "\\" is replaced with "<masked>", as a password can hold any other character; a
+// value that starts with "/" or "\\" (after white space and a quote or "<") is a path; returns true if the string was
+// changed (qore#9392)
+static bool mask_schemeless_url_user_info(std::string& str, size_t offset = 0) {
+    size_t start = str.find_first_not_of(" \t\r\n\v\f", offset);
+    if (start != std::string::npos && (str[start] == '"' || str[start] == '\'' || str[start] == '<')) {
+        // white space after the quote is kept too
+        start = str.find_first_not_of(" \t\r\n\v\f", start + 1);
+        if (start == std::string::npos) {
+            return false;
+        }
+    }
+    if (start >= str.size() || is_ascii_space(str[start]) || is_url_slash(str[start])) {
+        return false;
+    }
+    size_t end = str.find_first_of("/\\", start);
+    size_t at = str.rfind('@', end == std::string::npos ? std::string::npos : end - 1);
+    if (at == std::string::npos || at < start) {
+        return false;
+    }
+    str.replace(start, at - start, "<masked>");
+    return true;
+}
+
+// Masks the user information of a URL without "//" in the value of a Refresh header ("5; url=user:password@host" or
+// "5; user:password@host"), as http_mask_url_header_user_info() of the HttpServerUtil module does; returns true if
+// the string was changed (qore#9392)
+static bool mask_refresh_url_user_info(std::string& str) {
+    size_t p = str.find_first_of(";,");
+    if (p == std::string::npos) {
+        // a delay followed by white space ("5 user:password@host")
+        p = str.find_first_not_of(" \t\r\n\v\f");
+        size_t end = p == std::string::npos ? p : str.find_first_not_of("0123456789.", p);
+        if (end == std::string::npos || end == p || !is_ascii_space(str[end])) {
+            return false;
+        }
+        p = end;
+    }
+    p = str.find_first_not_of(" \t\r\n\v\f", p + 1);
+    if (p == std::string::npos) {
+        return false;
+    }
+    // an optional "url =" and a quote, which mask_schemeless_url_user_info() skips
+    if (p + 3 <= str.size() && !qore_ascii_strncasecmp(str.data() + p, "url", 3)) {
+        size_t q = str.find_first_not_of(" \t", p + 3);
+        if (q != std::string::npos && str[q] == '=') {
+            p = q + 1;
+        }
+    }
+    return mask_schemeless_url_user_info(str, p);
+}
+
+// The kinds of headers whose values mask_response_arg_value() masks with a rule of their own
+enum class UrlHeaderKind {
+    None,
+    Single,
+    Refresh,
+};
+
+// Returns the kind of a header whose value can be a URL without "//"
+static UrlHeaderKind get_url_header_kind(const char* key) {
+    if (!qore_ascii_strcasecmp(key, "location") || !qore_ascii_strcasecmp(key, "content-location")
+        || !qore_ascii_strcasecmp(key, "referer") || !qore_ascii_strcasecmp(key, "destination")) {
+        return UrlHeaderKind::Single;
+    }
+    if (!qore_ascii_strcasecmp(key, "refresh")) {
+        return UrlHeaderKind::Refresh;
+    }
+    return UrlHeaderKind::None;
+}
+
+// Masks the user information of the URLs in a string of a response for mask_response_arg_value(); returns true if the
+// string was changed
+static bool mask_response_string(std::string& str, UrlHeaderKind kind) {
+    bool changed = mask_text_url_user_info(str);
+    if (kind == UrlHeaderKind::Single && mask_schemeless_url_user_info(str)) {
+        changed = true;
+    } else if (kind == UrlHeaderKind::Refresh && mask_refresh_url_user_info(str)) {
+        changed = true;
+    }
+    return changed;
+}
+
+// Returns a copy of a value of the response given in the argument of an HTTP-CLIENT-RECEIVE-ERROR exception with the
+// user information of the URLs in its strings masked (see mask_response_string()), except in the response body at
+// the top level, which is the data that the caller requested; a header that is not a URL header, such as a custom
+// one, can hold a URL with credentials; kind is the kind of the header of the value; a value that cannot be searched
+// is masked whole (qore#9392)
+static QoreValue mask_response_arg_value(QoreValue v, int depth, UrlHeaderKind kind, ExceptionSink* xsink) {
+    switch (v.getType()) {
+        case NT_STRING: {
+            // a string can be an inline short string, which get<QoreStringNode>() does not give (#7038)
+            QoreStringDataHelper str(v);
+            if (!str || !str.getEncoding()->isAsciiCompat()) {
+                return new QoreStringNode("<masked>");
+            }
+            std::string s(str.c_str(), str.size());
+            if (!mask_response_string(s, kind)) {
+                break;
+            }
+            return new QoreStringNode(s, str.getEncoding());
+        }
+        case NT_HASH: {
+            if (depth >= 32) {
+                return new QoreStringNode("<masked: nested too deeply>");
+            }
+            const QoreHashNode* h = v.get<const QoreHashNode>();
+            ReferenceHolder<QoreHashNode> rv(new QoreHashNode(autoTypeInfo), xsink);
+            ConstHashIterator hi(h);
+            while (hi.next()) {
+                const char* key = hi.getKey();
+                // the response body is the caller's data; a header or trailer named "body" is not, nor is a copy of
+                // one at the top level, as reserved names are not copied there (qore#6811)
+                if (!depth && !strcmp(key, "body")) {
+                    rv->setKeyValue(key, hi.get().refSelf(), xsink);
+                    continue;
+                }
+                rv->setKeyValue(key, mask_response_arg_value(hi.get(), depth + 1, get_url_header_kind(key), xsink),
+                    xsink);
+            }
+            return rv.release();
+        }
+        case NT_LIST: {
+            if (depth >= 32) {
+                return new QoreStringNode("<masked: nested too deeply>");
+            }
+            const QoreListNode* l = v.get<const QoreListNode>();
+            ReferenceHolder<QoreListNode> rv(new QoreListNode(autoTypeInfo), xsink);
+            ConstListIterator li(l);
+            while (li.next()) {
+                // each value of a header given more than once
+                rv->push(mask_response_arg_value(li.getValue(), depth + 1, kind, xsink), xsink);
+            }
+            return rv.release();
+        }
+        default:
+            break;
+    }
+    return v.refSelf();
+}
+
+// Returns the response hash given in the argument of an HTTP-CLIENT-RECEIVE-ERROR exception for an error status with
+// the user information of the URLs of its headers masked (see mask_response_arg_value()); takes the reference of h
+static QoreHashNode* mask_response_arg(QoreHashNode* h, ExceptionSink* xsink) {
+    ReferenceHolder<QoreHashNode> src(h, xsink);
+    if (!h) {
+        return nullptr;
+    }
+    return mask_response_arg_value(h, 0, UrlHeaderKind::None, xsink).get<QoreHashNode>();
+}
+
+// Returns the status message of a response for the description of an HTTP-CLIENT-RECEIVE-ERROR exception, with the
+// user information of its URLs masked, as a server can send a URL with credentials in it (qore#9392)
+static std::string mask_status_message(std::string msg) {
+    mask_text_url_user_info(msg);
+    return msg;
+}
+
 // Transform a clean HttpClientResponseInfo-shaped response hash into the
 // legacy HTTPClient poll API shape consumed by
 //   hc.startPollSendRecv(...).getOutput()
@@ -8860,8 +9141,10 @@ QoreHashNode* qore_httpclient_priv::send_internal_conn_mgr(ExceptionSink* xsink,
         // (qore#6811)
         QoreHashNode* arg = http_fields_at_top_level.load(std::memory_order_relaxed) ? ans.release()
             : remove_http_field_copies(ans.release(), xsink);
+        // the headers can hold a URL with credentials, also in a header that is not a URL header (qore#9392)
+        arg = mask_response_arg(arg, xsink);
         xsink->raiseExceptionArg("HTTP-CLIENT-RECEIVE-ERROR", arg,
-            "HTTP status code %d received: message: %s", code, msg.c_str());
+            "HTTP status code %d received: message: %s", code, mask_status_message(msg).c_str());
         return nullptr;
     }
 
@@ -9137,8 +9420,10 @@ QoreHashNode* qore_httpclient_priv::send_websocket_upgrade_conn_mgr(ExceptionSin
         // (qore#6811)
         QoreHashNode* arg = http_fields_at_top_level.load(std::memory_order_relaxed) ? ans.release()
             : remove_http_field_copies(ans.release(), xsink);
+        // the headers can hold a URL with credentials, also in a header that is not a URL header (qore#9392)
+        arg = mask_response_arg(arg, xsink);
         xsink->raiseExceptionArg("HTTP-CLIENT-RECEIVE-ERROR", arg,
-            "HTTP status code %d received: message: %s", code, msg.c_str());
+            "HTTP status code %d received: message: %s", code, mask_status_message(msg).c_str());
         return nullptr;
     }
 

@@ -1,0 +1,253 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*
+    Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
+
+    Permission is hereby granted, free of charge, to any person obtaining a
+    copy of this software and associated documentation files (the "Software"),
+    to deal in the Software without restriction, including without limitation
+    the rights to use, copy, modify, merge, publish, distribute, sublicense,
+    and/or sell copies of the Software, and to permit persons to whom the
+    Software is furnished to do so, subject to the following conditions:
+
+    The above copyright notice and this permission notice shall be included in
+    all copies or substantial portions of the Software.
+
+    THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+    IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+    FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+    AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+    LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING
+    FROM, OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER
+    DEALINGS IN THE SOFTWARE.
+
+    The argument of the HTTP-CLIENT-RECEIVE-ERROR exception of an error status has the user information of the URLs in
+    its header values masked, also in headers that are not URL headers, and its body as received (qore#9392): checked
+    with the blocking API and with the WebSocket upgrade request, which raise it in different code, with the fields of
+    the response at its top level and without them
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires HttpServerUtil
+%requires HttpServer
+
+%exec-class HttpClientReceiveErrorMaskedUrlTest
+
+#! Answers each request with 404 and headers that carry URLs with credentials
+class CredentialHeaderPeer inherits AbstractHttpRequestHandler {
+    public {
+        #! the headers of each response
+        hash<auto> headers;
+        #! the body of each response
+        string body;
+    }
+
+    constructor(hash<auto> headers, string body) {
+        self.headers = headers;
+        self.body = body;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(headers + {"Content-Type": "text/plain"}, 404, self.body);
+    }
+}
+
+#! Answers one request with a status line whose reason phrase is the given text
+class ReasonPhrasePeer {
+    public {
+        int port;
+    }
+
+    private {
+        Socket s();
+        Counter done(1);
+        string reason;
+    }
+
+    constructor(string reason) {
+        self.reason = reason;
+        s.bind("127.0.0.1:0");
+        s.listen();
+        port = s.getSocketInfo().port;
+        background serve();
+    }
+
+    private serve() {
+        on_exit done.dec();
+        try {
+            *Socket c = s.accept(30s);
+            if (!c) {
+                return;
+            }
+            on_exit c.close();
+            string req = "";
+            while (req !~ /\r\n\r\n/) {
+                req += c.recv(-1, 30s);
+            }
+            c.send(sprintf("HTTP/1.1 404 %s\r\nContent-Length: 2\r\nConnection: close\r\n\r\nnf", reason));
+        } catch (hash<ExceptionInfo> ex) {
+            # the test fails on the missing response
+        }
+    }
+
+    stop() {
+        done.waitForZero();
+        s.close();
+    }
+}
+
+class HttpClientReceiveErrorMaskedUrlTest inherits QUnit::Test {
+    public {
+        const Secret = "RECVSECRET";
+        #! passwords that end the user information of a URL early for a parser of free text
+        const Passwords = (Secret, "ab " + Secret, "ab\t" + Secret, "ab\"" + Secret, "ab@" + Secret,
+            "a<b>" + Secret, "ab?" + Secret, "ab#" + Secret, "@#" + Secret);
+    }
+
+    private {
+        HttpServer server;
+        CredentialHeaderPeer peer;
+        string url;
+    }
+
+    constructor() : QUnit::Test("HttpClientReceiveErrorMaskedUrl", "1.0") {
+        addTestCase("receive error argument", \receiveErrorTest());
+        addTestCase("reason phrase", \reasonPhraseTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        peer = new CredentialHeaderPeer({}, "");
+        server = new HttpServer(<HttpServerOptionInfo>{});
+        server.setDefaultHandler("peer", peer);
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        url = sprintf("http://127.0.0.1:%d", port);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+            delete server;
+        }
+    }
+
+    #! the reason phrase of the status line, in the description and in the argument
+    reasonPhraseTest() {
+        foreach string pw in (Passwords) {
+            foreach bool upgrade in (False, True) {
+                string label = sprintf("password %y upgrade %y", pw, upgrade);
+                ReasonPhrasePeer rp(sprintf("moved to http://user:%s@h.invalid/x", pw));
+                on_exit rp.stop();
+                HTTPClient hc({"url": "http://127.0.0.1:" + rp.port});
+                on_exit hc.disconnect();
+                hash<auto> hdr = upgrade
+                    ? {"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13",
+                        "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}
+                    : {};
+                hash<ExceptionInfo> ex;
+                try {
+                    hc.send(NOTHING, "GET", "/x", hdr);
+                    fail(label + ": no exception");
+                } catch (hash<ExceptionInfo> ex0) {
+                    ex = ex0;
+                }
+                assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err, label);
+                assertEq("HTTP status code 404 received: message: moved to http://<masked>@h.invalid/x", ex.desc,
+                    label + ": description");
+                assertEq("moved to http://<masked>@h.invalid/x", ex.arg.status_message, label + ": status_message");
+                # the C++ rules give what the function of HttpServerUtil gives
+                assertEq(http_mask_text_url_user_info(sprintf("moved to http://user:%s@h.invalid/x", pw)),
+                    ex.arg.status_message, label + ": status_message parity");
+            }
+        }
+    }
+
+    receiveErrorTest() {
+        foreach string pw in (Passwords) {
+            string cred_url = sprintf("http://user:%s@h.invalid/x", pw);
+            # a URL with credentials in the body is the caller's data: it is given as received
+            string body = "body " + cred_url;
+            peer.headers = {
+                "Location": cred_url,
+                "X-Location": cred_url,
+                "Content-Disposition": "attachment; filename=\"" + cred_url + "\"",
+                "Warning": "199 - \"moved to " + cred_url + "\"",
+                "X-Redirect-To": "see " + cred_url + " now",
+                # without "//"
+                "Content-Location": sprintf("user:%s@h.invalid/x", pw),
+                "Refresh": sprintf("0 user:%s@h.invalid/x", pw),
+                "Referer": sprintf("\" user:%s@h.invalid/x\"", pw),
+                # a URL with a tab, which a URL parser removes
+                "X-Tab": sprintf("ht\ttp:/\t/user:%s@h.invalid/x", pw),
+                # a tab outside of a URL with user information is kept, as by http_mask_text_url_user_info()
+                "X-Tab-Kept": sprintf("x\thttp://user:%s@h.invalid/x\ty", pw),
+                # after a special scheme without "//"
+                "X-Scheme": sprintf("http:user:%s@h.invalid/x", pw),
+                "Link": sprintf("<http:/user:%s@h.invalid/x>; rel=next", pw),
+                "X-Backslash": sprintf("HTTP:\\user:%s@h.invalid/x", pw),
+                # a header named like the body of the response
+                "Body": cred_url,
+            };
+            peer.body = body;
+            foreach bool top_level in (True, False) {
+                foreach bool upgrade in (False, True) {
+                    string label = sprintf("password %y top level %y upgrade %y", pw, top_level, upgrade);
+                    HTTPClient hc({"url": url, "http_fields_at_top_level": top_level});
+                    on_exit hc.disconnect();
+                    hash<auto> hdr = upgrade
+                        ? {"Connection": "Upgrade", "Upgrade": "websocket", "Sec-WebSocket-Version": "13",
+                            "Sec-WebSocket-Key": "dGhlIHNhbXBsZSBub25jZQ=="}
+                        : {};
+                    hash<auto> arg;
+                    try {
+                        hc.send(NOTHING, "GET", "/x", hdr);
+                        fail(label + ": no exception");
+                    } catch (hash<ExceptionInfo> ex) {
+                        assertEq("HTTP-CLIENT-RECEIVE-ERROR", ex.err, label);
+                        arg = ex.arg;
+                    }
+                    assertEq(404, arg.status_code, label);
+                    # the body as received; the body of the error response to an upgrade request is not read
+                    if (upgrade) {
+                        assertFalse(arg.hasKey("body"), label + ": no body");
+                    } else {
+                        string rbody = arg.body.typeCode() == NT_BINARY ? arg.body.toString() : arg.body;
+                        assertEq(body, rbody, label + ": body");
+                    }
+                    # no password outside of the body
+                    assertEq(-1, sprintf("%y", arg - "body").find(Secret), label + ": headers");
+                    # the headers are given with their user information masked
+                    hash<auto> headers = arg.headers ?? arg;
+                    assertEq("http://<masked>@h.invalid/x", headers."x-location", label + ": X-Location");
+                    assertEq("see http://<masked>@h.invalid/x now", headers."x-redirect-to",
+                        label + ": X-Redirect-To");
+                    assertEq("<masked>@h.invalid/x", headers."content-location", label + ": Content-Location");
+                    assertEq("0 <masked>@h.invalid/x", headers."refresh", label + ": Refresh");
+                    assertEq("\" <masked>@h.invalid/x\"", headers."referer", label + ": Referer");
+                    assertEq("http://<masked>@h.invalid/x", headers."x-tab", label + ": X-Tab");
+                    assertEq("x\thttp://<masked>@h.invalid/x\ty", headers."x-tab-kept", label + ": X-Tab-Kept");
+                    # the C++ rules give what the functions of HttpServerUtil give, for every header of the corpus
+                    foreach hash<auto> i in (peer.headers.pairIterator()) {
+                        string lname = i.key.lwr();
+                        assertEq(http_mask_url_header_user_info(lname, i.value), headers{lname},
+                            label + ": " + i.key + " parity");
+                    }
+                    assertEq("http:<masked>@h.invalid/x", headers."x-scheme", label + ": X-Scheme");
+                    assertEq("<http:/<masked>@h.invalid/x>; rel=next", headers."link", label + ": Link");
+                    assertEq("HTTP:\\<masked>@h.invalid/x", headers."x-backslash", label + ": X-Backslash");
+                    assertEq("http://<masked>@h.invalid/x", headers."body", label + ": header named Body");
+                    if (top_level) {
+                        assertEq("http://<masked>@h.invalid/x", arg."x-location", label + ": top-level field");
+                    } else {
+                        assertFalse(arg.hasKey("x-location"), label + ": no top-level field");
+                    }
+                }
+            }
+        }
+    }
+}

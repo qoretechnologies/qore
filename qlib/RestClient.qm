@@ -37,7 +37,7 @@
 %requires Util >= 3.0
 %requires Mime >= 1.7
 %requires DataProvider >= 3.14
-%requires HttpServerUtil >= 1.8
+%requires HttpServerUtil >= 1.12
 %requires HttpUtil
 %requires(reexport) ConnectionProvider >= 3.5
 %requires(reexport) RestSchemaValidator >= 1.0
@@ -54,7 +54,7 @@
 %requires json
 
 module RestClient {
-    version = "2.11";
+    version = "2.12";
     desc = "user module for calling REST services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -340,6 +340,11 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 */
 /** @page restclientrelnotes Release Notes
 
+
+    @section restclientv2_12 RestClient v2.12
+    - @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" masks the user information of URLs in all
+      strings outside of message bodies, such as the values of custom headers
+      (<a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
 
     @section restclientv2_11 RestClient v2.11
     - the \c oauth2_token_args connection option is declared sensitive, as the arguments of a token request can carry
@@ -854,11 +859,15 @@ public namespace RestClient {
     redirect, and the \c redirect-N URLs of the redirects followed, have the user information of their URLs masked
     with @ref HttpServer::http_mask_url_header_user_info() "http_mask_url_header_user_info()" and their sensitive
     query values with @ref HttpServer::http_mask_data() "http_mask_data()", as a server can send a URL with
-    credentials there.
+    credentials there.  The user information of a URL in any other string outside of a message body, such as the value
+    of a custom header, also one named \c Body, is masked with
+    @ref HttpServer::http_mask_text_url_user_info() "http_mask_text_url_user_info()".
 
     @since RestClient 2.7 the name pattern and the header names declared by a client
 
     @since RestClient 2.9 the values of headers that carry a URL are masked
+
+    @since RestClient 2.12 the user information of URLs in all strings outside of message bodies is masked
 */
 public class RestDiagnostics {
     public {
@@ -876,6 +885,9 @@ public class RestDiagnostics {
 
             @since RestClient 2.7
         */
+        #! The keys of the hashes of header or trailer fields in diagnostics, whose keys are the names of fields
+        const FieldHashKeyPattern = "^(?:(?:request|response)[-_])?(?:headers|trailers)(?:[-_]raw)?$";
+
         const BodyKeys = {"body": True, "deserialized_body": True, "response_body_raw": True, "request_body": True,
             "response-body": True, "response-body-raw": True};
 
@@ -1018,7 +1030,7 @@ public class RestDiagnostics {
     }
 
     private static auto redactIntern(auto value, list<string> secrets, int depth, *hash<string, bool> extra,
-            bool in_body) {
+            bool in_body, bool in_fields = False) {
         if (depth > 32) { return "<diagnostic nesting omitted>"; }
         switch (value.typeCode()) {
             case NT_HASH: {
@@ -1032,7 +1044,9 @@ public class RestDiagnostics {
                         result{item.key} = "<redacted>";
                         continue;
                     }
-                    auto v = redactIntern(item.value, secrets, depth + 1, extra, in_body || BodyKeys{lkey});
+                    # a body key is a header in a hash of headers or trailers ("Body: ..."; qore#9392)
+                    auto v = redactIntern(item.value, secrets, depth + 1, extra,
+                        in_body || (!in_fields && BodyKeys{lkey}), !in_body && regex(lkey, FieldHashKeyPattern));
                     # a header that carries a URL, as a Location header can carry one with credentials (qore#8885)
                     if (!in_body && UrlHeaders{lkey}) {
                         v = RestDiagnostics::maskUrlHeader(lkey, v);
@@ -1044,11 +1058,16 @@ public class RestDiagnostics {
                 }
                 return result;
             }
-            case NT_LIST: return map redactIntern($1, secrets, depth + 1, extra, in_body), value;
+            case NT_LIST: return map redactIntern($1, secrets, depth + 1, extra, in_body, in_fields), value;
             case NT_STRING: case NT_BINARY: {
                 bool binary_value = value.typeCode() == NT_BINARY;
                 string result = binary_value ? binary_to_string(value, "ISO-8859-1") : value;
                 foreach string secret in (secrets) { result = replace(result, secret, "<redacted>"); }
+                # outside of message bodies, which are the caller's data, the user information of a URL anywhere in a
+                # value, as in a header that is not a URL header (qore#9392)
+                if (!in_body) {
+                    result = http_mask_text_url_user_info(result);
+                }
                 return binary_value ? binary(result) : result;
             }
         }
