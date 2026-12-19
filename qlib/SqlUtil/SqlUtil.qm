@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.15.0";
+    version = "3.16.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -826,6 +826,14 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
 
+    @section sqlutilv3_16_0 SqlUtil v3.16.0
+    - a registered datasource serializer refuses code restricted from external information or database access and
+      sandboxed code (\c PERMISSION-DENIED) only for an object that the calling code created itself; an object that
+      another %Program's code created and lent it (a table of the host, for example) is serialized with the
+      serializer, and whether an object was lent is decided from the %Program that created or restored it, which
+      restored data cannot set (see @ref SqlUtil::sqlutil_register_ds_serializer() "sqlutil_register_ds_serializer()";
+      <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>)
+
     @section sqlutilv3_15_0 SqlUtil v3.15.0
     - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access
       (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a table or database object that the host lent it gets the same
@@ -847,12 +855,10 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       "sqlutil_check_connection_callback_registration()" and @ref SqlUtil::sqlutil_check_connection_callback_code()
       "sqlutil_check_connection_callback_code()" for the library (see @ref sqlutil_sandbox_connection_host_secrets;
       <a href="https://github.com/qoretechnologies/qore/issues/9385">issue 9385</a>)
-    - data is restored with the datasource that a registered datasource deserializer gives, and an object that the
-      calling code created itself is serialized with a registered datasource serializer, whose data can hold
-      credentials, only for code that may receive the host's secrets, as with the credentials of a credential
-      resolver: code restricted from external information or database access and sandboxed code get
-      \c PERMISSION-DENIED; an object that another %Program's code created and lent it is serialized with the
-      serializer (see
+    - data is restored with the datasource that a registered datasource deserializer gives, and an object is
+      serialized with a registered datasource serializer, whose data can hold credentials, only for code that may
+      receive the host's secrets, as with the credentials of a credential resolver: code restricted from external
+      information or database access and sandboxed code get \c PERMISSION-DENIED (see
       @ref SqlUtil::sqlutil_register_ds_deserializer() "sqlutil_register_ds_deserializer()" and
       @ref SqlUtil::sqlutil_register_ds_serializer()
       "sqlutil_register_ds_serializer()";
@@ -9733,9 +9739,9 @@ table.insert(("id": id, "ref": iop_seq("xid"), "ref2": iop_seq_currval("xid")));
         @ref Qore::SandboxManager::callerMayReceiveHostSecrets() "SandboxManager::callerMayReceiveHostSecrets()" and
         @ref sandbox_ambient_host_data) and that is not restricted from database access; code restricted from external
         information or database access and sandboxed code get \c PERMISSION-DENIED when they serialize an object of
-        their own while a serializer is registered.  An object that the code of another %Program created and lent to
-        the calling code (a table of the host, for example) is serialized with it for every caller, as the borrower may
-        have everything that the object holds (since %SqlUtil 3.14.0)
+        their own while a serializer is registered (since %SqlUtil 3.14.0).  An object that the code of another
+        %Program created and lent to the calling code (a table of the host, for example) is serialized with it for
+        every caller, as the borrower may have everything that the object holds (since %SqlUtil 3.16.0)
 
         @param new_ds_do the callback, or @ref nothing to remove it
 
