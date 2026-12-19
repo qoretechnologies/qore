@@ -41,7 +41,9 @@ public class SetReturnValueSandboxTest inherits QUnit::Test {
             "class T { constructor() { set_return_value(5); } }\n";
 
         #! a script whose code that sets the exit status is called by a Program restricted from process control, which
-        #! a SandboxManager governs with the argument "sandbox"
+        #! a SandboxManager governs with the first argument "sandbox"; the second argument is how the code sets it
+        #! ("direct": set_return_value(), "args": call_function_args()) and how the restricted code runs it
+        #! ("background": in a thread that the restricted code starts); the result is passed back in a Queue
         const ChainScript = "%new-style
 %exec-class T
 class T {
@@ -50,13 +52,22 @@ class T {
         if (ARGV[0] == \"sandbox\") {
             r.setSandboxManager(new SandboxManager());
         }
-        r.parse(\"sub call_it(code c) { c(); }\", \"restricted\");
-        try {
-            r.callFunction(\"call_it\", sub () { set_return_value(6); });
-            print(\"no error\\n\");
-        } catch (hash<ExceptionInfo> ex) {
-            printf(\"%s: %s\\n\", ex.err, ex.desc);
-        }
+        r.parse(\"sub call_it(code c) { c(); } sub call_in_thread(code c) { background c(); }\", \"restricted\");
+        Queue q();
+        code set = sub () {
+            try {
+                if (ARGV[1] == \"args\") {
+                    call_function_args(\"set_return_value\", (6,));
+                } else {
+                    set_return_value(6);
+                }
+                q.push(\"no error\");
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(sprintf(\"%s: %s\", ex.err, ex.desc));
+            }
+        };
+        r.callFunction(ARGV[1] == \"background\" ? \"call_in_thread\" : \"call_it\", set);
+        printf(\"%s\\n\", q.get(60s));
         # the same code, called by the script's own code, sets the exit status
         if (ARGV[0] == \"own\") {
             set_return_value(4);
@@ -93,7 +104,12 @@ printf(\"run() returned %y\\n\", p.run());
         addTestCase("a Program not in %exec-class mode is unchanged", \testNotExecClass());
         addTestCase("the process's Program sets the exit status", \testProcessProgram());
         addTestCase("the process's Program restricted from process control is refused", \testRestrictedProcess());
-        addTestCase("code called by sandboxed code may not set the exit status", \testCallerChain());
+        # each way that the restricted code runs the host's code is a test case of its own
+        foreach string how in ("direct", "args", "background") {
+            addTestCase("code called by sandboxed code may not set the exit status: " + how, \testCallerChain(),
+                (how,));
+        }
+        addTestCase("the script's own code sets the exit status", \testOwnCall());
         addTestCase("a QUnit test with set_return_value(main()) runs in a sandbox", \testQUnitInSandbox());
         set_return_value(main());
     }
@@ -156,17 +172,22 @@ printf(\"run() returned %y\\n\", p.run());
         assertRegex("INVALID-FUNCTION-ACCESS", r.out);
     }
 
-    testCallerChain() {
+    #! \a how: a direct call ("direct"), a call by name with call_function_args() ("args"), or a call in a thread that
+    #! the restricted code starts with background ("background")
+    testCallerChain(string how) {
         # host code that a sandboxed Program calls acts for it: the exit status is not set
-        hash<auto> r = runScript("chain.q", ChainScript, "sandbox");
-        assertRegex("^PROCESS-ACCESS-DENIED: set_return_value\\(\\) cannot be called", r.out);
-        assertEq(0, r.rc, r.out);
+        hash<auto> r = runScript("chain-" + how + ".q", ChainScript, "sandbox " + how);
+        assertRegex("^PROCESS-ACCESS-DENIED: set_return_value\\(\\) cannot be called", r.out, how);
+        assertEq(0, r.rc, how + ": " + r.out);
         # host code that a Program restricted without a sandbox calls runs with the host's rights, as for exit()
-        r = runScript("chain-plain.q", ChainScript, "plain");
-        assertRegex("^no error", r.out);
-        assertEq(6, r.rc, r.out);
-        # the script's own call of the same code is not refused
-        r = runScript("chain-own.q", ChainScript, "own");
+        r = runScript("chain-plain-" + how + ".q", ChainScript, "plain " + how);
+        assertRegex("^no error", r.out, how);
+        assertEq(6, r.rc, how + ": " + r.out);
+    }
+
+    testOwnCall() {
+        # the script's own call of the code that it gave the restricted Program is not refused
+        hash<auto> r = runScript("chain-own.q", ChainScript, "own direct");
         assertEq(4, r.rc, r.out);
     }
 
@@ -191,9 +212,9 @@ printf(\"run() returned %y\\n\", p.run());
                 cmd += sprintf("%s=%s ", var, shellQuote(ENV{var})); # live-provider-optin: LD_LIBRARY_PATH and DYLD_LIBRARY_PATH for the child command
             }
         }
-        # -P comes before the script; any other argument after it
+        # -P comes before the script; the other arguments, separated by spaces, after it
         string opts = args == "-P" ? "-P" : "";
-        string script_args = (args && args != "-P") ? shellQuote(args) : "";
+        string script_args = (args && args != "-P") ? (map shellQuote($1), args.split(" ")).join(" ") : "";
         cmd += sprintf("%s %s %s %s 2>&1", shellQuote(TestInterpreter::qore_interpreter()), opts, shellQuote(path),
             script_args);
         int rc;

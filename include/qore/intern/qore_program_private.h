@@ -8162,7 +8162,10 @@ public:
     //! (setReturnValue()) is the exit status of the process (qore#9503)
     /** A Program created by %Qore code, or with a parent, records its creators (creator_ids), and its return value
         is only returned to the code that runs it.  A module's Program has no creator either, but cannot be in
-        %exec-class mode, so no return value can be set in it
+        %exec-class mode, so no return value can be set in it.  A Program that an embedding application or a binary
+        module creates through the C++ API without a parent has no creator and counts as the process's Program even
+        when its value is not the exit status: code restricted from process control cannot set its return value
+        (fails closed)
     */
     DLLLOCAL static bool isProcessProgram(const QoreProgram& pgm) {
         return pgm.priv->creator_ids.empty();

@@ -629,12 +629,8 @@ class HttpClientRequestTargetTest inherits QUnit::Test {
             (url, "GET /x", "/a"),
             (url, "GET", "/a b"),
             (url, "GET", "/a\tb"),
-            (url, "GET", "/a", {":path": "/a b"}),
-            (url, "GET", "/a", {":method": "GET http://evil.invalid/x"}),
-            # an empty or a non-string pseudo-header leaves the request without a method or a target
-            (url, "GET", "/a", {":path": ""}),
-            (url, "GET", "/a", {":method": ""}),
-            (url, "GET", "/a", {":path": 1}),
+            # a caller's ":method" and ":path" are not sent, as the client sets them itself (qore#9195; see
+            # HttpClientPseudoHeaders.qtest)
         );
         foreach list<auto> args in (refused) {
             assertThrows("HTTP2-REQUEST-ERROR", \refuse(), (\mgr.submitRequestAsync(), args), sprintf("%y", args));
@@ -763,18 +759,12 @@ class HttpClientRequestTargetTest inherits QUnit::Test {
         assertEq(200, result.future.get(Timeout).status_code);
         assertEq("/", handler.targets.get(Timeout));
 
-        # a method that is not a token and a target with whitespace are refused, also when they are given in the
-        # caller's pseudo-headers, which are sent in place of the arguments
+        # a method that is not a token and a target with whitespace are refused (a caller's ":method" and ":path"
+        # are not sent, as the client sets them itself: qore#9195, see HttpClientPseudoHeaders.qtest)
         assertThrows("HTTP2-REQUEST-ERROR", \refuse(), (\mgr.submitRequestAsync(), (url, "GET /x", "/a")));
         assertThrows("HTTP2-REQUEST-ERROR", \refuse(), (\mgr.acquireAndStartStreaming(), (url, "GET /x", "/a")));
         assertThrows("HTTP2-REQUEST-ERROR", \refuse(), (\mgr.submitRequestAsync(), (url, "GET", "/a b")));
         assertThrows("HTTP2-REQUEST-ERROR", \refuse(), (\mgr.submitRequestAsync(), (url, "GET", "/a\tb")));
-        assertThrows("HTTP2-REQUEST-ERROR", \refuse(), (\mgr.submitRequestAsync(),
-            (url, "GET", "/a", {":method": "GET http://evil.invalid/x"})));
-        assertThrows("HTTP2-REQUEST-ERROR", \refuse(), (\mgr.submitRequestAsync(),
-            (url, "GET", "/a", {":path": "/a HTTP/1.1"})));
-        assertThrows("HTTP2-REQUEST-ERROR", \refuse(), (\mgr.acquireAndStartStreaming(),
-            (url, "GET", "/a", {":path": "/a\tb"})));
         # Socket::submitHttp2Request() takes the method and target from the pseudo-headers
         {
             Socket s();
@@ -818,9 +808,9 @@ class HttpClientRequestTargetTest inherits QUnit::Test {
             assertGt(0, s.submitHttp2Request(h));
         }
 
-        # HTTPClient sends a pseudo-header of the caller in place of the method or target, which is checked too
-        assertThrows("HTTP2-REQUEST-ERROR", \hc.send(), (NOTHING, "GET", "x", {":path": "/a b"}));
-        assertThrows("HTTP2-REQUEST-ERROR", \hc.send(), (NOTHING, "GET", "x", {":method": "GET /x"}));
+        # HTTPClient refuses a pseudo-header of the caller, as it sets them itself (qore#9195)
+        assertThrows("HTTP-CLIENT-HEADER-ERROR", \hc.send(), (NOTHING, "GET", "x", {":path": "/a b"}));
+        assertThrows("HTTP-CLIENT-HEADER-ERROR", \hc.send(), (NOTHING, "GET", "x", {":method": "GET /x"}));
         # a control character, DEL or NEL in a pseudo-header is refused as in any other header value
         assertThrows("HTTP-CLIENT-HEADER-ERROR", \hc.send(), (NOTHING, "GET", "x", {":path": "/a" + chr(0x7f) + "b"}));
 

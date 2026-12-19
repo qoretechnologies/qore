@@ -1332,8 +1332,13 @@ class HttpClientIoTest inherits QUnit::Test {
         assertThrows(Err, \mgr.acquireAndStartStreaming(), (url, "GET", "/request-framing", NOTHING, True));
         assertThrows(Err, \mgr.acquireAndStartStreaming(),
             (url, "GET", "/request-framing", NOTHING, False, "payload"));
-        assertThrows(Err, \mgr.request(),
-            (url, "POST", "/request-framing", {":method": "GET"}, "payload"));
+        # a caller's ":method" is not sent (qore#9195): a POST with a body and a ":method" of GET is sent as a POST
+        {
+            hash<auto> response = mgr.request(url, "POST", "/request-framing", {":method": "GET"}, "payload");
+            string response_body = response.body.typeCode() == NT_BINARY ? response.body.toString() : response.body;
+            assertRegex("method=POST content-length=7 body-size=7", response_body,
+                protocol + " a :method header does not change the method");
+        }
 
         HttpClientIo::HttpClientStreamHandle stream = mgr.acquireStream(url);
         EventNotifier notifier();

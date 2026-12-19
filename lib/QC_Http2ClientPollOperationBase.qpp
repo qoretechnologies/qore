@@ -2283,19 +2283,15 @@ int64_t Http2ClientPollOperationPriv::submitRequest(const char* method, const ch
         }
     }
 
-    // Set pseudo-headers if not present
-    if (req_headers->getKeyValue(":method").isNullOrNothing()) {
-        req_headers->setKeyValue(":method", new QoreStringNode(method), xsink);
-    }
-    if (req_headers->getKeyValue(":path").isNullOrNothing()) {
-        req_headers->setKeyValue(":path",
-            new QoreStringNode(path && *path ? path : "/"), xsink);
-    }
-    if (req_headers->getKeyValue(":scheme").isNullOrNothing()) {
-        req_headers->setKeyValue(":scheme",
-            new QoreStringNode(ssl_required ? "https" : "http"), xsink);
-    }
-    if (req_headers->getKeyValue(":authority").isNullOrNothing()) {
+    // the ":method", ":path", ":scheme" and ":authority" pseudo-headers of the request are always the client's own,
+    // from the method and path given and the connection, and replace any of the caller's, so that a header hash
+    // cannot change what is requested (qore#9195; HTTPClient refuses them before this); the ":protocol" of an extended
+    // CONNECT request is given in the headers (a pseudo-header name in another case is refused by the session, as a
+    // field name of HTTP/2 is in lower case)
+    req_headers->setKeyValue(":method", new QoreStringNode(method), xsink);
+    req_headers->setKeyValue(":path", new QoreStringNode(path && *path ? path : "/"), xsink);
+    req_headers->setKeyValue(":scheme", new QoreStringNode(ssl_required ? "https" : "http"), xsink);
+    {
         bool authority_set = false;
         if (user_headers) {
             ConstHashIterator hi(user_headers);
@@ -3499,13 +3495,13 @@ int Http2ClientPollOperationBase::getActiveStreamCount() [flags=RET_VALUE_ONLY] 
 //! Submits an HTTP/2 request with Promise-based response delivery
 /** @param method HTTP method (GET, POST, etc.)
     @param path request path
-    @param headers optional request headers (may include pseudo-headers)
+    @param headers optional request headers; a \c ":method", \c ":path", \c ":scheme" or \c ":authority" pseudo-header is not sent, as the request's own are sent from the arguments and the connection (since %Qore 3.0), and the \c ":protocol" pseudo-header of an extended \c CONNECT request is given here
     @param body optional request body (string or binary)
     @param promise Promise to resolve with the response
     @param max_streams maximum concurrent streams (0 = unlimited)
     @return the stream ID assigned to this request
 
-    @throw HTTP2-REQUEST-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab; a \c ":method" or \c ":path" pseudo-header in \a headers is sent in place of the argument and is refused in the same way, and also when it is empty or not a string (a NUL, a NEL, a DEL or another control character in it raises \c HTTP-HEADER-ERROR); the request was not sent, and the error is not an error of the connection (since %Qore 3.0)
+    @throw HTTP2-REQUEST-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab; the request was not sent, and the error is not an error of the connection (since %Qore 3.0)
     @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT without a \c :protocol pseudo-header: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2 (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is shown in the exception
 */
@@ -3560,7 +3556,7 @@ int Http2ClientPollOperationBase::submitRequest(string method, string path,
 
     @param method HTTP method (GET, POST, etc.)
     @param path request path
-    @param headers optional request headers (may include pseudo-headers)
+    @param headers optional request headers; a \c ":method", \c ":path", \c ":scheme" or \c ":authority" pseudo-header is not sent, as the request's own are sent from the arguments and the connection (since %Qore 3.0), and the \c ":protocol" pseudo-header of an extended \c CONNECT request is given here
     @param body optional request body (string or binary)
     @param promise Promise to resolve with the response
     @param notifier EventNotifier to signal after the Promise is resolved
@@ -3569,7 +3565,7 @@ int Http2ClientPollOperationBase::submitRequest(string method, string path,
 
     @since %Qore 3.0
 
-    @throw HTTP2-REQUEST-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab; a \c ":method" or \c ":path" pseudo-header in \a headers is sent in place of the argument and is refused in the same way, and also when it is empty or not a string (a NUL, a NEL, a DEL or another control character in it raises \c HTTP-HEADER-ERROR); the request was not sent, and the error is not an error of the connection (since %Qore 3.0)
+    @throw HTTP2-REQUEST-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab; the request was not sent, and the error is not an error of the connection (since %Qore 3.0)
     @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT without a \c :protocol pseudo-header: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2 (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is shown in the exception
 */
@@ -3639,7 +3635,7 @@ int Http2ClientPollOperationBase::submitRequestWithNotifier(string method, strin
     holding the action for the lifetime of the connection
     @return the stream ID assigned to this request
 
-    @throw HTTP2-REQUEST-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab; a \c ":method" or \c ":path" pseudo-header in \a headers is sent in place of the argument and is refused in the same way, and also when it is empty or not a string (a NUL, a NEL, a DEL or another control character in it raises \c HTTP-HEADER-ERROR); the request was not sent, and the error is not an error of the connection (since %Qore 3.0)
+    @throw HTTP2-REQUEST-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab; the request was not sent, and the error is not an error of the connection (since %Qore 3.0)
     @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT without a \c :protocol pseudo-header: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2 (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is shown in the exception
 */
@@ -3724,7 +3720,7 @@ int Http2ClientPollOperationBase::submitRequestStreaming(string method, string p
 
     @since %Qore 3.0
 
-    @throw HTTP2-REQUEST-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab; a \c ":method" or \c ":path" pseudo-header in \a headers is sent in place of the argument and is refused in the same way, and also when it is empty or not a string (a NUL, a NEL, a DEL or another control character in it raises \c HTTP-HEADER-ERROR); the request was not sent, and the error is not an error of the connection (since %Qore 3.0)
+    @throw HTTP2-REQUEST-ERROR the method or path contains a NUL, a NEL or another control character than horizontal tab in any encoding; or the method is not an HTTP token, or the path contains a space or a horizontal tab; the request was not sent, and the error is not an error of the connection (since %Qore 3.0)
     @throw HTTP2-CONNECT-UNSUPPORTED the method is \c CONNECT without a \c :protocol pseudo-header: a \c CONNECT request that is not an extended \c CONNECT is not supported on HTTP/2 (since %Qore 3.0; see <a href="https://github.com/qoretechnologies/qore/issues/9133">issue 9133</a>)
     @throw HTTP-HEADER-ERROR a header name or value contains a NUL, a NEL or another control character than horizontal tab in any encoding; neither is shown in the exception
 */

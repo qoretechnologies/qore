@@ -1,0 +1,321 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - HTTP/2 over TLS and HTTP/3 over QUIC loopback connections and their extended CONNECT streams
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# HTTPClient sets the pseudo-header fields of a request itself (":method", ":path", ":authority", ":scheme", and the
+# ":protocol" of an extended CONNECT from the protocol argument of sendHttp2Connect() and sendHttp3Connect()): a
+# header name that starts with ":" is refused on every protocol with HTTP-CLIENT-HEADER-ERROR (HTTP-CLIENT-OPTION-ERROR
+# for a default header) before anything is sent, so that a header hash cannot change the method, target, authority,
+# scheme or protocol of a request (qore#9195; HttpClientHeaderNames.qtest checks HTTP/1.1 on the wire).  The HTTP/2
+# client operation that HTTPClient and HttpClientIo use sends its own ":method", ":path", ":authority" and ":scheme"
+# whatever the headers given, as the HTTP/3 one does.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%requires Util
+%requires Logger
+%requires HttpServerUtil
+%requires HttpServer
+%requires HttpClientIo
+%requires ../../../TestCertificates.qm
+
+%exec-class HttpClientPseudoHeadersTest
+
+#! a hang guard only, long enough for a run under valgrind
+const Timeout = 120s;
+
+#! what the server received of a request
+hashdecl PseudoRequestInfo {
+    string method;
+    string path;
+    *string authority;
+    *string scheme;
+    *string protocol;
+    #! the value of the X-Test header
+    *string x_test;
+}
+
+#! makes the record of a request
+hash<PseudoRequestInfo> sub pseudo_request_info(hash<auto> cx, hash<auto> hdr) {
+    hash<PseudoRequestInfo> rv = <PseudoRequestInfo>{
+        "method": hdr.method,
+        "path": cx.orig_path ?? cx.raw_path ?? hdr.path,
+        "authority": hdr.":authority" ?? hdr.host,
+        "scheme": hdr.":scheme",
+        "x_test": hdr."x-test",
+    };
+    # a request that is not an extended CONNECT has no ":protocol"
+    if (exists hdr.":protocol") {
+        rv.protocol = hdr.":protocol";
+    }
+    return rv;
+}
+
+#! records every request that is not an extended CONNECT request
+class RecordHandler inherits AbstractHttpRequestHandler {
+    private {
+        Queue requests;
+    }
+
+    constructor(Queue requests) {
+        self.requests = requests;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        requests.push(pseudo_request_info(cx, hdr));
+        return <HttpResponseInfo>{"code": 200, "body": "ok"};
+    }
+}
+
+#! records every extended CONNECT request and ends its tunnel at once
+class ConnectRecordHandler inherits AbstractHttpSocketHandler {
+    private {
+        Queue requests;
+    }
+
+    constructor(Queue requests) {
+        self.requests = requests;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        requests.push(pseudo_request_info(cx, hdr));
+        return <HttpResponseInfo>{"code": 200, "streaming": True};
+    }
+
+    private bool startImpl(softstring lid, hash<auto> cx, hash<auto> hdr, Socket s) {
+        code send = cx."header-info".send_stream_data;
+        send(NOTHING, True);
+        return False;
+    }
+}
+
+class HttpClientPseudoHeadersTest inherits QUnit::Test {
+    public {
+        #! pseudo-header field names: those of a request, one of a response and one that is not defined
+        const PseudoNames = (":method", ":path", ":authority", ":scheme", ":protocol", ":status", ":foo");
+    }
+
+    private {
+        HttpServer server;
+        #! the requests that the server received
+        Queue requests();
+        #! the port of the listener (TCP for HTTP/2, UDP for HTTP/3)
+        int port;
+        string url;
+    }
+
+    constructor() : Test("HttpClientPseudoHeadersTest", "1.0") {
+        addTestCase("HTTP/2 pseudo-headers", \http2Test());
+        addTestCase("HTTP/3 pseudo-headers", \http3Test());
+        addTestCase("HttpClientIo HTTP/2 pseudo-headers are the client's", \ioHttp2Test());
+        addTestCase("HttpClientIo HTTP/3 pseudo-headers are the client's", \ioHttp3Test());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("pseudo", LoggerLevel::getLevelWarn())});
+        server.setDefaultHandler("record", new RecordHandler(requests));
+        server.setHandler("ext", "/ext", NOTHING, new ConnectRecordHandler(requests));
+        server.waitForAsyncIo();
+        port = server.addListener(<HttpListenerOptionInfo>{
+            "node": "127.0.0.1",
+            "service": 0,
+            "cert": new SSLCertificate(TestCertificates::CertPem),
+            "key": new SSLPrivateKey(TestCertificates::KeyPem),
+            "enable_h3": True,
+        }).port;
+        server.waitForAsyncIo();
+        url = sprintf("https://127.0.0.1:%d", port);
+    }
+
+    #! each test case starts with no request recorded, so that a request sent in another one cannot fail it
+    setUp() {
+        requests.clear();
+    }
+
+    globalTearDown() {
+        server.stop();
+        delete server;
+    }
+
+    #! asserts that the call is refused with the error and the text of a pseudo-header field name
+    private assertPseudo(string err, code call, string name, string desc) {
+        try {
+            call();
+            assertTrue(False, desc + ": no exception");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq(err, ex.err, desc);
+            assertEq(sprintf("an HTTP header field name (%d bytes) starts with \":\" (a pseudo-header field), which "
+                "the client sets itself from the request", name.size()), ex.desc, desc);
+        }
+    }
+
+    #! asserts that the server received no request
+    private assertNothingSent(string desc) {
+        assertEq(0, requests.size(), desc + ": nothing is sent");
+    }
+
+    #! asserts that every request method of the client refuses each pseudo-header name, and that nothing is sent
+    private refusalTest(HTTPClient hc, string proto, code ext_connect) {
+        foreach string name in (PseudoNames) {
+            string desc = sprintf("%s %s", proto, name);
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { hc.get("/g", {name: "/x"}); }, name, desc + " get");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { hc.head("/h", {name: "/x"}); }, name, desc + " head");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { hc.post("/p", "x", {name: "/x"}); }, name,
+                desc + " post");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { hc.send(NOTHING, "GET", "/s", {name: ("/x",)}); },
+                name, desc + " send list");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { hc.send("x", "PUT", "/s", {"X-Test": "1", name: 1}); },
+                name, desc + " send after a token name");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { hc.sendUrl(NOTHING, "GET", url + "/u", {name: "/x"}); },
+                name, desc + " sendUrl");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { hc.sendAndStream("GET", "/st", NOTHING, {name: "/x"}); },
+                name, desc + " sendAndStream");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () {
+                    hc.sendWithSendCallback(sub () {}, "POST", "/sc", {name: "/x"});
+                }, name, desc + " sendWithSendCallback");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () {
+                    hc.sendWithRecvCallback(sub () {}, NOTHING, "GET", "/rc", {name: "/x"});
+                }, name, desc + " sendWithRecvCallback");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { hc.startPollSendRecv("GET", "/poll", NOTHING,
+                    {name: "/x"}); }, name, desc + " startPollSendRecv");
+            assertPseudo("HTTP-CLIENT-HEADER-ERROR", sub () { ext_connect("/ext", {name: "/x"}, "bidi-stream"); }, name,
+                desc + " extended CONNECT");
+            assertPseudo("HTTP-CLIENT-OPTION-ERROR", sub () { hc.addDefaultHeaders({name: "/x"}); }, name,
+                desc + " addDefaultHeaders");
+            assertPseudo("HTTP-CLIENT-OPTION-ERROR", sub () {
+                    HTTPClient c({"url": url, "headers": {"X-Test": "d", name: "/x"}});
+                }, name, desc + " headers option");
+        }
+        assertNothing(hc.getDefaultHeaders(){PseudoNames}.firstValue(), proto + ": no default header is added");
+        assertNothingSent(proto);
+    }
+
+    #! makes a request that is sent, and returns what the server received
+    private hash<PseudoRequestInfo> sendOk(HTTPClient hc, string method, string path) {
+        assertEq(200, hc.send(method == "POST" ? "x" : NOTHING, method, path, {"X-Test": "ok"}).status_code);
+        hash<PseudoRequestInfo> req = requests.get(Timeout);
+        assertNothingSent("after the request");
+        return req;
+    }
+
+    http2Test() {
+        HTTPClient hc({"url": url, "http_version": "2.0", "ssl_verify_cert": False, "timeout": Timeout});
+        on_exit hc.disconnect();
+        # on a connection that is not open, and then on one that is
+        refusalTest(hc, "HTTP/2 before connecting", \hc.sendHttp2Connect());
+        hash<PseudoRequestInfo> req = sendOk(hc, "GET", "/a");
+        assertTrue(hc.isHttp2Active());
+        assertEq(<PseudoRequestInfo>{"method": "GET", "path": "/a", "authority": sprintf("127.0.0.1:%d", port),
+            "scheme": "https", "x_test": "ok"}, req);
+        refusalTest(hc, "HTTP/2", \hc.sendHttp2Connect());
+        req = sendOk(hc, "POST", "/b");
+        assertEq("POST", req.method);
+        assertEq("/b", req.path);
+
+        # the protocol of an extended CONNECT request is given with the protocol argument
+        HTTPClient ec({"url": url, "http_version": "2.0", "ssl_verify_cert": False, "timeout": Timeout});
+        on_exit ec.disconnect();
+        ec.connect();
+        hash<auto> resp = ec.sendHttp2Connect("/ext", {"X-Test": "c"}, "bidi-stream");
+        assertEq(200, resp.status_code);
+        assertEq(<PseudoRequestInfo>{"method": "CONNECT", "path": "/ext", "authority": sprintf("127.0.0.1:%d", port),
+            "scheme": "https", "protocol": "bidi-stream", "x_test": "c"}, requests.get(Timeout));
+        ec.sendHttp2StreamData(resp.stream_id, NOTHING, True);
+        # the handler ends the stream at once; the loop is capped at 10 reads, each bounded by the timeout
+        for (int i = 0; i < 10 && !ec.isHttp2StreamClosed(resp.stream_id); ++i) {
+            ec.readHttp2StreamData(resp.stream_id);
+        }
+        assertTrue(ec.isHttp2StreamClosed(resp.stream_id));
+        assertNothingSent("HTTP/2 after the extended CONNECT");
+    }
+
+    http3Test() {
+        HTTPClient hc({"url": url, "http3_mode": "required", "ssl_verify_cert": False, "timeout": Timeout});
+        on_exit hc.disconnect();
+        refusalTest(hc, "HTTP/3 before connecting", \hc.sendHttp3Connect());
+        hash<PseudoRequestInfo> req = sendOk(hc, "GET", "/a");
+        assertTrue(hc.isHttp3Active());
+        assertEq(<PseudoRequestInfo>{"method": "GET", "path": "/a", "authority": sprintf("127.0.0.1:%d", port),
+            "scheme": "https", "x_test": "ok"}, req);
+        refusalTest(hc, "HTTP/3", \hc.sendHttp3Connect());
+        req = sendOk(hc, "POST", "/b");
+        assertEq("POST", req.method);
+        assertEq("/b", req.path);
+
+        # the protocol of an extended CONNECT request is given with the protocol argument
+        HTTPClient ec({"url": url, "http3_mode": "required", "ssl_verify_cert": False, "timeout": Timeout});
+        on_exit ec.disconnect();
+        hash<auto> resp = ec.sendHttp3Connect("/ext", {"X-Test": "c"}, "bidi-stream");
+        assertEq(200, resp.status_code);
+        assertEq(<PseudoRequestInfo>{"method": "CONNECT", "path": "/ext", "authority": sprintf("127.0.0.1:%d", port),
+            "scheme": "https", "protocol": "bidi-stream", "x_test": "c"}, requests.get(Timeout));
+        ec.sendHttp3StreamData(resp.stream_id, NOTHING, True);
+        # the handler ends the stream at once; the loop is capped at 10 reads, each bounded by the timeout
+        for (int i = 0; i < 10 && !ec.isHttp3StreamClosed(resp.stream_id); ++i) {
+            ec.readHttp3StreamData(resp.stream_id);
+        }
+        assertTrue(ec.isHttp3StreamClosed(resp.stream_id));
+        assertNothingSent("HTTP/3 after the extended CONNECT");
+    }
+
+    #! the requests of the connection manager send the client's own pseudo-headers whatever the headers given
+    private ioTest(string protocol) {
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{
+            "protocol": protocol,
+            "accept_all_certs": True,
+            "connect_timeout": Timeout,
+            "request_timeout": Timeout,
+        });
+        on_exit mgr.closeAll();
+        hash<auto> caller = {
+            ":method": "DELETE",
+            ":path": "/evil",
+            ":authority": "evil.invalid",
+            ":scheme": "ftp",
+            "X-Test": "io",
+        };
+        hash<PseudoRequestInfo> expected = <PseudoRequestInfo>{"method": "GET", "path": "/io",
+            "authority": sprintf("127.0.0.1:%d", port), "scheme": "https", "x_test": "io"};
+        assertEq(200, mgr.request(url, "GET", "/io", caller).status_code);
+        assertEq(expected, requests.get(Timeout), protocol + " request");
+        hash<auto> result = mgr.submitRequestAsync(url, "GET", "/io", caller);
+        assertEq(200, result.future.get(Timeout).status_code);
+        assertEq(expected, requests.get(Timeout), protocol + " submitRequestAsync");
+        {
+            HttpClientStreamHandle stream = mgr.acquireAndStartStreaming(url, "GET", "/io", caller);
+            on_exit stream.cancel();
+            assertEq(expected, requests.get(Timeout), protocol + " acquireAndStartStreaming");
+        }
+        # a pseudo-header name in another case is not one that the client sets: over HTTP/2 it is refused by the
+        # session, as a field name of HTTP/2 is in lower case, and nothing is sent; over HTTP/3, HttpClientIo does not
+        # send a pseudo-header field of the caller
+        hash<auto> upper = {":METHOD": "DELETE", "X-Test": "io"};
+        if (protocol == "h2") {
+            *hash<ExceptionInfo> ex;
+            try {
+                mgr.request(url, "GET", "/io", upper);
+            } catch (hash<ExceptionInfo> e) {
+                ex = e;
+            }
+            assertRegex("pseudo-header field that cannot be given here", ex.desc ?? "<no exception>",
+                protocol + " upper-case");
+        } else {
+            assertEq(200, mgr.request(url, "GET", "/io", upper).status_code);
+            assertEq(expected, requests.get(Timeout), protocol + " upper-case");
+        }
+        assertNothingSent(protocol);
+    }
+
+    ioHttp2Test() {
+        ioTest("h2");
+    }
+
+    ioHttp3Test() {
+        ioTest("h3");
+    }
+}

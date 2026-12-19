@@ -1,0 +1,346 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpServerUtil
+
+%exec-class HttpRawRequestScopeFailClosedTest
+
+#! Trusted request handler for testing fail-closed restriction checks
+class FailClosedTestHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, "ok");
+    }
+}
+
+#! Source parsed in a restricted Program for positive-control handler provenance
+const RestrictedHandlerSource = "
+%modern
+%requires HttpServerUtil
+
+class RestrictedControlHandler inherits AbstractHttpRequestHandler {
+    constructor(*AbstractAuthenticator a) : AbstractHttpRequestHandler(a) {}
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        return makeResponse(200, 'ok');
+    }
+}
+
+AbstractHttpRequestHandler sub make_restricted_handler() {
+    return new RestrictedControlHandler();
+}
+";
+
+#! Source parsed in a trusted sandbox Program so SandboxManager::setMaxStackSize() can trigger STACK-LIMIT-EXCEEDED
+#! inside SandboxManager::isRestricted() and SandboxManager::isFromRestrictedProgram()
+const TrustedSandboxCallerSource = "
+%modern
+%requires HttpServerUtil
+
+bool sub check_is_restricted() {
+    return SandboxManager::isRestricted();
+}
+
+nothing sub call_set_auth(AbstractHttpRequestHandler h, *AbstractAuthenticator a) {
+    h.setAuthenticator(a);
+}
+
+hash<auto> sub call_get_context(HttpServerValueAccess acc, AbstractHttpRequestHandler h, hash<auto> cx) {
+    return acc.getContext(h, cx);
+}
+";
+
+#! Maximum stack limit searched when locating stack-check boundaries across Debug/Release builds
+const MaxSearchStackBytes = 4 * 1024 * 1024;
+
+#! Warm-up iterations so tiered/JIT compilation settles before stack-limit measurements
+const WarmupCalls = 300;
+
+public class HttpRawRequestScopeFailClosedTest inherits QUnit::Test {
+    constructor() : Test("HttpRawRequestScopeFailClosedTest", "1.0") {
+        addTestCase("HttpRawRequestScope::callerIsRestricted() fails closed on exception (qore#9011)",
+            \callerIsRestrictedFailClosedTest());
+        addTestCase("HttpRawRequestScope::isRestricted(object) fails closed on exception (qore#9011)",
+            \isRestrictedObjectFailClosedTest());
+        set_return_value(main());
+    }
+
+    private hash<auto> makeTrustedSandboxProgram() {
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        Program p(PO_NEW_STYLE | PO_STRICT_ARGS | PO_REQUIRE_TYPES);
+        p.setSandboxManager(sm);
+        p.loadModule("HttpServerUtil");
+        p.parse(TrustedSandboxCallerSource, "trusted-sandbox-caller");
+        return {
+            "sm": sm,
+            "pgm": p,
+        };
+    }
+
+    private *int findFirstSetAuthFailClosed(SandboxManager sm, Program p, AbstractHttpRequestHandler h,
+            AbstractAuthenticator orig, AbstractAuthenticator replacement, int hi_ok, int step,
+            reference<*string> err_code, reference<*string> err_desc) {
+        for (int sz = 256; sz <= hi_ok; sz += step) {
+            h.setAuthenticator(orig);
+            sm.setMaxStackSize(sz);
+            try {
+                p.callFunction("call_set_auth", h, replacement);
+                # succeeded at this stack budget: no fail-closed window above here
+                break;
+            } catch (hash<ExceptionInfo> ex) {
+                if (ex.err == "REQUEST-ERROR") {
+                    err_code = ex.err;
+                    err_desc = ex.desc;
+                    return sz;
+                }
+                assertEq("STACK-LIMIT-EXCEEDED", ex.err,
+                    sprintf("unexpected error at max_stack_size=%d: %s: %s", sz, ex.err, ex.desc));
+            }
+        }
+        return;
+    }
+
+    callerIsRestrictedFailClosedTest() {
+        hash<auto> env = makeTrustedSandboxProgram();
+        SandboxManager sm = env.sm;
+        Program p = env.pgm;
+
+        PermissiveAuthenticator a1();
+        PermissiveAuthenticator a2();
+        FailClosedTestHandler h(a1);
+
+        # Positive control (premise): with unlimited stack, the trusted sandbox is not restricted and can both
+        # replace and clear the authenticator
+        sm.setMaxStackSize(0);
+        assertFalse(p.callFunction("check_is_restricted"), "trusted sandbox reports isRestricted() == False");
+        assertFalse(SandboxManager::isFromRestrictedProgram(h), "handler class is trusted");
+
+        p.callFunction("call_set_auth", h, a2);
+        assertEq(a2, h.getAuthenticator(), "trusted sandbox caller can replace authenticator with sufficient stack");
+        p.callFunction("call_set_auth", h, NOTHING);
+        assertEq(NOTHING, h.getAuthenticator(), "trusted sandbox caller can clear authenticator with sufficient stack");
+        h.setAuthenticator(a1);
+        assertEq(a1, h.getAuthenticator(), "host restored original authenticator");
+
+        # Warm up so tiered/JIT frame sizes settle before sweeping stack limits
+        for (int i = 0; i < WarmupCalls; ++i) {
+            p.callFunction("call_set_auth", h, a2);
+            h.setAuthenticator(a1);
+        }
+
+        # Negative control (below window): a tiny stack limit fails before callerIsRestricted()
+        sm.setMaxStackSize(256);
+        *string low_err;
+        try {
+            p.callFunction("call_set_auth", h, a2);
+        } catch (hash<ExceptionInfo> ex) {
+            low_err = ex.err;
+        }
+        assertEq("STACK-LIMIT-EXCEEDED", low_err, "256-byte stack limit raises STACK-LIMIT-EXCEEDED before guard");
+        assertEq(a1, h.getAuthenticator(), "authenticator unchanged when call hits stack limit");
+
+        # Find a generous working upper bound hi_ok (works for both Release and Debug frame sizes)
+        *int hi_ok;
+        for (int sz = 1024; sz <= MaxSearchStackBytes; sz *= 2) {
+            h.setAuthenticator(a1);
+            sm.setMaxStackSize(sz);
+            try {
+                p.callFunction("call_set_auth", h, a2);
+                hi_ok = sz;
+                break;
+            } catch (hash<ExceptionInfo> ex) {
+                assertTrue(ex.err == "STACK-LIMIT-EXCEEDED" || ex.err == "REQUEST-ERROR",
+                    sprintf("upper-bound probe at sz=%d got unexpected %s: %s", sz, ex.err, ex.desc));
+            }
+        }
+        assertTrue(exists hi_ok, "found working stack limit upper bound for setAuthenticator()");
+        assertEq(a2, h.getAuthenticator(), "upper bound succeeded and set replacement authenticator");
+
+        # Sweep [256 .. hi_ok] to hit the window where setAuthenticator() and HttpRawRequestScope::callerIsRestricted()
+        # enter, but SandboxManager::isRestricted() raises STACK-LIMIT-EXCEEDED inside the try/catch.
+        # Real code catches it and returns True (fail closed -> REQUEST-ERROR); fail-open mutant never raises
+        # REQUEST-ERROR.
+        int step = max(64, (hi_ok / 256) & ~15);
+        *string req_err_code;
+        *string req_err_desc;
+        *int fail_closed_sz = findFirstSetAuthFailClosed(sm, p, h, a1, a2, hi_ok, step, \req_err_code, \req_err_desc);
+        if (!exists fail_closed_sz && step > 64) {
+            fail_closed_sz = findFirstSetAuthFailClosed(sm, p, h, a1, a2, hi_ok, 64, \req_err_code, \req_err_desc);
+        }
+
+        assertTrue(exists fail_closed_sz,
+            sprintf("HttpRawRequestScope::callerIsRestricted() must fail closed with REQUEST-ERROR when "
+                "SandboxManager::isRestricted() raises STACK-LIMIT-EXCEEDED (hi_ok=%d)", hi_ok));
+        assertEq("REQUEST-ERROR", req_err_code, "exact error code on fail-closed setAuthenticator(auth)");
+        assertRegex("restricted code cannot set the authenticator", req_err_desc,
+            "error description identifies restricted-caller refusal");
+        assertEq(a1, h.getAuthenticator(), "authenticator unchanged after fail-closed refusal");
+
+        # Clearing the authenticator (NOTHING) at the same fail-closed stack limit must also fail closed
+        h.setAuthenticator(a1);
+        sm.setMaxStackSize(fail_closed_sz);
+        *string clear_err_code;
+        *string clear_err_desc;
+        try {
+            p.callFunction("call_set_auth", h, NOTHING);
+        } catch (hash<ExceptionInfo> ex) {
+            clear_err_code = ex.err;
+            clear_err_desc = ex.desc;
+        }
+        assertEq("REQUEST-ERROR", clear_err_code, "exact error code on fail-closed setAuthenticator(NOTHING)");
+        assertRegex("restricted code cannot set the authenticator", clear_err_desc,
+            "error description on fail-closed clear");
+        assertEq(a1, h.getAuthenticator(), "authenticator unchanged after fail-closed clear refusal");
+
+        # Post-control: restoring sufficient stack lets the trusted sandbox caller succeed again
+        sm.setMaxStackSize(hi_ok);
+        p.callFunction("call_set_auth", h, a2);
+        assertEq(a2, h.getAuthenticator(), "trusted sandbox caller succeeds again after restoring stack budget");
+    }
+
+    isRestrictedObjectFailClosedTest() {
+        hash<auto> env = makeTrustedSandboxProgram();
+        SandboxManager sm = env.sm;
+        Program p = env.pgm;
+
+        FailClosedTestHandler h();
+        HttpServerValueAccess acc = HttpServerValueAccess::claim();
+        auto cap = AbstractHttpRequestHandler::claimHostDispatch();
+
+        # Premise control: verify a genuinely restricted handler class IS seen as restricted and gets raw.cx
+        Program rp(PO_NO_CHILD_PO_RESTRICTIONS);
+        rp.setSandboxManager(new SandboxManager());
+        rp.parse(RestrictedHandlerSource, "restricted-control");
+        AbstractHttpRequestHandler rh = rp.callFunction("make_restricted_handler");
+        assertTrue(SandboxManager::isFromRestrictedProgram(rh), "restricted control handler is from restricted Program");
+        assertFalse(SandboxManager::isFromRestrictedProgram(h), "trusted handler is not from restricted Program");
+        {
+            auto rscope = cap.enter({"id": 43, "server_only": "rawval"}, {"method": "GET"}, NOTHING, rh);
+            hash<auto> rcx = acc.getContext(rh, {"id": 43});
+            assertEq("rawval", rcx.server_only,
+                "HttpServerValueAccess::getContext() resolves server raw context when isRestricted() is True");
+        }
+
+        # Active raw request scope for the trusted handler h
+        auto scope = cap.enter({"id": 42, "server_only": "rawval"}, {"method": "GET"}, NOTHING, h);
+
+        # Positive control (premise): with unlimited stack, h is trusted so HttpServerContextScope::get() takes the
+        # early `if (!HttpRawRequestScope::isRestricted(handler)) return cx;` path
+        sm.setMaxStackSize(0);
+        assertFalse(p.callFunction("check_is_restricted"), "trusted sandbox reports isRestricted() == False");
+        hash<auto> ctrl_id = p.callFunction("call_get_context", acc, h, {"id": 42});
+        assertEq({"id": 42}, ctrl_id, "trusted handler gets cx unchanged when stack is sufficient");
+        assertFalse(exists ctrl_id.server_only, "trusted handler does not look up raw context");
+        hash<auto> ctrl_noid = p.callFunction("call_get_context", acc, h, {"xx": 42});
+        assertEq({"xx": 42}, ctrl_noid, "no-id context returns unchanged when stack is sufficient");
+
+        # Warm up both call shapes so tiered/JIT frame sizes settle before binary search
+        for (int i = 0; i < WarmupCalls; ++i) {
+            p.callFunction("call_get_context", acc, h, {"xx": 42});
+            p.callFunction("call_get_context", acc, h, {"id": 42});
+        }
+
+        # Negative control (below window): tiny stack fails before isRestricted() returns
+        sm.setMaxStackSize(256);
+        *string low_err;
+        try {
+            p.callFunction("call_get_context", acc, h, {"xx": 42});
+        } catch (hash<ExceptionInfo> ex) {
+            low_err = ex.err;
+        }
+        assertEq("STACK-LIMIT-EXCEEDED", low_err, "256-byte stack limit raises STACK-LIMIT-EXCEEDED");
+
+        # Find upper bound where call_get_context(acc, h, {"xx": 42}) succeeds
+        *int hi;
+        for (int sz = 1024; sz <= MaxSearchStackBytes; sz *= 2) {
+            sm.setMaxStackSize(sz);
+            try {
+                p.callFunction("call_get_context", acc, h, {"xx": 42});
+                hi = sz;
+                break;
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("STACK-LIMIT-EXCEEDED", ex.err,
+                    sprintf("upper-bound probe at sz=%d got unexpected %s: %s", sz, ex.err, ex.desc));
+            }
+        }
+        assertTrue(exists hi, "found working stack limit upper bound for getContext()");
+
+        # Binary search the smallest stack limit (to 16-byte resolution) where getContext(h, {"xx": 42}) returns.
+        # At this boundary, HttpRawRequestScope::isRestricted(h) enters and SandboxManager::isFromRestrictedProgram(h)
+        # raises STACK-LIMIT-EXCEEDED inside its try/catch:
+        # - Real code (catch returns True): skips `if (!isRestricted) return cx;`, sees `!exists cx.id` for {"xx": 42}
+        #   so {"xx": 42} returns without further calls, while {"id": 42} enters `if (exists cx.id)` and either hits
+        #   STACK-LIMIT-EXCEEDED in reverse()/HttpRawRequestScope::current() or returns raw.cx with server_only.
+        # - Fail-open mutant (catch returns False) or removed try/catch: takes `if (!isRestricted) return cx;` for
+        #   both {"xx": 42} and {"id": 42}, returning plain {"id": 42} without server_only and without throwing.
+        int lo = 256;
+        while (hi - lo > 16) {
+            int mid = (lo + hi) / 2;
+            sm.setMaxStackSize(mid);
+            try {
+                p.callFunction("call_get_context", acc, h, {"xx": 42});
+                hi = mid;
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("STACK-LIMIT-EXCEEDED", ex.err,
+                    sprintf("binary-search probe at sz=%d got unexpected %s: %s", mid, ex.err, ex.desc));
+                lo = mid;
+            }
+        }
+        int first_noid_ok = hi;
+
+        # Verify at sz = first_noid_ok that {"xx": 42} returns cleanly (proving isRestricted() caught the exception)
+        sm.setMaxStackSize(first_noid_ok);
+        hash<auto> noid_rv = p.callFunction("call_get_context", acc, h, {"xx": 42});
+        assertEq({"xx": 42}, noid_rv,
+            sprintf("getContext(h, {xx: 42}) succeeds at sz=%d because isRestricted() caught STACK-LIMIT-EXCEEDED",
+                first_noid_ok));
+
+        # At the exact same sz = first_noid_ok, {"id": 42} must NOT take the trusted early return `return cx;`
+        bool took_fail_closed_branch = False;
+        *string id_err;
+        *hash<auto> id_rv;
+        try {
+            id_rv = p.callFunction("call_get_context", acc, h, {"id": 42});
+            if (exists id_rv.server_only && id_rv.server_only == "rawval") {
+                took_fail_closed_branch = True;
+            }
+        } catch (hash<ExceptionInfo> ex) {
+            id_err = ex.err;
+            assertEq("STACK-LIMIT-EXCEEDED", id_err,
+                "fail-closed cx.id lookup may only fail with STACK-LIMIT-EXCEEDED, not another error");
+            took_fail_closed_branch = True;
+        }
+        assertTrue(took_fail_closed_branch,
+            sprintf("HttpRawRequestScope::isRestricted(object) must return True on exception (fail closed) at sz=%d; "
+                "got plain return=%y err=%y", first_noid_ok, id_rv, id_err));
+
+        # Post-control: a higher stack limit allows SandboxManager::isFromRestrictedProgram(h) to succeed and return
+        # False, so getContext(h, {"id": 42}) takes the trusted early return again
+        *int hi_plain;
+        for (int sz = first_noid_ok * 2; sz <= MaxSearchStackBytes; sz *= 2) {
+            sm.setMaxStackSize(sz);
+            try {
+                hash<auto> rv = p.callFunction("call_get_context", acc, h, {"id": 42});
+                if (!exists rv.server_only) {
+                    assertEq({"id": 42}, rv, "trusted early return gives exact caller cx");
+                    hi_plain = sz;
+                    break;
+                }
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq("STACK-LIMIT-EXCEEDED", ex.err,
+                    sprintf("post-control probe at sz=%d got unexpected %s: %s", sz, ex.err, ex.desc));
+            }
+        }
+        assertTrue(exists hi_plain && hi_plain > first_noid_ok,
+            sprintf("higher stack limit restores trusted early return (first_noid_ok=%d, hi_plain=%y)",
+                first_noid_ok, hi_plain));
+    }
+}

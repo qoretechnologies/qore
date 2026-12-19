@@ -1,0 +1,251 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# DDL validation that needs no database (qore#8774): the driver DDL generators refuse an index, routine, column or
+# default whose recorded fields were changed to a value that SQL text cannot carry, and the DO block of a
+# partition with subpartitions picks a dollar-quote tag that its SQL does not contain.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires SqlUtil
+%requires PgsqlSqlUtilBase
+%requires MysqlSqlUtil
+
+%exec-class DdlValidationTest
+
+class RecordingDatasource inherits AbstractDatasource {
+    public {
+        #! Recorded events in order: "execRaw: <sql>", "<commit>", "<rollback>", "<begin transaction>"
+        list<string> events = ();
+
+        #! Optional 0-based execRaw() index at which to throw fail_err / fail_desc
+        *int fail_at_exec;
+        string fail_err = "MOCK-DDL-ERROR";
+        string fail_desc = "injected DDL failure";
+
+        #! Optional failure injection on commit() / rollback()
+        bool fail_commit = False;
+        string commit_err = "MOCK-COMMIT-ERR";
+        bool fail_rollback = False;
+        string rollback_err = "MOCK-ROLLBACK-ERR";
+
+        #! Count of execRaw() calls observed
+        int exec_count = 0;
+    }
+
+    private {
+        bool in_trans = False;
+    }
+
+    nothing resetFaults() {
+        remove fail_at_exec;
+        fail_commit = False;
+        fail_rollback = False;
+        events = ();
+        exec_count = 0;
+    }
+
+    nothing commit() {
+        events += "<commit>";
+        in_trans = False;
+        if (fail_commit) {
+            throw commit_err, "injected commit failure";
+        }
+    }
+
+    nothing rollback() {
+        events += "<rollback>";
+        in_trans = False;
+        if (fail_rollback) {
+            throw rollback_err, "injected rollback failure";
+        }
+    }
+
+    auto exec(string sql, ...) {
+        return vexec(sql, argv);
+    }
+
+    auto vexec(string sql, *softlist<auto> vargs) {
+        return execRaw(sql);
+    }
+
+    auto execRaw(string sql) {
+        int idx = exec_count++;
+        events += "execRaw: " + sql;
+        in_trans = True;
+        if (exists fail_at_exec && idx == fail_at_exec) {
+            throw fail_err, fail_desc;
+        }
+        return 0;
+    }
+
+    auto select(string sql, ...) { return {}; }
+    auto selectRow(string sql, ...) { return vselectRow(sql, argv); }
+    auto selectRows(string sql, ...) { return (); }
+    auto selectTyped(string sql, ...) { return {}; }
+    auto selectRowsTyped(string sql, ...) { return (); }
+    auto vselect(string sql, *softlist<auto> vargs) { return {}; }
+    auto vselectRow(string sql, *softlist<auto> vargs) {
+        if (sql =~ /current_schema/) {
+            return {"schema": "public"};
+        }
+        return NOTHING;
+    }
+    auto vselectRows(string sql, *softlist<auto> vargs) { return (); }
+    auto vselectTyped(string sql, *softlist<auto> vargs) { return {}; }
+    auto vselectRowsTyped(string sql, *softlist<auto> vargs) { return (); }
+    nothing beginTransaction() {
+        events += "<begin transaction>";
+        in_trans = True;
+    }
+    *string getUserName() {}
+    *string getPassword() {}
+    *string getDBName() {}
+    *string getDBEncoding() { return "utf8"; }
+    *string getOSEncoding() { return "UTF-8"; }
+    *string getHostName() {}
+    *int getPort() {}
+    string getDriverName() { return "pgsql"; }
+    string getDriverRealName() { return "pgsql"; }
+    auto getServerVersion() { return 170000; }
+    auto getClientVersion() { return 170000; }
+    bool inTransaction() { return in_trans; }
+    bool currentThreadInTransaction() { return in_trans; }
+    hash<auto> getConfigHash() { return {"type": "pgsql"}; }
+    string getConfigString() { return "pgsql:"; }
+    int getCapabilities() { return 0; }
+}
+
+#! the partition table of the dollar-quote cases: a PostgreSQL table with a fixed partition strategy
+class PartitionProbeTable inherits PgsqlSqlUtilBase::PgsqlTable {
+    constructor(AbstractDatasource nds) : PgsqlTable(nds, "public.dq_probe") {
+    }
+
+    private *hash<SqlUtil::PartitionStrategy> getPartitionStrategyUnlocked() {
+        return <PartitionStrategy>{
+            "method": "list",
+            "columns": ("k",),
+            "subpartition": {"method": "list", "columns": ("s",)},
+        };
+    }
+
+    string addSql(hash<SqlUtil::PartitionSpec> spec) {
+        return getAddPartitionSqlImpl(spec);
+    }
+}
+
+#! exposes the private members of a PostgreSQL column that build SQL text
+class ColumnProbe inherits PgsqlSqlUtilBase::PgsqlColumn {
+    constructor(string n, string nt, string qt, int sz, bool nul, *string dv) : PgsqlColumn(n, nt, qt, sz, nul, dv) {
+    }
+
+    string identitySql(AbstractTable t) {
+        return getIdentitySql(t);
+    }
+
+    *string defaultSequence() {
+        return getDefaultSequence();
+    }
+}
+
+class DdlValidationTest inherits QUnit::Test {
+    constructor() : Test("DDL validation", "1.0") {
+        addTestCase("MySQL index method", \mysqlIndexMethodTest());
+        addTestCase("PostgreSQL index fields", \pgsqlIndexFieldsTest());
+        addTestCase("PostgreSQL routine type", \pgsqlRoutineTypeTest());
+        addTestCase("identity generation", \identityGenerationTest());
+        addTestCase("PostgreSQL default sequence", \defaultSequenceTest());
+        addTestCase("dollar-quote tag", \dollarQuoteTest());
+        set_return_value(main());
+    }
+
+    private mysqlIndexMethodTest() {
+        MysqlSqlUtil::MysqlIndex ix("i1", False, {"a": True});
+        ix.method = "hash";
+        assertRegex("^create index `?i1`? using HASH on t", ix.getCreateSql("t"));
+        ix.method = "btree; drop table x";
+        assertThrows("INDEX-OPTION-ERROR", "invalid index method", \ix.getCreateSql(), "t");
+        ix.method = "";
+        assertRegex("^create index", ix.getCreateSql("t"));
+    }
+
+    private pgsqlIndexFieldsTest() {
+        PgsqlSqlUtilBase::PgsqlIndex ix("i1", False, {"a": True});
+        assertRegex("^create index", ix.getCreateSql("t"));
+        ix.order.a = "asc";
+        ix.nulls.a = "last";
+        assertRegex("^create index", ix.getCreateSql("t"));
+        ix.order.a = "asc; drop table x";
+        assertThrows("INDEX-OPTION-ERROR", "invalid order", \ix.getCreateSql(), "t");
+        ix.order.a = "desc";
+        ix.nulls.a = "first) ; drop table x";
+        assertThrows("INDEX-OPTION-ERROR", "invalid nulls", \ix.getCreateSql(), "t");
+        ix.nulls.a = "first";
+        assertRegex("^create index", ix.getCreateSql("t"));
+
+        # the method, operator classes and storage parameters are checked as they are for addIndex()
+        ix.method = "btree\" using x";
+        assertThrows("INDEX-OPTION-ERROR", NOTHING, \ix.getCreateSql(), "t");
+    }
+
+    private pgsqlRoutineTypeTest() {
+        PgsqlSqlUtilBase::PgsqlFunction f("f(integer)", "returns integer language sql as 'select 1'");
+        assertRegex("^create function", f.getCreateSql()[0]);
+        assertRegex("^drop function", f.getDropSql());
+        f.type = "function f(); drop table x; --";
+        assertThrows("FUNCTION-ERROR", "invalid routine type", \f.getCreateSql());
+        assertThrows("FUNCTION-ERROR", "invalid routine type", \f.getDropSql());
+        assertThrows("FUNCTION-ERROR", "invalid routine type", \f.getRenameSql(), "g");
+        f.type = "PROCEDURE";
+        assertRegex("^drop PROCEDURE", f.getDropSql());
+    }
+
+    private identityGenerationTest() {
+        ColumnProbe c("id", "bigint", "bigint", 0, False, NOTHING);
+        c.setIdentity("pgsql");
+        PgsqlSqlUtilBase::PgsqlTable t(new RecordingDatasource(), "public.t_ident");
+        assertEq(" generated by default as identity", c.identitySql(t));
+        c.identity_generation = "always";
+        assertEq(" generated always as identity", c.identitySql(t));
+        c.identity_generation = "always as identity (); drop table x; --";
+        assertThrows("COLUMN-ERROR", "invalid identity_generation", \c.identitySql(), t);
+    }
+
+    private defaultSequenceTest() {
+        ColumnProbe c("id", "bigint", "bigint", 0, False, "nextval('public.s1'::regclass)");
+        assertEq("public.s1", c.defaultSequence());
+        c.def_val = "nextval('x''; drop table y; --'::regclass)";
+        assertThrows("COLUMN-ERROR", "invalid sequence name", \c.defaultSequence());
+        c.def_val = "nextval('\"odd name\"'::regclass)";
+        assertEq("\"odd name\"", c.defaultSequence());
+    }
+
+    private dollarQuoteTest() {
+        PartitionProbeTable t(new RecordingDatasource());
+        hash<SqlUtil::PartitionSpec> plain = <PartitionSpec>{
+            "name": "p1",
+            "method": "list",
+            "values": ("a",),
+            "subpartitions": {"p1s": {"name": "p1s", "method": "list", "values": ("x",)}},
+        };
+        string sql = t.addSql(plain);
+        assertRegex("^do \\$qore_sqlutil\\$ begin\n", sql);
+        assertRegex("\nend \\$qore_sqlutil\\$$", sql);
+
+        # a typed bound that contains the default tag must not end the DO block early
+        hash<SqlUtil::PartitionSpec> hostile = <PartitionSpec>{
+            "name": "p2",
+            "method": "list",
+            "values": ("a$qore_sqlutil$; drop table x; --",),
+            "subpartitions": {"p2s": {"name": "p2s", "method": "list", "values": ("y",)}},
+        };
+        sql = t.addSql(hostile);
+        assertRegex("^do \\$qore_sqlutil_1\\$ begin\n", sql);
+        assertRegex("\nend \\$qore_sqlutil_1\\$$", sql);
+        # the tag occurs exactly twice: opening and closing
+        assertEq(2, (sql =~ x/(\$qore_sqlutil_1\$)/g).size());
+    }
+}
