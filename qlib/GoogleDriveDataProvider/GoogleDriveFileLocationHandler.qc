@@ -146,7 +146,7 @@ public class GoogleDriveFileLocationHandler inherits FileLocationHandler::Abstra
         @throw PART-ERROR the \c content_type option is not a media type (see
         @ref GoogleDriveDataProviderBase::checkMimeType())
 
-        @since GoogleDriveDataProvider 1.1
+        @since GoogleDriveDataProvider 1.0
     */
     static string getContentType(string name, *hash<auto> opts) {
         string mime = GoogleDriveDataProviderBase::getMimeType({"mime_type": opts.content_type}, name);

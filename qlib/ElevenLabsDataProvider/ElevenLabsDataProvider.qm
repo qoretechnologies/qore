@@ -37,7 +37,7 @@
 module ElevenLabsDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "1.1";
+    version = "1.0";
     desc = "user module providing a data provider API for ElevenLabs services";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -660,12 +660,6 @@ sub set_masked_chain(*hash<auto> next) {
       provides text-to-speech conversion
 
     @section ElevenLabsDataProviderRelnotes Release Notes
-
-    @subsection ElevenLabsDataProviderv1_1 ElevenLabsDataProvider v1.1
-    - the uploads write their \c multipart/form-data part headers with the Mime module, which escapes the field
-      names and filenames; a field name or filename with a CR, LF or NUL character raises \c PART-ERROR, so that it
-      cannot add a part header or a parameter
-      (<a href="https://github.com/qoretechnologies/qore/issues/9094">issue 9094</a>)
 
     @subsection ElevenLabsDataProviderv1_0 ElevenLabsDataProvider v1.0
     - initial release

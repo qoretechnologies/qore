@@ -255,7 +255,11 @@ public class AnthropicFileUploadDataProvider inherits AnthropicDataProviderCommo
     private *DataProvider::AbstractDataProviderType getResponseTypeImpl() { return ResponseType; }
     private hash<DataProviderInfo> getStaticInfoImpl() { return ProviderInfo; }
 
-    /** @throw PART-ERROR the filename or content type of the file contains a NUL, CR or LF character
+    /** Uploads the file of the request; a file without a name is sent as \c "upload", and a missing or empty
+        content type or \c "auto" is taken from the filename (\c application/octet-stream if its extension is not
+        known)
+
+        @throw PART-ERROR the filename or content type of the file contains a NUL, CR or LF character
     */
     private auto doRequestImpl(auto req, *hash<auto> request_options) {
         # secret URL path segments of the client are masked in every exception that leaves this method, which sends

@@ -643,7 +643,7 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
 
         @throw PART-ERROR the value contains a NUL, CR or LF character, or is not a media type
 
-        @since GoogleDriveDataProvider 1.1
+        @since GoogleDriveDataProvider 1.0
     */
     static checkMimeType(string mime) {
         check_line_text(mime, "Google Drive upload content type", "PART-ERROR");

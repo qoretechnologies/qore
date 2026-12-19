@@ -39,7 +39,7 @@ module GoogleDriveDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     # the module's own code starts the background I/O thread of its file location handler streams
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "1.1";
+    version = "1.0";
     desc = "user module providing a data provider API for Google Drive";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -685,13 +685,6 @@ module GoogleDriveDataProvider {
     its own and needs the \c export_mime_type option to be read at all.
 
     @section googledrivedataprovider_relnotes Release Notes
-
-    @subsection googledrivedataprovider_v1_1 GoogleDriveDataProvider v1.1
-    - an upload refuses a content type that is not a media type, such as one with a CR, LF or NUL character that
-      would add a header to the content part of a \c multipart/related upload or put text before the content
-      (\c PART-ERROR; <a href="https://github.com/qoretechnologies/qore/issues/9094">issue 9094</a>); the file
-      location handler checks its \c content_type option before the upload of an output stream starts, and takes an
-      empty or \c "auto" value from the file name, as the upload data providers do
 
     @subsection googledrivedataprovider_v1_0 GoogleDriveDataProvider v1.0
     - initial release
