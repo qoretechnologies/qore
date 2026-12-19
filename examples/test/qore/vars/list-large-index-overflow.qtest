@@ -34,6 +34,7 @@ public class ListLargeIndexOverflowTest inherits QUnit::Test {
         addTestCase("range remove allocation failure sweep", \allocationFailureSweepTest());
         addTestCase("dynamic list extension local catch", \dynamicExtensionCatchTest());
         addTestCase("staged weak copies and growth class sweep", \stagedWeakCopyAndClassSweepTest());
+        addTestCase("list growth with weak copies allocation failure (qore#9557)", \weakGrowthAllocFailureTest());
         set_return_value(main());
     }
 
@@ -505,6 +506,162 @@ public class ListLargeIndexOverflowTest inherits QUnit::Test {
             assertEq("MEMORY-ALLOCATION-ERROR", err, "setEntry weak-copy failure caught locally");
             assertEq(("keep",), dst, "setEntry weak-copy failure leaves dst unchanged");
             assertEq(44, wb[0], "setEntry weak-copy failure preserves weak ref");
+        }
+    }
+
+    weakGrowthAllocFailureTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build for dbg_fail_allocation");
+        }
+
+        # 1. push (local var and lvalue path) with weak-shared container: catches locally without abort/escape (qore#9557)
+        {
+            list<auto!> big;
+            big[10000] = 5;
+            big[0] = 6;
+            list<auto!> src = (1, remove big);
+            auto w;
+            w := src[1];
+            list<auto!> dst = (7,);
+            *string err;
+            call_function("dbg_fail_allocation", 1, 65536);
+            on_exit {
+                call_function("dbg_fail_allocation", 0);
+            }
+            try {
+                push dst, src[1];
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("MEMORY-ALLOCATION-ERROR", err, "push weak-shared copy caught locally");
+            assertEq(1, dst.size(), "push weak-shared copy leaves dst size unchanged");
+            assertEq(7, dst[0], "push weak-shared copy leaves dst[0] unchanged");
+            assertEq(6, w[0], "push weak-shared copy preserves weak ref");
+        }
+        {
+            list<auto!> big;
+            big[10000] = 5;
+            big[0] = 6;
+            list<auto!> src = (1, remove big);
+            auto w;
+            w := src[1];
+            list<auto!> d = (7,);
+            hash<auto!> h = {"dst": remove d};
+            *string err;
+            call_function("dbg_fail_allocation", 1, 65536);
+            on_exit {
+                call_function("dbg_fail_allocation", 0);
+            }
+            try {
+                push h.dst, src[1];
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("MEMORY-ALLOCATION-ERROR", err, "lv-path push weak-shared copy caught locally");
+            assertEq(1, h.dst.size(), "lv-path push weak-shared copy leaves size unchanged");
+            assertEq(7, h.dst[0], "lv-path push weak-shared copy leaves element unchanged");
+            assertEq(6, w[0], "lv-path push weak-shared copy preserves weak ref");
+        }
+
+        # 2. unshift with weak-shared container: catches locally without mutation (qore#9557)
+        {
+            list<auto!> big;
+            big[10000] = 5;
+            big[0] = 6;
+            list<auto!> src = (1, remove big);
+            auto w;
+            w := src[1];
+            list<auto!> dst = (7,);
+            *string err;
+            call_function("dbg_fail_allocation", 1, 65536);
+            on_exit {
+                call_function("dbg_fail_allocation", 0);
+            }
+            try {
+                unshift dst, src[1];
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("MEMORY-ALLOCATION-ERROR", err, "unshift weak-shared copy caught locally");
+            assertEq(1, dst.size(), "unshift weak-shared copy leaves dst size unchanged");
+            assertEq(7, dst[0], "unshift weak-shared copy leaves dst[0] unchanged");
+            assertEq(6, w[0], "unshift weak-shared copy preserves weak ref");
+        }
+
+        # 3. list += src where first element succeeds and second weak-shared copy fails: full rollback (qore#9557)
+        {
+            list<auto!> big;
+            big[10000] = 5;
+            big[0] = 6;
+            list<auto!> src = (1, remove big);
+            auto w;
+            w := src[1];
+            list<auto!> dst = (7,);
+            *string err;
+            call_function("dbg_fail_allocation", 1, 65536);
+            on_exit {
+                call_function("dbg_fail_allocation", 0);
+            }
+            try {
+                dst += src;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("MEMORY-ALLOCATION-ERROR", err, "list += weak-shared copy caught locally");
+            assertEq(1, dst.size(), "list += weak-shared copy rolls back partial append");
+            assertEq(7, dst[0], "list += weak-shared copy leaves dst[0] unchanged");
+            assertEq(6, w[0], "list += weak-shared copy preserves weak ref");
+        }
+
+        # 4. gap extension dst[10000] = src[1] failing on the 2nd allocation (weak copy after gap): rolls back size
+        #    (qore#9557)
+        {
+            list<auto!> big;
+            big[10000] = 5;
+            big[0] = 6;
+            list<auto!> src = (1, remove big);
+            auto w;
+            w := src[1];
+            list<auto!> dst = (7,);
+            *string err;
+            call_function("dbg_fail_allocation", 2, 65536);
+            on_exit {
+                call_function("dbg_fail_allocation", 0);
+            }
+            try {
+                dst[10000] = src[1];
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("MEMORY-ALLOCATION-ERROR", err, "gap assign weak-shared copy caught locally");
+            assertEq(1, dst.size(), "gap assign weak-shared copy rolls back vivified size");
+            assertEq(7, dst[0], "gap assign weak-shared copy leaves dst[0] unchanged");
+            assertEq(6, w[0], "gap assign weak-shared copy preserves weak ref");
+        }
+
+        # 5. splice inserting src with weak-shared container: catches locally without mutation (qore#9557)
+        {
+            list<auto!> big;
+            big[10000] = 5;
+            big[0] = 6;
+            list<auto!> src = (1, remove big);
+            auto w;
+            w := src[1];
+            list<auto!> dst = (7,);
+            *string err;
+            call_function("dbg_fail_allocation", 1, 65536);
+            on_exit {
+                call_function("dbg_fail_allocation", 0);
+            }
+            try {
+                splice dst, 1, 0, src;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("MEMORY-ALLOCATION-ERROR", err, "splice insert weak-shared copy caught locally");
+            assertEq(1, dst.size(), "splice insert weak-shared copy leaves dst size unchanged");
+            assertEq(7, dst[0], "splice insert weak-shared copy leaves dst[0] unchanged");
+            assertEq(6, w[0], "splice insert weak-shared copy preserves weak ref");
         }
     }
 }

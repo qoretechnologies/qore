@@ -23775,7 +23775,7 @@ QoreValue executeLVHashKeySliceRemove(LValueHelper& lvh, qore_type_t ct,
         // access checks + multi-class internal data + scan tracking).
         ReferenceHolder<QoreListNode> key_list(new QoreListNode(autoTypeInfo), xsink);
         if (for_each_key([&](const QoreValue& key_val) -> bool {
-            qore_list_private::pushCanonical(**key_list, key_val.refSelf(), xsink);
+            qore_list_private::pushCanonicalRaising(**key_list, key_val.refSelf(), xsink);
             if (*xsink) {
                 return true;
             }
@@ -23892,7 +23892,9 @@ QoreValue executeLVListIndexSliceRemove(LValueHelper& lvh, qore_type_t ct,
                             && !QoreTypeInfo::matchCommonType(vtype, p.getTypeInfo())) {
                         vcommon = false;
                     }
-                    qore_list_private::pushCanonical(**v, p, nullptr);
+                    if (qore_list_private::pushCanonicalRaising(**v, p, xsink)) {
+                        return true;
+                    }
                 }
                 ++iter_i;
                 return false;
@@ -23917,8 +23919,7 @@ QoreValue executeLVListIndexSliceRemove(LValueHelper& lvh, qore_type_t ct,
                 if (!holder) {
                     holder = new QoreListNode(autoTypeInfo);
                 }
-                qore_list_private::pushCanonical(**holder, ve, xsink);
-                if (*xsink) {
+                if (qore_list_private::pushCanonicalRaising(**holder, ve, xsink) || *xsink) {
                     return QoreValue();
                 }
             }
@@ -24829,7 +24830,7 @@ QORE_INTERN_NOINLINE QoreValue qore_rt_lv_path_push_unshift(const IRLVPath& path
         lvh.changedScannedValue(*rhs_holder);
         // the list takes the reference held for the value, as the AST interpreter hands the value over
         if (push) {
-            qore_list_private::pushCanonical(*l, rhs_holder.release(), xsink);
+            qore_list_private::pushCanonicalRaising(*l, rhs_holder.release(), xsink);
         } else {
             qore_list_private::insertCanonical(*l, rhs_holder.release(), xsink);
         }
