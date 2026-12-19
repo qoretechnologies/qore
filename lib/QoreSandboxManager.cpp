@@ -5820,6 +5820,8 @@ private:
     }
 
     std::string* desc;
+    //! the generation of the refused stores when the check was created (see qore_registered_store_wait_unpinned())
+    int64 refused_since = qore_registered_store_refusal_gen();
     //! true to check what objects, closures and the private data of builtin classes hold (the registration checks and
     //! the detached build of a lazy value); false for the publication of a lazy value that no trusted (governed)
     //! sandbox built, which checks the value, its lists and hashes and their objects and call references only
@@ -6139,7 +6141,7 @@ private:
             // marking walk reads it (qore#6948; see QoreRegisteredStore); refused if it cannot wait, as a visitor
             // that finds a lock held is
             if (qore_object_private::get(*obj)->isRegistered()
-                    && qore_registered_store_wait_unpinned(obj, no_wait)) {
+                    && qore_registered_store_wait_unpinned(obj, no_wait, refused_since)) {
                 if (publication) {
                     busy_found = true;
                 }
@@ -6701,7 +6703,7 @@ public:
             qore_object_private::get(*blocked_obj)->waitForUnlocked();
             // and for the store of another thread that pinned it (qore#6948); a store that does not end is waited for
             // again when the object is read again
-            qore_registered_store_wait_unpinned(blocked_obj, false, false);
+            qore_registered_store_wait_unpinned(blocked_obj, false, -1);
             ExceptionSink xs;
             blocked_obj->deref(&xs);
             blocked_obj = nullptr;
@@ -6804,6 +6806,9 @@ private:
     bool governed;
     //! true for a walk that applies the tests of a governed registration to what it newly marks
     bool checked;
+    //! the generation of the refused stores when the walk was created: a store of an object that it reads that was
+    //! refused later, as the object was marked meanwhile (maybe by this walk), fails it (qore#6948)
+    int64 refused_since = qore_registered_store_refusal_gen();
     //! for a checked walk: the check of the contents of the queues that it reads, created when the first one is read
     std::unique_ptr<QoreDetachedValueCheck> queue_check;
     //! the description of the value that queue_check refused
@@ -7657,7 +7662,7 @@ private:
         // a builtin method that is storing a value that it did not check, as the object was not registered when it
         // checked it, ends its store first, so that the private data read below holds the value (qore#6948; see
         // QoreRegisteredStore): the object was marked before this test
-        int rc = qore_registered_store_wait_unpinned(obj, no_wait);
+        int rc = qore_registered_store_wait_unpinned(obj, no_wait, refused_since);
         if (rc) {
             if (rc > 0) {
                 // another thread's, and the walk waits for nothing here (see run()): as for a lock that it holds

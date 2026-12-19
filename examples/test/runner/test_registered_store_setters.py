@@ -38,6 +38,13 @@ state itself, so that every writer goes through one checked store: the shared st
 methods use, and setException(), which checks the exception's argument), against the Promise and Future objects that
 it records for itself; test_future_state_writers_are_checked() fails for a store of a value anywhere else (qore#6948).
 
+The objects of the debugging API (ProgramControl, Breakpoint, DebugProgram) are not the Program object that a
+registration may have accepted, so the rule cannot run for them; each of their instance methods that changes a Program
+or one of its threads instead checks every Program that it changes for the caller (qore_program_control_check_change(),
+which check_breakpoint_change() and qore_debug_program_private::checkProgramChange() call), or is listed in
+DEBUGGER_READS below with the reason that it changes none; a method that takes a Breakpoint also checks the Program that
+the breakpoint is assigned to, which it unassigns it from (DebuggerChangeCheckTest, qore#6948).
+
 Copyright (C) 2026 Qore Technologies, s.r.o.
 """
 
@@ -310,6 +317,118 @@ class FutureStateWriterTest(unittest.TestCase):
         # every Future object of the library records itself as a guard of its state
         impl = (LIB / "QC_FutureImpl.qpp").read_text(encoding="utf-8")
         self.assertRegex(impl, r"getFromFuture\(future\)->setFutureObject\(rv\)")
+
+
+#! the qpp sources of the debugging API and their classes
+DEBUGGER_SOURCES = {"ProgramControl": "QC_ProgramControl.qpp", "Breakpoint": "QC_Breakpoint.qpp",
+                    "DebugProgram": "QC_DebugProgram.qpp"}
+
+#! the checks of a change of a Program through the debugging API
+DEBUGGER_CHANGE_CHECK = re.compile(r"\bqore_program_control_check_change\s*\(|\bcheck_breakpoint_change\s*\(|"
+                                   r"\bcheckProgramChange\s*\(")
+
+#! the check of the Program that a breakpoint is assigned to (check_breakpoint_change() of the breakpoint itself, or
+#! a check of the Program that qore_breakpoint_ops::getReferencedProgram() returns)
+BREAKPOINT_PROGRAM_CHECK = re.compile(r"\bcheck_breakpoint_change\s*\(|\bgetReferencedProgram\s*\(")
+
+#! the instance methods of the debugging API that change no Program and no thread, with the reason
+DEBUGGER_READS = {
+    "ProgramControl::createEvalProgram": "copies the Program into a new one, which it returns",
+    "ProgramControl::getParseOptions": "reads",
+    "ProgramControl::getScriptDir": "reads",
+    "ProgramControl::getScriptName": "reads",
+    "ProgramControl::getScriptPath": "reads",
+    "ProgramControl::getTimeZone": "reads",
+    "ProgramControl::isDefined": "reads",
+    "ProgramControl::getDefine": "reads",
+    "ProgramControl::getAllDefines": "reads",
+    "ProgramControl::getProgramId": "only identifies the Program",
+    "ProgramControl::getThreadList": "reads",
+    "ProgramControl::existsFunction": "reads",
+    "ProgramControl::getGlobalVariable": "reads",
+    "ProgramControl::getGlobalVars": "reads",
+    "ProgramControl::getBreakpoints": "reads (returns new Breakpoint objects, whose changes check)",
+    "ProgramControl::getTopLevelLocalVars": "reads",
+    "ProgramControl::getStatementIdInfo": "reads",
+    "ProgramControl::getStatementIds": "reads",
+    "ProgramControl::findStatementId": "reads",
+    "ProgramControl::findStatementIds": "reads",
+    "ProgramControl::getStepInTargets": "reads",
+    "ProgramControl::findFunctionStatementId": "reads",
+    "ProgramControl::findFunctionVariants": "reads",
+    "ProgramControl::getSourceLabels": "reads",
+    "ProgramControl::getSourceFileNames": "reads",
+    "Breakpoint::getEnabled": "reads",
+    "Breakpoint::getPolicy": "reads",
+    "Breakpoint::getProgram": "reads (returns a new ProgramControl object, whose changes check)",
+    "Breakpoint::getStatementIds": "reads",
+    "Breakpoint::getThreadIds": "reads",
+    "Breakpoint::isThreadId": "reads",
+    "Breakpoint::getBreakpointId": "only identifies the breakpoint",
+    "DebugProgram::getInterruptedCount": "reads",
+    "DebugProgram::getAllPrograms": "reads",
+    "DebugProgram::checkDataBreakpoint": "reads",
+    "DebugProgram::getDataBreakpoints": "reads",
+    "DebugProgram::getJumpTargets": "reads",
+    "DebugProgram::onDataBreakpoint": "an event handler of the debugger, which a subclass overrides; changes nothing",
+    "DebugProgram::onDataBreakpointExpired": "an event handler of the debugger; changes nothing",
+    "DebugProgram::onDataBreakpointForeignChange": "an event handler of the debugger; changes nothing",
+    "DebugProgram::onRunExit": "an event handler of the debugger; changes nothing",
+    "DebugProgram::onWarning": "an event handler of the debugger; changes nothing",
+}
+
+
+def debugger_methods():
+    """Returns {Class::method: (params, body)} for the instance methods of the classes of the debugging API"""
+    rv = {}
+    for cls, src in DEBUGGER_SOURCES.items():
+        text = (LIB / src).read_text(encoding="utf-8")
+        for m in METHOD.finditer(text):
+            if m.group(1) != cls or m.group(2) in ("constructor", "destructor", "copy"):
+                continue
+            rv["%s::%s" % (cls, m.group(2))] = (m.group(3), body_of(text, m.end()))
+    return rv
+
+
+class DebuggerChangeCheckTest(unittest.TestCase):
+    def test_methods_found(self):
+        methods = debugger_methods()
+        for name in ("ProgramControl::assignBreakpoint", "ProgramControl::cancelThread", "Breakpoint::assignProgram",
+                     "DebugProgram::addProgram", "DebugProgram::waitForTerminationAndClear"):
+            self.assertIn(name, methods)
+
+    def test_changes_are_checked(self):
+        missing = []
+        for name, (params, body) in sorted(debugger_methods().items()):
+            if name not in DEBUGGER_READS and not DEBUGGER_CHANGE_CHECK.search(body):
+                missing.append(name)
+        self.assertEqual(missing, [], "methods of the debugging API that change a Program or a thread with no check "
+                         "of the change for the caller (call qore_program_control_check_change() for each Program "
+                         "that they change, or list them in DEBUGGER_READS with the reason that they change none)")
+
+    def test_reads_are_not_stale(self):
+        methods = debugger_methods()
+        stale = []
+        for name in sorted(DEBUGGER_READS):
+            if name not in methods:
+                stale.append(name + " (not found)")
+            elif DEBUGGER_CHANGE_CHECK.search(methods[name][1]):
+                stale.append(name + " (checks a change)")
+        self.assertEqual(stale, [], "entries of DEBUGGER_READS that name no method that changes nothing")
+
+    def test_breakpoint_program_is_checked(self):
+        # a change that takes a Breakpoint unassigns it from the Program that it is assigned to, which is checked too
+        # (ProgramControl::assignBreakpoint(), qore#6948)
+        missing = []
+        for name, (params, body) in sorted(debugger_methods().items()):
+            if name in DEBUGGER_READS or not re.search(r"\bBreakpoint\b", params):
+                continue
+            if not BREAKPOINT_PROGRAM_CHECK.search(body):
+                missing.append(name)
+        self.assertTrue(any(re.search(r"\bBreakpoint\b", p) for n, (p, b) in debugger_methods().items()
+                            if n not in DEBUGGER_READS), "no method of the debugging API takes a Breakpoint")
+        self.assertEqual(missing, [], "methods of the debugging API that take a Breakpoint and do not check the "
+                         "Program that it is assigned to")
 
 
 if __name__ == "__main__":

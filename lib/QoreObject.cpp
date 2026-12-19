@@ -2568,15 +2568,50 @@ struct QoreRegisteredStorePinStripe {
     QoreRegisteredStore* head = nullptr;
     //! the number of walks that wait for a pin of the entry
     unsigned waiters = 0;
-    //! the objects of the entry whose store ended with a recheck that refused its values while a walk waited for it:
-    //! the next read of the object by a marking walk fails (qore#6948); one entry per refused store
-    std::vector<const QoreObject*> refused;
+    //! the most recent stores of the objects of the entry that ended with a recheck that refused their values, as the
+    //! object was registered meanwhile, with the generation of the refusal: every marking walk created before the
+    //! refusal fails when it reads the object (qore#6948); a record is not taken by the walk that reads it, as more
+    //! than one walk can have marked the object, and the walk does not read code attached by name, so it could not
+    //! refuse it itself
+    struct RefusedStore {
+        const QoreObject* obj = nullptr;
+        int64 gen = 0;
+    };
+    static constexpr unsigned RefusedStores = 32;
+    RefusedStore refused[RefusedStores];
+    //! the next record of \a refused to write
+    unsigned refused_next = 0;
+    //! the highest generation of a record that was overwritten: a walk created before it cannot tell whether it was a
+    //! refusal of the object that it reads, and fails (closed)
+    int64 refused_lost_gen = 0;
+    //! the highest generation of a record: a walk created after it reads no record (the common case)
+    int64 refused_max_gen = 0;
 
-    //! removes one record of a refused store of \a obj; returns true if there was one
-    bool takeRefused(const QoreObject* obj) {
-        for (auto i = refused.begin(), e = refused.end(); i != e; ++i) {
-            if (*i == obj) {
-                refused.erase(i);
+    //! records a refused store of \a obj with generation \a gen; no allocation
+    void addRefused(const QoreObject* obj, int64 gen) {
+        if (gen > refused_max_gen) {
+            refused_max_gen = gen;
+        }
+        RefusedStore& r = refused[refused_next];
+        if (r.obj && r.gen > refused_lost_gen) {
+            refused_lost_gen = r.gen;
+        }
+        r.obj = obj;
+        r.gen = gen;
+        refused_next = (refused_next + 1) % RefusedStores;
+    }
+
+    //! returns true if a store of \a obj was refused after generation \a since, or if a record that could be one
+    //! was overwritten
+    bool refusedSince(const QoreObject* obj, int64 since) const {
+        if (refused_max_gen <= since) [[likely]] {
+            return false;
+        }
+        if (refused_lost_gen > since) {
+            return true;
+        }
+        for (const RefusedStore& r : refused) {
+            if (r.obj == obj && r.gen > since) {
                 return true;
             }
         }
@@ -2607,6 +2642,8 @@ struct QoreRegisteredStorePinStripe {
 namespace {
 //! the number of marking walks that wait for a pin now (for tests)
 std::atomic<int64> qore_registered_store_pin_waiting{0};
+//! the generation of the refusals of stores by their recheck (see QoreRegisteredStorePinStripe::refused)
+std::atomic<int64> qore_registered_store_refusals{0};
 
 constexpr unsigned QoreRegisteredStorePinStripes = 16;
 //! the longest that a walk waits for the store of another thread before it fails closed (a store that waits for a
@@ -2644,14 +2681,10 @@ void QoreRegisteredStore::unpin(bool refused) {
     QoreRegisteredStorePinStripe& st = qore_registered_store_pin_stripe(self);
     std::lock_guard<std::mutex> lk(st.m);
     if (refused) {
-        // the walk that marked the object meanwhile waits for this pin (or failed already): it fails, so the value
-        // that the recheck refused is in no registration; a record that no walk takes fails the next read of the
-        // object once, which fails closed
-        try {
-            st.refused.push_back(self);
-        } catch (const std::bad_alloc&) {
-            // the walk then reads the value and judges it itself
-        }
+        // every walk that marked the object meanwhile waits for this pin, or reads the object later, or failed
+        // already: each of them fails, so the value or the code that the recheck refused is in no registration; the
+        // generation is taken under the lock of the entry, so a walk that reads the object sees the record
+        st.addRefused(self, qore_registered_store_refusals.fetch_add(1, std::memory_order_acq_rel) + 1);
     }
     st.unlink(this);
     pinned = false;
@@ -2673,13 +2706,13 @@ int QoreRegisteredStore::pinnedBy(const QoreRegisteredStore* head, const QoreObj
     return rc;
 }
 
-int qore_registered_store_wait_unpinned(const QoreObject* obj, bool no_wait, bool take_refused) {
+int qore_registered_store_wait_unpinned(const QoreObject* obj, bool no_wait, int64 refused_since) {
     QoreRegisteredStorePinStripe& st = qore_registered_store_pin_stripe(obj);
     int tid = q_gettid();
     std::unique_lock<std::mutex> lk(st.m);
     int rc = QoreRegisteredStore::pinnedBy(st.head, obj, tid);
     if (!rc) [[likely]] {
-        if (!st.refused.empty() && take_refused && st.takeRefused(obj)) [[unlikely]] {
+        if (refused_since >= 0 && st.refusedSince(obj, refused_since)) [[unlikely]] {
             return -3;
         }
         return 0;
@@ -2703,10 +2736,14 @@ int qore_registered_store_wait_unpinned(const QoreObject* obj, bool no_wait, boo
             return -2;
         }
     }
-    if (take_refused && st.takeRefused(obj)) {
+    if (refused_since >= 0 && st.refusedSince(obj, refused_since)) {
         return -3;
     }
     return 0;
+}
+
+int64 qore_registered_store_refusal_gen() {
+    return qore_registered_store_refusals.load(std::memory_order_acquire);
 }
 
 int64 qore_registered_store_pin_waiters() {

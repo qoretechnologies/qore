@@ -194,8 +194,9 @@ public:
 
     //! Ends a change that stores no value that a walk could judge (code or storage attached by name: an import, a
     //! load, a parse, a commit; or a removal): if the object was registered meanwhile, the change is checked as for a
-    //! registered object while the object is still pinned, and if it is refused, the walk that waits for the pin fails
-    //! (the walk does not read code attached by name, so it could not refuse it itself); returns -1 if it was refused
+    //! registered object while the object is still pinned, and if it is refused, every walk that marked the object
+    //! before the refusal fails when it reads it, also one that waits for the pin (the walk does not read code
+    //! attached by name, so it could not refuse it itself); returns -1 if it was refused
     /** An exception that the method raised (a change that failed in part) is kept: the refusal is then not raised,
         and the walk fails all the same
     */
@@ -216,8 +217,8 @@ private:
 
     friend struct QoreRegisteredStorePinStripe;
 
-    //! Releases the pin; \a refused records that the recheck refused the values stored, which fails the walk that
-    //! waits for the pin
+    //! Releases the pin; \a refused records that the recheck refused the values stored, which fails every walk created
+    //! before the refusal that reads the object, also each one that waits for the pin
     DLLLOCAL void unpin(bool refused = false);
     DLLLOCAL bool registeredMeanwhile() const;
 
@@ -277,15 +278,22 @@ private:
 /** @param obj the object to read
     @param no_wait true if the thread holds a lock that it cannot release: it does not wait
 
-    @param take_refused true if the walk reads \a obj next (not only waits before it reads it again): a store whose
-    recheck refused its values, as \a obj was registered meanwhile, is then reported once
+    @param refused_since the refusal generation that the walk sampled when it was created
+    (qore_registered_store_refusal_gen()) if it reads \a obj next, or -1 if it only waits before it reads it again: a
+    store of \a obj whose recheck refused its values after that, as \a obj was registered meanwhile, is then reported,
+    to every walk created before the refusal (not once: each of them may have marked \a obj), as is a refusal of an
+    object of its entry whose record could not be kept (fails closed)
 
     @return 0 if no such store is pending, 1 if one of another thread is and \a no_wait is true, -1 if one of the
     calling thread is (code that its store runs), -2 if one of another thread did not end within the wait limit, -3
     if the store of another thread ended with a recheck that refused the values that it stored: the walk fails, as
     the caller got the refusal (qore#6948)
 */
-DLLLOCAL int qore_registered_store_wait_unpinned(const QoreObject* obj, bool no_wait, bool take_refused = true);
+DLLLOCAL int qore_registered_store_wait_unpinned(const QoreObject* obj, bool no_wait, int64 refused_since);
+
+//! Returns the generation of the refusals of stores by their recheck, sampled by a marking walk when it is created
+//! (qore#6948; see qore_registered_store_wait_unpinned())
+DLLLOCAL int64 qore_registered_store_refusal_gen();
 
 //! Returns the number of marking walks that wait for the store of a builtin method now (tests, qore#6948)
 DLLLOCAL int64 qore_registered_store_pin_waiters();

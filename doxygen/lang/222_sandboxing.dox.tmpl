@@ -2058,8 +2058,12 @@ authenticate();
       registered %Program: the methods of @ref Qore::Program "Program" that import, parse, commit or load into it
       refuse it, as do the methods of the debugging API (@ref Qore::ProgramControl "ProgramControl",
       @ref Qore::Breakpoint "Breakpoint" and @ref Qore::DebugProgram "DebugProgram") that change a %Program that no
-      sandbox governs (with \c SANDBOX-ACCESS-ERROR, as their objects are not the registered one).  A registration
-      that accepts the %Program while such a method runs waits for its end, and fails if the method was refused then
+      sandbox governs or cancel one of its threads (with \c SANDBOX-ACCESS-ERROR, as their objects are not the
+      registered one); @ref Qore::ProgramControl::assignBreakpoint() "ProgramControl::assignBreakpoint()" checks the
+      %Program that the breakpoint is assigned to as well, which it unassigns it from.  A registration
+      that accepts the %Program while such a method runs waits for its end, and fails if the method was refused then;
+      it waits at most 5 seconds, so a registration made while such a method runs longer (a long parse or module load
+      into the %Program) fails as busy (\c SANDBOX-REGISTRATION-ERROR) and can be retried
     - code that a sandbox with an isolation domain governs changes nothing, and restricted code changes nothing of an
       object that is also a @ref sandbox_shared_objects "shared object"; consuming the values of a registered queue is
       its use, which stays allowed
@@ -2356,7 +2360,8 @@ authenticate();
     variables, taking call references, introspection), except \c getProgramId(), which only identifies it.  So do
     the methods of @ref Qore::DebugProgram "DebugProgram" and @ref Qore::Breakpoint "Breakpoint" given its
     @ref Qore::ProgramControl "ProgramControl" or bound to it (a breakpoint assigned to it, a debugger that it was
-    added to; except \c Breakpoint::getBreakpointId()), and @ref Qore::load_user_module_with_program()
+    added to; except \c Breakpoint::getBreakpointId()), @ref Qore::Breakpoint::resolveBreakpointId()
+    "Breakpoint::resolveBreakpointId()" for a breakpoint assigned to it, and @ref Qore::load_user_module_with_program()
     "load_user_module_with_program()" and @ref Qore::Program::loadUserModuleWithProgram()
     "Program::loadUserModuleWithProgram()" given it as the container of a module.  Deleting its object, or a
     breakpoint or debugger bound to it (which unassigns or detaches it), is not refused.  The %Program of a module from a trusted module directory, a %Program of the host and one of a sandbox

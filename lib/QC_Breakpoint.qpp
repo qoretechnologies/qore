@@ -455,6 +455,8 @@ int Breakpoint::getBreakpointId() [flags=RET_VALUE_ONLY;] {
    @param breakpoint_id the breakpoint ID to resolve
 
    @throw BREAKPOINT-ERROR if the breakpointId cannot identify @ref Breakpoint instance
+   @throw SANDBOX-ISOLATION-ERROR the breakpoint is assigned to a Program of another tenant in a trusted build that a
+   tenant called (since %Qore 3.0)
 
  */
 static Breakpoint Breakpoint::resolveBreakpointId(int breakpoint_id) [flags=NAMED_ARGS] {
@@ -462,6 +464,11 @@ static Breakpoint Breakpoint::resolveBreakpointId(int breakpoint_id) [flags=NAME
    QoreBreakpoint* b = qore_breakpoint_ops::getReferencedBreakpoint(breakpoint_id);
    if (!b) {
       return xsink->raiseException("BREAKPOINT-ERROR", "wrong breakpointId (" QLLD ")", (int64)breakpoint_id);
+   }
+   // the breakpoint of a Program of another tenant is not given in a trusted build that a tenant called (qore#6536)
+   if (check_breakpoint_isolation(b, xsink)) {
+      b->deref(xsink);
+      return QoreValue();
    }
    return new QoreObject(QC_BREAKPOINT, getProgram(), b);
 }

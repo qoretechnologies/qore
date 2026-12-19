@@ -108,6 +108,7 @@ string sub program_load_module() {
         addTestCase("a registration of another thread fails when tenant code loads a module into the Program meanwhile",
             \attachLoadRaceTest());
         addTestCase("a registration of another thread waits for an import of the host", \attachHostRaceTest());
+        addTestCase("every registration that waits for an import of tenant code fails", \attachImportTwoWaitersTest());
         set_return_value(main());
     }
 
@@ -300,7 +301,7 @@ string sub program_load_module() {
         Program t = tenant();
         Program hp = hostProgram();
         hash<auto> r = registerDuringStore(t, "attach-import", hp, "program_import_global");
-        assertTrue(r.hooked, "the import made a pinned check");
+        assertTrue(r.hooked, "the import made a pinned check (the race window: a bare check has none, so the base stops here)");
         assertEq("error: SANDBOX-REGISTRATION-ERROR", r.store);
         assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, "registration refused");
         assertRegex("builtin method is storing a value", r.reg_ex.desc);
@@ -316,10 +317,38 @@ string sub program_load_module() {
         Program t = tenant();
         Program hp = hostProgram();
         hash<auto> r = registerDuringStore(t, "attach-load", hp, "program_load_module");
-        assertTrue(r.hooked, "the load made a pinned check");
+        assertTrue(r.hooked, "the load made a pinned check (the race window: a bare check has none, so the base stops here)");
         assertEq("error: SANDBOX-REGISTRATION-ERROR", r.store);
         assertEq("SANDBOX-REGISTRATION-ERROR", r.reg_ex.err, "registration refused");
         assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-attach-load-%d", getpid())));
+%else
+        testSkip("needs a debug build (dbg_registered_store_hook())");
+%endif
+    }
+
+    #! two threads of the host register the Program while tenant code imports into it: the refusal of the import
+    #! fails both registrations, not only the first that sees it (qore#6948)
+    attachImportTwoWaitersTest() {
+%ifdef QoreDebug
+        Program t = tenant();
+        Program hp = hostProgram();
+        *string store;
+        hash<auto> r = registerDuringCall("attach-import-2", hp, sub () {
+            store = t.callFunction("program_import_global");
+        }, 2);
+        assertTrue(r.hooked, "the import made a pinned check (the race window: a bare check has none, so the base stops here)");
+        assertEq(NOTHING, r.call_ex);
+        assertEq("error: SANDBOX-REGISTRATION-ERROR", store);
+        assertEq(2, r.reg_exs.size());
+        foreach *hash<ExceptionInfo> ex in (r.reg_exs) {
+            assertEq("SANDBOX-REGISTRATION-ERROR", ex.err, "registration " + $# + " refused");
+        }
+        # neither registration is in the registry (the marking walk marked the Program before it waited, and the
+        # mark is never cleared: isRegisteredObject() does not tell a refused registration)
+        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-attach-import-2-0-%d", getpid())));
+        assertEq(NOTHING, get_app_registry(sprintf("q6948fu8-attach-import-2-1-%d", getpid())));
+        # the tenant's global was not imported
+        assertEq(NOTHING, hp.getGlobalVariable("tg"));
 %else
         testSkip("needs a debug build (dbg_registered_store_hook())");
 %endif
@@ -331,7 +360,7 @@ string sub program_load_module() {
 %ifdef QoreDebug
         Program hp = hostProgram();
         hash<auto> r = registerDuringCall("attach-host", hp, sub () { hp.importGlobalVariable("lent_queue"); });
-        assertTrue(r.hooked, "the import made a pinned check");
+        assertTrue(r.hooked, "the import made a pinned check (the race window: a bare check has none, so the base stops here)");
         assertEq(NOTHING, r.reg_ex);
         assertEq(NOTHING, r.call_ex);
         assertTrue(SandboxManager::isRegisteredObject(hp));
@@ -359,28 +388,31 @@ string sub program_load_module() {
         return r + {"store": store};
     }
 
-    #! runs \a call with the hook that lets a thread of the host, started before, register \a obj, and returns once
-    #! that registration waits for the store of the first builtin method that \a call runs that checks it; returns
-    #! whether the hook ran, the registration's exception and the call's
-    private hash<auto> registerDuringCall(string name, auto obj, code call) {
-        Counter done(1);
+    #! runs \a call with the hook that lets \a count threads of the host, started before, register \a obj, and
+    #! returns once those registrations wait for the store of the first builtin method that \a call runs that checks
+    #! it; returns whether the hook ran, the registrations' exceptions (\c reg_ex: the first one's) and the call's
+    private hash<auto> registerDuringCall(string name, auto obj, code call, int count = 1) {
+        Counter done(count);
         Queue go();
-        *hash<ExceptionInfo> reg_ex;
+        list<*hash<ExceptionInfo>> reg_exs = map NOTHING, xrange(count);
         bool hooked;
-        background sub () {
-            on_exit done.dec();
-            if (!go.get()) {
-                return;
-            }
-            try {
-                register(name, obj);
-            } catch (hash<ExceptionInfo> ex) {
-                reg_ex = ex;
-            }
-        }();
-        # the thread ends if the hook does not run
+        for (int i = 0; i < count; ++i) {
+            string key = count == 1 ? name : sprintf("%s-%d", name, i);
+            background sub (int n) {
+                on_exit done.dec();
+                if (!go.get()) {
+                    return;
+                }
+                try {
+                    register(key, obj);
+                } catch (hash<ExceptionInfo> ex) {
+                    reg_exs[n] = ex;
+                }
+            }(i);
+        }
+        # the threads end if the hook does not run
         on_exit {
-            if (done.getCount()) {
+            for (int i = done.getCount(); i > 0; --i) {
                 go.push(False);
             }
             done.waitForZero();
@@ -388,10 +420,12 @@ string sub program_load_module() {
         int waiting_before = dbg_registered_store_pin_waiters();
         dbg_registered_store_hook(sub () {
             hooked = True;
-            go.push(True);
-            # the registration marks the object and then waits for this store
+            for (int i = 0; i < count; ++i) {
+                go.push(True);
+            }
+            # the registrations mark the object and then wait for this store
             date deadline = now_us() + 60s;
-            while (dbg_registered_store_pin_waiters() == waiting_before) {
+            while (dbg_registered_store_pin_waiters() < waiting_before + count) {
                 if (now_us() > deadline) {
                     throw "TEST-ERROR", "the registration did not wait for the store";
                 }
@@ -405,12 +439,14 @@ string sub program_load_module() {
         } catch (hash<ExceptionInfo> ex) {
             call_ex = ex;
         }
-        # no store checked the object: the registering thread is not started
+        # no store checked the object: the registering threads are not started
         if (!hooked) {
-            go.push(False);
+            for (int i = 0; i < count; ++i) {
+                go.push(False);
+            }
         }
         done.waitForZero();
-        return {"hooked": hooked, "reg_ex": reg_ex, "call_ex": call_ex};
+        return {"hooked": hooked, "reg_ex": reg_exs[0], "reg_exs": reg_exs, "call_ex": call_ex};
     }
 %endif
 }

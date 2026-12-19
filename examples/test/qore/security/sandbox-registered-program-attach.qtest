@@ -170,6 +170,21 @@ string sub call_lent(string key, string method, *softlist<auto> args) {
     return run(sub () { call_object_method_args(host_object(key), method, args); return 'done'; });
 }
 
+#! the tenant cancels a thread of a Program through a ProgramControl that its host lends it
+string sub control_cancel_thread(string key, int tid) {
+    return run(sub () { host_control(key).cancelThread(tid); return 'done'; });
+}
+
+#! the tenant assigns a breakpoint that its host lends it to its own Program
+string sub own_assign_lent(string bkey) {
+    return run(sub () { ProgramControl pc = ProgramControl::getProgram(); pc.assignBreakpoint(host_object(bkey)); return 'done'; });
+}
+
+#! the tenant assigns a breakpoint that its host lends it through a ProgramControl that its host lends it
+string sub control_assign_lent(string key, string bkey) {
+    return run(sub () { host_control(key).assignBreakpoint(host_object(bkey)); return 'done'; });
+}
+
 #! the tenant assigns a breakpoint of its own to a Program through a ProgramControl that its host lends it
 string sub bp_assign_program(string key) {
     return run(sub () { Breakpoint b(); b.assignProgram(host_control(key)); return 'done'; });
@@ -199,6 +214,7 @@ string sub debug_add_program(string key) {
         addTestCase("ProgramControl of a Program of the host", \programControlTest());
         addTestCase("every load, import and commit method for a registered Program", \eachMethodTest());
         addTestCase("Breakpoint and DebugProgram of a Program of the host", \debuggerClassesTest());
+        addTestCase("threads and breakpoints of a Program of the host", \debuggerHostStateTest());
         set_return_value(main());
     }
 
@@ -480,5 +496,64 @@ string sub debug_add_program(string key) {
         b.setEnabled(True);
         assertTrue(b.getEnabled());
         assertGt(0, d.addDataBreakpoint(pc, <DataBreakpointTarget>{"var": "g"}));
+    }
+
+    #! the debugging API cancels no thread of a Program of the host, and takes no breakpoint away from one, for code
+    #! that a sandbox governs; ProgramControl::assignBreakpoint() and Breakpoint::assignProgram() check the Program
+    #! that the breakpoint is assigned to as well as the one that it is assigned to then (qore#6948)
+    debuggerHostStateTest() {
+        Program p = tenant();
+        # a thread of a Program of the host, waiting for its gate
+        Program hp(PO_NEW_STYLE | PO_ALLOW_DEBUGGER);
+        Counter entered(1);
+        Counter gate(1);
+        Queue done();
+        # the thread starts in run(), after the globals are set
+        hp.parse("our Counter entered; our Counter gate; our Queue done; "
+            "background sub () { try { entered.dec(); gate.waitForZero(); done.push('finished'); } "
+            "catch (hash<ExceptionInfo> ex) { clear_thread_cancel(); done.push(ex.err); } }();", "worker");
+        hp.setGlobalVarValue("entered", entered);
+        hp.setGlobalVarValue("gate", gate);
+        hp.setGlobalVarValue("done", done);
+        hp.run();
+        entered.waitForZero();
+        list<int> tids = hp.getThreadList();
+        assertEq(1, tids.size());
+        lent_controls.cancel = ProgramControl::resolveProgramId(hp.getProgramId());
+        {
+            on_exit gate.dec();
+            assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("control_cancel_thread", "cancel", tids[0]));
+        }
+        # the thread was not cancelled
+        assertEq("finished", done.get(5000));
+        assertTrue(hp.waitForThreads(5000));
+
+        # a Program of the tenant's sandbox: not refused (the thread ID is checked then)
+        Program sp = tenant("our auto g;");
+        lent_controls.own = ProgramControl::resolveProgramId(sp.getProgramId());
+        assertEq("error: PROGRAM-THREAD-ERROR", p.callFunction("control_cancel_thread", "own", -1));
+
+        # a breakpoint of the host assigned to its Program, lent to the tenant
+        ProgramControl pc = ProgramControl::resolveProgramId(hp.getProgramId());
+        Breakpoint b();
+        b.assignProgram(pc);
+        lent_objects.hbp = b;
+        # neither the tenant's own Program nor one of its sandbox takes it, which would unassign it from the host's
+        assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("own_assign_lent", "hbp"));
+        assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("control_assign_lent", "own", "hbp"));
+        # nor does Breakpoint::assignProgram() move it to one
+        assertEq("error: SANDBOX-ACCESS-ERROR", p.callFunction("call_lent", "hbp", "assignProgram",
+            lent_controls.own));
+        assertEq(hp.getProgramId(), b.getProgram().getProgramId());
+        assertEq(1, pc.getBreakpoints().size());
+        assertEq((), lent_controls.own.getBreakpoints());
+
+        # a breakpoint of a Program of the tenant's sandbox moves to the tenant's own Program
+        Breakpoint tb();
+        tb.assignProgram(lent_controls.own);
+        lent_objects.tbp = tb;
+        assertEq("\"done\"", p.callFunction("own_assign_lent", "tbp"));
+        assertEq(p.getProgramId(), tb.getProgram().getProgramId());
+        assertEq((), lent_controls.own.getBreakpoints());
     }
 }
