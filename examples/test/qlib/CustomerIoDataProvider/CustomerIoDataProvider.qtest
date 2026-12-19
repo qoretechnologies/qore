@@ -684,10 +684,10 @@ public class CustomerIoDataProviderTest inherits QUnit::Test {
         assertEq("https://api-eu.customer.io/v1/api", conn.get(False).getUrl());
         assertEq("https://api-eu.customer.io/v1/api", conn.getAsync(False).getUrl());
 
-        # and the stored URL is updated to the URL derived from the region
+        # Installing the update hook must leave the selected URL intact.
         list<hash<auto>> updates = ();
         conn.setUpdateOptionsCode(sub (hash<auto> new_opts) { updates += new_opts; });
-        assertEq(({"url": "customerio://api-eu.customer.io/v1/api"},), updates);
+        assertEq((), updates);
 
         # an explicit connection URL is used by the clients
         conn = new CustomerIoRestClient::CustomerIoRestConnection("test", "test",

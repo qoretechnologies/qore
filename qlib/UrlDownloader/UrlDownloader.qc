@@ -604,8 +604,8 @@ public class UrlDownloader {
             fc.setUserName(user ?? "");
             fc.setPassword(pass ?? "");
         } else if (exists info.username) {
-            fc.setUserName(decode_url(info.username));
-            fc.setPassword(decode_url(info.password ?? ""));
+            fc.setUserName(decode_url_userinfo(info.username, False, "FTP-URL-ERROR"));
+            fc.setPassword(decode_url_userinfo(info.password, True, "FTP-URL-ERROR") ?? "");
         }
         fc.setTimeout(getWait(min(opts.connect_timeout, opts.read_timeout), deadline));
         try {

@@ -63,10 +63,7 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
         const NormalisingHookSchemes = ("cohere", "deepgram", "deepseek", "fireworks", "grok", "groq", "jina",
             "mistral", "together");
 
-        #! the schemes of other services that still ignore the host of their URL, each with its endpoint: not AI
-        /** The list may only shrink: a scheme that honours its URL or refuses it fails the test until it is
-            removed here.  A new connection of a fixed endpoint must not be added.
-        */
+        #! hosted schemes for which both the constructor and the update hook must preserve the endpoint
         const OtherServiceSchemes = (
             "s3", "baselinkerrest", "bigcommerceres", "bcrests", "chargebee", "cin7core", "confluence",
             "convertapi", "customerio", "deel", "dropbox", "easypostrest", "easypostrests", "gorgiasrest",
@@ -423,7 +420,7 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
         }
     }
 
-    #! the connections of other services that ignore the host are listed, and no new one is added to them
+    #! Every connection must keep the requested host and port or refuse the connection
     otherServicesTest() {
         foreach string scheme in (OtherServiceSchemes) {
             assertTrue(all_schemes{scheme}, scheme);
@@ -439,16 +436,19 @@ public class ConnectionUrlHostTest inherits QUnit::Test {
                 object conn = createConnection(info, url);
                 hash<auto> uh = parse_url(getEffectiveUrl(conn, info, scheme));
                 honours = uh.host == Host && uh.port == 9;
+                if (inlist(scheme, OtherServiceSchemes)) {
+                    hash<auto> changes = {};
+                    conn.setUpdateOptionsCode(sub (hash<auto> update) {
+                        changes += update;
+                    });
+                    assertFalse(exists changes.url, scheme + " rewrites the URL on update");
+                }
             } catch (hash<ExceptionInfo> ex) {
-                # refusing is the other correct outcome
-                honours = True;
+                # The hosted schemes accept the options of this fixture and must keep the URL.
+                assertFalse(inlist(scheme, OtherServiceSchemes), scheme + " refused the URL: " + ex.err);
+                continue;
             }
-            bool listed = inlist(scheme, OtherServiceSchemes);
-            if (listed) {
-                assertFalse(honours, scheme + " now honours its URL or refuses it: remove it from the list");
-            } else {
-                assertTrue(honours, scheme + " ignores the host of its URL: it must honour it or refuse it");
-            }
+            assertTrue(honours, scheme + " ignores the host or port of its URL");
         }
     }
 

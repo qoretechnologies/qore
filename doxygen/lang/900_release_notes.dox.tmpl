@@ -96,6 +96,10 @@
     milliseconds, like <tt>+</tt> and <tt>-</tt>. Code relying on the previous seconds behavior can pass
     an ordinary integer instead (<a href="https://github.com/qoretechnologies/qore/issues/9473">issue 9473</a>).
 
+    @par Percent Escapes in URL Login Data
+    @ref Qore::FtpClient::setURL() "FtpClient", Redis, SMTP, POP3 and IMAP clients now decode percent escapes
+    once in URL user names and passwords, so write a literal percent sign as \c "%25" (issue 9290).
+
     @par AbstractConnection::post_processing Removed
     The public static member \c AbstractConnection::post_processing of the ConnectionProvider module, which any code
     could set, also sandboxed code, was removed; set the default post-processing code of connections with
@@ -3374,6 +3378,7 @@
       - see @ref asyncsocketio_3_0 for all changes
 
     - @ref awsrestclientintro "AwsRestClient" module
+      - an explicit host and port in the connection URL are preserved (see @ref awsrestclientv1_7)
       - the full AWS credential chain (environment, ECS task role, IMDSv2 and STS \c AssumeRole)
       - signed raw-body requests for schema-driven AWS integrations
       - the clients and connections verify TLS peers by default (see @ref awsrestclient_tls_verification)
@@ -3393,6 +3398,7 @@
       - see @ref bulksqlutil_v1_7 and @ref bulksqlutil_v1_6 for all changes
 
     - @ref cdsrestclientintro "CdsRestClient" module
+      - an explicit host and port in the connection URL are preserved (see @ref cdsrestclientv2_3)
       - Microsoft Dynamics 365 Business Central connections (\c bcrests scheme)
       - see @ref cdsrestclientv2_2 for all changes
 
@@ -3423,6 +3429,7 @@
       - see @ref csvutil_v1_12 for all changes
 
     - @ref connectionproviderintro "ConnectionProvider" module
+      - FTP URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - the tests of a module can check that the options of its connection schemes that hold credentials are declared
         sensitive (see @ref ConnectionProvider::ConnectionSchemeOptionAudit "ConnectionSchemeOptionAudit";
         <a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
@@ -3584,6 +3591,7 @@
       - see @ref Discorddataprovider_v2_1 for all changes
 
     - @ref discordrestclientintro "DiscordRestClient" module
+      - an explicit host and port in the connection URL are preserved (see @ref discordrestclientv1_2)
       - see @ref discordrestclientv1_1 for all changes
 
     - @ref discordwebsocketclientintro "DiscordWebSocketClient" module
@@ -3609,6 +3617,7 @@
       - see @ref filedataprovider_v2_2 for all changes
 
     - @ref filelocationhandlerintro "FileLocationHandler" module
+      - FTP URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - the argument of the \c HTTP-CLIENT-RECEIVE-ERROR exception of an HTTP or REST location has the response
         headers masked (see @ref filelocationhandler_v3_1;
         <a href="https://github.com/qoretechnologies/qore/issues/8885">issue 8885</a>)
@@ -3632,7 +3641,7 @@
       - the \c bool and \c int options of the handlers are checked strictly, in location strings and in the options of
         the read and write methods (see @ref filelocationhandler_option_defaults;
         <a href="https://github.com/qoretechnologies/qore/issues/8909">issue 8909</a>)
-      - see @ref filelocationhandler_v3_3, @ref filelocationhandler_v3_2, @ref filelocationhandler_v3_1 and
+      - see @ref filelocationhandler_v3_4, @ref filelocationhandler_v3_3, @ref filelocationhandler_v3_2, @ref filelocationhandler_v3_1 and
         @ref filelocationhandler_v3_0 for all changes
 
     - @ref filepollerintro "FilePoller" module
@@ -3672,6 +3681,7 @@
       - see @ref ftpclientdataprovider_v2_1 for all changes
 
     - @ref ftppollerintro "FtpPoller" module
+      - URL user information is decoded once and omitted from poller logs (see @ref ftppollerv2_4)
       - takes entry types from @ref ftppollerentries "machine-readable listings" when the server advertises MLST
       - uses the \c start_thread capability of the code that a host runs
         (@ref Qore::Thread::ThreadCapabilityScope "ThreadCapabilityScope")
@@ -3703,7 +3713,7 @@
         (\c *string) options to @ref FtpPoller::FtpPoller "FtpPoller" and its data providers; a previously ignored
         \c binary = @ref Qore::False "False" option now delivers a \c string, with matching event type info
         (<a href="https://github.com/qoretechnologies/qore/issues/9351">issue 9351</a>)
-      - see @ref ftppollerv2_3 and @ref ftppollerv2_2 for all changes
+      - see @ref ftppollerv2_4, @ref ftppollerv2_3 and @ref ftppollerv2_2 for all changes
 
     - @ref ftppollerutilintro "FtpPollerUtil" module
       - added @ref FtpPoller::FtpPollerBinaryFileEventInfoDataType and
@@ -3919,9 +3929,10 @@
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
 
     - @ref pop3clientintro "Pop3Client" module
+      - URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
       - a line of a message that starts with \c "." is returned without the \c "." that the server adds before it
         (RFC 1939 section 3) (<a href="https://github.com/qoretechnologies/qore/issues/6319">issue 6319</a>)
-      - see @ref pop3client_v2_1 for all changes
+      - see @ref pop3client_v2_2 and @ref pop3client_v2_1 for all changes
 
     - @ref providerindexintro "ProviderIndex" module
       - indexes can be built with worker processes, which
@@ -4090,6 +4101,9 @@
 
     - @ref servicenowrestdataproviderintro "ServiceNowRestDataProvider" module
       - see @ref servicenowrestdataprovider_v2_1 for all changes
+
+    - @ref smtpclientintro "SmtpClient" module
+      - URL user names and passwords are @ref Util::decode_url_userinfo() "percent-decoded once" (issue 9290)
 
     - @ref sqlite3sqlutilintro "Sqlite3SqlUtil" module
       - a column's \c NOT \c NULL constraint can be set or dropped with SQLite 3.53.0 and later (see

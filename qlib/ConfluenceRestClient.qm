@@ -29,7 +29,7 @@
 %modern
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.8
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
@@ -69,9 +69,8 @@ module ConfluenceRestClient {
 
     @section confluencerestclient_site The Site Is the Connection
 
-    Confluence Cloud is per-site, and there are two ways to reach one.  The connection takes whichever
-    matches the credential, and derives the URL from it in <b>both directions</b> so a stored URL cannot
-    silently retarget the connection at another site:
+    The site option determines the default endpoint.  An explicit \c url can route API calls
+    through a gateway.  When only the URL is given the site includes its port.
 
     |!Option|!Reached at|!Used with
     |\c cloud_id|\c https://api.atlassian.com/ex/confluence/\<cloud_id\>|the OAuth2 authorization code flow
@@ -285,7 +284,7 @@ public class ConfluenceRestClientBase {
         if (h.host == parse_url(GatewayUrl).host) {
             return;
         }
-        return h.host;
+        return format_url_host(h.host) + (exists h.port ? sprintf(":%d", h.port) : "");
     }
 
     #! Returns options for the ConfluenceRestClient constructors
@@ -305,8 +304,6 @@ public class ConfluenceRestClientBase {
 
         *string cloud_id = remove opts.cloud_id;
         *string site = remove opts.site;
-        # the site decides the URL, never the other way round; a URL is only used to recover the option
-        # when neither was given
         if (!cloud_id.val() && !site.val() && opts.url.val()) {
             cloud_id = ConfluenceRestClientBase::getCloudIdForUrl(opts.url);
             if (!cloud_id.val()) {
@@ -315,7 +312,8 @@ public class ConfluenceRestClientBase {
         }
         # a connection configured for the OAuth2 flow discovers its site from the credential the flow
         # issues, so before that has happened it targets the gateway rather than refusing to exist
-        opts.url = ConfluenceRestClientBase::getUrlForSite(cloud_id, site, opts.oauth2_client_id.val());
+        opts.url = RestConnection::selectEndpointUrl(opts.url, ConfluenceRestClientBase::getUrlForSite(cloud_id, site,
+            opts.oauth2_client_id.val()));
 
         if (opts.oauth2_client_id.val()) {
             if (!opts.oauth2_grant_type.val()) {
@@ -516,9 +514,7 @@ public class ConfluenceRestConnection inherits RestClient::RestConnection {
                 "site for pages, blog posts, spaces and tasks.\n\n"
                 "**The site is the connection.** With the OAuth2 authorization code flow the site fills "
                 "itself in - `cloud_id` is read back from the credential once it is issued - and with an "
-                "API token it is `site` (ex: `example.atlassian.net`). The target URL is derived from "
-                "whichever is set, and a stored URL that disagrees is ignored rather than allowed to "
-                "decide which site is reached.\n\n"
+                "API token it is `site` (ex: `example.atlassian.net`). An explicit URL can direct API requests to a gateway.\n\n"
                 "**Authentication** is either:\n"
                 "- an **API token** in `password` with the account email in `username`, sent as basic "
                 "authentication - created at **id.atlassian.com > Security > API tokens**; or\n"
@@ -608,10 +604,15 @@ public class ConfluenceRestConnection inherits RestClient::RestConnection {
     }
 
     #! Creates the ConfluenceRestConnection object
+    /** The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
+    */
     constructor(string name, string description, string url = DefaultConnectionUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
             : RestConnection(name, description,
-                ConfluenceRestConnection::getConnectionUrl(ConfluenceRestConnection::getOpts(options, url)),
+                RestConnection::selectEndpointUrl(url,
+                    ConfluenceRestConnection::getConnectionUrl(ConfluenceRestConnection::getOpts(options, url)),
+                    (DefaultConnectionUrl,), name),
                 attributes, ConfluenceRestConnection::getOpts(options, url)) {
     }
 
@@ -644,7 +645,8 @@ public class ConfluenceRestConnection inherits RestClient::RestConnection {
     private static hash<auto> getConfig(hash<auto> config) {
         hash<auto> opts = ConfluenceRestConnection::getOpts(config.opts ?? {}, config.url);
         return config + {
-            "url": ConfluenceRestConnection::getConnectionUrl(opts),
+            "url": RestConnection::selectEndpointUrl(config.url, ConfluenceRestConnection::getConnectionUrl(opts),
+                (DefaultConnectionUrl,), config.name),
             "opts": opts,
         };
     }
@@ -654,8 +656,9 @@ public class ConfluenceRestConnection inherits RestClient::RestConnection {
         UpdateOptionsInterface::setUpdateOptionsCode(update_options);
         if (update_options) {
             string target = ConfluenceRestConnection::getConnectionUrl(opts);
-            if (url != target) {
-                doUpdateOptions(self, {"url": target});
+            string selected_url = RestConnection::selectEndpointUrl(url, target, (DefaultConnectionUrl,), getName());
+            if (url != selected_url) {
+                doUpdateOptions(self, {"url": selected_url});
             }
         }
     }
@@ -673,6 +676,7 @@ public class ConfluenceRestConnection inherits RestClient::RestConnection {
         }
         try {
             if (*hash<auto> site = discoverSite(resp.access_token)) {
+                site.url = RestConnection::selectEndpointUrl(url, site.url, (DefaultConnectionUrl,), getName());
                 new_opts += site;
                 # "cloud_id" and "site" name the site in two different ways and setting both is an
                 # error, so a connection that had a site it could not use does not keep it
@@ -699,14 +703,6 @@ public class ConfluenceRestConnection inherits RestClient::RestConnection {
     /** An extension point for reaching the gateway another way (ex: a test server)
     */
     private *string getDiscoveryUrl() {
-    }
-
-    #! Returns the connection options with the URL withheld
-    /** The URL is derived from \c cloud_id or \c site; passing a stored one as well would let it decide
-        which site is reached when the two disagree.
-    */
-    *hash<auto> getConnectionOptions(*hash<auto> rtopts) {
-        return (RestConnection::getConnectionOptions(rtopts) ?? {}) - "url";
     }
 
     #! Returns @ref True "True": the URL path names the site, so every request carries it - the ping too

@@ -526,8 +526,7 @@ public class ConfluenceDataProviderTest inherits QUnit::Test {
         assertEq("Confluence", conn.getAppName());
         assertTrue(conn.hasDataProvider());
         assertEq("example.atlassian.net", conn.getInfo().opts.site);
-        assertNothing(conn.getConnectionOptions().url,
-            "the stored URL is withheld, so it cannot decide which site is reached");
+        assertEq(parse_url(conn.getUrl()).host, parse_url(conn.getConnectionOptions().url).host);
 
         # the gateway URL plus the schema's own base path is what the superseded application called its
         # "swagger_base_path"

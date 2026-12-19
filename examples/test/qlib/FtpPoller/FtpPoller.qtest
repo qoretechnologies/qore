@@ -372,7 +372,7 @@ class FtpPollerTest inherits QUnit::Test {
             "path": tmp_dir.path, "log_info": sub (string msg) { info += msg; }});
         assertEq(sprintf("ftp://user:pass@[::1]:%d", port), poller.getClientUrl());
         # the URL in the log of the login has the brackets too
-        string root_msg = sprintf("ftp://user@[::1]:%d: root path: ", port);
+        string root_msg = sprintf("ftp://[::1]:%d: root path: ", port);
         assertEq(1, (select info, $1.equalPartial(root_msg)).size(), sprintf("%y", info));
         # a poll over the IPv6 connection finds the file
         assertTrue(poller.runOnce());
@@ -1457,7 +1457,7 @@ class FtpPollerTest inherits QUnit::Test {
         hash<auto> state = poller.getConnectionState();
         assertEq(root2.path, state.root);
         assertEq("user2", state.user);
-        assertRegex("^ftp://user2@127\\.0\\.0\\.1:" + port2 + "$", state.url);
+        assertRegex("^ftp://127\\.0\\.0\\.1:" + port2 + "$", state.url);
         assertEq(0, (select msgs.getAll(), $1 =~ /polling stopped|polling terminated/).size(), "polling went on");
     }
 

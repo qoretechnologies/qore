@@ -33,6 +33,7 @@
 # need MailMessage classes
 %requires MailMessage >= 1.5.1
 
+%requires Util >= 3.1
 %requires(reexport) ConnectionProvider >= 3.5
 %requires(reexport) DataProvider
 
@@ -42,7 +43,7 @@
 module SmtpClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL";
-    version = "2.2";
+    version = "2.3";
     desc = "SMTP client support module";
     author = "Wolfgang Ritzinger <aargon@rat.at>, Marian Bonda <marian_bonda@users.sourceforge.net>, "
         "Pavol Potoncok <ppotancok@gmail.com>";
@@ -184,6 +185,10 @@ smtp.sendMessage(msg);@endcode
     - http://tools.ietf.org/html/rfc2822: message structure, headers, body, etc
 
     @section smtpclient_relnotes SmtpClient Release Notes
+
+    @subsection smtpclient_v2_3 SmtpClient 2.3
+    - URL user names and passwords for SmtpClient are percent-decoded once with
+      @ref Util::decode_url_userinfo() (qore#9290)
 
     @subsection smtpclient_v2_2 SmtpClient 2.2
     - the \c ssl_ca_file and \c ssl_ca_cert_data options of the client and of the \c smtp connection scheme give the
@@ -763,6 +768,12 @@ SmtpClient smtp("esmtptls://smtp.gmail.com", {
     #! Parses the URL and sets the connection target and any credentials it carries
     private setupUrl(string url) {
         hash<UrlInfo> uh = parse_url(url, True);
+        if (exists uh.username) {
+            uh.username = decode_url_userinfo(uh.username, False, "SMTPCLIENT-INVALID-AUTHENTICATION");
+        }
+        if (exists uh.password) {
+            uh.password = decode_url_userinfo(uh.password, True, "SMTPCLIENT-INVALID-AUTHENTICATION");
+        }
 
         if (uh.protocol) {
             *hash<auto> ph = Protocols.(uh.protocol);

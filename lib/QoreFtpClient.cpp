@@ -928,11 +928,18 @@ struct qore_ftp_private {
             }
         }
 
+        std::string username, password;
+        if (q_decode_url_userinfo(url.getUserName(), url_str->getEncoding(), username, false, "FTP-URL-ERROR", xsink)
+                || q_decode_url_userinfo(url.getPassword(), url_str->getEncoding(), password, true, "FTP-URL-ERROR",
+                    xsink)) {
+            return;
+        }
+
         // A rejected URL must leave the previous settings intact.
         AutoLocker fields(url_lock);
         freeUrlFields();
-        user = url.take_username();
-        pass = url.take_password();
+        user = url.getUserName() ? strdup(username.c_str()) : nullptr;
+        pass = url.getPassword() ? strdup(password.c_str()) : nullptr;
         host = url.take_host();
         url_path = url.take_path();
         // set port
@@ -2917,9 +2924,11 @@ QoreStringNode* QoreFtpClient::getURL() const {
         url->concat('s');
     url->concat("://");
     if (priv->user) {
-        url->concat(priv->user);
-        if (priv->pass)
-            url->sprintf(":%s", priv->pass);
+        q_concat_url_userinfo(*url, priv->user, false);
+        if (priv->pass) {
+            url->concat(':');
+            q_concat_url_userinfo(*url, priv->pass, true);
+        }
         url->concat('@');
     }
     if (priv->host) {

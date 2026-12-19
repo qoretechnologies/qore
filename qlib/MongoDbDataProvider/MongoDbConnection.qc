@@ -266,8 +266,8 @@ public class MongoDbConnection inherits ConnectionProvider::AbstractConnectionWi
 
         # credentials from the options, unless the URL already carries them
         string userinfo;
-        *string username = h.username ?? opts.username;
-        *string password = h.password ?? opts.password;
+        *string username = decode_url_userinfo(h.username, False, "MONGODB-CONNECTION-ERROR") ?? opts.username;
+        *string password = decode_url_userinfo(h.password, True, "MONGODB-CONNECTION-ERROR") ?? opts.password;
         if (password.val() && !username.val()) {
             throw "MONGODB-CONNECTION-ERROR", sprintf("connection %y: a password was given with no "
                 "username; MongoDB has no way to send one without the other", name);

@@ -841,7 +841,7 @@ public class FileLocationHandlerConnectionTest inherits QUnit::Test {
             "name": "ftp8", "desc": "d", "url": "ftp://ftp.example.com/base",
             "opts": {"username": "u2", "password": "p:2"},
         }, "f.txt", False);
-        assertEq("u2:p:2@ftp.example.com/base/f.txt", r.location);
+        assertEq("u2:p%3A2@ftp.example.com/base/f.txt", r.location);
 
         # a filesystem connection gives no options, so it fixes none: its read-only setting is checked before the
         # redirect is returned (qore#8931)

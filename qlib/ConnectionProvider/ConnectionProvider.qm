@@ -27,7 +27,7 @@
 
 %modern
 
-%requires(reexport) Util
+%requires(reexport) Util >= 3.1
 %requires Logger
 %requires(reexport) DataProvider >= 3.23
 %requires AsyncSocketIo
@@ -303,6 +303,8 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
       process-wide (see the methods; <a href="https://github.com/qoretechnologies/qore/issues/9320">issue 9320</a>)
 
     @section connectionprovider_3_7 ConnectionProvider 3.7
+    - URL user names and passwords for FTP are percent-decoded once with
+      @ref Util::decode_url_userinfo() (qore#9290)
     - added @ref ConnectionProvider::ConnectionSchemeOptionAudit "ConnectionSchemeOptionAudit", which finds the options
       of the registered connection schemes and of their connections that hold credentials and are not declared
       sensitive, for the tests of modules (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue

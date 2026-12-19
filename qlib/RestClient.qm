@@ -342,6 +342,7 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
 
 
     @section restclientv2_11 RestClient v2.11
+    - added @ref RestClient::RestConnection::endpointLabel() to check a host label before use in a URL (issue 9264)
     - the \c oauth2_token_args connection option is declared sensitive, as the arguments of a token request can carry
       a credential (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
 
@@ -10292,6 +10293,19 @@ public class RestConnection inherits AbstractRestConnection {
         hash<auto!> rv = config;
         rv.url = RestConnection::selectEndpointUrl(rv.url, endpoint, placeholders, rv.name);
         return rv;
+    }
+
+    #! Checks one DNS label before inserting it into a service host name
+    /** @param label a region, account or other option that supplies a single host label
+        @return the label unchanged
+        @throw CONNECTION-URL-ERROR the value is not a DNS host label
+        @since %RestClient 2.11
+    */
+    static string endpointLabel(string label) {
+        if (label !~ /\A[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\z/) {
+            throw "CONNECTION-URL-ERROR", "invalid DNS label in service endpoint";
+        }
+        return label;
     }
 
     #! returns the URL that a connection uses: its own when it names a host, the endpoint for a placeholder
