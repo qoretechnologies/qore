@@ -36,6 +36,7 @@
 #include "qore/intern/QoreMiscMembersOps.h"
 #include "qore/intern/QoreSignal.h"
 #include "qore/intern/QoreNamespaceIntern.h"
+#include "qore/intern/QoreClassIntern.h"
 #include "qore/intern/QC_Program.h"
 #include "qore/intern/ModuleInfo.h"
 #include "qore/intern/QC_QoreParseOptions.h"
@@ -1708,6 +1709,71 @@ string get_class_name(object object_value) [flags=CONSTANT,NAMED_ARGS] {
     return new QoreStringNode(object_value->getClass()->getName());
 }
 
+//! Returns a unique string for the object, independent of its class
+/** The string is the one that <object>::uniqueHash() returns, but this function does not call any method of the
+    object: a class that declares its own \c uniqueHash() method cannot change the result, so code that keys a table
+    of objects of a class it does not control (ex: a server's table of handler objects that classes of other
+    programs implement) uses this function.
+
+    @param object_value the object to get the unique string of
+
+    @return a unique string for the object; an SHA1 hash is created with a random salt created when the %Qore library
+    is initialized and the internal pointer address
+
+    @par Example:
+    @code{.py}
+string key = get_object_unique_hash(obj);
+    @endcode
+
+    @note does not call any method of the object
+
+    @see
+    - <object>::uniqueHash()
+    - get_class_name()
+    - has_callable_method()
+
+    @since %Qore 3.0
+*/
+string get_object_unique_hash(object object_value) [flags=CONSTANT,NAMED_ARGS] {
+    return object_value->getUniqueHash();
+}
+
+//! Returns @ref True "True" if the class of the object has a method with the given name that the calling code can call
+/** The answer is the one that <object>::hasCallableMethod() gives, but this function does not call any method of
+    the object: a class that declares its own \c hasCallableMethod() method cannot change the result.
+
+    @param object_value the object to check
+    @param method the method name to check (can be the name of a non-static or of a static method)
+
+    @return @ref True "True" if the given method exists (non-static or static) and is callable from the current
+    context; a name with a NUL character names nothing, so @ref False "False" is returned and
+    @ref Qore::errno() "errno()" returns \c EINVAL
+
+    @par Example:
+    @code{.py}
+bool b = has_callable_method(obj, "getStatus");
+    @endcode
+
+    @note
+    - does not call any method of the object
+    - returns @ref False "False" if the method does not exist or is not callable due to being private, for example
+    - a @ref methodGate_methods "methodGate() method" counts as for <object>::hasCallableMethod()
+
+    @see
+    - <object>::hasCallableMethod()
+    - get_object_unique_hash()
+    - get_class_name()
+
+    @since %Qore 3.0
+*/
+bool has_callable_method(object object_value, string method) [flags=CONSTANT,NAMED_ARGS] {
+    // the name is looked up as a C string, which would be cut at a NUL character and name something else
+    if (q_check_no_nul(method->c_str(), method->size())) {
+        return false;
+    }
+    return qore_class_private::runtimeHasCallableMethod(*(object_value->getClass()), method->getBuffer());
+}
+
 //! Parses a URL string and returns a hash of the components
 /** Throws an exception if the string cannot be parsed as a URL; does not perform percent decoding
 
@@ -1839,7 +1905,10 @@ hash<UrlInfo> h = parse_url(url_string, True);
     or \c "%3F"; a password that starts with digits before a raw \c "/" or \c "?" is read as a port, as %Qore 2 read
     it, unless the URL is refused as above (ex: <tt>https://user:1234?pw\@host</tt> has the host \c "user", the port
     \c 1234 and the path <tt>?pw\@host</tt>), so that a client connects to the user name as the host and sends the rest
-    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL
+    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL that is
+    parsed and has a host has the host, the port and the user information that RFC 3986 section 3.2 gives for its
+    authority, which ends at the first \c "/", \c "?" or \c "#" (a URL for which another reading would give another
+    host is refused as above), and its path is the text from there; a URL
     with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
     after a \c ":": it has no host, and all after the \c "//" is its path; previously the user information ended at
     the last \c "\@" before the path, also after a
@@ -1932,7 +2001,10 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     or \c "%3F"; a password that starts with digits before a raw \c "/" or \c "?" is read as a port, as %Qore 2 read
     it, unless the URL is refused as above (ex: <tt>https://user:1234?pw\@host</tt> has the host \c "user", the port
     \c 1234 and the path <tt>?pw\@host</tt>), so that a client connects to the user name as the host and sends the rest
-    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL
+    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL that is
+    parsed and has a host has the host, the port and the user information that RFC 3986 section 3.2 gives for its
+    authority, which ends at the first \c "/", \c "?" or \c "#" (a URL for which another reading would give another
+    host is refused as above), and its path is the text from there; a URL
     with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
     after a \c ":": it has no host, and all after the \c "//" is its path; previously the user information ended at
     the last \c "\@" before the path, also after a

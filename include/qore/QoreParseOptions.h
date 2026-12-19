@@ -342,6 +342,15 @@ public:
     */
     DLLEXPORT static const QoreParseOptions NO_STRICT_PARSE_ERRORS;
 
+    //! extended option: user-defined gates are not inherited by subclasses (bit 91)
+    /** When set, a class declared while the option is in effect does not inherit the user-defined
+        \c memberGate(), \c methodGate() and \c memberNotification() methods of its parent classes, as before
+        %Qore 3.0; see @ref broken-gate-inheritance "%broken-gate-inheritance".  Not included in \c PO_MODERN, and
+        cannot be set while it is in effect.
+        @since %Qore 3.0
+    */
+    DLLEXPORT static const QoreParseOptions BROKEN_GATE_INHERITANCE;
+
     //! mask of all options allowing for more freedom (instead of less), including extended options
     /** A Program whose parse options are locked may only inherit these options from its parent; it cannot set them
         itself.  The legacy integer mask \c PO_POSITIVE_OPTIONS cannot hold extended options, so code enforcing the
@@ -352,9 +361,10 @@ public:
 
     //! mask of all options that have no effect on code access or code safety, including extended options
     /** The legacy integer mask \c PO_FREE_OPTIONS cannot hold extended options; this mask adds the extended options
-        that only select language behavior: \c BROKEN_SOFT_TYPES, \c BROKEN_AUTO_CAST, \c FP_FAST_MATH, the
-        streaming-operator options, \c STREAMING_ANY, \c NO_STREAM_FUSION, \c NO_CHAR_TYPE, \c NO_STRING_INDEX_CHAR,
-        \c NEGATIVE_OFFSETS, \c STRICT_PARSE_ERRORS and \c NO_STRICT_PARSE_ERRORS.  The other extended options are restrictions (\c NO_CLASS_DEFS,
+        that only select language behavior: \c BROKEN_SOFT_TYPES, \c BROKEN_AUTO_CAST, \c BROKEN_GATE_INHERITANCE,
+        \c FP_FAST_MATH, the streaming-operator options, \c STREAMING_ANY, \c NO_STREAM_FUSION, \c NO_CHAR_TYPE,
+        \c NO_STRING_INDEX_CHAR, \c NEGATIVE_OFFSETS, \c STRICT_PARSE_ERRORS and \c NO_STRICT_PARSE_ERRORS.  The other
+        extended options are restrictions (\c NO_CLASS_DEFS,
         \c NO_CONSTANT_DEFS, \c NO_NAMESPACE_DEFS, \c NO_NEW, \c NO_MODULE_PATH_DIRECTIVES, and the style
         restriction \c NO_SUMMARIZE), except \c ALLOW_OPAQUE_REFERENCES, which is in \c POSITIVE_OPTIONS.
         @since %Qore 3.0

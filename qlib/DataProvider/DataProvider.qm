@@ -54,7 +54,7 @@ module DataProvider {
     # EMBEDDED_LOGIC: the Programs that the module creates to load the data provider modules of QORE_DATA_PROVIDERS;
     # never a Program, Expression or ProgramControl that a caller gives (the proxy check of qore#9125 guards that)
     domains = "DATABASE,PROCESS_CONTROL,THREAD_CONTROL,EMBEDDED_LOGIC";
-    version = "3.23";
+    version = "3.24";
     desc = "user module for data integration patterns and data and API introspection";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -2004,7 +2004,7 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 /** @page dataprovider_relnotes Release Notes
 
 
-    @section dataprovider_v3_23 DataProvider v3.23
+    @section dataprovider_v3_24 DataProvider v3.24
     - registered factories and the types of the process-wide type cache are published to every %Program, and the
       type cache and its entries are shared objects, so that restricted code cannot change, delete, copy or serialize
       them (see @ref sandbox_published_objects); the scheme lookup and generic API call callbacks follow the rule of
@@ -2012,6 +2012,11 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
       also clear them; the factories and types of a module outside the library directories that
       restricted code loads first are refused with the module, its file and the remedy
       (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
+
+    @section dataprovider_v3_23 DataProvider v3.23
+    - added @ref DataProvider::SensitiveOptionAudit "SensitiveOptionAudit", which finds the options that hold
+      credentials and are not declared sensitive, for the tests of modules
+      (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
 
     @section dataprovider_v3_22 DataProvider v3.22
     - added @ref DataProvider::DataProvider::runLibraryBuild() "DataProvider::runLibraryBuild()", which a module uses

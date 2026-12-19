@@ -64,6 +64,11 @@ public class ConnectServerDatagramStream {
         int m_cached_max_payload_size;
     }
 
+    private:internal {
+        #! True once the sends of the stream are bounded for restricted code (qore#9253)
+        bool m_sends_restricted = False;
+    }
+
     #! Create a server-side datagram stream
     /** @param socket the client Socket
         @param codec the codec for serialization
@@ -95,6 +100,7 @@ public class ConnectServerDatagramStream {
         the maximum datagram size
     */
     nothing send(auto message) {
+        checkRestrictedSend();
         binary encoded = m_codec.serialize(message);
         binary framed = ConnectHelper::frameDatagramMessage(encoded, 0, m_seq);
         m_seq = (m_seq + 1) & 0xFF;
@@ -116,6 +122,7 @@ public class ConnectServerDatagramStream {
     /** @param error the error info to send
     */
     nothing sendError(hash<ConnectErrorInfo> error) {
+        checkRestrictedSend();
         string err_json = ConnectError::serializeError(error);
         binary err_payload = binary(err_json);
         binary framed = ConnectHelper::frameDatagramMessage(err_payload,
@@ -124,6 +131,23 @@ public class ConnectServerDatagramStream {
         m_socket.submitQuicDatagram(m_session_id, m_stream_id, framed);
         if (m_io_wake) {
             m_io_wake();
+        }
+    }
+
+    #! Bounds the sends of the socket of the request like those of a method of restricted code when restricted code
+    #! sends through the stream (qore#9253)
+    /** A method that trusted code registered may run code of restricted code with the stream (a closure of a
+        sandboxed Program that it calls): once restricted code sends through the stream, the socket of the request
+        refuses every send of a response while the server has a response filter, also one that is set later (see
+        @ref ConnectHandler::restrictResponseSends()); the sends of trusted code before are not affected.  Data that
+        trusted code obtains from restricted code otherwise, and sends itself, is the output of trusted code.
+    */
+    private:internal checkRestrictedSend() {
+        if (!m_sends_restricted && SandboxManager::isRestricted()) {
+            # the stream has no request context: a datagram stream is always on HTTP/3, which is all that the call
+            # reads of the context (to fail closed for a socket without restrictResponseSends())
+            ConnectHandler::restrictResponseSends(m_socket, {"header-info": {"http3": True}});
+            m_sends_restricted = True;
         }
     }
 

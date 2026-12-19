@@ -195,9 +195,12 @@ bool sub provider_db(AbstractTable t) {
     return (new S8(t)).hasDb();
 }
 
-# the statement of the record iterator subclass over the lent table, read by a member name, or the code of the error
+# the statement of the record iterator subclass over the lent table, read by a member name, or the code of the error:
+# the name does not reach the private:internal member but the memberGate() that the class inherits (qore#9375), which
+# gives the field of that name of the current record
 string sub iterator_stmt(AbstractTable t) {
     S3d s(t);
+    s.next();
     return err(sub () { s.readStatement(); });
 }
 
@@ -815,8 +818,9 @@ string sub call(code c) { return (new Caller()).call(c); }";
             # database object's owner
             assertEq("PERMISSION-DENIED", i.value.callFunction("view_err", AbstractDatabase::getDatabase(ds),
                 "pub_v"), i.key + ": view table");
-            # a member name computed at run time does not reach the statement either
-            assertEq("INVALID-MEMBER", i.value.callFunction("iterator_stmt", pub), i.key + ": iterator stmt");
+            # a member name computed at run time does not reach the statement either: the inherited memberGate() gives
+            # the fields of the current record, which has no field "stmt"
+            assertEq("FIELD-ERROR", i.value.callFunction("iterator_stmt", pub), i.key + ": iterator stmt");
             ds.rollback();
         }
         # the host's code has its statements and the connection of its tables

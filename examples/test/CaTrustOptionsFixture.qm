@@ -23,6 +23,7 @@
 */
 
 %modern
+%requires ./TestConnectionCount.qm
 %requires Util
 %requires FsUtil
 %requires ./ServiceTlsTestPki.qm
@@ -199,6 +200,9 @@ public class TlsBannerServer {
             if (stopping) {
                 client.close();
                 return;
+            }
+            if (TestConnectionCount::rejectForeign(client)) {
+                continue;
             }
             try {
                 client.setCertificate(cert);

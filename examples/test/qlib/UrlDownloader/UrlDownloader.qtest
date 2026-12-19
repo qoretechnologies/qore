@@ -1,10 +1,12 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof at the test proxy
 # Copyright 2026 Qore Technologies, s.r.o.
 
 %modern
 
 %include ../../qore/classes/FtpServer.qc
+%requires ../../TestConnectionCount.qm
 %include ../../qore/classes/TestConnectProxy.qc
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"

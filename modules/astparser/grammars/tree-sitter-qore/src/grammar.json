@@ -689,6 +689,10 @@
             },
             {
               "type": "STRING",
+              "value": "%broken-gate-inheritance"
+            },
+            {
+              "type": "STRING",
               "value": "%broken-int-assignments"
             },
             {

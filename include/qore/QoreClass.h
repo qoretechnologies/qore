@@ -1262,13 +1262,13 @@ static void child_constructor(QoreObject* self, const QoreListNode* args, Runtim
     */
     DLLEXPORT void setVariantCallableObjectCheck(q_external_variant_callable_object_t f);
 
-    //! returns true if the class implements a "memberGate" method
+    //! returns true if the class implements or inherits a "memberGate" method
     DLLEXPORT bool hasMemberGate() const;
 
-    //! returns true if the class implements a "methodGate" method
+    //! returns true if the class implements or inherits a "methodGate" method
     DLLEXPORT bool hasMethodGate() const;
 
-    //! returns true if the class implements a "memberNotification" method
+    //! returns true if the class implements or inherits a "memberNotification" method
     DLLEXPORT bool hasMemberNotification() const;
 
     //! returns the functional domain of the class
@@ -1559,19 +1559,19 @@ static void child_constructor(QoreObject* self, const QoreListNode* args, Runtim
     DLLEXPORT const QoreMethod* getCopyMethod() const;
 
     //! returns a const pointer to the QoreMethod object of the memberGate method, if any is set
-    /** executes in constant time
+    /** executes in constant time; the method is the class's own or one that the class inherits from a parent class
         @return a const pointer to the QoreMethod object of the memberGate method, if any is set
     */
     DLLEXPORT const QoreMethod* getMemberGateMethod() const;
 
     //! returns a const pointer to the QoreMethod object of the methodGate method, if any is set
-    /** executes in constant time
+    /** executes in constant time; the method is the class's own or one that the class inherits from a parent class
         @return a const pointer to the QoreMethod object of the methodGate method, if any is set
     */
     DLLEXPORT const QoreMethod* getMethodGate() const;
 
     //! returns a const pointer to the QoreMethod object of the memberNotification method, if any is set
-    /** executes in constant time
+    /** executes in constant time; the method is the class's own or one that the class inherits from a parent class
         @return a const pointer to the QoreMethod object of the memberNotification method, if any is set
     */
     DLLEXPORT const QoreMethod* getMemberNotificationMethod() const;

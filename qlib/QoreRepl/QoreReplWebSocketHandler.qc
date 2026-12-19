@@ -37,9 +37,11 @@ public namespace QoreRepl {
 QoreReplWebSocketHandler handler();
 
 # Add to HTTP server
-HttpServer server(hash<HttpServerOptionInfo>{"port": 8080});
-server.addHandler("/ws/repl", handler);
-server.start();
+HttpServer server();
+server.setHandler("repl", "/ws/repl", NOTHING, handler);
+server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 8080});
+# serve until the server is stopped
+server.waitStop();
     @endcode
 
     @par Example: With Authentication
@@ -49,7 +51,7 @@ code auth_callback = sub (hash<auto> cx, hash<auto> hdr) returns bool {
     return http_get_field(hdr, "x-api-key") == "secret123";
 };
 
-QoreReplWebSocketHandler handler({"auth_callback": auth_callback});
+QoreReplWebSocketHandler handler(NOTHING, {"auth_callback": auth_callback});
     @endcode
 
     @par Security Considerations

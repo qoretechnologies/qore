@@ -1,10 +1,12 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof before handling client connections
 
 %modern
 %allow-injection
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires Logger
 %requires DataProvider
@@ -1194,7 +1196,7 @@ class SimpleTcpServer {
         while (!shouldExit()) {
             try {
                 *Socket a = sock.accept(100ms);
-                if (a) {
+                if (a && !TestConnectionCount::rejectForeign(a)) {
                     AutoLock al(m);
                     if (!exit_flag) {
                         push accepted, a;
@@ -1276,7 +1278,7 @@ class TestSslServer {
                 # own bound, otherwise a handshake slower than the accept bound (e.g. on a loaded host) is reported
                 # as SOCKET-TIMEOUT instead of the certificate verification result each case waits for
                 *Socket a = sock.accept(100ms);
-                if (a) {
+                if (a && !TestConnectionCount::rejectForeign(a)) {
                     a.setCertificate(ReadOnlyFile::readTextFile(CertPath));
                     a.setPrivateKey(ReadOnlyFile::readTextFile(KeyPath), KeyPassword);
                     a.setSslVerifyMode(sock.getSslVerifyMode());

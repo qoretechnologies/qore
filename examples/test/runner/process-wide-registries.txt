@@ -211,6 +211,8 @@ gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerDatagramBidi
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerDatagramFireAndForget
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerServerStream
 gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerUnary
+gate - qlib/Connect/ConnectServerDatagramStream.qc ConnectServerDatagramStream::checkRestrictedSend
+gate - qlib/Connect/ConnectServerStream.qc ConnectServerStream::checkRestrictedSend
 gate - qlib/Connect/GrpcProtocolAdapter.qc GrpcProtocolAdapter::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerClientDomains  # the connection's own domains, which its callers pass
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerMayReceiveConnection
@@ -522,6 +524,7 @@ entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc Htt
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetSingleCreationHook
 entry data-only qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetSingleSlotWaitMs http-client-single-slot-wait
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::getBindingProof
+entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeReadyCheckHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetBeforeSubmitHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientStreamHandle.qc HttpClientStreamHandle::dbgSetReadWaitHook
 gate - qlib/HttpServer.qm Http1HandlerSocket::abortConnection

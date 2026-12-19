@@ -1,8 +1,11 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof before handling HTTP client connections
 # HttpClientStreamCancelSubmitH2.qtest Copyright 2026 Qore Technologies, s.r.o. — MIT License
 
 %modern
+
+%requires ../../TestConnectionCount.qm
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
 %requires Logger
@@ -123,12 +126,16 @@ class H2ProbeServer {
             } catch (hash<ExceptionInfo> ex) {
                 return;
             }
+            bool foreign = TestConnectionCount::rejectForeign(conn);
             int id;
             {
                 AutoLock al(m);
                 if (stopping) {
                     conn.close();
                     return;
+                }
+                if (foreign) {
+                    continue;
                 }
                 id = ++conns;
             }

@@ -144,6 +144,7 @@ void qore_parse_option_map_ops::static_init() {
     DO_MAP("negative-offsets",         PO_NEGATIVE_OFFSETS);
     DO_MAP("no-streaming-operators",   QoreParseOptions::NO_STREAMING_OPERATORS);
     DO_MAP("broken-auto-cast",         QoreParseOptions::BROKEN_AUTO_CAST);
+    DO_MAP("broken-gate-inheritance",  QoreParseOptions::BROKEN_GATE_INHERITANCE);
     DO_MAP("allow-opaque-references",  QoreParseOptions::ALLOW_OPAQUE_REFERENCES);
 
     // the following are not useful from the command-line

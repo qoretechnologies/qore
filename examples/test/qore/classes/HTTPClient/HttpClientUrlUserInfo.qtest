@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof at the test proxy
 #
 # Copyright 2026 Qore Technologies, s.r.o.
 #
@@ -30,6 +31,7 @@
 %requires NetSuiteRestClient
 %requires json
 
+%requires ../../../TestConnectionCount.qm
 %include ../TestConnectProxy.qc
 
 %exec-class HttpClientUrlUserInfoTest

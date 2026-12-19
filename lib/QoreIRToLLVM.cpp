@@ -26718,6 +26718,13 @@ bool QoreIRToLLVM::lowerFunctionIntern(const QoreIRFunction& func, llvm::Module&
                     if (owning_phis.count(phi_inst->result.id)) {
                         val = owned;
                     }
+                } else if (phi_value_kind == QoreIRPhiValueKind::QoreValue && !llvm::isa<llvm::ConstantInt>(val)) {
+                    // a native scalar boxed above: boxValue() gives a node that boxing allocates (an int out of the
+                    // 48-bit range, a float that collides with a value tag) to a cleanup slot of the boxing, so the
+                    // Phi's slot takes a reference of its own: the code that takes the Phi's value over from its
+                    // slot (DiscardTempsKeep, a consuming assignment) moves the slot's reference, and with none
+                    // there, the node was released twice (qore#9500); an inline value has no node to reference
+                    owned = emitHelperRef(module, val);
                 } else {
                     owned = llvm::ConstantInt::get(i64_type, VAL_NOTHING);
                 }

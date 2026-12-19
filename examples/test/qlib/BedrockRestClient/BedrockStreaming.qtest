@@ -1,7 +1,9 @@
 #!/usr/bin/env qore
 # Copyright 2026 Qore Technologies, s.r.o.
+# test-platform: macos - TCP loopback peer ownership via lsof before handling client connections
 %modern
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires ../../LiveProviderTest.qm
 %requires BedrockRestClient
@@ -40,18 +42,13 @@ class BedrockStreamWireFixture {
     }
     stop() {
         gate.push(True);
-        try {
-            Socket wake();
-            wake.connect("127.0.0.1:" + port, 1s);
-            wake.close();
-        } catch () {}
-        running.waitForZero();
         listener.close();
+        running.waitForZero();
     }
     private serve() {
         on_exit running.dec();
         try {
-            Socket conn = listener.accept(5s);
+            Socket conn = TestConnectionCount::acceptOwn(listener, 5s);
             on_exit conn.close();
             hash<auto> hdr = conn.readHTTPHeader(5s);
             binary body = binary();

@@ -45,7 +45,7 @@
 module DbDataProvider {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "DATABASE,PROCESS_CONTROL";
-    version = "2.9";
+    version = "2.10";
     desc = "User module providing a data provider API for databases";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -543,6 +543,10 @@ mv.doRequest({"concurrent": True});
     - @ref DbDataProvider::DbViewsDataProvider "DbViewsDataProvider"
 
     @section dbdataprovider_relnotes Release Notes
+
+    @subsection dbdataprovider_v2_10 DbDataProvider v2.10
+    - the \c datasource option of the data providers is declared sensitive, as a connection string holds the password
+      of the database (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
 
     @subsection dbdataprovider_v2_9 DbDataProvider v2.9
     - the module declares the \c DATABASE @ref function_domains "functional domain": code restricted from database access

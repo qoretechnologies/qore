@@ -44,6 +44,7 @@ class ModernOptionConsistencyTest inherits QUnit::Test {
             "broken-varargs": PO_BROKEN_VARARGS,
             "broken-soft-types": NOTHING,
             "broken-auto-cast": NOTHING,
+            "broken-gate-inheritance": NOTHING,
             "strict-bool-eval": PO_STRICT_BOOLEAN_EVAL,
             "no-string-index-char": NOTHING,
         };

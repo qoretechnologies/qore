@@ -37,6 +37,7 @@ class ModuleOptionInheritanceTest inherits QUnit::Test {
         #! options that only select language behavior and must not be inherited, extended and legacy
         const NotInherited = (
             "broken-auto-cast",
+            "broken-gate-inheritance",
             "fp-fast-math",
             "no-char-type",
             "broken-sprintf",

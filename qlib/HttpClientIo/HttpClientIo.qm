@@ -32,7 +32,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.3";
+    version = "1.4";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -315,6 +315,14 @@ if (state == HttpClientConnectionState::Draining) {
 
     @section httpclientio_relnotes Release Notes
 
+    @subsection httpclientio_v1_4 Version 1.4
+    - a request is sent again without using up its \c max_request_retries after the server ended the pooled
+      connection that it took at most @ref HttpClientIo::MaxRecycledResends "MaxRecycledResends" times; past that,
+      and when a connection that still takes requests refuses it (\c REFUSED_STREAM, \c H3_REQUEST_REJECTED), an
+      attempt counts as any other, so that the attempts of a request are bounded whatever the server does, and a
+      request that the server may have processed is never sent again
+      (<a href="https://github.com/qoretechnologies/qore/issues/9143">issue 9143</a>)
+
     @subsection httpclientio_v1_3 Version 1.3
     - a caller's \c :method, \c :path, \c :scheme or \c :authority pseudo-header is never sent over HTTP/2: the
       client's own are always sent, as over HTTP/3, and a \c :method header no longer counts as the method of a request
@@ -367,6 +375,18 @@ if (state == HttpClientConnectionState::Draining) {
 public namespace HttpClientIo {
     #! Default maximum connections per host (0 = unlimited)
     public const DefaultMaxConnectionsPerHost = 0;
+
+    #! The number of times a request is sent again without using up its retries after the server ended its pooled connection
+    /** An attempt that failed only because the server ended the pooled connection that it took (a GOAWAY, a closed
+        connection) does not use up the \c max_request_retries option of the connection manager; past this number of
+        such resends of one request, they count as any other, so that the attempts of a request are bounded whatever
+        the server does (qore#9143).  Only a connection that carried a request before the attempt took it can have
+        been recycled by the server: the end of a new connection counts, also when the request waited until it was
+        ready and then took it from the pool (as @ref HttpClientIo::HttpClientConnectionManager::requestAsync() does)
+
+        @since HttpClientIo 1.4
+    */
+    public const MaxRecycledResends = 8;
 
     #! Default maximum streams per connection (0 = unlimited; the server's SETTINGS_MAX_CONCURRENT_STREAMS is
     #! enforced at the C++ Socket level regardless of this value)
@@ -635,6 +655,11 @@ public namespace HttpClientIo {
 
         #! True once the request was sent again after its HTTP/3 connection closed or failed to read
         bool h3_close_retried = False;
+
+        #! The number of times the request was sent again after the server ended the established pooled connection
+        #! of an attempt, which are not counted in @ref retries, up to @ref HttpClientIo::MaxRecycledResends
+        #! (qore#9143)
+        int recycled = 0;
     }
 
     #! Unified connection info for HTTP client connections

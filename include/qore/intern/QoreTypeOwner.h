@@ -867,7 +867,7 @@ enum qore_dbg_neg_publication_e : int {
     QDNP_VETOED_PHASE1 = 3,
 };
 //! the outcome of a reference injected by qore_dbg_inject_owner_ref() (qore#8923)
-struct QoreDbgOwnerRefInjection {
+struct DLLLOCAL QoreDbgOwnerRefInjection {
     //! the phase that the reference was injected in: 0 = not injected
     int fired_phase = 0;
     //! the reference count of the declaration before the reference was taken (-1: not injected)

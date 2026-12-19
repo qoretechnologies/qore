@@ -1,0 +1,49 @@
+A dynamic: "A::memberGate:x"
+B dynamic: "A::memberGate:x"
+Deep dynamic: "A::memberGate:x"
+A literal: "A::memberGate:x"
+B literal: "A::memberGate:x"
+B typed literal: "A::memberGate:x"
+Deep literal: "A::memberGate:x"
+A self: "A::memberGate:undeclared_a"
+B self: "A::memberGate:undeclared_b"
+B declared: 1
+B methodGate: "A::methodGate:foo:[1, \"two\"]"
+B methodGate dynamic: "A::methodGate:bar:[2]"
+B methodGate self: "A::methodGate:noSuchMethod:[3]"
+Deep methodGate: "A::methodGate:baz:null"
+B write
+A::memberNotification: B.y
+Deep write
+A::memberNotification: Deep.y
+Over: "Over::memberGate:x"
+Over methodGate: "A::methodGate:m:null"
+OverChild: "Over::memberGate:x"
+Over write
+A::memberNotification: Over.y
+M12: "G1::memberGate:x"
+M12 methodGate: "G2::methodGate:m"
+M21: "G2::memberGate:x"
+MN: "G1::memberGate:x"
+PrivGate: RUNTIME-OVERLOAD-ERROR: no variant matching '::PrivGate::memberGate(string)' can be found; no variants were accessible in this execution context
+PrivSub: RUNTIME-OVERLOAD-ERROR: no variant matching '::PrivGate::memberGate(string)' can be found; no variants were accessible in this execution context
+PrivSub self: "PrivGate::memberGate:x"
+InternalGate: RUNTIME-OVERLOAD-ERROR: no variant matching '::InternalGate::memberGate(string)' can be found; no variants were accessible in this execution context
+InternalGate methodGate: RUNTIME-OVERLOAD-ERROR: no variant matching '::InternalGate::methodGate(string)' can be found; no variants were accessible in this execution context
+InternalGate self: "InternalGate::memberGate:x"
+InternalSub: INVALID-MEMBER: 'x' is not a registered member of class 'InternalSub'
+InternalSub self: INVALID-MEMBER: 'x' is not a registered member of class 'InternalSub'
+InternalSub methodGate: METHOD-DOES-NOT-EXIST: no method InternalSub::m() has been defined and no pseudo-method <object>::m() is available (class lang: Qore)
+InternalOverGate: RUNTIME-OVERLOAD-ERROR: no variant matching '::InternalOverGate::memberGate(string)' can be found; no variants were accessible in this execution context
+InternalOverSub: "G1::memberGate:x"
+EdgeB: "G1::memberGate:x"
+EdgeC: INVALID-MEMBER: 'x' is not a registered member of class 'EdgeC'
+FinalSub: "FinalGate::memberGate:x"
+literal read in a subclass: parsed
+self read in a subclass: parsed
+literal read through private:internal gate: PARSE-EXCEPTION: illegal access to unknown member 'x' in class 'C' which has a public member list (or inherited public member list)
+final gate replaced: PARSE-EXCEPTION: C::memberGate() cannot be declared, as it would replace the final P::memberGate() method that class 'C' inherits
+final methodGate replaced: PARSE-EXCEPTION: C::methodGate() cannot be declared, as it would replace the final P::methodGate() method that class 'C' inherits
+private:internal final gate replaced: parsed
+final gate: parsed
+@override gate: PARSE-EXCEPTION: memberGate() methods cannot be declared @override

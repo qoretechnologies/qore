@@ -138,10 +138,23 @@ public class GrpcProtocolAdapter {
             }
         }
 
+        bool restricted = ConnectHandler::methodIsRestricted(method_info);
+        # the response of a method of restricted code is sent through the socket of the request, which starts or
+        # sends no response while the server has a response filter: the call is refused then with an error response,
+        # which the filter sees (qore#9253)
+        if (restricted && ConnectHandler::restrictResponseSends(s, cx)) {
+            return <HttpResponseInfo>{
+                "code": 503,
+                "body": "the server has a response filter, which a gRPC call of a method of restricted code cannot "
+                    "pass",
+                "hdr": {"Content-Type": "text/plain"},
+            };
+        }
+
         # Extract metadata: restricted code gets it without the credentials of the request (qore#7303)
         hash<auto> metadata();
         map metadata{$1.key} = $1.value,
-            http_get_fields(ConnectHandler::methodIsRestricted(method_info)
+            http_get_fields(restricted
                 ? AbstractStreamRequest::filterRequest(cx, hdr, filter_options ?? <HttpRequestFilterOptions>{}).hdr
                 : hdr).pairIterator(),
             $1.key !~ /^:/ && $1.key != "content-type" && $1.key != "te"

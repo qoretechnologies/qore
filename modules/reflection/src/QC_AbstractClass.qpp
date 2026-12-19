@@ -672,13 +672,13 @@ binary AbstractClass::getHash() [flags=RET_VALUE_ONLY] {
     return c->cls->getBinaryHash();
 }
 
-//! returns @ref True if the class implements a "memberGate" method
+//! returns @ref True if the class implements or inherits a "memberGate" method
 /** @par Example:
     @code{.py}
 bool b = cls.hasMemberGate();
     @endcode
 
-    @return @ref True if the class implements a "memberGate" method
+    @return @ref True if the class implements or inherits a "memberGate" method
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
 */
@@ -693,13 +693,13 @@ bool AbstractClass::hasMemberGate() [flags=RET_VALUE_ONLY] {
     return c->cls->hasMemberGate();
 }
 
-//! returns @ref True if the class implements a "methodGate" method
+//! returns @ref True if the class implements or inherits a "methodGate" method
 /** @par Example:
     @code{.py}
 bool b = cls.hasMethodGate();
     @endcode
 
-    @return @ref True if the class implements a "methodGate" method
+    @return @ref True if the class implements or inherits a "methodGate" method
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
 */
@@ -714,13 +714,13 @@ bool AbstractClass::hasMethodGate() [flags=RET_VALUE_ONLY] {
     return c->cls->hasMethodGate();
 }
 
-//! returns @ref True if the class implements a "memberNotification" method
+//! returns @ref True if the class implements or inherits a "memberNotification" method
 /** @par Example:
     @code{.py}
 bool b = cls.hasMemberNotification();
     @endcode
 
-    @return @ref True if the class implements a "memberNotification" method
+    @return @ref True if the class implements or inherits a "memberNotification" method
 
     @throw PROGRAM-ERROR thrown if the @ref Qore::Program "Program" object holding the class has been destroyed
 */
