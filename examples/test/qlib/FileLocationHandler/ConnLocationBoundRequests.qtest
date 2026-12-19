@@ -13,6 +13,7 @@
 %requires RestClient
 %requires HttpServer
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 
 %exec-class ConnLocationBoundRequestsTest
 
@@ -24,6 +25,9 @@ class RecordingHandler inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        if (!TestConnectionCount::ownsClient(cx."peer-info", cx."socket-info")) {
+            return AbstractHttpRequestHandler::makeResponse({}, 404, binary());
+        }
         m.lock();
         on_exit m.unlock();
         push requests, {

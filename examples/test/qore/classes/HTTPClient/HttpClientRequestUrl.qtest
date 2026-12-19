@@ -30,6 +30,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires QUnit
+%requires ../../../TestConnectionCount.qm
 %requires ../../../TestSocketDir.qm
 %requires Util
 %requires Mime
@@ -98,6 +99,10 @@ class UrlPeer inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        # The private Unix-domain socket has no TCP port to reuse.
+        if (cx."peer-info".port && !TestConnectionCount::ownsClient(cx."peer-info", cx."socket-info")) {
+            return AbstractHttpRequestHandler::makeResponse({}, 404, binary());
+        }
         *hash<auto> route;
         {
             AutoLock al(m);

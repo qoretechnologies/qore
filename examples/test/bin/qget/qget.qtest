@@ -173,10 +173,9 @@ public class QgetTest inherits QUnit::Test {
     }
 
     ftpDownload() {
-        FtpServer ftp(0, m_options.verbose, "127.0.0.1");
-        on_exit ftp.shutdown();
-
         TmpDir tmp("qget-test-");
+        FtpServer ftp(0, m_options.verbose, "127.0.0.1", tmp.path + "/.ftp-pid");
+        on_exit ftp.shutdown();
         hash<auto> result = runQget(tmp.path, sprintf("ftp://127.0.0.1:%d/text", ftp.getPort()));
         assertEq(0, result.rc, result.err);
         # the test FTP server sends 9200 bytes for any file name
@@ -497,7 +496,8 @@ public *hash<auto> sub get_mod_connections() {
 
     #! runs qget in the given directory and returns the exit code, stdout, and stderr
     private hash<auto> runQget(string dir, string args, *string extra_env) {
-        string cmd = sprintf("cd %s && %s", shellQuote(dir), getQgetCommand(dir, args, extra_env));
+        string prefix = args.startsWith("ftp://") ? "echo $$ > .ftp-pid && exec " : "";
+        string cmd = sprintf("cd %s && %s%s", shellQuote(dir), prefix, getQgetCommand(dir, args, extra_env));
         int rc = system(cmd);
         string out = ReadOnlyFile::readTextFile(dir + "/.stdout");
         # qget's messages, without the module loader's warnings about the environment (see LoaderWarnings)

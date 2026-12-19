@@ -247,6 +247,18 @@ public namespace TestConnectionCount {
         return acceptVerified(listener, NOTHING, t);
     }
 
+    #! Drain unrelated pending connections before a negative assertion on a loopback listener.
+    public bool sub hasOwnPending(Socket listener) {
+        while (listener.isDataAvailable(0)) {
+            *Socket accepted = listener.accept(0);
+            if (accepted && !rejectForeign(accepted)) {
+                accepted.close();
+                return True;
+            }
+        }
+        return False;
+    }
+
     Socket sub acceptVerified(Socket listener, *string expected, timeout t) {
         date deadline = microseconds(clock_get_monotonic_us()) + t;
         while (True) {
@@ -328,9 +340,12 @@ public namespace TestConnectionCount {
         return filterOwnIds(active_ids, own_id).size();
     }
 
-    #! Returns the IPv4 endpoint as printed by Linux in /proc/net/tcp
+    #! Returns the loopback endpoint as printed by Linux in /proc/net/tcp
     string sub procEndpoint(hash<auto> info) {
         # On the supported x86_64 and arm64 Linux hosts the address is little-endian.
+        if (info.address == "::1") {
+            return sprintf("00000000000000000000000001000000:%04X", info.port);
+        }
         list<string> a = info.address.split(".");
         if (a.size() != 4) {
             throw "TEST-ACCEPT-ERROR", "expected an IPv4 loopback socket";
@@ -338,15 +353,14 @@ public namespace TestConnectionCount {
         return sprintf("%02X%02X%02X%02X:%04X", int(a[3]), int(a[2]), int(a[1]), int(a[0]), info.port);
     }
 
-    #! Closes and rejects an accepted IPv4 TCP socket unless this process owns the client end
+    #! Closes and rejects a loopback socket unless the specified process owns the client end
     /** For loopback fixtures whose HTTP client hides its socket and which must identify the peer before
         reading any data (even before TLS). Use acceptMatching() when the client socket is available.
         Check the reverse 4-tuple: the server end alone always belongs to this process. The client must
         stay open through accept. A client closed earlier cannot be attributed and is rejected as well.
-        Use IPv4 on all platforms: Linux checks /proc/self/net/tcp only. Although lsof can also list IPv6
-        on macOS, the fixtures do not rely on that.
+        Supports IPv4 and the IPv6 loopback address. By default the client is in this process.
     */
-    public bool sub rejectForeign(Socket accepted) {
+    public bool sub rejectForeign(Socket accepted, *int client_pid) {
         hash<auto> peer;
         hash<auto> local;
         try {
@@ -358,7 +372,7 @@ public namespace TestConnectionCount {
             return True;
         }
         try {
-            if (ownsClient(peer, local)) {
+            if (ownsClient(peer, local, client_pid)) {
                 return False;
             }
         } catch (hash<ExceptionInfo> ex) {
@@ -372,15 +386,17 @@ public namespace TestConnectionCount {
         return True;
     }
 
-    bool sub ownsClient(hash<auto> peer, hash<auto> local) {
+    #! Check the reverse TCP connection of a live request or accepted socket, including a named child client.
+    public bool sub ownsClient(hash<auto> peer, hash<auto> local, *int client_pid) {
+        int pid = client_pid ?? getpid();
         if (PlatformOS == "Linux") {
-            string table = ReadOnlyFile::readTextFile("/proc/self/net/tcp");
+            string table = ReadOnlyFile::readTextFile(peer.address == "::1" ? "/proc/self/net/tcp6" : "/proc/self/net/tcp");
             int pos = table.find(procEndpoint(peer) + " " + procEndpoint(local) + " ");
             if (pos >= 0) {
                 # Starting at local_address: remote, state, queues, timer, retries, uid, timeout, inode.
                 list<string> fields = (map $1, table.substr(pos, table.find("\n", pos) - pos).split(" "), $1 !== "");
                 string target = "socket:[" + fields[8] + "]";
-                foreach string fd in (glob("/proc/self/fd/*") ?? ()) {
+                foreach string fd in (glob(sprintf("/proc/%d/fd/*", pid)) ?? ()) {
                     try {
                         if (readlink(fd) == target) {
                             return True;
@@ -392,7 +408,7 @@ public namespace TestConnectionCount {
             }
         } else {
             int rc;
-            string out = backquote(sprintf("lsof -nP -a -p %d -iTCP:%d -Fn 2>/dev/null", getpid(), local.port), \rc);
+            string out = backquote(sprintf("lsof -nP -a -p %d -iTCP:%d -Fn 2>/dev/null", pid, local.port), \rc);
             if (rc != 0 && rc != 1) {
                 throw "TEST-ACCEPT-ERROR", sprintf("lsof failed with status %d", rc);
             }

@@ -3,11 +3,13 @@
 # test-timeout: 30
 %modern
 
+%requires ../../../TestConnectionCount.qm
 %include ../FtpServer.qc
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires Util
 %requires QUnit
+%requires ../../../TestInterpreter.qm
 %requires FsUtil
 
 %exec-class FtpClientStreamCallbackTest
@@ -60,6 +62,13 @@ class FtpClientStreamCallbackTest inherits QUnit::Test {
         string address = "127.0.0.1";
         FtpServer server(0, 0, address);
         on_exit server.shutdown();
+
+        # A foreign process reaching this port must not receive a greeting or consume a session.
+        string interpreter = replace(TestInterpreter::qore_interpreter(), "'", "'\\''");
+        int rc = system(sprintf("'%s' -e 'Socket s(); s.connect(\"127.0.0.1:%d\", 5s); "
+            + "try { s.recv(1, 5s); exit(1); } catch (hash<ExceptionInfo> ex) { "
+            + "if (ex.err != \"SOCKET-CLOSED\") { rethrow; } }'", interpreter, server.getPort()));
+        assertEq(0, rc, "foreign peer receives EOF");
 
         FtpClient client();
         client.setURL(sprintf("ftp://%s:%d/sample", address, server.getPort()));

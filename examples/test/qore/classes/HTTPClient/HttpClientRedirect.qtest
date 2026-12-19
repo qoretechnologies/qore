@@ -33,6 +33,7 @@
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
 %requires ../../../TestConnectionCount.qm
 %requires QUnit
+%requires ../../../TestInterpreter.qm
 %requires ../../../TestSocketDir.qm
 %requires Util
 %requires Mime
@@ -133,6 +134,10 @@ class RedirectPeer inherits AbstractHttpRequestHandler {
     }
 
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        # Only the test process can add to the history or release a blocked request (#9513).
+        if (!TestConnectionCount::ownsClient(cx."peer-info", cx."socket-info")) {
+            return makeResponse({}, 404, binary());
+        }
         *hash<auto> route;
         {
             AutoLock al(m);
@@ -339,6 +344,7 @@ public class HttpClientRedirectTest inherits QUnit::Test {
     }
 
     constructor() : Test("HTTPClient redirect test", "1.0") {
+        addTestCase("a foreign request does not enter the redirect history", \foreignRequestTest());
         addTestCase("supplied reproducers", \reproducerTest());
         addTestCase("Location reference forms", \locationFormTest());
         addTestCase("same-URL fragment redirect", \fragmentLoopTest());
@@ -374,6 +380,19 @@ public class HttpClientRedirectTest inherits QUnit::Test {
         url_b = sprintf("http://127.0.0.1:%d", port_b);
 
         set_return_value(main());
+    }
+
+    foreignRequestTest() {
+        peer_a.clear();
+        string interpreter = replace(TestInterpreter::qore_interpreter(), "'", "'\\''");
+        int rc = system(sprintf("'%s' -e 'HTTPClient c({\"url\": \"%s\", \"error_passthru\": True}); "
+            + "c.get(\"/foreign\");'", interpreter, url_a));
+        assertEq(0, rc);
+        assertEq((), peer_a.getRequests());
+        HTTPClient own({"url": url_a});
+        own.get("/own");
+        assertEq(("/own",), (map $1.target, peer_a.getRequests()));
+        peer_a.clear();
     }
 
     reproducerTest() {

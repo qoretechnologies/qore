@@ -7,6 +7,7 @@
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires FsUtil
 %requires Mime
@@ -58,6 +59,7 @@ class MockTransformHandler inherits AbstractHttpRequestHandler {
     }
 
     private {
+        *string child_pid_file;
         #! What the mock answers
         string mode = "sync";
         #! The requests received
@@ -105,7 +107,16 @@ class MockTransformHandler inherits AbstractHttpRequestHandler {
         release.push(True);
     }
 
+    constructor(*string pid_file) {
+        child_pid_file = pid_file;
+    }
+
     hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        *int pid = child_pid_file && is_file(child_pid_file)
+            ? trim(ReadOnlyFile::readTextFile(child_pid_file)).toInt() : NOTHING;
+        if (!TestConnectionCount::ownsClient(cx."peer-info", cx."socket-info", pid)) {
+            return AbstractHttpRequestHandler::makeResponse({}, 404, binary());
+        }
         string m;
         int n;
         {
@@ -308,7 +319,7 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
     }
 
     constructor() : QUnit::Test("UnstructuredExtract", "1.0", \ARGV) {
-        handler = new MockTransformHandler();
+        handler = new MockTransformHandler(tmp.path + "/example.pid");
         server = new HttpServer(<HttpServerOptionInfo>{"logger": new Logger("transform-mock",
             LoggerLevel::getLevelInfo())});
         server.setDefaultHandler("transform", handler);
@@ -1088,7 +1099,10 @@ string sub lent(AbstractDataProvider dp, hash<auto> req) {
         if (ENV.QORE_MODULE_DIR) {
             module_dir += ":" + ENV.QORE_MODULE_DIR;
         }
-        string cmd = sprintf("QORE_MODULE_DIR=%s %s %s", shellQuote(module_dir),
+        # exec keeps the published shell PID for the client process.
+        string pid_file = tmp.path + "/example.pid";
+        on_exit unlink(pid_file);
+        string cmd = sprintf("echo $$ > %s && QORE_MODULE_DIR=%s exec %s %s", shellQuote(pid_file), shellQuote(module_dir),
             shellQuote(TestInterpreter::qore_interpreter()), shellQuote(root + "/examples/unstructured-extract.qr"));
         foreach string arg in (args) {
             cmd += " " + shellQuote(arg);

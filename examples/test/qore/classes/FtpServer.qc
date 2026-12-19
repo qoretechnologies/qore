@@ -99,6 +99,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
 
     private {
         Socket s();
+        *string client_pid_file;
         Counter cnt();
         bool quit;
         int verbose;
@@ -147,7 +148,8 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         return ex.arg == ECONNRESET || ex.arg == ECONNABORTED || ex.arg == EPIPE;
     }
 
-    constructor(int port, int verbose = 0, string address = "localhost") {
+    constructor(int port, int verbose = 0, string address = "localhost", *string pid_file) {
+        client_pid_file = pid_file;
         self.verbose = verbose;
         s.bindINET(address, port.toString(), True);
         if (s.listen()) {
@@ -258,12 +260,24 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
         cnt.waitForZero();
     }
 
+    # qget runs in its own process. Both control and passive data sockets must belong to the same test.
+    private bool foreignPeer(Socket ns) {
+        if (client_pid_file) {
+            if (!is_file(client_pid_file)) {
+                ns.close();
+                return True;
+            }
+            return TestConnectionCount::rejectForeign(ns, ReadOnlyFile::readTextFile(client_pid_file).toInt());
+        }
+        return TestConnectionCount::rejectForeign(ns);
+    }
+
     private listener() {
         on_exit cnt.dec();
 
         while (!quit) {
             *Socket ns = s.accept(PollInterval);
-            if (ns) {
+            if (ns && !foreignPeer(ns)) {
                 cnt.inc();
                 background connectionThread(ns);
             }
@@ -948,7 +962,7 @@ I45SPdad6fpziP1EtT5rfrC0ZH7cMU8edg==
 
         while (!dataquit) {
             *Socket ns = data.accept(PollInterval);
-            if (ns) {
+            if (ns && !foreignPeer(ns)) {
                 if (secure_data) {
                     # PROT P was negotiated: the client upgrades the data connection as soon as it
                     # connects, so the server has to meet it there or both sides wait for each other
