@@ -65,6 +65,8 @@ public class OutputFormatEnforcer inherits AbstractGuardrailRule {
     */
     constructor(string severity = GS_HIGH, *hash<auto> params)
             : AbstractGuardrailRule(severity) {
+        # an unknown parameter or value is an error, as it would leave the rule checking less than configured
+        checkParams(params, getConfigSchema());
         max_length = params.max_length ?? 0;
         min_length = params.min_length ?? 0;
         forbidden_patterns = params.forbidden_patterns ?? ();

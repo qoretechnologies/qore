@@ -154,14 +154,19 @@ public class PiiDetector inherits AbstractGuardrailRule {
     /** @param severity violation severity level
         @param params optional parameters:
             - \c action (string): "block", "redact", or "warn" (default "block")
-            - \c types (list<string>): PII types to detect (default all built-in types)
+            - \c types (list<string>): PII types to detect (default all built-in types); each is a built-in type or
+              the name of a custom pattern; the custom patterns are always enabled
             - \c custom_patterns (list<hash>): custom patterns, each with:
               - \c name (string): unique PII type name
               - \c pattern (string): regex pattern
               - \c validator (code): optional \c code<bool(string)> post-match validator
+
+        @throw GUARDRAIL-CONFIG-ERROR an unknown parameter, action or PII type
     */
     constructor(string severity = GS_CRITICAL, *hash<auto> params)
             : AbstractGuardrailRule(severity) {
+        # an unknown parameter or value is an error, as it would leave the rule checking less than configured
+        checkParams(params, getConfigSchema());
         action = params.action ?? ACTION_BLOCK;
         if (action != ACTION_BLOCK && action != ACTION_REDACT && action != ACTION_WARN) {
             throw "GUARDRAIL-CONFIG-ERROR",
@@ -181,16 +186,23 @@ public class PiiDetector inherits AbstractGuardrailRule {
 
         # Register custom patterns and add them to enabled_types
         custom_patterns = params.custom_patterns ?? ();
+        hash<string, bool> custom_types;
         foreach hash<auto> cp in (custom_patterns) {
-            enabled_types{cp.name} = True;
+            custom_types{cp.name} = True;
         }
 
         if (params.types) {
-            enabled_types = {};
+            # a type name that is not known would disable the detection that it was meant to enable
             foreach string t in (params.types) {
-                enabled_types{t} = True;
+                if (!enabled_types{t} && !custom_types{t}) {
+                    throw "GUARDRAIL-CONFIG-ERROR", sprintf("pii rule: unknown PII type %y in parameter \"types\"; "
+                        "expected one of: %s, or the name of a custom pattern", t, (keys enabled_types).join(", "));
+                }
             }
+            enabled_types = map {$1: True}, params.types;
         }
+        # the custom patterns are always enabled, also when "types" narrows the built-in types
+        enabled_types += custom_types;
     }
 
     string getRuleName() {

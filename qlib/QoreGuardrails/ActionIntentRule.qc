@@ -98,6 +98,8 @@ public class ActionIntentRule inherits AbstractGuardrailRule {
     */
     constructor(string severity = QoreGuardrails::GS_HIGH, *hash<auto> params,
             *hash<auto> llm_config) : AbstractGuardrailRule(severity) {
+        # an unknown parameter or value is an error, as it would leave the rule checking less than configured
+        checkParams(params, getConfigSchema());
         string cr = QoreLlmUtils::ActionIntentClassifier::IntentConfirmationRequired;
         block_intents = params.block_intents ?? (cr,);
         if (llm_config) {

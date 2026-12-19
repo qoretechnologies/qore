@@ -92,6 +92,8 @@ public class PromptInjectionDetector inherits AbstractGuardrailRule {
     */
     constructor(string severity = GS_CRITICAL, *hash<auto> params,
             *hash<auto> llm_config) : AbstractGuardrailRule(severity) {
+        # an unknown parameter or value is an error, as it would leave the rule checking less than configured
+        checkParams(params, getConfigSchema());
         pattern_threshold = params.pattern_threshold ?? 0.5;
         if (llm_config) {
             llm = new QoreLlmUtils::LlmBackend(

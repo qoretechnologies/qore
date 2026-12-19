@@ -84,6 +84,9 @@ public class QoreGuardrailsTest inherits QUnit::Test {
         addTestCase("GuardrailEngine - unknown rule type", \engineUnknownRuleTest());
         addTestCase("GuardrailEngine - unknown severity or direction", \engineUnknownSeverityDirectionTest());
         addTestCase("GuardrailEngine - every severity and direction", \engineValidSeverityDirectionTest());
+        addTestCase("GuardrailEngine - unknown rule parameter or value", \engineUnknownParamTest());
+        addTestCase("GuardrailEngine - every documented parameter value", \engineValidParamTest());
+        addTestCase("PiiDetector - custom patterns stay enabled with types", \piiCustomPatternsWithTypesTest());
         addTestCase("GuardrailEngine - all pass", \engineAllPassTest());
 
         # Rule-type registry (1.1)
@@ -964,6 +967,128 @@ public class QoreGuardrailsTest inherits QUnit::Test {
     }
 
     #! every valid severity and direction is accepted, and the direction decides when the rule runs
+    #! a misspelled parameter or value is an error, as the rule would otherwise check less than configured
+    engineUnknownParamTest() {
+        # an unknown toxicity mode left the rule with no classifier, passing every input
+        assertThrows("GUARDRAIL-CONFIG-ERROR", "toxicity rule: parameter \"mode\" has unknown value \"LLM\"",
+            sub () {
+                new GuardrailEngine((
+                    <GuardrailRuleConfig>{"type": "toxicity", "params": {"mode": "LLM"}},
+                ));
+            }
+        );
+        assertThrows("GUARDRAIL-CONFIG-ERROR", "unknown value \"onxx\"",
+            sub () {
+                new GuardrailEngine((
+                    <GuardrailRuleConfig>{"type": "toxicity", "params": {"mode": "onxx"}},
+                ));
+            }
+        );
+        # the case matters, as the rule compares the values
+        assertThrows("GUARDRAIL-CONFIG-ERROR", "unknown value \"Both\"",
+            sub () {
+                new ToxicityDetector(GS_HIGH, {"mode": "Both"});
+            }
+        );
+        # an unknown PII type disabled the detection that it was meant to enable
+        assertThrows("GUARDRAIL-CONFIG-ERROR", "pii rule: unknown PII type \"emial\"",
+            sub () {
+                new GuardrailEngine((
+                    <GuardrailRuleConfig>{"type": "pii", "params": {"types": ("emial",)}},
+                ));
+            }
+        );
+        assertThrows("GUARDRAIL-CONFIG-ERROR", "unknown PII type \"Email\"",
+            sub () {
+                new PiiDetector(GS_HIGH, {"types": ("phone", "Email")});
+            }
+        );
+        # an unknown intent never blocked
+        assertThrows("GUARDRAIL-CONFIG-ERROR",
+            "action_intent rule: parameter \"block_intents\" has unknown value \"confirmation_required\"",
+            sub () {
+                new ActionIntentRule(GS_HIGH, {"block_intents": ("confirmation_required",)});
+            }
+        );
+        assertThrows("GUARDRAIL-CONFIG-ERROR", "parameter \"action\" has unknown value \"Redact\"",
+            sub () {
+                new PiiDetector(GS_HIGH, {"action": "Redact"});
+            }
+        );
+        # an unknown parameter was ignored: a misspelled max_length enforced nothing
+        assertThrows("GUARDRAIL-CONFIG-ERROR", "output_format rule: unknown parameter \"max_lenght\"",
+            sub () {
+                new GuardrailEngine((
+                    <GuardrailRuleConfig>{"type": "output_format", "params": {"max_lenght": 10}},
+                ));
+            }
+        );
+        assertThrows("GUARDRAIL-CONFIG-ERROR", "hallucination rule: unknown parameter \"min_grounding\"",
+            sub () {
+                new HallucinationDetector(GS_HIGH, {"min_grounding": 0.9});
+            }
+        );
+        assertThrows("GUARDRAIL-CONFIG-ERROR", "unknown parameter \"Mode\"",
+            sub () {
+                new ToxicityDetector(GS_HIGH, {"Mode": "llm"});
+            }
+        );
+    }
+
+    #! every documented parameter and value is accepted
+    engineValidParamTest() {
+        foreach string mode in ("onnx", "llm", "both") {
+            ToxicityDetector rule(GS_HIGH, {"mode": mode, "onnx_threshold": 0.5, "llm_threshold": 0.5,
+                "model_path": "model.onnx", "tokenizer_config": {}});
+            assertEq("toxicity", rule.getRuleName(), mode);
+        }
+        foreach string action in ("block", "redact", "warn") {
+            PiiDetector rule(GS_HIGH, {"action": action, "types": ("email", "phone", "ssn", "credit_card", "iban",
+                "phone_intl", "uk_nin")});
+            # every action reports the email
+            assertEq(1, rule.evaluate("mail me: someone@example.com").violations.size(), action);
+        }
+        list<string> intents = (
+            QoreLlmUtils::ActionIntentClassifier::IntentReadOnly,
+            QoreLlmUtils::ActionIntentClassifier::IntentActionRequested,
+            QoreLlmUtils::ActionIntentClassifier::IntentConfirmationRequired,
+        );
+        ActionIntentRule air(GS_HIGH, {"block_intents": intents});
+        assertEq("action_intent", air.getRuleName());
+        # the parameters accepted outside the schemas: an alias and the parts of a policy
+        GuardrailEngine engine((
+            <GuardrailRuleConfig>{"type": "grounding", "params": {"sources_ctx_key": "docs"}},
+            <GuardrailRuleConfig>{"type": "task_policy", "params": {"allowed_tasks": ("support",),
+                "examples": ("how do I reset my password?",), "allow_smalltalk": False,
+                "description": "a support assistant"}},
+            <GuardrailRuleConfig>{"type": "output_format", "params": {"max_length": 10, "min_length": 1,
+                "required_patterns": (), "forbidden_patterns": ()}},
+        ));
+        assertEq(3, engine.getRuleCount());
+    }
+
+    #! the custom patterns stay enabled when types narrows the built-in types, as documented
+    piiCustomPatternsWithTypesTest() {
+        PiiDetector rule(GS_HIGH, {
+            "types": ("email",),
+            "custom_patterns": (
+                {"name": "emp_id", "pattern": "EMP-\\d{6}"},
+            ),
+        });
+        assertFalse(rule.evaluate("my id is EMP-123456").passed, "custom pattern");
+        assertFalse(rule.evaluate("mail me: someone@example.com").passed, "enabled type");
+        assertTrue(rule.evaluate("call me at 555-123-4567").passed, "type not enabled");
+        # a custom pattern name is a valid type
+        PiiDetector custom(GS_HIGH, {
+            "types": ("emp_id",),
+            "custom_patterns": (
+                {"name": "emp_id", "pattern": "EMP-\\d{6}"},
+            ),
+        });
+        assertFalse(custom.evaluate("my id is EMP-123456").passed, "custom pattern as a type");
+        assertTrue(custom.evaluate("mail me: someone@example.com").passed, "built-in type not enabled");
+    }
+
     engineValidSeverityDirectionTest() {
         assertEq((GS_WARNING, GS_HIGH, GS_CRITICAL), GuardrailSeverities);
         assertEq((GD_INPUT, GD_OUTPUT, GD_BOTH), GuardrailDirections);

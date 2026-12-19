@@ -59,6 +59,8 @@ public class TaskPolicyRule inherits AbstractGuardrailRule {
     */
     constructor(string severity = GS_HIGH, *hash<auto> params,
             *hash<auto> llm_config) : AbstractGuardrailRule(severity) {
+        # an unknown parameter or value is an error, as it would leave the rule checking less than configured
+        checkParams(params, getConfigSchema(), ("examples", "allow_smalltalk", "description"));
         hash<auto> p = params ?? {};
         min_confidence = p.min_confidence ?? 0.65;
         fail_uncertain = p.fail_uncertain ?? True;

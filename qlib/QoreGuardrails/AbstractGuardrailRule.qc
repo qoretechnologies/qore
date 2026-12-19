@@ -280,6 +280,49 @@ public class AbstractGuardrailRule {
         return {};
     }
 
+    #! Checks the parameters of a rule against its schema
+    /** A rule calls it in its constructor, as a parameter that it does not know, or a value that it does not know,
+        would otherwise be ignored and leave the rule checking less than its configuration says
+
+        @param params the parameters of the rule
+        @param schema the schema of the parameters (the rule's \c getConfigSchema())
+        @param other_keys the parameters that the rule also accepts outside its schema (ex: an alias)
+
+        A parameter with allowed values in the schema must have one of them, unless the schema lets a value be added
+        (\c allowed_values_creatable; for a list, \c element_allowed_values_creatable); for a list, each element must
+        have one of them; values are compared exactly (case-sensitively)
+
+        @throw GUARDRAIL-CONFIG-ERROR a parameter is not in the schema or in \a other_keys, or it has a value that is not
+        one of its allowed values
+    */
+    private checkParams(*hash<auto> params, hash<string, hash<DataProviderOptionInfo>> schema,
+            *softlist<string> other_keys) {
+        foreach hash<auto> i in (params.pairIterator()) {
+            *hash<DataProviderOptionInfo> info = schema{i.key};
+            if (!info) {
+                if (inlist(i.key, other_keys)) {
+                    continue;
+                }
+                throw "GUARDRAIL-CONFIG-ERROR", sprintf("%s rule: unknown parameter %y; expected: %s", getRuleName(),
+                    i.key, (keys schema + (other_keys ?? ())).join(", "));
+            }
+            if (!info.allowed_values || !exists i.value) {
+                continue;
+            }
+            bool is_list = i.value.typeCode() == NT_LIST;
+            if (is_list ? info.element_allowed_values_creatable : info.allowed_values_creatable) {
+                continue;
+            }
+            list<auto> allowed = map $1.value, info.allowed_values;
+            foreach auto value in (is_list ? i.value : (i.value,)) {
+                if (!inlist_hard(value, allowed)) {
+                    throw "GUARDRAIL-CONFIG-ERROR", sprintf("%s rule: parameter %y has unknown value %y; expected: %s",
+                        getRuleName(), i.key, value, allowed.join(", "));
+                }
+            }
+        }
+    }
+
     #! Creates a passing result
     hash<GuardrailResult> makePassResult() {
         return <GuardrailResult>{

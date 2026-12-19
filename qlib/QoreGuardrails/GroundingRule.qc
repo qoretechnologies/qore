@@ -61,6 +61,8 @@ public class GroundingRule inherits AbstractGuardrailRule {
     */
     constructor(string severity = GS_HIGH, *hash<auto> params,
             *hash<auto> llm_config) : AbstractGuardrailRule(severity) {
+        # an unknown parameter or value is an error, as it would leave the rule checking less than configured
+        checkParams(params, getConfigSchema(), "sources_ctx_key");
         hash<auto> p = params ?? {};
         sources_ctx_key = p.sources_key ?? p.sources_ctx_key ?? "sources";
         require_sources = p.require_sources ?? False;

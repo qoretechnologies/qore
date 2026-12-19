@@ -81,7 +81,9 @@ public class GuardrailEngine {
               (can be overridden per-rule)
             - \c llm_config (hash): LlmBackendConfig for LLM-based rules
 
-        @throw GUARDRAIL-CONFIG-ERROR if a rule type, severity or direction is unknown
+        @throw GUARDRAIL-CONFIG-ERROR if a rule type, severity or direction is unknown, or a rule parameter or a value
+        of a parameter with allowed values (ex: the \c mode of a \c toxicity rule, the \c types of a \c pii rule) is
+        unknown
     */
     constructor(list<hash<GuardrailRuleConfig>> rule_configs,
             *hash<auto> global_options) {

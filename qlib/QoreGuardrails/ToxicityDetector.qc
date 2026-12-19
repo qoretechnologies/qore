@@ -76,6 +76,8 @@ public class ToxicityDetector inherits AbstractGuardrailRule {
     */
     constructor(string severity = GS_CRITICAL, *hash<auto> params,
             *hash<auto> llm_config) : AbstractGuardrailRule(severity) {
+        # an unknown parameter or value is an error, as it would leave the rule checking less than configured
+        checkParams(params, getConfigSchema());
         mode = params.mode ?? "both";
         onnx_threshold = params.onnx_threshold ?? 0.7;
         llm_threshold = params.llm_threshold ?? 0.7;
