@@ -213,18 +213,19 @@ for a deferred initialization of trusted code: the publication decides with the 
     registered, on the registrar's thread (`runInitNow()`: detached for a governed registrar, which is then admitted
     by the governed rules), and a restricted registrar is refused by the value-aware check before anything runs;
   - so every stored registration has `governed: False`, and `initPending()` runs only the governed ones
-    (`RunGoverned`) on the own thread of a reader that `needsTrustedRunner()` selects: none; the trusted ones go to a
-    catalog worker (`runOnWorker()`), a thread that no sandbox governs, where they are admitted as trusted code and
-    what they create has the provenance of trusted code.  `needsTrustedRunner()` selects a reader that a sandbox
-    governs (`isGoverned()`), one that is restricted or acts for restricted code
-    (`SandboxManager::createsSharedObjects()` is False), and one whose calling code is restricted from any functional
-    domain (`SandboxManager::isCallerRestricted(-1)`), as a reader with restricting parse options (such as
-    `PO_NO_TERMINAL_IO`) and no sandbox is: `createsSharedObjects()` is True for such a reader, but on its own thread
-    the objects that the registration created would record the reader's restrictions (their creation origin), their
-    publication would be refused, and the app would fail for every caller.
-    `SandboxManager::isCallChainFreeOfRestrictedCode()` does not serve: it is False also for trusted code on a thread
-    whose origin no host attestation captured, and in a module's initialization, so trusted readers there would be
-    sent to the worker, and refused in a module load;
+    (`RunGoverned`) on the own thread of a reader that may not publish what it builds (`initPending()` with
+    `mayPublishBuiltValue()`, which is `DataProviderSandboxState::mayPublishShared()`, qore#8804): none; the trusted
+    ones go to a catalog worker (`runOnWorker()`), a thread that no sandbox governs, where they are admitted as trusted
+    code and what they create has the provenance of trusted code.  A reader may not publish what it builds when a
+    sandbox governs it (`SandboxManager::isSandboxed()`), when it may not change a process-wide registry
+    (`DataProviderSandboxState::mayRegisterShared()`, `SandboxManager::isProcessWideRegistrationAllowedFor()`: also a
+    restricted reader, and one that acts for restricted code), and when its creations record restrictions of any
+    functional domain (`SandboxManager::recordsCreationProvenance()`), as those of a reader with restricting parse
+    options (such as `PO_NO_TERMINAL_IO`) and no sandbox do: on its own thread the objects that the registration
+    created would record the reader's restrictions (their creation origin), their publication would be refused, and
+    the app would fail for every caller.  `SandboxManager::isCallChainFreeOfRestrictedCode()` does not serve: it is
+    False also for trusted code on a thread whose origin no host attestation captured, and in a module's
+    initialization, so trusted readers there would be sent to the worker, and refused in a module load;
   - the reader waits for the worker's job (`runOnWorker()`); a reader that is loading a module cannot wait (the module
     cannot be loaded by another thread meanwhile) and is refused with `DATA-PROVIDER-LAZY-INIT-ERROR`, and the
     registration stays pending for the next reader;
