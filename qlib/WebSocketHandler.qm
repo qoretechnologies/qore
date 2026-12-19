@@ -25,7 +25,7 @@
 # minimum Qore version
 %requires qore >= 1.10
 
-%requires HttpServerUtil >= 1.9
+%requires HttpServerUtil >= 1.11
 %requires WebSocketUtil >= 1.6
 %requires Util
 %requires AsyncSocketIo
@@ -38,7 +38,7 @@
 module WebSocketHandler {
     # the module arms heartbeat and idle timers for its own streams (see design/user-functional-domains.md)
     domains = "THREAD_CONTROL";
-    version = "2.9";
+    version = "2.10";
     desc = "User module for providing WebSocket server services";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -139,6 +139,11 @@ printf("HTTP/3 WebSocket server listening on port 8443\n");
 */
 /** @page websockethandler_relnotes WebSocketHandler Release History
 
+
+    @section websockethandler_v2_10 Version 2.10
+    - the owner ID of the handler for async I/O is @ref Qore::get_object_unique_hash() "get_object_unique_hash()" of the
+      handler: a subclass that declares \c uniqueHash() cannot change which connections the server cancels at stop
+      (<a href="https://github.com/qoretechnologies/qore/issues/9099">issue 9099</a>)
 
     @section websockethandler_v2_9 Version 2.9
     - the wait of @ref WebSocketHandler::waitForConnectionsClosed() is bounded once, on the monotonic clock, for all
@@ -788,7 +793,7 @@ public class WebSocketConnection {
 
     #! Returns the owner ID for async I/O operations
     string getOwnerId() {
-        return self.uniqueHash();
+        return get_object_unique_hash(self);
     }
 
     #! Sets the listener ID for this connection

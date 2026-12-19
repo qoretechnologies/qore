@@ -22,6 +22,7 @@
 %requires ../../TestCertificates.qm
 %requires ../../ServiceTlsTestPki.qm
 
+%requires ../../TestConnectionCount.qm
 %include ../../qore/classes/TestConnectProxy.qc
 
 %exec-class SslPinnedCertSharedTest

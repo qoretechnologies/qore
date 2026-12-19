@@ -4414,6 +4414,9 @@ nothing Socket::bindINET(*string bind_address, *softstring service, softbool reu
     The new Socket object returned will have the same character encoding as the current object. Once a new connection
     has been accepted, call Socket::getPeerInfo() to get information about the remote socket.
 
+    A queued connection that failed before it was accepted (its peer reset it, for example, so that \c accept() fails
+    with \c ECONNABORTED or \c EPROTO) raises no exception: the method waits for the next connection instead.
+
     @par Example:
     @code{.py} Socket new_socket = sock.accept(); @endcode
 
@@ -4433,6 +4436,10 @@ Socket Socket::accept() {
 /** If any errors occur, an exception is thrown.
 
     The new Socket object returned will have the same character encoding as the current object. Once a new connection has been accepted, call Socket::getPeerInfo() to get information about the remote socket.
+
+    A queued connection that failed before it was accepted (its peer reset it, for example, so that \c accept() fails
+    with \c ECONNABORTED or \c EPROTO) raises no exception: the method waits for the next connection instead, within
+    the same timeout.
 
     @par Example:
     @code{.py} *Socket new_socket = sock.accept(30s); @endcode

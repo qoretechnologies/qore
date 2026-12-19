@@ -250,6 +250,7 @@ module.exports = grammar({
         '%allow-statement-no-effect',
         '%broken-auto-cast',
         '%broken-cast',
+        '%broken-gate-inheritance',
         '%broken-int-assignments',
         '%broken-list-parsing',
         '%broken-list-range',

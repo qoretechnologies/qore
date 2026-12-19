@@ -55,6 +55,12 @@ public class AbstractSqlUtilBase inherits Qore::Serializable {
         # is unknown, which getDatasource() needs to refuse the connection to restricted code that was only lent the
         # object (qore#8977); it is never taken from serialized data: the code that deserializes an object owns it
         transient *int ds_owner = SandboxManager::getCallerProgramId();
+
+        # the ID of the Program whose code created the object, or nothing if it is unknown: it decides whether the
+        # object was lent to the code that serializes it (qore#9385); unlike ds_owner, which the library hands on to
+        # the objects that it creates for an object, it is set only here and in deserializeMembers(), as the code that
+        # deserializes an object creates it (never from the data: see TransientMembers), and nothing can change it
+        transient *int ds_creator = SandboxManager::getCallerProgramId();
     }
 
     # assigs the object's members after deserialization
@@ -81,14 +87,21 @@ public class AbstractSqlUtilBase inherits Qore::Serializable {
         # the code that deserializes the object owns it, as it owns an object that it creates: the datasource that the
         # data describes is chosen under its own policy (sqlutil_get_ds())
         ds_owner = SandboxManager::getCallerProgramId();
+        ds_creator = ds_owner;
 
-        self += members;
+        # the transient and internal members are the deserializing code's own, never the data's: data that code
+        # crafted could otherwise name another creator and so make its own object look lent (qore#9385)
+        self += members - TransientMembers;
     }
+
+    #! The members that deserializeMembers() assigns itself and never takes from serialized data
+    const TransientMembers = ("ds", "l", "driver_option_keys", "ds_owner", "ds_creator");
 
     # serializes the object's data to a hash
     private:internal hash<auto> serializeMembers(hash<auto> members) {
         return members + {
-            "ds": sqlutil_ds(ds),
+            # the creator decides whether the host's serializer applies for a restricted caller (qore#9385)
+            "ds": sqlutil_ds(ds, ds_creator),
         };
     }
 

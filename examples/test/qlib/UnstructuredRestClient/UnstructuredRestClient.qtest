@@ -1,11 +1,13 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof before handling client connections
 
 # Copyright (C) 2026 Qore Technologies, s.r.o.
 
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires FsUtil
 %requires QUnit
@@ -58,7 +60,7 @@ class CaptureServer {
     }
 
     #! Binds an ephemeral port and starts serving a single request in the background
-    constructor(string response_body = "[]", string status_line = "200 OK", string bind_host = "localhost") {
+    constructor(string response_body = "[]", string status_line = "200 OK", string bind_host = "127.0.0.1") {
         self.response_body = response_body;
         self.status_line = status_line;
         self.bind_host = bind_host;
@@ -87,10 +89,10 @@ class CaptureServer {
             }
             stopping = True;
         }
+        Socket wake();
+        on_exit wake.close();
         try {
-            Socket wake();
             wake.connect(bind_host + ":" + port, 5s);
-            wake.close();
         } catch () {
         }
         done.waitForZero();
@@ -106,7 +108,7 @@ class CaptureServer {
         try {
             # NOTE bounded, so that a test whose client call throws before connecting cannot
             # leave this thread blocked forever and hang the whole test run
-            *Socket conn = sock.accept(30s);
+            *Socket conn = TestConnectionCount::acceptOwn(sock, 30s);
             bool is_stopping;
             {
                 AutoLock al(stop_lock);
@@ -273,6 +275,9 @@ class ProxyRecorder {
                 if (stopping || !c) {
                     return;
                 }
+            }
+            if (TestConnectionCount::rejectForeign(c)) {
+                continue;
             }
             try {
                 hash<auto> h = c.readHTTPHeader(30s);

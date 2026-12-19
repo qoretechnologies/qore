@@ -2936,17 +2936,31 @@ bool qore_program_private_base::libraryMayDefine(const char* name) const {
     return ns && qore_ns_private::getConstantList(ns).inList(name);
 }
 
+// true if the creator is the code of a user module, or a Program that such code created (qore#8703)
+static bool qore_program_created_by_module_code(const qore_program_private* cp) {
+    return cp->isModuleCreated() || cp->module_program.load(std::memory_order_acquire)
+        || cp->pwo.parse_options.load().hasAny(QoreParseOptions(PO_IN_MODULE));
+}
+
 void qore_program_private_base::setCreatorChain(const QoreProgram& creator) {
     assert(creator_ids.empty());
     // the creator chain: the creator first, then the Programs that created it
     creator_ids.reserve(creator.priv->creator_ids.size() + 1);
     creator_ids.push_back(creator.priv->getProgramId());
     creator_ids.insert(creator_ids.end(), creator.priv->creator_ids.begin(), creator.priv->creator_ids.end());
+    // a Program that the code of a user module creates, or that a Program of such code creates, is kept by the module
+    // for all of its callers (qore#8703)
+    module_created = qore_program_created_by_module_code(creator.priv);
 }
 
 void qore_program_private_base::addCreatorChain(const QoreProgram& creator) {
     // the chain of the parent is set when the child is created
     assert(!creator_ids.empty());
+    // a child of a Program that module code made with ProgramControl::createEvalProgram() is kept by the module as well
+    // (the parent, whose chain was set, is not the module's)
+    if (!module_created && qore_program_created_by_module_code(creator.priv)) {
+        module_created = true;
+    }
     qore_program_id_t creator_id = creator.priv->getProgramId();
     if (!isCreatedBy(creator_id)) {
         creator_ids.push_back(creator_id);
@@ -7186,6 +7200,7 @@ void qore_program_private_base::describeParseOptions(const QoreParseOptions& po,
         {nullptr, PO_BROKEN_LIST_RANGE, "%broken-list-range"},
         {&QoreParseOptions::BROKEN_SOFT_TYPES, 0, "%broken-soft-types"},
         {&QoreParseOptions::BROKEN_AUTO_CAST, 0, "%broken-auto-cast"},
+        {&QoreParseOptions::BROKEN_GATE_INHERITANCE, 0, "%broken-gate-inheritance"},
         {&QoreParseOptions::NO_STRING_INDEX_CHAR, 0, "%no-string-index-char"},
         {&QoreParseOptions::NO_SUMMARIZE, 0, "%no-summarize"},
         {&QoreParseOptions::STREAMING_ANY, 0, "%streaming-any"},

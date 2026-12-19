@@ -5449,8 +5449,13 @@ void QoreString::concatUTF8FromUnicode(unsigned code) {
 }
 
 unsigned int QoreString::getUnicodePointFromUTF8(qore_offset_t offset) const {
-    // get length in chars (source may be a view)
-    bool invalid;
+    // A negative offset clamps to the first character. There is none to decode in an empty string.
+    if (!priv->len) {
+        return 0;
+    }
+
+    // Start with a clear error flag before the length and byte offset lookups.
+    bool invalid = false;
     const char* b = priv->effective_buf();
     size_t clen = priv->getLengthFrom(b, 0, invalid);
     if (invalid)

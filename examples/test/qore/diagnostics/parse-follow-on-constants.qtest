@@ -1,0 +1,172 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+const hash<string, string> Operators = {
+    "&": "6 & 3", "|": "6 | 3", "^": "6 ^ 3", "~": "~4",
+    "==": "6 == 6", "<": "3 < 6", "<=": "3 <= 3", ">": "6 > 3", ">=": "6 >= 6",
+    "[]": "L[1]", "[..]": "L[1..2]",
+};
+
+%exec-class ParseFollowOnConstantsTest
+
+#! An error in one part of a parse does not make the class constants of the rest report errors of their own
+/** The operators that look up a plugin operation during parse initialization (the bitwise and comparison operators and
+    the square brackets) failed when the exception sink of the parse already held an exception, however unrelated, so
+    that a constant that used one of them was left unevaluated, with no type, and every use of it reported a false type
+    error (qore#9455)
+*/
+public class ParseFollowOnConstantsTest inherits QUnit::Test {
+    public {
+        #! the program text that every case has in common
+        const Header = "%new-style\n%require-types\n%strict-args\n";
+
+        #! a class with a real error: a list<softint> is not a softlist<string>
+        const BadClass = "class A {\n    f(softlist<string> ids, code c, ...) {}\n    callIt() {\n"
+            "        list<softint> l = (1, 2);\n        f(l, sub () {});\n    }\n}\n";
+
+        #! a second class with another real error, independent of the first
+        const OtherBadClass = "class C {\n    int get() {\n        string s = 1.5;\n        return 1;\n    }\n}\n";
+
+        #! a valid class whose constants use the operators that look up a plugin operation
+        const GoodClass = "class B {\n    private {\n"
+            "        const WarningMask = WARN_ALL & ~WARN_DUPLICATE_LOCAL_VARS;\n"
+            "        int warning_mask = WarningMask;\n"
+            "        const And = 6 & 3;\n        int and_value = And;\n"
+            "        const Or = 6 | 3;\n        int or_value = Or;\n"
+            "        const Xor = 6 ^ 3;\n        int xor_value = Xor;\n"
+            "        const Not = ~4;\n        int not_value = Not;\n"
+            "        const Eq = 6 == 6;\n        bool eq_value = Eq;\n"
+            "        const Lt = 3 < 6;\n        bool lt_value = Lt;\n"
+            "        const Le = 3 <= 3;\n        bool le_value = Le;\n"
+            "        const Gt = 6 > 3;\n        bool gt_value = Gt;\n"
+            "        const Ge = 6 >= 6;\n        bool ge_value = Ge;\n"
+            "        const L = (10, 20, 30);\n        const Elem = L[1];\n        int elem_value = Elem;\n"
+            "        const Range = L[1..2];\n        list<int> range_value = Range;\n"
+            "        const hash<string, int> MAP = {\"x\": WARN_ALL & ~WARN_DUPLICATE_LOCAL_VARS};\n"
+            "    }\n"
+            "    int get(string key) { return MAP{key}; }\n"
+            "    list<int> values() { return (warning_mask, and_value, or_value, xor_value, not_value, elem_value,\n"
+            "        range_value[0], range_value[1], range_value.size()); }\n"
+            "}\n";
+    }
+
+    constructor() : QUnit::Test("ParseFollowOnConstantsTest", "1.0") {
+        addTestCase("a real error alone", \realErrorAlone());
+        addTestCase("a valid control", \validControl());
+        addTestCase("an error before the constants", \errorBefore());
+        addTestCase("an error after the constants", \errorAfter());
+        foreach hash<auto> i in (Operators.pairIterator()) {
+            string op = i.key;
+            string expr = i.value;
+            addTestCase("operator " + op + " alone", sub () { operatorAlone(op, expr); });
+        }
+        addTestCase("independent real errors are all kept", \independentErrors());
+        addTestCase("a constant used by an error site", \errorUsesConstant());
+        addTestCase("a failed parse does not affect another Program", \separateParses());
+        set_return_value(main());
+    }
+
+    #! returns "ERR:text" for each exception of the parse, in order, or an empty list when it parses
+    private list<string> parseErrors(string src) {
+        list<string> errors = ();
+        Program p(PO_NEW_STYLE);
+        try {
+            p.parse(src, "follow-on");
+        } catch (hash<ExceptionInfo> ex) {
+            *hash<ExceptionInfo> e = ex;
+            while (e) {
+                errors += sprintf("%s:%d:%s", e.err, e.line, e.desc.split("\n")[0]);
+                e = e.next;
+            }
+        }
+        return errors;
+    }
+
+    realErrorAlone() {
+        list<string> errors = parseErrors(Header + BadClass);
+        assertEq(1, errors.size(), errors.join("; "));
+        assertRegex("^PARSE-TYPE-ERROR:", errors[0]);
+        assertRegex("argument 'ids' to 'A::f", errors[0]);
+    }
+
+    validControl() {
+        assertEq((), parseErrors(Header + GoodClass));
+        # the values of the constants are right
+        Program p(PO_NEW_STYLE);
+        p.parse(Header + GoodClass + "\nlist<int> sub values() { return new B().values(); }\n"
+            "int sub m(string k) { return new B().get(k); }\n", "control");
+        assertEq((WARN_ALL & ~WARN_DUPLICATE_LOCAL_VARS, 2, 7, 5, ~4, 20, 20, 30, 2), p.callFunction("values"));
+        assertEq(WARN_ALL & ~WARN_DUPLICATE_LOCAL_VARS, p.callFunction("m", "x"));
+    }
+
+    errorBefore() {
+        list<string> errors = parseErrors(Header + BadClass + GoodClass);
+        assertEq(1, errors.size(), errors.join("; "));
+        assertRegex("argument 'ids' to 'A::f", errors[0]);
+    }
+
+    errorAfter() {
+        list<string> errors = parseErrors(Header + GoodClass + BadClass);
+        assertEq(1, errors.size(), errors.join("; "));
+        assertRegex("argument 'ids' to 'A::f", errors[0]);
+    }
+
+    operatorAlone(string op, string expr) {
+        # one operator that looks up a plugin operation, alone in a class with a constant that a member uses, after
+        # the real error: the constant has its type and the only error is the real one
+        string type = op =~ /^(==|<|<=|>|>=)$/ ? "bool" : (op == "[..]" ? "list<int>" : "int");
+        string cls = sprintf("class E {\n    private {\n        const L = (10, 20, 30);\n"
+            "        const K = %s;\n        %s m = K;\n    }\n}\n", expr, type);
+        list<string> errors = parseErrors(Header + BadClass + cls);
+        assertEq(1, errors.size(), op + ": " + errors.join("; "));
+        assertRegex("argument 'ids' to 'A::f", errors[0], op);
+        # the same class alone parses
+        assertEq((), parseErrors(Header + cls), op);
+    }
+
+    independentErrors() {
+        # both real errors are reported, whatever their order, and nothing else
+        foreach string src in (Header + BadClass + OtherBadClass + GoodClass,
+                Header + OtherBadClass + GoodClass + BadClass) {
+            list<string> errors = parseErrors(src);
+            assertEq(2, errors.size(), errors.join("; "));
+            assertEq(1, (select errors, $1 =~ /argument 'ids' to 'A::f/).size(), errors.join("; "));
+            # the other real error is the one of class C, not a substitute for it
+            assertEq(1, (select errors, $1 =~ /^PARSE-TYPE-ERROR:\d+:lvalue for assignment operator '=' expects type 'string', but right-hand side is type 'float'$/).size(),
+                errors.join("; "));
+            assertEq(0, (select errors, $1 =~ /type 'nothing'/).size(), errors.join("; "));
+        }
+    }
+
+    errorUsesConstant() {
+        # a real error in a member initializer that uses a constant is kept, and is the only one
+        string src = Header + "class D {\n    private {\n        const Mask = 6 & 3;\n"
+            "        string s = Mask;\n    }\n}\n" + BadClass;
+        list<string> errors = parseErrors(src);
+        assertEq(2, errors.size(), errors.join("; "));
+        assertEq(1, (select errors, $1 =~ /private member 's' returns type 'int', but the member was declared as type 'string'/).size(),
+            errors.join("; "));
+        assertEq(1, (select errors, $1 =~ /argument 'ids'/).size(), errors.join("; "));
+        assertEq(0, (select errors, $1 =~ /type 'nothing'/).size(), errors.join("; "));
+    }
+
+    separateParses() {
+        # the failure of one Program does not affect the valid parse of another
+        Program p(PO_NEW_STYLE);
+        try {
+            p.parse(Header + BadClass, "first");
+            assertTrue(False, "the first parse failed");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("PARSE-TYPE-ERROR", ex.err);
+        }
+        Program q(PO_NEW_STYLE);
+        q.parse(Header + GoodClass + "\nlist<int> sub values() { return new B().values(); }\n", "second");
+        assertEq(9, q.callFunction("values").size());
+    }
+}

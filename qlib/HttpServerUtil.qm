@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.10";
+    version = "1.11";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -492,6 +492,14 @@ class MyHandler inherits AbstractHttpRequestHandler {
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
+
+    @section httputil1_11 HttpServerUtil 1.11
+    - the handler tables of the server modules (the persistent-thread handlers, the handler thread contexts and the
+      saved handler data) are keyed by @ref Qore::get_object_unique_hash() "get_object_unique_hash()", and the
+      modules name a handler's class with @ref Qore::get_class_name() "get_class_name()" and look for its methods with
+      @ref Qore::has_callable_method() "has_callable_method()": a handler class that declares \c uniqueHash(),
+      \c className() or \c hasCallableMethod() cannot change them (<a
+      href="https://github.com/qoretechnologies/qore/issues/9099">issue 9099</a>)
 
     @section httputil1_10 HttpServerUtil 1.10
     - added @ref HttpServer::AbstractHttpRequestHandler::serverAuthenticating()
@@ -3830,7 +3838,7 @@ auto sub http_get_excerpt(auto v, reference<int> budget, int max_string, int max
         case NT_BINARY:
             return v.size() > LoggerUtil::MaxSummaryLogStringSize ? sprintf("binary data (%d bytes)", v.size()) : v;
         case NT_OBJECT:
-            return sprintf("%s object", v.className());
+            return sprintf("%s object", get_class_name(v));
         case NT_HASH: {
             hash<auto> rv = {};
             int count = 0;
@@ -4258,7 +4266,7 @@ auto sub http_mask_value_intern(auto value, int depth, HttpUrlKeyKind url, bool 
         }
         case NT_OBJECT: {
             # an object is described by its class, as its members can hold credentials
-            return sprintf("<masked: object of class %s>", value.className());
+            return sprintf("<masked: object of class %s>", get_class_name(value));
         }
     }
     return value;
@@ -4987,7 +4995,7 @@ public class AbstractAuthenticator {
     */
     *hash<HttpResponseInfo> authenticateRequest(HttpListenerInterface listener, hash<auto> hdr,
             reference<hash<auto>> cx) {
-        #printf("HTTP DEBUG %s::authenticateRequest() called\n", self.className());
+        #printf("HTTP DEBUG %s::authenticateRequest() called\n", get_class_name(self));
         if (!requiresAuthentication()) {
             return;
         }
@@ -5413,7 +5421,7 @@ class HttpRawRequestScope {
         if (!s) {
             return False;
         }
-        string cls = s.className();
+        string cls = get_class_name(s);
         if (ServerViewClasses{cls}) {
             return True;
         }
@@ -6354,7 +6362,7 @@ public class AbstractStreamRequest {
         if (restricted && raw_args) {
             throw "HTTP-SERVER-ERROR", sprintf("a stream request of class %y of a restricted Program cannot be given "
                 "the raw request: the request handler must filter the request for it (see "
-                "AbstractHttpRequestHandler::setFilterRequests() and setHostsCode())", self.className());
+                "AbstractHttpRequestHandler::setFilterRequests() and setHostsCode())", get_class_name(self));
         }
         # the trailer fields are filtered when the request is filtered for the code that serves it, with the
         # credential fields that the trusted options of the dispatched handler keep (setRequestCredentialHeaders()),
@@ -7716,7 +7724,7 @@ private logChunk(bool send, int size) {
     private hash<auto> getResponseHeaderMessageImpl() {
         return <HttpResponseInfo>{
             "code": 501,
-            "body": sprintf("default handler (%s) has no implementation", self.className()),
+            "body": sprintf("default handler (%s) has no implementation", get_class_name(self)),
             "close": True,
         };
     }
@@ -8294,12 +8302,12 @@ class PersistentThreadHandlers {
 
     #! adds a handler
     add(AbstractHttpRequestHandler handler) {
-        handlers{handler.uniqueHash()} = handler;
+        handlers{get_object_unique_hash(handler)} = handler;
     }
 
     #! removes a handler; returns @ref True if no handler is left
     bool del(AbstractHttpRequestHandler handler) {
-        remove handlers{handler.uniqueHash()};
+        remove handlers{get_object_unique_hash(handler)};
         return handlers.empty();
     }
 
@@ -9982,7 +9990,7 @@ logDebug("args: %s", getMaskedArgsLogString(cx, args));
     union<hash<auto>, data> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
         return <HttpResponseInfo>{
             "code": 501,
-            "body": sprintf("default handler (%s) has no implementation", self.className()),
+            "body": sprintf("default handler (%s) has no implementation", get_class_name(self)),
             "close": True,
         };
     }
@@ -12084,7 +12092,7 @@ public final class HttpWebSocketPollOperationHandle {
 
     #! Ends the connection at once, if the poll operation supports it
     nothing forceClose() {
-        if (op.hasCallableMethod("forceClose")) {
+        if (has_callable_method(op, "forceClose")) {
             call_object_method(op, "forceClose");
         }
     }

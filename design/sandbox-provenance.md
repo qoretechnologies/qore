@@ -616,3 +616,53 @@ leaves, the inline IR closure and method calls) decline while the thread has a r
 Not covered: builtin (trusted) code that runs on an object with another tenant's provenance, which is data that the
 caller should not hold (see the tenant isolation issues, qore#6751); code that a build registers to run after it
 returns (a signal handler, an at-exit callback), which runs without the build's context.
+
+## A Program that module code created answers for its caller (qore#8703)
+
+A `Program` that the code of a user module creates (`new Program`, or a child created from such a Program) does not
+inherit `PO_IN_MODULE` (qore#7067), so the module's privileges do not follow it, but the module keeps it for all of its
+callers: its objects, closures and destructors run for whoever uses them. `qore_program_private_base::module_created`
+marks it, set while the Program is made, by `setCreatorChain()` or, for a child that `ProgramControl::createEvalProgram()` makes,
+`addCreatorChain()` (the creator is a module Program, has the flag itself, or
+runs with `PO_IN_MODULE`), before the Program is shared.
+
+The lent-Program record (`QoreLentProgramInfoHelper`, qore#7678: `{target, borrower}` on `ThreadData::lent_program_info`)
+is what makes the Program's code answer as the borrower for the external-information functions. `Program::callFunction()`
+and the call references push it already; the other ways into the Program's code (a method or closure of an object it
+created, a destructor, a returned value used later) do not go through them, so the record is pushed where the calls of
+the code of such a Program switch to it, `ProgramThreadCountContextHelper::setOtherProgram()`, through `qore_push_lent_program_record()`
+(the code `QoreLentProgramInfoHelper::init()` ran: the fast exit, the may-read check, the own-temp-directory check and the
+borrower resolution, failing closed on `std::bad_alloc`). It is decided in the caller's context, before the switch, only
+when `module_created` is set, a restriction has ever been seen in the process and the innermost record does not name the
+target; it is removed with the context (`EXIT_LENT_RECORD` in `finishExitWork()`, which the constructor's throw path runs
+too). A call within a Program never reaches the switch, so the call and map paths read nothing new.
+
+Limits: the other switches (`QoreProgramContextHelper`, the commit and parse helpers, `ProgramRuntimeParseContextHelper`)
+do not push the record, so the top-level code and the initializers that a commit of such a Program runs are the module's
+own code; an innermost record that already names the Program is kept as it is (the inner call of a nested call of the
+same Program does not decide the borrower again, which keeps the restriction, as the outer record is the restricted
+caller's). A child that module code makes with `ProgramControl::createEvalProgram()` of a host Program is marked too
+(`addCreatorChain()`).
+
+Known limit: a module Program that C++ code of a binary module creates with no Program on the stack has no creator to
+read the flag from and is not marked.
+
+Test: `examples/test/qore/security/module-created-program-lent.qtest` (every execution mode and the IR tier).
+
+### The own sandbox of such a Program adds to the caller's (qore#8703)
+
+`visit_thread_sandbox_stack()` walks the Programs on the thread's stack from the innermost outwards and ends at a
+Program with a non-additive SandboxManager of its own (`try_pgm()`), because that manager governs the code of the
+Program alone. A `module_created` Program is the module's, kept for every caller; its manager is not the sandbox of the
+caller that uses it, so it does not end the walk: it adds to the sandbox of a restricted caller further out (the stricter
+policy wins), and a call that the caller's own file or network policy refuses is refused when the module-created
+Program's code makes it, whatever its own manager allows. It is not a capability grant either: a caller that is not
+restricted gets only what the manager allows, as before. The walk of a Program that the host created and that has a
+manager of its own is unchanged (its manager governs alone).
+The rule covers the Programs that the framework recognizes as module-created (the known limit above: a Program that C++
+code of a binary module creates with no Program on the stack is not, and its own manager still governs alone).
+
+Test: `examples/test/qore/security/module-created-program-policy.qtest` (method, closure and destructor, file and
+network policy, every execution mode and the IR tier; the controls are an unrestricted caller, the restricted caller's
+own direct call and the calls after the restricted ones).
+

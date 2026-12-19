@@ -163,6 +163,10 @@ public class HttpClientStreamHandle {
 
         #! True if this stream's connection was reused from the pool (not freshly created)
         bool connection_reused = False;
+        #! True if the connection was ready when the stream took it from the pool (qore#9143)
+        bool connection_ready = False;
+        #! True if the connection carried a request before this stream took it from the pool (qore#9143)
+        bool connection_served = False;
 
         #! The maximum size of a response body that is returned whole, after decoding; <= 0 means no limit
         int max_response_body_size = 0;
@@ -193,6 +197,10 @@ public class HttpClientStreamHandle {
         #! The test hook that a request calls right before it submits its request on its ready connection (see
         #! dbgSetBeforeSubmitHook(); qore#9137): not readable by subclasses
         static *code<nothing(HttpClientConnection)> dbg_before_submit_hook;
+
+        #! The test hook that a request calls right before it checks whether its connection is ready (see
+        #! dbgSetBeforeReadyCheckHook(); qore#9143): not readable by subclasses
+        static *code<nothing(HttpClientConnection)> dbg_before_ready_check_hook;
     }
 
     #! Creates a new stream handle
@@ -356,7 +364,10 @@ public class HttpClientStreamHandle {
         \c HTTPCLIENT-TIMEOUT for every protocol (#6427), and @ref requestDeadlineExpired() returns @ref True if the
         wait was bounded by the request's deadline.
 
-        @param waited_ms how long the readiness wait lasted, in milliseconds, for the error
+        @param timeout_ms the time limit of the readiness wait, in milliseconds
+        @param wait_start the start of the wait on the monotonic clock (see
+        @ref Qore::clock_get_monotonic_us() "clock_get_monotonic_us()"), for the time waited that the error gives
+        (qore#9143)
 
         @throw HTTPCLIENT-CANCELLED the stream was cancelled while it waited (see @ref cancel())
         @throw HTTPCLIENT-CONNECT-ERROR the connection failed with a transport-level
@@ -367,9 +378,12 @@ public class HttpClientStreamHandle {
         @throw FILESYSTEM-ACCESS-DENIED the @ref sandboxing "sandbox" denies the file of a UNIX domain socket
 
         @throw HTTPCLIENT-TIMEOUT no transport error was recorded; the readiness wait genuinely timed out; the
-        description names the target and the time waited, and the argument has \c host, \c port and \c timeout_ms
+        description names the target and the time waited, and the argument has \c host, \c port, \c timeout_ms and
+        \c waited_ms
     */
-    private throwConnectWaitExpired(int waited_ms) {
+    private throwConnectWaitExpired(int timeout_ms, int wait_start) {
+        # rounded up to milliseconds, as the limit of the wait is
+        int waited_ms = (clock_get_monotonic_us() - wait_start + 999) / 1000;
         *hash<auto> err = conn.getPollOperation().getError();
         bool reserved;
         bool cancelled;
@@ -394,7 +408,7 @@ public class HttpClientStreamHandle {
         if (ready_wait_deadline_bound) {
             request_deadline_expired = True;
         }
-        hash<auto> h = getConnectWaitTimeout(waited_ms);
+        hash<auto> h = getConnectWaitTimeout(timeout_ms, waited_ms);
         throw "HTTPCLIENT-TIMEOUT", h.desc, h.arg;
     }
 
@@ -403,11 +417,17 @@ public class HttpClientStreamHandle {
         and \c timeout_ms; the connection manager gives the same timeout for an attempt whose connection error the
         time of the request ended (qore#7475)
 
-        @param waited_ms the time waited for the connection, in milliseconds
+        @param timeout_ms the time limit of the wait for the connection, in milliseconds
+        @param waited_ms the time waited for the connection, in milliseconds, if known; if not, \a timeout_ms, the
+        time of a wait that its limit ended (qore#9143)
 
-        @return a hash with \c desc (the description) and \c arg (the argument)
+        @return a hash with \c desc (the description) and \c arg (the argument), which has \c host, \c port,
+        \c timeout_ms and \c waited_ms
     */
-    hash<auto> getConnectWaitTimeout(int waited_ms) {
+    hash<auto> getConnectWaitTimeout(int timeout_ms, *int waited_ms) {
+        if (!exists waited_ms) {
+            waited_ms = timeout_ms;
+        }
         hash<HttpClientConnectionInfo> info = conn.getConnectionInfo();
         # a UNIX domain socket has no port
         string target = info.port ? sprintf("%s:%d", info.host, info.port) : info.host;
@@ -417,7 +437,8 @@ public class HttpClientStreamHandle {
             "arg": {
                 "host": info.host,
                 "port": info.port,
-                "timeout_ms": waited_ms,
+                "timeout_ms": timeout_ms,
+                "waited_ms": waited_ms,
             },
         };
     }
@@ -668,6 +689,44 @@ public class HttpClientStreamHandle {
         return connection_reused;
     }
 
+    #! Marks that this stream's connection carried a request before the stream took it from the pool
+    /** Set by @ref HttpClientConnectionManager::acquireStream() (see @ref HttpClientConnection::hasCarriedRequest()):
+        only such a connection can have been recycled by the server (qore#9143)
+
+        @since HttpClientIo 1.4
+    */
+    markConnectionServed() {
+        connection_served = True;
+    }
+
+    #! Returns True if this stream's connection carried a request before the stream took it from the pool
+    /** @see @ref markConnectionServed()
+
+        @since HttpClientIo 1.4
+    */
+    bool wasConnectionServed() {
+        return connection_served;
+    }
+
+    #! Marks that this stream's connection was ready when the stream took it from the pool
+    /** Set by @ref HttpClientConnectionManager::acquireStream(): the connection has shown that its protocol works,
+        and an error of the stream is not a failure of the protocol (qore#9143)
+
+        @since HttpClientIo 1.4
+    */
+    markConnectionReady() {
+        connection_ready = True;
+    }
+
+    #! Returns True if this stream's connection was ready when the stream took it from the pool
+    /** @see @ref markConnectionReady()
+
+        @since HttpClientIo 1.4
+    */
+    bool wasConnectionReady() {
+        return connection_ready;
+    }
+
     #! Records the stream ID of a request just submitted on this stream
     /** @ref cancel() can run in another thread while the request is submitted; it finds no stream ID then, so it
         only marks the stream cancelled and leaves the request to the submitting thread.  The stream ID is therefore
@@ -695,6 +754,8 @@ public class HttpClientStreamHandle {
                 conn.releaseStreamReservation();
             }
         }
+        # the connection carried a request, also one that was cancelled while it was submitted (qore#9143)
+        conn.markRequestCarried();
         # the request is on a connection that is established (qore#7274); the callback runs outside the lock
         if (cb && !cancelled) {
             try {
@@ -846,7 +907,7 @@ public class HttpClientStreamHandle {
         Returns if the connection can still take requests; the caller then rethrows the original exception.
 
         @param ex the exception that the submission raised; its code and description are given in the argument
-        of the \c HTTPCLIENT-NOT-READY exception
+        of the \c HTTPCLIENT-NOT-READY exception (see @ref getNotReadyArg())
 
         @throw HTTPCLIENT-NOT-READY the connection takes no request
     */
@@ -856,7 +917,36 @@ public class HttpClientStreamHandle {
             return;
         }
         throw "HTTPCLIENT-NOT-READY", sprintf("the connection refused the request: %s: %s", ex.err, ex.desc),
-            {"err": ex.err, "desc": ex.desc};
+            getNotReadyArg(ex);
+    }
+
+    #! Returns the argument of an \c HTTPCLIENT-NOT-READY exception of this stream
+    /** The argument gives:
+        - \c connection_ended: @ref True if the connection was ready when this stream took it from the pool and
+          takes no request any more (it is draining after a GOAWAY, it is closed, or its I/O failed); @ref False if it
+          is busy or still connecting
+        - \c connection_reused: @ref True if the connection had been used before this stream took it (see
+          @ref wasConnectionReused())
+        - \c connection_served: @ref True if the connection carried a request before this stream took it (see
+          @ref wasConnectionServed()); only such a connection can have been recycled by the server
+        - \c err and \c desc: the code and description of the exception that the submission raised, if any
+
+        A caller that acquires a connection again for the request bounds these attempts when the connection ended
+        (qore#9143); see @ref HttpClientIo::MaxRecycledResends
+
+        @param ex the exception that the submission raised, if any
+    */
+    private hash<auto> getNotReadyArg(*hash<ExceptionInfo> ex) {
+        hash<auto> rv = {};
+        rv.connection_ended = connection_ready
+            && (conn.getConnectionState() != HttpClientConnectionState::Ready || conn.getPollOperation().hasError());
+        rv.connection_reused = wasConnectionReused();
+        rv.connection_served = connection_served;
+        if (ex) {
+            rv.err = ex.err;
+            rv.desc = ex.desc;
+        }
+        return rv;
     }
 
     #! Sets trailers that end the request body of a streaming-send request
@@ -927,8 +1017,9 @@ public class HttpClientStreamHandle {
         }
         if (!conn.isReady()) {
             timeout ready_wait = getReadyWait();
+            int wait_start = clock_get_monotonic_us();
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
-                throwConnectWaitExpired(ready_wait);
+                throwConnectWaitExpired(ready_wait, wait_start);
             }
         }
         AutoLock al(lock);
@@ -1361,6 +1452,15 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         # the submission ends with this call, whatever its result (see cancel())
         on_exit endSubmission();
 
+        # test hook (a debug build of the library only; see dbgSetBeforeReadyCheckHook())
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_before_ready_check_hook) {
+            try {
+                dbg_before_ready_check_hook(conn);
+            } catch (hash<ExceptionInfo> ex) {
+                log(LoggerLevel::ERROR, "the before-ready-check test hook raised an exception: %s",
+                    get_exception_string(ex));
+            }
+        }
         # Wait for connection to become ready
         if (!conn.isReady()) {
             log(LoggerLevel::DEBUG, "request waits for its connection: %s %s",
@@ -1383,12 +1483,13 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
                 ? (end_time - clock_get_monotonic_us() + 999) / 1000
                 : connect_timeout * 2;
             ready_wait_deadline_bound = deadline_bound;
+            int wait_start = clock_get_monotonic_us();
             # a connection error ends the wait with an exception; the stream can be used again (see endSubmission()),
             # and its reservation stays with it
             if (remaining_ms <= 0 || !conn.waitForReady(timeout_ms: remaining_ms)) {
                 # the stream can be used again; its reservation is released, and the connection keeps connecting for
                 # other waiters (#6429, #6430)
-                throwConnectWaitExpired(remaining_ms > 0 ? remaining_ms : 0);
+                throwConnectWaitExpired(remaining_ms > 0 ? remaining_ms : 0, wait_start);
             }
 
             # Check stream state — cancel may have fired during connection wait; without a wait, a cancel made from
@@ -1659,8 +1760,9 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         # mask its diagnosable error with a generic timeout.
         if (!conn.isReady()) {
             timeout ready_wait = getReadyWait();
+            int wait_start = clock_get_monotonic_us();
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
-                throwConnectWaitExpired(ready_wait);
+                throwConnectWaitExpired(ready_wait, wait_start);
             }
         }
 
@@ -1675,6 +1777,10 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
 
         log(LoggerLevel::DEBUG, "submitting async request: %s %s", method, http_client_diagnostic_target(path));
 
+        # test hook (a debug build of the library only; see dbgSetBeforeSubmitHook())
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_before_submit_hook) {
+            callBeforeSubmitHook();
+        }
         hash<auto> result;
         bool cancelled;
         try {
@@ -1711,7 +1817,7 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         @throw HTTPCLIENT-REQUEST-HEADER-ERROR a header field is refused (see @ref httpclientio_request_headers)
         @throw HTTPCLIENT-NOT-READY the connection is not ready, or it refused the request because it takes no
         request any more (for example after the server's GOAWAY); nothing was sent, and the caller acquires
-        another connection
+        another connection; the argument says whether the connection ended (see @ref getNotReadyArg())
     */
     hash<auto> submitAsyncWithNotifier(string method, string path, *hash<auto> headers,
             *data body, EventNotifier notifier) {
@@ -1736,7 +1842,8 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
             releaseReservationIfHeld();
             throw "HTTPCLIENT-NOT-READY",
                 "connection is not ready for async request; "
-                "caller must ensure readiness via SPS_CONNECTING before calling submitAsyncWithNotifier()";
+                "caller must ensure readiness via SPS_CONNECTING before calling submitAsyncWithNotifier()",
+                getNotReadyArg();
         }
 
         # Re-check state
@@ -1751,6 +1858,8 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         log(LoggerLevel::DEBUG, "submitting async request with notifier: %s %s",
             method, http_client_diagnostic_target(path));
 
+        # test hook (a debug build of the library only; see dbgSetBeforeSubmitHook())
+        callBeforeSubmitHookIfSet();
         hash<auto> result;
         bool cancelled;
         try {
@@ -1872,8 +1981,9 @@ if (!checkBinding(stream.getTlsExporter("EXPORTER-Channel-Binding", 32, binary()
         # mask its diagnosable error with a generic timeout.
         if (!conn.isReady()) {
             timeout ready_wait = getReadyWait();
+            int wait_start = clock_get_monotonic_us();
             if (!conn.waitForReady(timeout_ms: ready_wait)) {
-                throwConnectWaitExpired(ready_wait);
+                throwConnectWaitExpired(ready_wait, wait_start);
             }
         }
 
@@ -2709,9 +2819,9 @@ while (exists (auto item = q.get())) {
     }
 
     #! Sets the test hook that a request calls right before it submits its request on its connection
-    /** For tests (qore#9137): the hook is process-wide (it is called by @ref request() of every stream in the
-        process), so only trusted code with process control can set it, and the method exists only in a debug build of
-        the library
+    /** For tests (qore#9137): the hook is process-wide (it is called by @ref request(), @ref submitAsync() and
+        @ref startStreaming() of every stream in the process), so only trusted code with process control can set it,
+        and the method exists only in a debug build of the library
 
         @param hook the hook, called with the connection of the request in the requesting thread after the connection
         was found ready and right before the request is submitted on it, or @ref nothing to remove it; an exception
@@ -2724,6 +2834,25 @@ while (exists (auto item = q.get())) {
     static dbgSetBeforeSubmitHook(*code<nothing(HttpClientConnection)> hook) [dom=PROCESS_CONTROL] {
         SandboxManager::checkProcessWideRegistrationOf("set the before-submit hook of HTTP client streams", hook);
         dbg_before_submit_hook = hook;
+    }
+
+    #! Sets the test hook that a request calls right before it checks whether its connection is ready
+    /** For tests (qore#9143): the hook is process-wide (it is called by @ref request() of every stream in the
+        process), so only trusted code with process control can set it, and the method exists only in a debug build of
+        the library
+
+        @param hook the hook, called with the connection of the request in the requesting thread after the request
+        took the connection from its manager and right before it checks whether the connection is ready, or
+        @ref nothing to remove it; an exception that it raises is logged and ignored
+
+        @throw SANDBOX-REGISTRATION-ERROR the caller is restricted code or acts for it; code that a sandbox governs
+        registers only values that record no sandbox provenance and run no code of a sandboxed Program (create them in
+        Qore::SandboxManager::callDetached())
+    */
+    static dbgSetBeforeReadyCheckHook(*code<nothing(HttpClientConnection)> hook) [dom=PROCESS_CONTROL] {
+        SandboxManager::checkProcessWideRegistrationOf("set the before-ready-check hook of HTTP client streams",
+            hook);
+        dbg_before_ready_check_hook = hook;
     }
     #! @endcond
 %endif
@@ -2797,6 +2926,15 @@ while (exists (auto item = q.get())) {
             } catch (hash<ExceptionInfo> ex) {
                 log(LoggerLevel::ERROR, "the read-wait test hook raised an exception: %s", get_exception_string(ex));
             }
+        }
+    }
+
+    #! Calls the before-submit test hook if one is set (a debug build of the library only; see dbgSetBeforeSubmitHook())
+    /** For the streaming submits of the protocol handles, which cannot read the hook (qore#9143)
+    */
+    private callBeforeSubmitHookIfSet() {
+        if (Option::HAVE_LIBRARY_DEBUGGING && dbg_before_submit_hook) {
+            callBeforeSubmitHook();
         }
     }
 

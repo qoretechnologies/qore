@@ -1,5 +1,6 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - TCP loopback peer ownership via lsof before handling client connections
 
 /*
     Copyright (C) 2026 Qore Technologies, s.r.o., all rights reserved
@@ -28,6 +29,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires Logger
 %requires Mime
@@ -240,6 +242,9 @@ class TestProxy {
                 peer = listener.accept();
             } catch (hash<ExceptionInfo> ex) {
                 return;
+            }
+            if (TestConnectionCount::rejectForeign(peer)) {
+                continue;
             }
             background handle(peer);
         }

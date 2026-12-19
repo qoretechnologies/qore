@@ -13,6 +13,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires ../../../TestConnectionCount.qm
 %requires QUnit
 %requires HttpClientIo
 %requires WebSocketUtil
@@ -80,7 +81,7 @@ class UpgradeServer {
                 # the listener was closed by stop()
                 break;
             }
-            if (!s) {
+            if (!s || TestConnectionCount::rejectForeign(s)) {
                 continue;
             }
             int n = ++conn_count;
