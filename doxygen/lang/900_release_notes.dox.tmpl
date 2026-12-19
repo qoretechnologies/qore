@@ -4615,6 +4615,11 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - HTTP redirect handling in @ref Qore::HTTPClient "HTTPClient" and @ref HttpUtil::HttpRedirectFollower
+      "HttpRedirectFollower" now refuses redirect targets whose authority contains invalid user-information characters
+      that other URL parsers can interpret differently
+      (<a href="https://github.com/qoretechnologies/qore/issues/9082">issue 9082</a>)
+
     - @ref base_class_constructor_args "Base class constructor arguments" can now call <tt>private:hierarchy</tt>
       methods inherited from another parent class (<a href="https://github.com/qoretechnologies/qore/issues/9518">issue 9518</a>)
 
