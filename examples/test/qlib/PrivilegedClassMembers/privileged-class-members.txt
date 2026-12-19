@@ -1,6 +1,7 @@
 # The members and method variants of the privileged classes that only their class hierarchy reaches
 # (private:hierarchy), one per line; checked by privileged-class-members.qtest (qore#7046).  A new one needs a
 # decision: declare it private:internal (a helper of the class), or add it here (meant for subclasses).
+ConnectionProvider::AbstractConnection method callerMayUpdateStoredOptions()
 ConnectionProvider::AbstractConnection method canUseFilePathsImpl()
 ConnectionProvider::AbstractConnection method checkBorrowerTarget(string url, *string proxy_url)
 ConnectionProvider::AbstractConnection method checkCallerClientDomains(int dom)
@@ -151,6 +152,7 @@ RestClient::RestClient method buildNegotiateClientAuthorization(*string www_auth
 RestClient::RestClient method checkLogin(*reference<hash<auto>> info)
 RestClient::RestClient method checkNegotiateUnsupported(string path_name)
 RestClient::RestClient method checkOAuth2Options(hash<auto> opts)
+RestClient::RestClient method checkUpdateOptionsCaller()
 RestClient::RestClient method copySelf(hash<auto> opts)
 RestClient::RestClient method copySelfWithTlsCredentials(hash<auto> opts, hash<::RestClient::RestConnectionTlsCredentials> credentials)
 RestClient::RestClient method customGetTokenIntern(*reference<hash<auto>> info, *bool refresh)
