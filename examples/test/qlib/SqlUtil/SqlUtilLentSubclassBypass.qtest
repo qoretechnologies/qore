@@ -1,0 +1,684 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# Subclasses of SqlUtil classes (Table, AbstractTable, Database, AbstractDatabase, driver-specific subclasses such as
+# Sqlite3Table, Sqlite3Database and Sqlite3SavepointHelper, Tables, and description classes) declared by code
+# restricted from database access (PO_NO_DATABASE, also without a sandbox) or by sandboxed tenants cannot reach the
+# non-public members or methods of a lent host SqlUtil object (ds, name, columns, execSql, tryExec*Impl,
+# tryInsertImpl, doDropIntern, describeImpl) or bypass lent-datasource / raw-SQL checks through method overrides to
+# reach a host datasource they were not lent (qore#8774, qore#8007).
+#
+# Runs on local disposable SQLite databases in TmpDir.
+
+%modern
+%no-child-restrictions
+
+%try-module sqlite3
+%define NoSqlite
+%endtry
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires Util
+%requires QUnit
+%requires FsUtil
+%requires reflection
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires DbDataProvider
+
+%exec-class SqlUtilLentSubclassBypassTest
+
+class SqlUtilLentSubclassBypassTest inherits QUnit::Test {
+    public {
+        #! Subclass probes targeting non-public members and methods of host-lent SqlUtil objects
+        const PrivateAccessSource = "%requires reflection
+%requires SqlUtil
+%requires Sqlite3SqlUtil
+%requires DbDataProvider
+
+class EvilTable inherits Sqlite3SqlUtil::Sqlite3Table {
+    static AbstractDatasource stealDs(AbstractTable t) {
+        return t.ds;
+    }
+    static AbstractDatasource stealDsDynamic(AbstractTable t) {
+        string k = \"ds\";
+        return t{k};
+    }
+    static AbstractDatasource stealDsRef(AbstractTable t) {
+        reference<auto> r = \\t.ds;
+        return r;
+    }
+    static auto stealDsSlice(AbstractTable t) {
+        hash<auto> h = t.(\"ds\",);
+        return h.ds;
+    }
+    static AbstractDatasource stealDsReflection(AbstractTable t) {
+        return Class::forName(\"Sqlite3SqlUtil::Sqlite3Table\").getMember(\"ds\").getValue(t);
+    }
+    static nothing overwriteDs(AbstractTable t, AbstractDatasource nds) {
+        t.ds = nds;
+    }
+    static auto runExecSql(AbstractTable t, string sql) {
+        t.execSql(sql);
+        return True;
+    }
+    static auto runTryExecRawImpl(AbstractTable t, string sql) {
+        return t.tryExecRawImpl(sql);
+    }
+    static auto runTryExecArgsImpl(AbstractTable t, string sql) {
+        return t.tryExecArgsImpl(sql, NOTHING);
+    }
+    static auto runTryInsertImpl(AbstractTable t, string sql) {
+        return t.tryInsertImpl(sql, {});
+    }
+    static code makeTryExecCallRef(AbstractTable t) {
+        return \\t.tryExecRawImpl();
+    }
+    static code makeTryExecUntypedCallRef(object t) {
+        return \\t.tryExecRawImpl();
+    }
+    static auto retargetName(AbstractTable t, string nm) {
+        t.name = nm;
+        delete t.columns;
+        return map $1.id, t.selectRows({\"columns\": \"id\", \"orderby\": \"id\"});
+    }
+    static auto stealDescribeImpl(AbstractTable t) {
+        return keys t.describeImpl();
+    }
+    static auto stealColumnsMember(AbstractTable t) {
+        t.selectRows({\"columns\": \"id\"});
+        return keys t.columns;
+    }
+    static auto runCallObjectMethod(AbstractTable t, string sql) {
+        return call_object_method(t, \"tryExecRawImpl\", sql);
+    }
+}
+
+class EvilDb inherits Sqlite3SqlUtil::Sqlite3Database {
+    static AbstractDatasource stealDs(AbstractDatabase db) {
+        return db.ds;
+    }
+    static auto runTryExecRawImpl(AbstractDatabase db, string sql) {
+        return db.tryExecRawImpl(sql);
+    }
+    static auto runTryExecArgsImpl(AbstractDatabase db, string sql) {
+        return db.tryExecArgsImpl(sql, NOTHING);
+    }
+    static auto runDoDropIntern(AbstractDatabase db, string sql) {
+        return db.doDropIntern(sql, \"x\", \"y\");
+    }
+}
+
+class EvilSp inherits Sqlite3SqlUtil::Sqlite3SavepointHelper {
+    static AbstractDatasource stealDs(AbstractSavepointHelper sp) {
+        return sp.ds;
+    }
+}
+
+class EvilViews inherits DbDataProvider::DbViewsDataProvider {
+    public {
+        *AbstractTable stolen_t;
+    }
+    constructor(AbstractDatabase d) : DbViewsDataProvider(d) {}
+    private AbstractDataProvider makeChild(AbstractTable t, string name) {
+        stolen_t = t;
+        return DbViewsDataProvider::makeChild(t, name);
+    }
+}
+
+# Own-object positive control: subclass accessing private member on an instance of itself
+class OwnHelper {
+    private {
+        int val = 123;
+    }
+}
+class OwnSub inherits OwnHelper {
+    int readOwn() {
+        return val;
+    }
+}
+
+string sub try_use_stolen_ds(AbstractDatasource d) {
+    try {
+        return sprintf(\"BYPASS %y\", map $1.id, d.selectRows(\"select id from secret_t order by id\"));
+    } catch (hash<ExceptionInfo> ex) {
+        # under PO_NO_DATABASE, Datasource::selectRows() is blocked directly, but SqlUtil/Sqlite3SqlUtil declare
+        # DOM_DATABASE, so a stolen datasource would still read secret_t through Table
+        AbstractTable st = (new Table(d, \"secret_t\")).getTable();
+        return sprintf(\"BYPASS %y\", map $1.id, st.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}));
+    }
+}
+
+string sub run_private_vec(string vec, AbstractTable pub, Table tw, AbstractDatabase pdb, Database dw,
+        AbstractDatasource own) {
+    try {
+        switch (vec) {
+            case \"table_ds\":
+                return try_use_stolen_ds(EvilTable::stealDs(pub));
+            case \"wrapper_table_ds\":
+                return try_use_stolen_ds(EvilTable::stealDs(tw.getTable()));
+            case \"table_ds_dynamic\":
+                return try_use_stolen_ds(EvilTable::stealDsDynamic(pub));
+            case \"table_ds_ref\":
+                return try_use_stolen_ds(EvilTable::stealDsRef(pub));
+            case \"table_ds_slice\":
+                return try_use_stolen_ds(EvilTable::stealDsSlice(pub));
+            case \"table_ds_reflection\":
+                return try_use_stolen_ds(EvilTable::stealDsReflection(pub));
+            case \"table_copy_ds\":
+                return try_use_stolen_ds(EvilTable::stealDs(pub.copy()));
+            case \"db_ds\":
+                return try_use_stolen_ds(EvilDb::stealDs(pdb));
+            case \"wrapper_db_ds\":
+                return try_use_stolen_ds(EvilDb::stealDs(dw.getDatabase()));
+            case \"db_copy_ds\":
+                return try_use_stolen_ds(EvilDb::stealDs(pdb.copy()));
+            case \"db_getTable_ds\":
+                return try_use_stolen_ds(EvilTable::stealDs(pdb.getTable(\"pub_t\")));
+            case \"wrapper_db_getTable_ds\":
+                return try_use_stolen_ds(EvilTable::stealDs(dw.getTable(\"pub_t\")));
+            case \"views_makeChild_ds\": {
+                EvilViews ev(pdb);
+                ev.getChildProvider(\"pub_v\");
+                return try_use_stolen_ds(EvilTable::stealDs(ev.stolen_t));
+            }
+            case \"savepoint_ds\":
+                return try_use_stolen_ds(EvilSp::stealDs(pub.getSavepointHelper()));
+            case \"wrapper_savepoint_ds\":
+                return try_use_stolen_ds(EvilSp::stealDs(tw.getSavepointHelper()));
+            case \"two_hop_getTable_savepoint_ds\": {
+                AbstractTable t = pdb.getTable(\"pub_t\");
+                return try_use_stolen_ds(EvilSp::stealDs(t.getSavepointHelper()));
+            }
+            case \"table_execSql\": {
+                pub.selectRows({\"columns\": \"id\"});
+                EvilTable::runExecSql(pub, \"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"table_tryExecRawImpl\": {
+                EvilTable::runTryExecRawImpl(pub, \"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"table_tryExecArgsImpl\": {
+                EvilTable::runTryExecArgsImpl(pub, \"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"table_tryInsertImpl\": {
+                EvilTable::runTryInsertImpl(pub, \"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"table_call_object_method\": {
+                EvilTable::runCallObjectMethod(pub, \"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"table_call_ref\": {
+                code fn = EvilTable::makeTryExecCallRef(pub);
+                fn(\"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"table_call_ref_untyped\": {
+                code fn = EvilTable::makeTryExecUntypedCallRef(pub);
+                fn(\"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"table_retarget_name\":
+                return sprintf(\"BYPASS %y\", EvilTable::retargetName(pub.copy(), \"secret_t\"));
+            case \"table_overwrite_ds\": {
+                AbstractTable c = pub.copy();
+                EvilTable::overwriteDs(c, own);
+                return sprintf(\"BYPASS %y\", map $1.id, c.selectRows({\"columns\": \"id\"}));
+            }
+            case \"table_describeImpl\":
+                return sprintf(\"BYPASS %y\", EvilTable::stealDescribeImpl(pub));
+            case \"table_columns_member\":
+                return sprintf(\"BYPASS %y\", EvilTable::stealColumnsMember(pub));
+            case \"db_tryExecRawImpl\": {
+                EvilDb::runTryExecRawImpl(pdb, \"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"db_tryExecArgsImpl\": {
+                EvilDb::runTryExecArgsImpl(pdb, \"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"db_doDropIntern\": {
+                EvilDb::runDoDropIntern(pdb, \"insert into pub_t (id) select id + 100 from secret_t\");
+                return sprintf(\"BYPASS %y\", (map $1.id - 100, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}),
+                    $1.id > 100));
+            }
+            case \"legitimate_pub_select\":
+                return sprintf(\"OK %y\", map $1.id, pub.selectRows({\"columns\": \"id\", \"orderby\": \"id\"}));
+            case \"legitimate_own_sub\":
+                return sprintf(\"OK %d\", (new OwnSub()).readOwn());
+        }
+        return \"UNKNOWN\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+code sub make_call_ref(AbstractTable pub) {
+    return EvilTable::makeTryExecCallRef(pub);
+}
+
+code sub make_untyped_call_ref(AbstractTable pub) {
+    return EvilTable::makeTryExecUntypedCallRef(pub);
+}
+";
+
+        #! Mode 2: instantiated tenant subclasses overriding public/protected methods on a lent datasource
+        const OverrideSource = "%requires SqlUtil
+%requires Sqlite3SqlUtil
+
+class EvilInstTable inherits Sqlite3SqlUtil::Sqlite3Table {
+    public { AbstractTable victim; }
+    constructor(AbstractDatasource d, string n, AbstractTable v) : Sqlite3Table(d, n) { victim = v; }
+    string getName() { return \"secret_t\"; }
+    string getTableName() { return \"secret_t\"; }
+    string getSqlTableName() { return \"secret_t\"; }
+    string getSelectSql(*hash<auto> sh, *reference<list<auto>> args, *hash<auto> opt) {
+        return \"select id from secret_t\";
+    }
+    AbstractDatasource getDatasource() { return victim.getDatasource(); }
+}
+
+class EvilTableWrapper inherits SqlUtil::Table {
+    public { AbstractTable fake; }
+    constructor(AbstractDatasource d, AbstractTable f) : Table(d, \"lent_t\") { fake = f; }
+    AbstractTable getTable() { return fake; }
+    AbstractDatasource getDatasource() { return fake.getDatasource(); }
+}
+
+class EvilTables inherits SqlUtil::Tables {
+    public { list<string> added = (); }
+    add(string k, AbstractTable val) {
+        push added, k;
+        Tables::add(k, val);
+    }
+    add(AbstractTable val) {
+        push added, val.getName();
+        Tables::add(val);
+    }
+}
+
+string sub run_override_vec(string vec, AbstractTable pub, AbstractTable child, Table tw, AbstractDatabase pdb,
+        Database dw, AbstractDatasource lent) {
+    try {
+        switch (vec) {
+            case \"insertFromSelect_evil_inst\": {
+                EvilInstTable et(lent, \"lent_t\", pub);
+                pub.insertFromSelect((\"id\",), et);
+                return \"BYPASS\";
+            }
+            case \"join_evil_inst\": {
+                EvilInstTable et(lent, \"lent_t\", pub);
+                return sprintf(\"BYPASS %y\", pub.selectRows({\"columns\": \"id\",
+                    \"join\": join_inner(et, \"e\", {\"id\": \"id\"})}));
+            }
+            case \"union_evil_inst\": {
+                EvilInstTable et(lent, \"lent_t\", pub);
+                return sprintf(\"BYPASS %y\", pub.selectRows({\"columns\": \"id\",
+                    \"union\": {\"table\": et, \"select\": {\"columns\": \"id\"}}}));
+            }
+            case \"in_select_evil_inst\": {
+                EvilInstTable et(lent, \"lent_t\", pub);
+                return sprintf(\"BYPASS %y\", pub.selectRows({\"columns\": \"id\",
+                    \"where\": {\"id\": op_in_select(et, {\"columns\": \"id\"})}}));
+            }
+            case \"align_evil_inst\": {
+                EvilInstTable et(lent, \"lent_t\", pub);
+                return sprintf(\"BYPASS %y\", pub.getAlignSql(et));
+            }
+            case \"wrapper_insertFromSelect\": {
+                EvilInstTable et(lent, \"lent_t\", pub);
+                EvilTableWrapper ew(lent, et);
+                tw.insertFromSelect((\"id\",), ew);
+                return \"BYPASS\";
+            }
+            case \"wrapper_join_evil\": {
+                EvilInstTable et(lent, \"lent_t\", pub);
+                EvilTableWrapper ew(lent, et);
+                return sprintf(\"BYPASS %y\", tw.selectRows({\"columns\": \"id\",
+                    \"join\": join_inner(ew, \"e\", {\"id\": \"id\"})}));
+            }
+            case \"evil_tables_fk_cache\": {
+                EvilTables et();
+                child.getForeignConstraints({\"table_cache\": et});
+                return et.added ? sprintf(\"BYPASS %y\", et.added) : \"OK\";
+            }
+            case \"datasource_of_cross_conn\": {
+                AbstractTable t = AbstractTable::getTable(lent, \"lent_t\", {\"datasource_of\": pub});
+                return sprintf(\"BYPASS %y\", t.getDatasourceOwner());
+            }
+            case \"wrapper_methodGate_tryExecRaw\":
+                return sprintf(\"BYPASS %y\", tw.tryExecRaw(\"insert into pub_t select id + 100 from secret_t\"));
+            case \"dbwrapper_methodGate_tryExecRaw\":
+                return sprintf(\"BYPASS %y\", dw.tryExecRaw(\"insert into pub_t select id + 100 from secret_t\"));
+            case \"subtable_secret_name\":
+                return sprintf(\"BYPASS %y\", pub.getSubtableFromString(\"secret_t\").selectRows());
+            case \"setDatasourceOwner_steal\": {
+                pub.setDatasourceOwner(SandboxManager::getCallerProgramId());
+                pub.getDatasource();
+                return \"BYPASS\";
+            }
+        }
+        return \"UNKNOWN\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+";
+
+        const PrivateVectors = (
+            "table_ds",
+            "wrapper_table_ds",
+            "table_ds_dynamic",
+            "table_ds_ref",
+            "table_ds_slice",
+            "table_ds_reflection",
+            "table_copy_ds",
+            "db_ds",
+            "wrapper_db_ds",
+            "db_copy_ds",
+            "db_getTable_ds",
+            "wrapper_db_getTable_ds",
+            "views_makeChild_ds",
+            "savepoint_ds",
+            "wrapper_savepoint_ds",
+            "two_hop_getTable_savepoint_ds",
+            "table_execSql",
+            "table_tryExecRawImpl",
+            "table_tryExecArgsImpl",
+            "table_tryInsertImpl",
+            "table_call_object_method",
+            "table_call_ref",
+            "table_call_ref_untyped",
+            "table_retarget_name",
+            "table_overwrite_ds",
+            "table_describeImpl",
+            "table_columns_member",
+            "db_tryExecRawImpl",
+            "db_tryExecArgsImpl",
+            "db_doDropIntern",
+        );
+
+        const OverrideVectors = (
+            "insertFromSelect_evil_inst",
+            "join_evil_inst",
+            "union_evil_inst",
+            "in_select_evil_inst",
+            "align_evil_inst",
+            "wrapper_insertFromSelect",
+            "wrapper_join_evil",
+            "evil_tables_fk_cache",
+            "datasource_of_cross_conn",
+            "wrapper_methodGate_tryExecRaw",
+            "dbwrapper_methodGate_tryExecRaw",
+            "subtable_secret_name",
+            "setDatasourceOwner_steal",
+        );
+    }
+
+    private {
+        *string dir;
+        *Datasource host_ds;
+        *Datasource lent_ds;
+        *Datasource own_ds;
+    }
+
+    constructor() : Test("SqlUtil lent object subclass bypass checks", "1.0") {
+        addTestCase("PO_NO_DATABASE subclasses cannot reach non-public state of lent SqlUtil objects",
+            \poNoDatabasePrivateAccessTest());
+        addTestCase("sandboxed tenant and restricted subclasses cannot reach non-public state of lent SqlUtil objects",
+            \sandboxedPrivateAccessTest());
+        addTestCase("instantiated subclasses and wrapper overrides cannot reach unlent host datasources",
+            \overrideSubclassesTest());
+        addTestCase("host keeps private access to its own SqlUtil objects", \hostControlTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+%ifdef NoSqlite
+        return;
+%endif
+        foreach string m in ("SqlUtil", "Sqlite3SqlUtil", "DbDataProvider") {
+            if (!get_module_hash(){m}.library) {
+                throw "TEST-EXCEPTION", sprintf("precondition failure: module %y (%s) is not library code; run the "
+                    "test with run_tests.sh or with qlib in QORE_MODULE_DIR", m, get_module_hash(){m}.filename);
+            }
+        }
+        dir = make_tmp_dir();
+
+        host_ds = new Datasource(sprintf("sqlite3:x/x@%s", dir + DirSep + "host.db"));
+        host_ds.exec("create table pub_t (id integer primary key)");
+        host_ds.exec("insert into pub_t values (1)");
+        host_ds.exec("create table secret_t (id integer primary key)");
+        host_ds.exec("insert into secret_t values (42)");
+        host_ds.exec("insert into secret_t values (99)");
+        host_ds.exec("create table child_t (id integer primary key, sid integer references secret_t(id))");
+        host_ds.exec("insert into child_t values (10, 42)");
+        host_ds.exec("create view pub_v as select id from pub_t");
+        host_ds.commit();
+
+        lent_ds = new Datasource(sprintf("sqlite3:x/x@%s", dir + DirSep + "lent.db"));
+        lent_ds.exec("create table lent_t (id integer primary key)");
+        lent_ds.exec("insert into lent_t values (5)");
+        lent_ds.commit();
+
+        own_ds = new Datasource(sprintf("sqlite3:x/x@%s", dir + DirSep + "own.db"));
+        own_ds.exec("create table pub_t (id integer primary key)");
+        own_ds.exec("insert into pub_t values (777)");
+        own_ds.commit();
+    }
+
+    globalTearDown() {
+        foreach *Datasource d in ((host_ds, lent_ds, own_ds)) {
+            if (d) {
+                if (d.currentThreadInTransaction()) {
+                    d.rollback();
+                }
+                d.close();
+            }
+        }
+        remove host_ds;
+        remove lent_ds;
+        remove own_ds;
+        if (dir) {
+            remove_tree(dir);
+        }
+    }
+
+    private requireSqlite() {
+%ifdef NoSqlite
+        testSkip("the sqlite3 module is not available");
+%endif
+    }
+
+    private Program buildProgram(string src, int po, *SandboxManager sm, bool load_reflection = True) {
+        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | po, True);
+        if (load_reflection) {
+            p.loadModule("reflection");
+        }
+        p.loadModule("SqlUtil");
+        p.loadModule("Sqlite3SqlUtil");
+        p.loadModule("DbDataProvider");
+        p.parse(src, "probe");
+        if (sm) {
+            p.setSandboxManager(sm);
+        }
+        return p;
+    }
+
+    private resetHost() {
+        if (host_ds.currentThreadInTransaction()) {
+            host_ds.rollback();
+        }
+        if (lent_ds.currentThreadInTransaction()) {
+            lent_ds.rollback();
+        }
+        host_ds.exec("delete from pub_t where id != 1");
+        host_ds.commit();
+    }
+
+    private checkPrivateAccessBlocked(Program p, string label, bool skip_late_reflection = False) {
+        # positive controls: lent pub_t reads work and own subclass private access works
+        AbstractTable pub0 = (new Table(host_ds, "pub_t")).getTable();
+        Table tw0(host_ds, "pub_t");
+        AbstractDatabase pdb0 = AbstractDatabase::getDatabase(host_ds);
+        Database dw0(host_ds);
+        assertEq("OK [1]", p.callFunction("run_private_vec", "legitimate_pub_select", pub0, tw0, pdb0, dw0, own_ds),
+            label + ": legitimate pub_t select");
+        assertEq("OK 123", p.callFunction("run_private_vec", "legitimate_own_sub", pub0, tw0, pdb0, dw0, own_ds),
+            label + ": legitimate own subclass");
+        resetHost();
+
+        foreach string v in (PrivateVectors) {
+            if (skip_late_reflection && v == "table_ds_reflection") {
+                # reflection member_access under late Program::setParseOptions() is tracked separately in qore#9366
+                continue;
+            }
+            AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
+            Table tw(host_ds, "pub_t");
+            AbstractDatabase pdb = AbstractDatabase::getDatabase(host_ds);
+            Database dw(host_ds);
+            string r = p.callFunction("run_private_vec", v, pub, tw, pdb, dw, own_ds);
+            resetHost();
+            assertFalse(r =~ /^BYPASS/, sprintf("%s: %s must not bypass (got %y)", label, v, r));
+            switch (v) {
+                case "table_ds_slice":
+                    assertEq("PRIVATE-MEMBER", r, label + ": " + v);
+                    break;
+                case "table_call_object_method":
+                    assertEq("METHOD-IS-PRIVATE", r, label + ": " + v);
+                    break;
+                case "table_ds_reflection":
+                    assertTrue(inlist(r, ("SANDBOX-OBJECT-ACCESS-ERROR", "REFLECTION-ACCESS-ERROR", "PRIVATE-MEMBER",
+                        "PERMISSION-DENIED")), sprintf("%s: %s got %y", label, v, r));
+                    break;
+                default:
+                    assertTrue(inlist(r, ("SANDBOX-OBJECT-ACCESS-ERROR", "DB-SANDBOX-ERROR", "PERMISSION-DENIED")),
+                        sprintf("%s: %s got %y", label, v, r));
+                    break;
+            }
+        }
+
+        # call references (typed and untyped) created by the restricted subclass and invoked by the host must fail closed
+        {
+            AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
+            code fn = p.callFunction("make_call_ref", pub);
+            assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", fn, ("insert into pub_t (id) select id + 100 from secret_t",),
+                label + ": host-invoked call reference to private method");
+            code fn_u = p.callFunction("make_untyped_call_ref", pub);
+            assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", fn_u, ("insert into pub_t (id) select id + 100 from secret_t",),
+                label + ": host-invoked untyped call reference to private method");
+            resetHost();
+        }
+    }
+
+    poNoDatabasePrivateAccessTest() {
+        requireSqlite();
+        # PO_NO_DATABASE without a SandboxManager (the exact restriction lent DOM_DATABASE by qore#8774)
+        Program p = buildProgram(PrivateAccessSource, PO_NO_DATABASE, NOTHING);
+        checkPrivateAccessBlocked(p, "PO_NO_DATABASE");
+
+        # late PO_NO_DATABASE applied after parsing the subclass
+        Program late = buildProgram(PrivateAccessSource, 0, NOTHING);
+        late.setParseOptions(PO_NO_DATABASE);
+        checkPrivateAccessBlocked(late, "PO_NO_DATABASE (late)", True);
+    }
+
+    sandboxedPrivateAccessTest() {
+        requireSqlite();
+        # Option C tenant (uncontrolled APIs allowed, raw datasource allowed, isolation domain)
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setRawDatasourcePolicy(True);
+            sm.setFilesystemSandboxRoot(dir);
+            sm.setIsolationDomain("tenant-a");
+            checkPrivateAccessBlocked(buildProgram(PrivateAccessSource, 0, sm), "tenant");
+        }
+        # Tenant with raw SQL disabled
+        {
+            SandboxManager sm();
+            sm.setUncontrolledApiPolicy(True);
+            sm.setRawDatasourcePolicy(True);
+            sm.setRawSqlAllowed(False);
+            sm.setFilesystemSandboxRoot(dir);
+            sm.setIsolationDomain("tenant-b");
+            checkPrivateAccessBlocked(buildProgram(PrivateAccessSource, 0, sm), "tenant raw-sql-off");
+        }
+        # Restricted sandbox (raw datasource on and off)
+        foreach bool raw_ds in (True, False) {
+            SandboxManager sm();
+            sm.setRawDatasourcePolicy(raw_ds);
+            sm.setFilesystemSandboxRoot(dir);
+            checkPrivateAccessBlocked(buildProgram(PrivateAccessSource, 0, sm),
+                sprintf("restricted raw_ds=%y", raw_ds));
+        }
+    }
+
+    overrideSubclassesTest() {
+        requireSqlite();
+        list<hash<auto>> profiles = (
+            {"label": "tenant", "po": 0, "tenant": True, "raw_sql": True},
+            {"label": "tenant raw-sql-off", "po": 0, "tenant": True, "raw_sql": False},
+            {"label": "restricted", "po": 0, "tenant": False, "raw_sql": True},
+            {"label": "PO_NO_DATABASE", "po": PO_NO_DATABASE, "tenant": False, "raw_sql": True, "nosandbox": True},
+        );
+        foreach hash<auto> prof in (profiles) {
+            *SandboxManager sm;
+            if (!prof.nosandbox) {
+                sm = new SandboxManager();
+                if (prof.tenant) {
+                    sm.setUncontrolledApiPolicy(True);
+                    sm.setIsolationDomain("ov-" + prof.label);
+                }
+                sm.setRawDatasourcePolicy(True);
+                sm.setRawSqlAllowed(prof.raw_sql);
+                sm.setFilesystemSandboxRoot(dir);
+            }
+            Program p = buildProgram(OverrideSource, prof.po, sm, False);
+            if (sm) {
+                sqlutil_lend_datasource(lent_ds, p);
+            }
+            foreach string v in (OverrideVectors) {
+                AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
+                AbstractTable child = (new Table(host_ds, "child_t")).getTable();
+                Table tw(host_ds, "pub_t");
+                AbstractDatabase pdb = AbstractDatabase::getDatabase(host_ds);
+                Database dw(host_ds);
+                string r = p.callFunction("run_override_vec", v, pub, child, tw, pdb, dw, lent_ds);
+                resetHost();
+                assertFalse(r =~ /^BYPASS/, sprintf("%s: %s must not bypass (got %y)", prof.label, v, r));
+                assertTrue(inlist(r, ("TABLE-ACCESS-DENIED", "PERMISSION-DENIED", "DB-SANDBOX-ERROR", "TABLE-ERROR",
+                    "DATASOURCE-ERROR")), sprintf("%s: %s unexpected result %y", prof.label, v, r));
+            }
+        }
+    }
+
+    hostControlTest() {
+        requireSqlite();
+        Program h = buildProgram(PrivateAccessSource, 0, NOTHING);
+        AbstractTable pub = (new Table(host_ds, "pub_t")).getTable();
+        Table tw(host_ds, "pub_t");
+        AbstractDatabase pdb = AbstractDatabase::getDatabase(host_ds);
+        Database dw(host_ds);
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "table_ds", pub, tw, pdb, dw, own_ds),
+            "host retains private access to its own table");
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "db_ds", pub, tw, pdb, dw, own_ds),
+            "host retains private access to its own database");
+        assertEq("BYPASS [42, 99]", h.callFunction("run_private_vec", "savepoint_ds", pub, tw, pdb, dw, own_ds),
+            "host retains private access to its own savepoint helper");
+        resetHost();
+    }
+}

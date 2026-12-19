@@ -403,13 +403,18 @@ options restrict a domain (`QoreReflectionCaller::member_access`). Tests:
 examples/test/qore/security/lent-object-format.qtest.
 
 The owner rules of the non-public members and methods of objects (qore#6842, qore#7033, qore#7102) apply to an object
-with lent state for the code of a class that code restricted from a lent domain declared (qore#8007):
+with lent state for the code of a class that code restricted from a lent domain declared (qore#8007, qore#8774):
 `qore_object_private::sandboxedWriterDeniedIntern()` and `heldReaderDeniedIntern()` answer for a class that sandboxed
 code did not declare with `lentStateDenied()`: the object has `lent_state`, a Program ever restricted a domain
 (`qore_program_restrictions_seen`), the object is not of the class or of a subclass of it (by class ID: the restricted
 code's own object), and the parse options of the class's source Program restrict a lent domain
-(`qore_program_restricts_lent_domain()`; a builtin class is trusted; a released class is judged by the options that its
-Program had then, `released_lent_restricted`). It is a rule of the class, as the sandboxed one, not of the caller walk:
+(`qore_program_restricts_lent_domain()`, which covers `QORE_GRANT_LENT_DOMAINS | PO_NO_DATABASE` so that `PO_NO_DATABASE`
+subclasses cannot reach the private state of lent `SqlUtil` / driver objects whose modules declare `DOM_DATABASE`, while
+host grants themselves still lend only `QORE_GRANT_LENT_DOMAINS`; objects created inside a module without `PO_NO_DATABASE`
+acting for a `PO_NO_DATABASE` caller, such as `AbstractDatabase::getTable()` or `AbstractTable::getSavepointHelper()`,
+keep `lent_state`, whereas objects directly instantiated by `PO_NO_DATABASE` code do not; a builtin class is trusted; a
+released class is judged by the options that its Program had then, `released_lent_restricted`). It is a rule of the
+class, as the sandboxed one, not of the caller walk:
 the host's subclass that restricted code calls keeps its access. A library module that restricted code loads first takes
 that code's restrictions as its own options (`QoreModuleDependencyRestrictionHelper`), so its classes are restricted
 code too for this rule. So the member reads, writes, lvalue operations, slices, whole-object reads and non-public method
@@ -430,10 +435,11 @@ the code of a class whose source Program ever restricted a lent domain takes the
 call, the dispatch of the getters and setters that AOT code inlines, the cold member checks); the code of every other
 class pays the gate's load and the class context's flag; the process-wide flag is set only once such a class exists (a
 class that takes a set gate, or a Program that may have classes before it sets theirs), so a process whose restricted
-Programs declare no class pays nothing more. A method call reference that the code of such a class creates is called in
-the class context of its creator (`qore_call_ref_lent_ctx()` in `CallReferenceNode.cpp`), so that the check of the
-non-public method that it selects is the creator's, also when code without a class context or trusted code (a callback)
-calls it. The rules of sandboxed code only (object ownership at creation, deletion, whole-object reads without a class
+Programs declare no class pays nothing more. A method call reference that the code of such a class (or of a class declared by sandboxed code, whose `lent_gate` is
+also set by `qore_program_private::setSandboxedFlag()`, qore#8774) creates is called in the class context of its
+creator (`qore_call_ref_lent_ctx()` in `CallReferenceNode.cpp`, `RunTimeObjectMethodReferenceNode::evalInContext()`,
+and the fast-call guard in `JITRuntime.cpp`), so that the check of the non-public method that it selects is the
+creator's, also when code without a class context or trusted code (a callback) calls it. The rules of sandboxed code only (object ownership at creation, deletion, whole-object reads without a class
 context) keep their own gate, `qore_sandbox_owner_rules_active()` (`qore_sandboxed_code_present`). Tests:
 examples/test/qore/security/lent-object-private-access.qtest.
 

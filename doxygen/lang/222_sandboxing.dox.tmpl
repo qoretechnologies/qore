@@ -1657,9 +1657,10 @@ authenticate();
 
     @anchor sandbox_lent_object_private_access
     The same rules apply, without a sandbox, to the code of a class that code restricted from a functional domain that a
-    host grant lends (the file system, the network or external information) declared, also when only its parse options
-    restrict it (such as @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM", @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK" or
-    @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), for an object of a class that trusted code declared that the
+    host grant or database module lends (the file system, the network, external information or database access) declared,
+    also when only its parse options restrict it (such as @ref Qore::PO_NO_FILESYSTEM "PO_NO_FILESYSTEM",
+    @ref Qore::PO_NO_NETWORK "PO_NO_NETWORK", @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO" or
+    @ref Qore::PO_NO_DATABASE "PO_NO_DATABASE"), for an object of a class that trusted code declared that the
     host lends it (see @ref sandbox_lent_objects; also an object that such an object's methods create, and a copy of
     one): its subclass of the object's class cannot read, write or change a non-public member of the object, read it
     with the object's other members or format it, or call a non-public method of the object, through its private access

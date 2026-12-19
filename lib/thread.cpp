@@ -10605,8 +10605,13 @@ std::atomic<bool> qore_program_restrictions_seen{false};
 */
 static constexpr int64 QORE_GRANT_LENT_DOMAINS = PO_NO_FILESYSTEM | PO_NO_NETWORK | PO_NO_EXTERNAL_INFO;
 
+//! the domains whose restriction keeps a class declared by restricted code from reaching the non-public members and
+//! methods of an object with lent state (qore#8007, qore#8774): the domains a host grant lends, plus PO_NO_DATABASE,
+//! whose SqlUtil and driver modules declare DOM_DATABASE so PO_NO_DATABASE code can use lent database objects
+static constexpr int64 QORE_LENT_STATE_PRIVATE_ACCESS_DOMAINS = QORE_GRANT_LENT_DOMAINS | PO_NO_DATABASE;
+
 bool qore_parse_options_restrict_lent_domain(const QoreParseOptions& po) {
-    return po.hasAny(QoreParseOptions(QORE_GRANT_LENT_DOMAINS));
+    return po.hasAny(QoreParseOptions(QORE_LENT_STATE_PRIVATE_ACCESS_DOMAINS));
 }
 
 bool qore_program_restricts_lent_domain(const QoreProgram* pgm) {
@@ -16989,10 +16994,17 @@ QoreSandboxContext* qore_capture_sandbox_provenance(const QoreProgram* code_pgm,
     // (they also decide whether the object's state is lent state, which code restricted from a lent domain does not
     // read as a whole: what the creating code may use, also in an object that is not a capability, such as one of
     // another module's class that a lent method creates, or one created under a host grant; qore#7983)
+    // an object of a module's class created while a module without PO_NO_DATABASE acts for a PO_NO_DATABASE caller
+    // (such as SqlUtil / a driver module creating a table or savepoint helper for a lent database/table object,
+    // qore#8774) keeps lent state; an object that PO_NO_DATABASE code itself directly instantiates does not
+    const QoreProgram* cur_pgm = (origin & QoreParseOptions(PO_NO_DATABASE)) ? getProgram() : nullptr;
+    const bool db_lent_creation = !cur_pgm
+        || (qore_program_is_module_inline(cur_pgm)
+            && !qore_program_private::getParseOptions(*cur_pgm).hasAny(QoreParseOptions(PO_NO_DATABASE)));
     const bool lendable = code_pgm && (qore_program_is_module_inline(code_pgm) || spans)
         && !(origin & QoreParseOptions(QORE_GRANT_LENT_DOMAINS));
     if (lent_state) {
-        *lent_state = lendable;
+        *lent_state = lendable && db_lent_creation;
     }
     if (capability && !lendable) {
         *capability = false;

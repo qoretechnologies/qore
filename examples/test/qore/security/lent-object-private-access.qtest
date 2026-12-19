@@ -392,6 +392,7 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
         const LentRestrictions = {
             "file system and network": PO_NO_FILESYSTEM | PO_NO_NETWORK,
             "external information": PO_NO_EXTERNAL_INFO,
+            "database": PO_NO_DATABASE,
         };
     }
 
@@ -622,14 +623,16 @@ class LentObjectPrivateAccessTest inherits QUnit::Test {
 
     #! the object of a borrower's subclass after the borrower's Program released its class: its code does not run
     releasedTest() {
-        Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | PO_NO_FILESYSTEM | PO_NO_NETWORK);
-        p.parse(BorrowerSource, "borrower");
-        object o = p.callFunction("new_sub");
-        LentVault::Vault w("tok-secret");
-        assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \o.readOf(), w, "the restricted subclass's method");
-        delete p;
-        assertThrows("PROGRAM-ERROR", \o.readOf(), w, "the method of the released class");
-        assertEq("tok-secret", w.peek(), "the lent object is unchanged");
+        foreach int po in ((PO_NO_FILESYSTEM | PO_NO_NETWORK, PO_NO_DATABASE)) {
+            Program p(PO_NEW_STYLE | PO_NO_CHILD_PO_RESTRICTIONS | po);
+            p.parse(BorrowerSource, "borrower");
+            object o = p.callFunction("new_sub");
+            LentVault::Vault w("tok-secret");
+            assertThrows("SANDBOX-OBJECT-ACCESS-ERROR", \o.readOf(), w, "the restricted subclass's method");
+            delete p;
+            assertThrows("PROGRAM-ERROR", \o.readOf(), w, "the method of the released class");
+            assertEq("tok-secret", w.peek(), "the lent object is unchanged");
+        }
     }
 
     hostTest() {

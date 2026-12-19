@@ -589,16 +589,15 @@ hash<string, string> sub run(AbstractTable t) {
                 continue;
             }
             # Option C (qore#9562): borrowers of a lent Table (both PO_NO_DATABASE and sandboxed tenant) may call
-            # describe(); for a sandboxed tenant the core still refuses the private *ForLibrary() accessors
+            # describe(); the core still refuses both the private *ForLibrary() accessors (qore#8774)
             assertEq("ok", res.describe, kind);
             foreach string k in (keys res) {
-                if (kind == "no-database") {
-                    # each accessor of the drivers matches describe() under Option C
-                    assertEq("ok", res{k}, kind + ": " + k);
-                } else if (k != "describe") {
-                    # the private accessors of the library
-                    assertNeq("ok", res{k}, kind + ": " + k);
+                if (k == "describe") {
+                    continue;
                 }
+                # both PO_NO_DATABASE and tenant code are refused the private *ForLibrary() methods of a lent host
+                # table at the core lent-state boundary (SANDBOX-OBJECT-ACCESS-ERROR, qore#8007, qore#8774)
+                assertEq("SANDBOX-OBJECT-ACCESS-ERROR", res{k}, kind + ": " + k);
             }
         }
     }
