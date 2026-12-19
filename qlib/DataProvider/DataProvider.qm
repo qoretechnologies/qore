@@ -655,6 +655,8 @@ qdp mydb/tables/users search -q '@name == "John"'
     The documentation of this module is organized in the following pages:
     - @subpage dataprovidergettingstarted "Getting Started": the \c qdp command-line program and the registration
       of data provider modules
+    - @subpage dataprovider_apps "Applications and Actions": finding and running the actions of apps, and the
+      options that describe their values to people and AI agents
     - @subpage dataprovider_pipelines "Data Provider Pipelines": multi-stage and multi-threaded record processing,
       bulk processing, shape negotiation, and columnar input in the built-in processors
     - @subpage dataprovider_dpql "DPQL - Data Provider Query Language": the syntax of DPQL search expressions,
@@ -1972,6 +1974,301 @@ class MyDebugCollector inherits AbstractDebugInfoCollector {
 }
     @endcode
 */
+/** @page dataprovider_apps Applications and Actions
+
+    @tableofcontents
+
+    @section dataprovider_apps_intro Applications, Actions and Connections
+
+    An application (an \em app) is a system that %Qore code can work with, such as Salesforce, Slack, an AI provider,
+    a database or a CSV file, and an action is one thing that can be done with it: send a message, find the records
+    that match a query, create an invoice, or be told when a new order arrives.  Each app is registered by its module
+    in the @ref DataProvider::DataProviderActionCatalog "DataProviderActionCatalog", with its name, its descriptions,
+    its logo and its groups (@ref DataProvider::DataProviderAppInfo "DataProviderAppInfo"), and with each of its actions
+    (@ref DataProvider::DataProviderActionInfo "DataProviderActionInfo"): the kind of action, the data provider that
+    runs it, the options that it takes and the type of its output.  %Qore and its modules come with more than 250 apps
+    and more than 5,000 actions.
+
+    An app that works with a remote system has a connection scheme
+    (@ref DataProvider::DataProviderAppInfo::scheme "DataProviderAppInfo::scheme"): its actions run with a connection
+    of that scheme (see the \c ConnectionProvider module), which holds the URL and the credentials, such as an API
+    key or OAuth2 tokens, so that the options of an action do not need to hold credentials; the credentials of a
+    connection are protected by the connection (see the \c ConnectionProvider module), not by the action.  An app
+    without a scheme, such as \c Csv, runs without a connection.
+
+    Since every app and every action is described the same way, a program can offer any of them without code of its
+    own for each one: \c qdp, an IDE or an integration platform shows them in forms, and an AI agent gets them as
+    tools whose parameters it can fill in.  How good that is depends mostly on the options: see
+    @ref dataprovider_apps_options.
+
+    @section dataprovider_apps_finding Finding Apps and Actions
+
+    |!Call|!Returns
+    |@ref DataProvider::DataProviderActionCatalog::getAllApps() "getAllApps()"|every app that is registered
+    |@ref DataProvider::DataProviderActionCatalog::getAppEx() "getAppEx(app)"|an app; @ref DataProvider::DataProviderActionCatalog::getApp() "getApp()" returns \c NOTHING for an app that does not exist
+    |@ref DataProvider::DataProviderActionCatalog::searchAppSubstr() "searchAppSubstr(text)"|the apps whose name or description contain the text (@ref DataProvider::DataProviderActionCatalog::searchAppRegex() "searchAppRegex()" with a regular expression)
+    |@ref DataProvider::DataProviderActionCatalog::getActions() "getActions(app)"|the actions of an app
+    |@ref DataProvider::DataProviderActionCatalog::getAppActionEx() "getAppActionEx(app, action)"|an action; @ref DataProvider::DataProviderActionCatalog::getAppAction() "getAppAction()" returns \c NOTHING for an action that does not exist
+    |@ref DataProvider::DataProviderActionCatalog::searchActionSubstr() "searchActionSubstr(text)"|the actions of every app whose descriptions (\c short_desc or \c desc, not the name) contain the text; @ref DataProvider::DataProviderActionCatalog::searchAppActionSubstr() "searchAppActionSubstr()" searches the actions of one app
+    |@ref DataProvider::DataProviderActionCatalog::getActionsForScheme() "getActionsForScheme(scheme)"|the actions that run with a connection of a scheme
+
+    The catalog knows the apps whose modules are loaded.  In a process with a provider index
+    (\c QORE_PROVIDER_INDEX_DIR), a call that names an app loads the app's module when it is needed; without one, a
+    program loads the module of the app that it uses (for example with \c \%requires), or calls
+    @ref DataProvider::DataProvider::registerKnownFactories() "DataProvider::registerKnownFactories()" first, which
+    loads the modules of all known apps, to list or search them all.
+
+    @code{.py}
+DataProvider::registerKnownFactories();
+# the apps for CRM, and the actions whose descriptions mention email
+*list<hash<DataProviderAppInfo>> crm = DataProviderActionCatalog::searchAppSubstr("crm");
+*list<hash<DataProviderActionInfo>> email = DataProviderActionCatalog::searchActionSubstr("email");
+    @endcode
+
+    The same from the command line:
+    @code{.py}
+qdp -a                          # every app with its scheme, its number of actions and its description
+qdp @Gmail list                 # the actions of an app
+qdp '@Csv/read-data' ai         # an action: its kind and its options with their types and values
+    @endcode
+
+    @subsection dataprovider_apps_action_kinds Kinds of Actions
+
+    The kind of an action (\c action_code) says what it does and which call of its data provider runs it:
+
+    |!Kind|!What it does|!Call that runs it
+    |@ref DataProvider::DPAT_API "DPAT_API"|a request with a response, such as a call of a REST API|@ref DataProvider::AbstractDataProvider::doRequest() "doRequest()"
+    |@ref DataProvider::DPAT_FIND "DPAT_FIND"|finds the records that match a query|@ref DataProvider::AbstractDataProvider::searchRecordsWithOptions() "searchRecordsWithOptions()"
+    |@ref DataProvider::DPAT_FIND_SINGLE "DPAT_FIND_SINGLE"|finds one record|@ref DataProvider::AbstractDataProvider::searchSingleRecordWithOptions() "searchSingleRecordWithOptions()"
+    |@ref DataProvider::DPAT_CREATE "DPAT_CREATE"|creates a record|@ref DataProvider::AbstractDataProvider::createRecordWithOptions() "createRecordWithOptions()"
+    |@ref DataProvider::DPAT_UPSERT "DPAT_UPSERT"|creates a record or updates the one that exists|@ref DataProvider::AbstractDataProvider::upsertRecordWithOptions() "upsertRecordWithOptions()"
+    |@ref DataProvider::DPAT_UPDATE "DPAT_UPDATE"|updates the records that match a query|@ref DataProvider::AbstractDataProvider::updateRecordsWithOptions() "updateRecordsWithOptions()"
+    |@ref DataProvider::DPAT_DELETE "DPAT_DELETE"|deletes the records that match a query|@ref DataProvider::AbstractDataProvider::deleteRecordsWithOptions() "deleteRecordsWithOptions()"
+    |@ref DataProvider::DPAT_SEND_MESSAGE "DPAT_SEND_MESSAGE"|sends a message, such as one to a queue|@ref DataProvider::AbstractDataProvider::sendMessage() "sendMessage()"
+    |@ref DataProvider::DPAT_EVENT "DPAT_EVENT"|delivers events, such as a new order or a new message, to an observer|@ref DataProvider::Observable::registerObserver() "registerObserver()"
+    |@ref DataProvider::DPAT_PIPELINE_PROCESSOR "DPAT_PIPELINE_PROCESSOR"|processes the records of a pipeline|see @ref dataprovider_pipelines
+
+    @ref DataProvider::DataProviderActionCatalog::actionMutatesState() "DataProviderActionCatalog::actionMutatesState()"
+    tells whether an action can change data in the system, so that a program can run the actions that only read
+    without asking first, and ask before the others: an action of the kinds \c DPAT_EVENT, \c DPAT_FIND and
+    \c DPAT_FIND_SINGLE only reads, an action of another kind can change data, and an action whose kind does not
+    decide it says so with \c mutates_state.  An action that only reads with some option values (an API call whose
+    \c method option is \c GET, for example) declares those values in \c read_only_options
+    (@ref DataProvider::DataProviderReadOnlyOption "DataProviderReadOnlyOption"), and
+    @ref DataProvider::DataProviderActionCatalog::actionMutatesState() "actionMutatesState(action, options)" decides it with the option values of a call; use the one-argument form
+    until all of them are known.
+
+    @section dataprovider_apps_options Action Options
+
+    The options of an action (\c options, a hash of @ref DataProvider::ActionOptionInfo "ActionOptionInfo" by name)
+    are what a person fills in a form, and what an AI agent fills in when it calls the action as a tool.  They are
+    where an app is easy or hard to use: a person who must type the ID of a Slack channel, or a model that must guess
+    the format of a date, makes mistakes that a list to pick from or an example avoids.  An option describes its
+    values as fully as the app can:
+
+    @subsection dataprovider_apps_option_fields The Fields of an Option
+
+    What an option says about its values:
+    |!Field|!What it gives
+    |\c display_name, \c short_desc, \c desc|the label, a plain-text sentence, and Markdown help; a \c desc of structured data (JSON, a delimited list, a pattern) shows an example of it
+    |\c type|the type of the value: a list type for several values, so that a form offers a list rather than text with commas
+    |\c dynamic_type|the name of a type that the program using the action gets at run time, for an option whose type is known only then; %Qore passes it on (also in the provider index) and does not resolve it itself
+    |\c allowed_values|the values that the option takes (@ref Util::AllowedValueInfo "AllowedValueInfo"), each with a display name and a description, fixed when the action is registered; with \c allowed_values_creatable, other values are accepted too
+    |\c element_allowed_values, \c element_allowed_values_creatable|the same for each element of a list option: \c allowed_values_creatable lets the whole value be one that is not listed, \c element_allowed_values_creatable lets an element of the list be one that is not listed
+    |\c ref_data, \c element_ref_data|the name of a list of values that the app gets when it is needed, usually from the remote system, such as the channels of a workspace or the projects of an account, for the option or for each element of a list option: @ref DataProvider::AbstractDataProvider::getReferenceData() "AbstractDataProvider::getReferenceData()" and @ref DataProvider::AbstractDataProvider::getElementReferenceData() "getElementReferenceData()" return it; these are the option's values, got at run time, while \c dynamic_type is its type
+    |\c depends_on, \c has_dependents, \c on_change|the options whose values an option needs first, such as a project before its tasks; <tt>"field=value"</tt> makes it depend on one value; an option with \c has_dependents and <tt>on_change: ("refetch",)</tt> makes a form get the lists of the options that depend on it again when its value changes
+    |\c structural_determinate|an option whose value decides the other options or the type of the request, such as the table of a database or the form of a survey tool (with the action's \c data_dependent_options)
+    |\c example_value|a value that shows the form of the option's values, such as a date or an ID; it is never used as a value
+    |\c default_value, \c default_ref_data|the value for an option that is not given, fixed or got from the app with @ref DataProvider::AbstractDataProvider::getReferenceDataValue() "getReferenceDataValue()"
+    |\c remote_default_value|the value that the remote system assumes when none is given: shown, never sent (see @ref dataprovider_remote_default_values)
+    |\c required, \c required_groups, \c exclusive_with|an option that must be given; groups of options of which one must be given; options that cannot be given together
+    |\c validation_regex, \c validation_regex_desc|a pattern that a string value must match, and the same in plain words for the person or the model that gives the value
+    |\c sensitive|a secret, such as a password or a key: it tells the program that shows, stores or logs the value to treat it as one (see @ref dataprovider_apps_option_checks)
+    |\c loc|where the action's data provider takes the option: \c constructor, when the provider is created (see @ref dataprovider_apps_running); for a record action, \c where (a condition of the search), \c options (the options of the call, such as a limit) or \c set (a value that an update sets); without \c loc, an option is part of the request
+    |\c supports_custom_values, \c supports_templates, \c supports_expressions|whether a program that configures the action may give the option a value written by the user, a template that it fills in at run time, or an expression that it evaluates; \c default_view (@ref DataProvider::UiOptionView "UiOptionView": template or expression) is the one that its form shows first, and \c server_expression_handling says that the program's server evaluates the option's expressions
+    |\c input_field_names|for an option of a pipeline element: its values are the field names of the records that come into the element, which the program building the pipeline offers
+
+    How a form shows an option:
+    |!Field|!What it gives
+    |\c preselected, \c groups|options that a form shows at first, and groups that it shows them in
+    |\c readonly, \c disabled|an option that a form shows but does not let the user change, or shows as not available
+    |\c ui_type|the kind of input that a form uses for the option when it is not the one for its type, such as \c password or \c file-picker
+    |\c messages|messages that a form shows with the option (@ref Util::UiMessageInfo "UiMessageInfo"), such as a warning
+    |\c icon, \c image|an icon and a picture that a form shows with the option
+    |\c metadata|other information about the option, for the programs that know it
+
+    @subsection dataprovider_apps_option_checks Who Checks the Values
+
+    The options describe their values for the program that takes them from a person or an AI agent; neither the
+    catalog nor the action's data provider checks the values of a call against this description.  That program
+    checks them before it runs the action: it gives an error for a required option that is missing, a value that is
+    not of the option's type or not one of its allowed values, or a string that does not match its pattern; it uses
+    the defaults; and it keeps sensitive values out of what it shows, stores and logs.  \c sensitive is information
+    for that program: it does not keep a value out of any log by itself.
+
+    A data provider checks only what its own code checks, such as options that it takes with
+    @ref DataProvider::AbstractDataProvider::checkOptions() "checkOptions()", which refuses unknown and missing
+    required options, values of the wrong type and values that are not allowed, uses the defaults and leaves the
+    values of sensitive options out of its errors, and request data that its request type describes field by
+    field.  The \c Csv provider, for example, refuses a \c separator that is not a string when it is created, and
+    @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction() "getDataProviderForAction()" leaves
+    an option that the action does not have in the hash, where the program can report it.  A provider whose request
+    type is a hash without fields, as in the example of @ref dataprovider_apps_writing, gets every value as it is
+    given.
+
+    A list of reference data is got from the action's data provider (see @ref dataprovider_apps_running), with the
+    options given so far, as a list can depend on them:
+    @code{.py}
+# the action of the example in Writing an App: "service" has ref_data "services" and depends on "carrier"
+*list<hash<AllowedValueInfo>> carriers = prov.getReferenceData("carriers", NOTHING);
+*list<hash<AllowedValueInfo>> services = prov.getReferenceData("services", {"carrier": "ups"});
+    @endcode
+    @ref DataProvider::AbstractDataProvider::getReferenceData() "getReferenceData()" returns nothing for a list
+    that the data provider does not have, and
+    @ref DataProvider::AbstractDataProvider::getReferenceDataEx() "getReferenceDataEx()" throws an
+    \c UNSUPPORTED-REFERENCE-DATA exception for it.
+
+    The provider of an app gives its lists in two methods:
+    @code{.py}
+*hash<string, bool> getSupportedReferenceData() {
+    return {"carriers": True, "services": True};
+}
+
+private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> action_opts) {
+    switch (type) {
+        case "carriers":
+            return map <AllowedValueInfo>{"value": $1.id, "display_name": $1.name, "desc": $1.name},
+                rest.get("carriers").body;
+        case "services":
+            # no list until a carrier is chosen
+            if (!action_opts.carrier) {
+                return;
+            }
+            return map <AllowedValueInfo>{"value": $1.id, "display_name": $1.name, "desc": $1.desc},
+                rest.get("carriers/" + action_opts.carrier + "/services").body;
+    }
+}
+    @endcode
+    Both must have exactly these names and parameters: a method with another name or other parameters is a method of
+    its own, which the data provider never calls, and the list is just empty.
+
+    @section dataprovider_apps_running Running an Action
+
+    An action runs with the data provider at its \c path, which comes from the app's connection, or, for an app
+    without a scheme, from @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction()
+    "DataProviderActionCatalog::getDataProviderForAction()", which creates the action's data provider class
+    (\c cls) with the options that the class takes in its constructor (those with \c loc \c "constructor") and
+    removes them from the options:
+    @code{.py}
+# an app without a scheme
+hash<DataProviderActionInfo> action = DataProviderActionCatalog::getAppActionEx("Csv", "read-data");
+hash<auto> opts = {"data": "sku,qty\nA,1\nB,2\n", "header_names": True};
+AbstractDataProvider prov = DataProviderActionCatalog::getDataProviderForAction(action, \opts);
+map printf("%y\n", $1), prov.searchRecordsWithOptions(opts);
+
+# an app with a scheme: the provider of a connection of the scheme, and the child providers of the action's path
+action = DataProviderActionCatalog::getAppActionEx("Gmail", "send-message");
+prov = get_connection("my-gmail").getDataProvider(action.subtype);
+map prov = prov.getChildProviderEx($1), action.path.split("/"), $1.val();
+auto rv = prov.doRequest({"to": "ops@example.com", "subject": "Nightly import", "body": "The import is done"});
+    @endcode
+    A path segment in curly brackets, such as <tt>{table}</tt>, is a path variable (\c path_vars): it is replaced with
+    the value of the option of that name.
+
+    @section dataprovider_apps_writing Writing an App
+
+    An app is a module that registers the app and its actions when it is loaded, with
+    @ref DataProvider::DataProviderActionCatalog::registerApp() "DataProviderActionCatalog::registerApp()" and
+    @ref DataProvider::DataProviderActionCatalog::registerAction() "DataProviderActionCatalog::registerAction()"; the
+    data provider classes of its actions are classes of the module, as
+    @ref DataProvider::DataProviderActionCatalog::getDataProviderForAction() "getDataProviderForAction()" creates them
+    by name.  An app needs at least one group (@ref DataProvider::AppGroup "AppGroup"), and its module is listed in
+    \c DataProvider::FactoryMap so that it is found without being loaded first.
+
+    @par Example
+    @code{.py}
+DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+    "name": "Shipping",
+    "display_name": "Shipping",
+    "short_desc": "Ship parcels",
+    "desc": "Creates shipments with the carriers of the account",
+    "legal": "",
+    "groups": AppGroup::Shipping,
+    "scheme": "shipping",
+    "logo": ShippingLogo,
+    "logo_file_name": "shipping-logo.svg",
+    "logo_mime_type": MimeTypeSvg,
+});
+
+DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+    "app": "Shipping",
+    "action": "create-shipment",
+    "display_name": "Create shipment",
+    "short_desc": "Create a shipment for a parcel",
+    "desc": "Creates a shipment with a carrier and returns its tracking number",
+    "action_code": DPAT_API,
+    "path": "/shipments/create",
+    "options": {
+        "carrier": <ActionOptionInfo>{
+            "type": AbstractDataProviderTypeMap."string",
+            "display_name": "Carrier",
+            "short_desc": "The carrier that ships the parcel",
+            "desc": "The carrier that ships the parcel",
+            "required": True,
+            "ref_data": "carriers",
+            "has_dependents": True,
+            "on_change": ("refetch",),
+        },
+        "service": <ActionOptionInfo>{
+            "type": AbstractDataProviderTypeMap."string",
+            "display_name": "Service",
+            "short_desc": "The carrier's service",
+            "desc": "The service of the carrier chosen, such as express or economy",
+            "required": True,
+            "ref_data": "services",
+            "depends_on": ("carrier",),
+        },
+        "weight": <ActionOptionInfo>{
+            "type": AbstractDataProviderTypeMap."float",
+            "display_name": "Weight (kg)",
+            "short_desc": "The weight of the parcel in kilograms",
+            "desc": "The weight of the parcel in kilograms",
+            "required": True,
+            "example_value": 2.5,
+        },
+        "label_format": <ActionOptionInfo>{
+            "type": AbstractDataProviderTypeMap."string",
+            "display_name": "Label format",
+            "short_desc": "The format of the shipping label",
+            "desc": "The format of the shipping label",
+            "allowed_values": (
+                <AllowedValueInfo>{"value": "pdf", "display_name": "PDF", "desc": "A PDF document"},
+                <AllowedValueInfo>{"value": "zpl", "display_name": "ZPL", "desc": "For thermal label printers"},
+            ),
+            "default_value": "pdf",
+        },
+        "reference": <ActionOptionInfo>{
+            "type": AbstractDataProviderTypeMap."*string",
+            "display_name": "Reference",
+            "short_desc": "Your reference for the shipment",
+            "desc": "Your reference for the shipment, printed on the label",
+            "validation_regex": "^[A-Z0-9-]{1,20}$",
+            "validation_regex_desc": "up to 20 capital letters, digits and dashes",
+            "example_value": "PO-2026-118",
+        },
+    },
+});
+    @endcode
+
+    Options that make an app easy to use:
+    - a value that comes from the remote system, such as a channel, a project, a user or a template, is picked from a
+      list (\c ref_data), not typed as an ID; a list that depends on another option says so with \c depends_on
+    - a value that is one of a few is an allowed value with a display name and a description of its own
+    - a free-form value has an \c example_value, and a pattern has a \c validation_regex_desc in plain words
+    - several values are a list type, not a string with separators
+    - \c short_desc is one sentence in plain text; \c desc is Markdown and shows an example of any structured value
+*/
+
 /** @page dataprovider_remote_default_values Remote Default Values
 
     Many APIs document the value that they assume when a request does not give one, such as the \c default of a
@@ -2005,6 +2302,8 @@ auto v = limit.acceptsValue(NOTHING);  # NOTHING, not 20
 
 
     @section dataprovider_v3_22 DataProvider v3.22
+    - added the @ref dataprovider_apps "Applications and Actions" page: finding and running the actions of apps,
+      and the options that describe their values
     - added @ref DataProvider::DataProvider::runLibraryBuild() "DataProvider::runLibraryBuild()", which a module uses
       to fill a process-wide cache of data types whose content depends only on library code as library code, so that
       a first call by code that the sandbox of an isolation domain governs fills it with types that every caller

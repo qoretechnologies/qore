@@ -1,0 +1,151 @@
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%requires DataProvider
+
+#! The Shipping app of the "Applications and Actions" page of the DataProvider module, as a module registers it
+module AppActionsDocShippingModule {
+    version = "1.0";
+    desc = "test module registering the Shipping app of the DataProvider module's Applications and Actions page";
+    author = "Qore Technologies";
+    license = "MIT";
+    init = sub () {
+        AppActionsDocShippingModule::register();
+    };
+}
+
+public namespace AppActionsDocShippingModule {
+#! the carriers and their services; a real app gets them from the remote system
+public const Services = {
+    "dhl": {"express": "DHL Express", "economy": "DHL Economy Select"},
+    "ups": {"ground": "UPS Ground", "next-day": "UPS Next Day Air"},
+};
+
+#! the data provider of the create-shipment action
+public class CreateShipmentDataProvider inherits AbstractDataProvider {
+    public {
+        const ProviderInfo = <DataProviderInfo>{
+            "name": "create-shipment",
+            "supports_request": True,
+        };
+    }
+
+    string getName() {
+        return "create-shipment";
+    }
+
+    *string getDesc() {
+        return "Creates a shipment";
+    }
+
+    hash<DataProviderInfo> getStaticInfoImpl() {
+        return ProviderInfo;
+    }
+
+    private *AbstractDataProviderType getRequestTypeImpl() {
+        return AbstractDataProviderTypeMap."hash";
+    }
+
+    private *AbstractDataProviderType getResponseTypeImpl() {
+        return AbstractDataProviderTypeMap."hash";
+    }
+
+    *hash<string, bool> getSupportedReferenceData() {
+        return {"carriers": True, "services": True};
+    }
+
+    private *list<hash<AllowedValueInfo>> getReferenceDataImpl(string type, *hash<auto> action_opts) {
+        switch (type) {
+            case "carriers":
+                return map <AllowedValueInfo>{"value": $1, "display_name": $1.upr(), "desc": "Ships with " + $1.upr()},
+                    keys Services;
+            case "services":
+                # no list until a carrier is chosen
+                if (!action_opts.carrier) {
+                    return;
+                }
+                return map <AllowedValueInfo>{"value": $1.key, "display_name": $1.value, "desc": $1.value},
+                    Services{action_opts.carrier}.pairIterator();
+        }
+    }
+
+    private auto doRequestImpl(auto req, *hash<auto> request_options) {
+        return {"tracking": sprintf("%s-%s-1001", req.carrier.upr(), req.service), "weight": req.weight};
+    }
+}
+
+#! registers the app and its action as on the page, without the scheme, as the test runs it without a connection
+public sub register() {
+    DataProviderActionCatalog::registerApp(<DataProviderAppInfo>{
+        "name": "Shipping",
+        "display_name": "Shipping",
+        "short_desc": "Ship parcels",
+        "desc": "Creates shipments with the carriers of the account",
+        "legal": "",
+        "groups": AppGroup::Shipping,
+        "logo": "<svg xmlns='http://www.w3.org/2000/svg'/>",
+        "logo_file_name": "shipping-logo.svg",
+        "logo_mime_type": MimeTypeSvg,
+    });
+
+    DataProviderActionCatalog::registerAction(<DataProviderActionInfo>{
+        "app": "Shipping",
+        "action": "create-shipment",
+        "display_name": "Create shipment",
+        "short_desc": "Create a shipment for a parcel",
+        "desc": "Creates a shipment with a carrier and returns its tracking number",
+        "action_code": DPAT_API,
+        "path": "/",
+        "cls": "AppActionsDocShippingModule::CreateShipmentDataProvider",
+        "options": {
+            "carrier": <ActionOptionInfo>{
+                "type": AbstractDataProviderTypeMap."string",
+                "display_name": "Carrier",
+                "short_desc": "The carrier that ships the parcel",
+                "desc": "The carrier that ships the parcel",
+                "required": True,
+                "ref_data": "carriers",
+                "has_dependents": True,
+                "on_change": ("refetch",),
+            },
+            "service": <ActionOptionInfo>{
+                "type": AbstractDataProviderTypeMap."string",
+                "display_name": "Service",
+                "short_desc": "The carrier's service",
+                "desc": "The service of the carrier chosen, such as express or economy",
+                "required": True,
+                "ref_data": "services",
+                "depends_on": ("carrier",),
+            },
+            "weight": <ActionOptionInfo>{
+                "type": AbstractDataProviderTypeMap."float",
+                "display_name": "Weight (kg)",
+                "short_desc": "The weight of the parcel in kilograms",
+                "desc": "The weight of the parcel in kilograms",
+                "required": True,
+                "example_value": 2.5,
+            },
+            "label_format": <ActionOptionInfo>{
+                "type": AbstractDataProviderTypeMap."string",
+                "display_name": "Label format",
+                "short_desc": "The format of the shipping label",
+                "desc": "The format of the shipping label",
+                "allowed_values": (
+                    <AllowedValueInfo>{"value": "pdf", "display_name": "PDF", "desc": "A PDF document"},
+                    <AllowedValueInfo>{"value": "zpl", "display_name": "ZPL", "desc": "For thermal label printers"},
+                ),
+                "default_value": "pdf",
+            },
+            "reference": <ActionOptionInfo>{
+                "type": AbstractDataProviderTypeMap."*string",
+                "display_name": "Reference",
+                "short_desc": "Your reference for the shipment",
+                "desc": "Your reference for the shipment, printed on the label",
+                "validation_regex": "^[A-Z0-9-]{1,20}$",
+                "validation_regex_desc": "up to 20 capital letters, digits and dashes",
+                "example_value": "PO-2026-118",
+            },
+        },
+    });
+}
+}
