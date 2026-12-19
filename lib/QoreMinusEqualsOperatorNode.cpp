@@ -108,6 +108,11 @@ int QoreMinusEqualsOperatorNode::parseInitImpl(QoreValue& val, QoreParseContext&
         }
     }
 
+    // A timeout is stored as an integer. Keep its unit for a date lvalue, as the binary operator does (#9473).
+    timeout_rhs = (QoreTypeInfo::equal(rightTypeInfo, timeoutTypeInfo)
+        || QoreTypeInfo::equal(rightTypeInfo, timeoutOrNothingTypeInfo))
+        && QoreTypeInfo::parseReturns(check_ti, NT_DATE);
+
     // the parse-time checks are made on the plain type T of an or-nothing lvalue (*T): an operation that T refuses
     // can never succeed on *T; the error names the declared type, and the result type and the runtime operation
     // follow the declared type
@@ -179,7 +184,7 @@ QoreValue QoreMinusEqualsOperatorNode::evalImpl(bool& needs_deref, ExceptionSink
     }
 
     // the implementation is shared with the other execution modes
-    ValueHolder rv(doMinusEqualsOnLValue(v, *new_right, xsink), xsink);
+    ValueHolder rv(doMinusEqualsOnLValue(v, *new_right, xsink, timeout_rhs), xsink);
     if (*xsink || !ref_rv) {
         return QoreValue();
     }
