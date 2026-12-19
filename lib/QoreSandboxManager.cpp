@@ -3215,6 +3215,128 @@ int qore_sandbox_manager_ops::acquireThreadSlotQuietImpl(QoreSandboxManager* b, 
 }
 
 //------------------------------------------------------------------------------
+// OS threads of a sandbox (qore#9437)
+//------------------------------------------------------------------------------
+
+//! The counts of the OS threads that sandboxes started and that have not been joined yet
+/** The counts are in this table and not in QoreSandboxManager, whose layout is part of the public headers.  One lock
+    covers the counts of every sandbox, so that the limits of all the members of a composition are checked and charged
+    as one step (a charge that does not fit changes nothing, and nothing has to be rolled back), and a release and
+    the threads waiting for it cannot miss each other.  A manager has an entry only while it has threads counted.
+    Never destroyed: code run at exit can use it (qore#8458).
+*/
+struct QoreOsThreadTable {
+    std::mutex lck;
+    std::condition_variable cond;
+    std::unordered_map<const QoreSandboxManager*, int> counts;
+};
+static QoreNeverDestroyed<QoreOsThreadTable> os_thread_table_storage;
+static QoreOsThreadTable& os_thread_table = os_thread_table_storage.value;
+
+//! Calls \a f for each manager that a charge of \a b counts against: the members of a composition, else \a b
+template <typename F>
+static void os_thread_for_each(QoreSandboxManager* b, F f) {
+    if (const auto* managers = QoreSandboxComposition::members(b)) {
+        for (auto* manager : *managers) {
+            f(manager);
+        }
+    } else {
+        f(b);
+    }
+}
+
+bool qore_sandbox_manager_ops::tryChargeOsThreadLocked(QoreSandboxManager* b) {
+    QoreOsThreadTable& t = os_thread_table;
+    bool fits = true;
+    os_thread_for_each(b, [&](QoreSandboxManager* m) {
+        int max = m->max_threads.load();
+        if (max > 0) {
+            auto i = t.counts.find(m);
+            if (i != t.counts.end() && i->second >= max) {
+                fits = false;
+            }
+        }
+    });
+    if (!fits) {
+        return false;
+    }
+    try {
+        // create the entries first: the counts change only when every member has its entry
+        os_thread_for_each(b, [&](QoreSandboxManager* m) {
+            t.counts.try_emplace(m, 0);
+        });
+    } catch (...) {
+        os_thread_for_each(b, [&](QoreSandboxManager* m) {
+            auto i = t.counts.find(m);
+            if (i != t.counts.end() && !i->second) {
+                t.counts.erase(i);
+            }
+        });
+        throw;
+    }
+    os_thread_for_each(b, [&](QoreSandboxManager* m) {
+        ++t.counts.find(m)->second;
+    });
+    return true;
+}
+
+bool qore_sandbox_manager_ops::tryChargeOsThreadImpl(QoreSandboxManager* b) {
+    std::lock_guard<std::mutex> lck(os_thread_table.lck);
+    return tryChargeOsThreadLocked(b);
+}
+
+int qore_sandbox_manager_ops::chargeOsThreadImpl(QoreSandboxManager* b, ExceptionSink* xsink) {
+    QoreOsThreadTable& t = os_thread_table;
+    std::unique_lock<std::mutex> l(t.lck);
+    // the threads that fill the limit and are not running (acquireThreadSlot() has counted the new thread, so fewer
+    // than the limit are) have ended and are joined by a reaper, which wakes this wait; the wait does not poll
+    while (!tryChargeOsThreadLocked(b)) {
+        if (qore_cond_wait_cancellable(t.cond, l, nullptr, xsink, "sandbox thread start")
+                == QORE_COND_RESULT_INTERRUPTED) {
+            return -1;
+        }
+    }
+    return 0;
+}
+
+void qore_sandbox_manager_ops::releaseOsThreadImpl(QoreSandboxManager* b) {
+    assert(b);
+    QoreOsThreadTable& t = os_thread_table;
+    {
+        std::lock_guard<std::mutex> lck(t.lck);
+        os_thread_for_each(b, [&](QoreSandboxManager* m) {
+            auto i = t.counts.find(m);
+            assert(i != t.counts.end() && i->second > 0);
+            if (i != t.counts.end() && !--i->second) {
+                t.counts.erase(i);
+            }
+        });
+        // waiting threads check the counts under the lock, so one that saw the count before the release is waiting
+        // when this wakes it
+        t.cond.notify_all();
+    }
+    qore_sandbox_manager_ops(b).notifyThreadSlotReleased();
+}
+
+int qore_sandbox_manager_ops::getOsThreadCountImpl(QoreSandboxManager* b) {
+    std::lock_guard<std::mutex> lck(os_thread_table.lck);
+    auto i = os_thread_table.counts.find(b);
+    return i == os_thread_table.counts.end() ? 0 : i->second;
+}
+
+int qore_sandbox_manager_ops::waitOsThreadCountImpl(QoreSandboxManager* b, int max_count, int64_t timeout_ms) {
+    QoreOsThreadTable& t = os_thread_table;
+    std::unique_lock<std::mutex> l(t.lck);
+    auto count = [&]() {
+        auto i = t.counts.find(b);
+        return i == t.counts.end() ? 0 : i->second;
+    };
+    // a release notifies under the lock, so the wait sees every release
+    t.cond.wait_for(l, std::chrono::milliseconds(timeout_ms), [&]() { return count() <= max_count; });
+    return count();
+}
+
+//------------------------------------------------------------------------------
 // Thread pools waiting for a thread slot
 //------------------------------------------------------------------------------
 

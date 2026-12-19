@@ -22,7 +22,7 @@
     DEALINGS IN THE SOFTWARE.
 */
 
-%requires qore >= 1.0
+%requires qore >= 3.0
 # need mime definitions
 %requires Mime >= 1.0
 %requires Util >= 3.1
@@ -628,6 +628,11 @@ log("started listener on %s", lh.desc);
       full path; a handler's \c after_send is called with @ref False when the server replaces its response with an
       error response of its own (a stopping server's 503, a protocol upgrade or an informational status that is not
       possible) (<a href="https://github.com/qoretechnologies/qore/issues/9253">issue 9253</a>)
+    - the default number of idle connection threads (@ref HttpServer::HttpServerOptionInfo::idle_threads
+      "idle_threads" 0) is twice the number of CPUs available to the calling thread (its CPU affinity mask, at most
+      a container's cgroup CPU limit) where these can be read, instead of twice the number of CPUs of the host
+      (<a href="https://github.com/qoretechnologies/qore/issues/9437">issue 9437</a>)
+    - the module requires %Qore 3.0, which it already needed
 
     @section http1_9 HttpServer 1.9
     - the server's dispatch marks a request as being authenticated by the server while the authentication of
@@ -1391,8 +1396,25 @@ public hashdecl HttpServerOptionInfo {
     *LoggerInterface logger;
 
     #! Idle thread count for the connection thread pool
-    /** 0 means auto-detect: 2 × CPU count (or HttpServer::DefaultIdleThreads on
-        systems without sysconf(SC_NPROCESSORS_ONLN)).  The auto-detect computation
+    /** 0 (or less) means auto-detect: twice the number of CPUs available, determined when the server is created;
+        a value greater than 0 is used as given.
+
+        The CPUs available are, on Linux and as far as they can be read, the CPUs of the calling thread's CPU affinity
+        mask (\c /proc/thread-self/status), at most the CPU time that its cgroup v2 \c cpu.max or cgroup v1 CPU quota
+        allows in the cgroup hierarchy mounted at \c /sys/fs/cgroup, rounded up, as in a container started with a CPU
+        limit.  Where the affinity mask cannot be read, the CPUs of the host (\c sysconf(SC_NPROCESSORS_ONLN)) are
+        used, at most a quota that can be read.  For code that may not read external information (see
+        @ref Qore::PO_NO_EXTERNAL_INFO "PO_NO_EXTERNAL_INFO"), and where nothing can be read, the default is twice
+        the CPUs of the host, as before version 1.9, or HttpServer::DefaultIdleThreads on systems without
+        \c sysconf(SC_NPROCESSORS_ONLN).  Limits that this does not see (cgroup hierarchies mounted elsewhere, CPU
+        limits of other systems) are not applied; set the count explicitly there.
+
+        In a sandbox with a thread limit (@ref Qore::SandboxManager::setMaxThreads() "SandboxManager::setMaxThreads()"),
+        the pool's idle threads count against that limit like any other thread: the pool starts idle threads only
+        while the limit allows and waits for a free thread slot otherwise, so a count above the limit does not make
+        the server exceed it.
+
+        The auto-detect computation
         lives in HttpServer::init() rather than in the member initializer because
         an initializer expression like \c "sysconf(SC_NPROCESSORS_ONLN) * 2" serialises
         as \c VT_NOTHING in the AOT binary format (the writer has no specialised
@@ -1843,7 +1865,7 @@ public class HttpServer inherits HttpServer::AbstractLogger {
             "bzip2": (1, 9),
         };
 
-        #! default number of idle threads to have waiting for new connections (accross all listeners)
+        #! default number of idle threads to have waiting for new connections (across all listeners) where the CPUs cannot be determined
         const DefaultIdleThreads = 10;
 
         #! default threadhold for data compressions; transfers smaller than this size will not be compressed
@@ -6647,6 +6669,140 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
     }
 
     #! Common constructor code
+    #! Returns the default idle thread count from the CPUs of the host, as before version 1.9
+    private:internal static int hostIdleThreads() {
+%ifndef NO_SYSCONF
+        int cpus = sysconf(SC_NPROCESSORS_ONLN);
+        return cpus > 0 ? cpus * 2 : DefaultIdleThreads;
+%else
+        return DefaultIdleThreads;
+%endif
+    }
+
+    #! Returns the CPUs available to the calling thread, as far as they can be read, or NOTHING (issue #9437)
+    /** The CPUs of the calling thread's affinity mask, or else of the host, at most the cgroup CPU quota; each source
+        that cannot be read or parsed is ignored on its own
+    */
+    private:internal static *int availableCpus() {
+        *int cpus = parseCpuList(readProcStatusValue("/proc/thread-self/status", "Cpus_allowed_list")
+            ?? readProcStatusValue("/proc/self/status", "Cpus_allowed_list"));
+%ifndef NO_SYSCONF
+        if (!cpus) {
+            int host = sysconf(SC_NPROCESSORS_ONLN);
+            if (host > 0) {
+                cpus = host;
+            }
+        }
+%endif
+        *int quota = cgroupQuotaCpus();
+        if (quota && (!cpus || quota < cpus)) {
+            cpus = quota;
+        }
+        return cpus;
+    }
+
+    #! Returns the value of a field of a /proc status file, or NOTHING if it cannot be read
+    private:internal static *string readProcStatusValue(string path, string field) {
+        string status;
+        try {
+            status = ReadOnlyFile::readTextFile(path);
+        } catch (hash<ExceptionInfo> ex) {
+            return;
+        }
+        string prefix = field + ":";
+        foreach string line in (status.split("\n")) {
+            if (line.startsWith(prefix)) {
+                # not "?:": the list of CPU 0 alone, "0", converts to False
+                string value = trim(line.substr(prefix.size()));
+                return value.empty() ? NOTHING : value;
+            }
+        }
+    }
+
+    #! Returns the number of CPUs of a CPU list (ex: \c "0-3,8"), or NOTHING if it is missing or malformed
+    private static *int parseCpuList(*string list) {
+        # not "!list": the list of CPU 0 alone, "0", converts to False
+        if (!exists list || list.empty()) {
+            return;
+        }
+        int count = 0;
+        foreach string range in (list.split(",")) {
+            *list<*string> ends = (range =~ x/^([0-9]+)(?:-([0-9]+))?$/);
+            if (!ends) {
+                return;
+            }
+            int first = ends[0].toInt();
+            int last = exists ends[1] ? ends[1].toInt() : first;
+            if (last < first) {
+                return;
+            }
+            count += last - first + 1;
+        }
+        return count ?: NOTHING;
+    }
+
+    #! Returns the CPUs that a "<quota> <period>" CPU quota allows, rounded up, or NOTHING for none or a malformed one
+    private static *int parseCpuQuota(*string value) {
+        *list<*string> parts = value ? (value =~ x/^\s*([0-9]+)\s+([0-9]+)\s*$/) : NOTHING;
+        if (!parts) {
+            return;
+        }
+        int quota = parts[0].toInt();
+        int period = parts[1].toInt();
+        return quota > 0 && period > 0 ? (quota + period - 1) / period : NOTHING;
+    }
+
+    #! Returns the lowest CPU quota of the calling process's cgroup and its parents at /sys/fs/cgroup, or NOTHING
+    /** cgroup v2 (\c cpu.max) and cgroup v1 (\c cpu.cfs_quota_us and \c cpu.cfs_period_us of the \c cpu
+        controller); files that cannot be read count as no quota
+    */
+    private:internal static *int cgroupQuotaCpus() {
+        string cgroups;
+        try {
+            cgroups = ReadOnlyFile::readTextFile("/proc/self/cgroup");
+        } catch (hash<ExceptionInfo> ex) {
+            return;
+        }
+        *int limit;
+        foreach string line in (cgroups.split("\n")) {
+            *list<*string> parts = (line =~ x/^[0-9]+:([^:]*):(\/.*)$/);
+            if (!parts) {
+                continue;
+            }
+            bool v2 = !parts[0];
+            if (!v2 && !inlist("cpu", parts[0].split(","))) {
+                continue;
+            }
+            string base = v2 ? "/sys/fs/cgroup" : "/sys/fs/cgroup/" + parts[0];
+            string path = parts[1];
+            while (True) {
+                string dir = path == "/" ? base : base + path;
+                *int cpus = v2
+                    ? parseCpuQuota(readCgroupFile(dir + "/cpu.max"))
+                    : parseCpuQuota(readCgroupFile(dir + "/cpu.cfs_quota_us") + " "
+                        + readCgroupFile(dir + "/cpu.cfs_period_us"));
+                if (cpus && (!limit || cpus < limit)) {
+                    limit = cpus;
+                }
+                string parent = dirname(path);
+                if (path == "/" || parent == path) {
+                    break;
+                }
+                path = parent;
+            }
+        }
+        return limit;
+    }
+
+    #! Returns the trimmed contents of a cgroup file, or an empty string if it cannot be read
+    private:internal static string readCgroupFile(string path) {
+        try {
+            return trim(ReadOnlyFile::readTextFile(path));
+        } catch (hash<ExceptionInfo> ex) {
+            return "";
+        }
+    }
+
     private init(hash<HttpServerOptionInfo> opts) {
         # a server that restricted code creates is that code's own: see @ref httpserverutil_own_program_credentials
         # (qore#9583); unknown callers own nothing
@@ -6677,14 +6833,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         }
         int idle_threads = opts.idle_threads;
         if (idle_threads <= 0) {
-            # auto-detect: 2 × CPU count (or the fixed fallback when sysconf is
-            # unavailable).  See HttpServerOptionInfo::idle_threads for why this
-            # lives here rather than in the hashdecl member initializer.
-%ifndef NO_SYSCONF
-            idle_threads = sysconf(SC_NPROCESSORS_ONLN) * 2;
-%else
-            idle_threads = HttpServer::DefaultIdleThreads;
-%endif
+            # auto-detect: twice the CPUs available (issue #9437), else the CPUs of the host, else the fixed
+            # fallback.  See HttpServerOptionInfo::idle_threads for why this lives here rather than in the hashdecl
+            # member initializer.
+            *int cpus = SandboxManager::callerMayReadExternalInfo() ? availableCpus() : NOTHING;
+            idle_threads = cpus ? cpus * 2 : hostIdleThreads();
         }
         if (idle_threads < 1) {
             throw "HTTP-SERVER-INIT-ERROR", sprintf("idle_threads (%d) must be greater than zero", idle_threads);

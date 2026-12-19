@@ -1,0 +1,291 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - the OS thread count of a sandbox for the threads of ThreadPool workers and of a module's pool, joined by the reaper of the threads
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+# the sandboxed Program of moduleTest() uses this module: a restricted Program does not load a module itself
+%requires HttpServer
+
+%exec-class SandboxOsThreadLimitTest
+
+#! Verifies that the thread limit of a sandbox also bounds the OS threads that count against it (qore#9437)
+/** A ThreadPool starts its idle threads when it is created.  The limit of a sandbox counted only logical threads,
+    which are released when a thread ends, while the OS threads end later; and a pool created by the code of a module,
+    which has no sandbox of its own, was not counted at all.  A restricted Program could therefore reach more OS
+    threads than its limit, up to the number of idle threads of the pool.
+
+    The count of a sandbox is read with the debug function dbg_sandbox_os_threads(), so the cases check the count
+    itself and not a number of threads of the process, which the other threads of the process change; a release of a
+    count is awaited on the release (dbg_sandbox_os_thread_wait()), not by polling.  A release build of the library has
+    none of these functions, and the cases that need them are skipped.
+*/
+class SandboxOsThreadLimitTest inherits QUnit::Test {
+    public {
+        const Limit = 8;
+        #! idle threads that a server asks for in moduleRefusalTest(), many more than the limit
+        const IdleThreads = 64;
+        #! the longest that the release of a count is awaited
+        const ReleaseTimeout = 30s;
+    }
+
+    constructor() : Test("SandboxManager OS thread limit", "1.0", \ARGV) {
+        addTestCase("a count is bound by the limit and set free by a release", \limitTest());
+        addTestCase("a start that waits for the limit goes on when a count is released", \waitTest());
+        addTestCase("a unlimited sandbox counts without a bound", \unlimitedTest());
+        addTestCase("the workers of a pool of a restricted Program are counted until they are joined", \poolTest());
+        addTestCase("a pool of the module code that a restricted Program uses is counted for the Program",
+            \moduleTest());
+        addTestCase("a pool of the module code that asks for more threads than the limit is refused and released",
+            \moduleRefusalTest());
+        addTestCase("the limit is available again after the threads have ended", \reuseTest());
+        set_return_value(main());
+    }
+
+    private bool haveDebug() {
+        return Option::HAVE_LIBRARY_DEBUGGING;
+    }
+
+    private int charged(SandboxManager sm) {
+%ifdef QoreDebug
+        return dbg_sandbox_os_threads(sm);
+%else
+        return -1;
+%endif
+    }
+
+    private bool tryCharge(SandboxManager sm) {
+%ifdef QoreDebug
+        return dbg_sandbox_os_thread_try_charge(sm);
+%else
+        return False;
+%endif
+    }
+
+    private charge(SandboxManager sm) {
+%ifdef QoreDebug
+        dbg_sandbox_os_thread_charge(sm);
+%endif
+    }
+
+    private release(SandboxManager sm) {
+%ifdef QoreDebug
+        dbg_sandbox_os_thread_release(sm);
+%endif
+    }
+
+    #! waits until at most \a max_count OS threads are counted against the sandbox; returns the count
+    private int waitCount(SandboxManager sm, int max_count) {
+%ifdef QoreDebug
+        return dbg_sandbox_os_thread_wait(sm, max_count, ReleaseTimeout.durationMilliseconds());
+%else
+        return -1;
+%endif
+    }
+
+    private SandboxManager newManager(int limit = Limit) {
+        SandboxManager sm();
+        sm.setMaxThreads(limit);
+        sm.addNetworkAllowedIPRange("127.0.0.0/8");
+        sm.addNetworkAllowedIPRange("::1/128");
+        sm.setNetworkBindDefaultPolicy(True);
+        return sm;
+    }
+
+    private Program newProgram(SandboxManager sm) {
+        Program p(PO_NO_TERMINAL_IO);
+        p.setSandboxManager(sm);
+        return p;
+    }
+
+    limitTest() {
+        if (!haveDebug()) {
+            testSkip("the library has no debug functions");
+        }
+        SandboxManager sm = newManager(3);
+        assertEq(0, charged(sm));
+        # each start is counted until it is released, up to the limit
+        assertTrue(tryCharge(sm));
+        assertTrue(tryCharge(sm));
+        assertTrue(tryCharge(sm));
+        assertEq(3, charged(sm));
+        # threads that are not joined yet fill the limit: no more than the limit are counted
+        assertFalse(tryCharge(sm));
+        assertEq(3, charged(sm));
+        release(sm);
+        assertEq(2, charged(sm));
+        # and the released count is available again
+        assertTrue(tryCharge(sm));
+        assertFalse(tryCharge(sm));
+        assertEq(3, charged(sm));
+        release(sm);
+        release(sm);
+        release(sm);
+        assertEq(0, charged(sm));
+        # a release that has nothing to release is an error of the test, not of the count
+        assertThrows("DBG-SANDBOX-ERROR", \release(), sm);
+        assertEq(0, charged(sm));
+
+        # the limit of a manager that already counts more threads than a new limit allows: a new start is refused
+        SandboxManager sm2 = newManager(2);
+        assertTrue(tryCharge(sm2));
+        assertTrue(tryCharge(sm2));
+        sm2.setMaxThreads(1);
+        assertFalse(tryCharge(sm2));
+        assertEq(2, charged(sm2));
+        release(sm2);
+        release(sm2);
+        assertEq(0, charged(sm2));
+    }
+
+    waitTest() {
+        if (!haveDebug()) {
+            testSkip("the library has no debug functions");
+        }
+        SandboxManager sm = newManager(2);
+        assertTrue(tryCharge(sm));
+        assertTrue(tryCharge(sm));
+        # a start of another thread waits for a thread that was started before to be joined
+        Counter done(1);
+        Counter started(1);
+        hash<auto> result;
+        background sub () {
+            try {
+                started.dec();
+                charge(sm);
+            } catch (hash<ExceptionInfo> ex) {
+                result.err = ex.err;
+            }
+            done.dec();
+        }();
+        started.waitForZero();
+        release(sm);
+        # the start goes on after a release, whether it was already waiting or not; a release that it misses would
+        # leave it waiting
+        assertEq(0, done.waitForZero(ReleaseTimeout));
+        assertEq(NOTHING, result.err);
+        assertEq(2, charged(sm));
+        release(sm);
+        release(sm);
+        assertEq(0, charged(sm));
+    }
+
+    unlimitedTest() {
+        if (!haveDebug()) {
+            testSkip("the library has no debug functions");
+        }
+        SandboxManager sm = newManager(0);
+        for (int i = 0; i < 50; ++i) {
+            assertTrue(tryCharge(sm));
+        }
+        assertEq(50, charged(sm));
+        for (int i = 0; i < 50; ++i) {
+            release(sm);
+        }
+        assertEq(0, charged(sm));
+    }
+
+    poolTest() {
+        if (!haveDebug()) {
+            testSkip("the library has no debug functions");
+        }
+        SandboxManager sm = newManager();
+        Program p = newProgram(sm);
+        # the pool's manager thread and one worker for each task that runs are counted for the sandbox of the Program
+        p.parse("%modern\nThreadPool sub make(int tasks, Counter running, Counter release) {\n"
+            "    ThreadPool tp(tasks);\n"
+            "    for (int i = 0; i < tasks; ++i) {\n"
+            "        tp.submit(sub () { running.dec(); release.waitForZero(); });\n"
+            "    }\n"
+            "    return tp;\n"
+            "}", "t");
+        const int Tasks = 3;
+        Counter running(Tasks);
+        Counter release(1);
+        ThreadPool tp = p.callFunction("make", Tasks, running, release);
+        assertEq(0, running.waitForZero(ReleaseTimeout));
+        int n = charged(sm);
+        # the manager thread of the pool and the three workers that run the tasks, at most the limit
+        assertTrue(n >= Tasks + 1, sprintf("%d OS threads are counted, expected at least %d", n, Tasks + 1));
+        assertTrue(n <= Limit, sprintf("%d OS threads are counted, the limit is %d", n, Limit));
+        release.dec();
+        tp.stopWait();
+        delete tp;
+        # every thread of the pool is joined, and its count was released
+        assertEq(0, waitCount(sm, 0), "the count of the OS threads of a pool is released when they are joined");
+    }
+
+    #! creates a server of the module code in the restricted Program
+    private auto makeServer(Program p, int idle_threads) {
+        p.parse(sprintf("%%modern\n%%requires HttpServer\nauto sub make() {\n"
+            "    HttpServer server(cast<hash<HttpServerOptionInfo>>({\"idle_threads\": %d}));\n"
+            "    return server;\n"
+            "}", idle_threads), "t");
+        return p.callFunction("make");
+    }
+
+    moduleTest() {
+        if (!haveDebug()) {
+            testSkip("the library has no debug functions");
+        }
+        # the pool of a server that module code creates for the restricted Program belongs to the module's own
+        # Program, which has no sandbox: its threads are counted for the sandbox that governs the creating thread
+        SandboxManager sm = newManager();
+        auto server = makeServer(newProgram(sm), Limit / 2);
+        # the manager thread of the pool is started and counted when the pool is created
+        int n = charged(sm);
+        assertTrue(n >= 1, sprintf("the threads of the pool are counted for the Program: %d", n));
+        assertTrue(n <= Limit, sprintf("%d OS threads are counted, the limit is %d", n, Limit));
+        server.stop();
+        delete server;
+        assertEq(0, waitCount(sm, 0), "the count is released when the threads of the pool are joined");
+    }
+
+    moduleRefusalTest() {
+        if (!haveDebug()) {
+            testSkip("the library has no debug functions");
+        }
+        # many more idle threads than the limit allows; the pool starts its threads in a thread of its own, so the
+        # refusal of its first thread reaches the caller only when it comes first.  Either way the count stays within
+        # the limit, and what was counted for the pool is released when the pool is gone
+        SandboxManager sm = newManager();
+        auto server;
+        *hash<ExceptionInfo> refused;
+        try {
+            server = makeServer(newProgram(sm), IdleThreads);
+        } catch (hash<ExceptionInfo> ex) {
+            refused = ex;
+        }
+        if (refused) {
+            assertEq("THREAD-CREATION-FAILURE", refused.err);
+            assertRegex("sandbox thread limit", refused.desc);
+        } else {
+            int n = charged(sm);
+            assertTrue(n >= 1 && n <= Limit, sprintf("%d OS threads are counted, the limit is %d", n, Limit));
+            server.stop();
+            delete server;
+        }
+        assertEq(0, waitCount(sm, 0), "the count of the pool is released");
+    }
+
+    reuseTest() {
+        SandboxManager sm = newManager();
+        Program p = newProgram(sm);
+        p.parse("%modern\nsub w(Counter c, Counter done) { c.waitForZero(); done.dec(); }\n"
+            "sub t(int n) { Counter c(1); Counter done(n); "
+            "for (int i = 0; i < n; ++i) { background w(c, done); } c.dec(); done.waitForZero(); }", "t");
+        # started and ended again and again, each round needs most of the limit; a count that is not released when
+        # the thread is joined would make a later round wait forever
+        for (int i = 0; i < 30; ++i) {
+            p.callFunction("t", Limit - 3);
+        }
+        if (haveDebug()) {
+            assertEq(0, waitCount(sm, 0), "the count of the OS threads of the rounds is released");
+        }
+    }
+}

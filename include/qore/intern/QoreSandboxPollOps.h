@@ -181,6 +181,49 @@ public:
         return acquireThreadSlotImpl(b, xsink);
     }
 
+    //! Counts an OS thread that this sandbox starts until it is joined; waits while the limit is reached by threads
+    //! that have ended but are not joined yet (qore#9437)
+    /** Called after acquireThreadSlot(), so the threads that the limit counts here are either running threads that
+        hold a slot, fewer than the limit, or threads that have ended and will be joined.  The wait ends when one is
+        joined, or when the calling thread is cancelled or interrupted.
+
+        @return 0 if the thread is counted, -1 if the wait was interrupted (an exception is raised)
+    */
+    DLLLOCAL static int chargeOsThreadImpl(QoreSandboxManager* b, ExceptionSink* xsink);
+    DLLLOCAL int chargeOsThread(ExceptionSink* xsink) {
+        return chargeOsThreadImpl(b, xsink);
+    }
+
+    //! Counts an OS thread like chargeOsThread() without waiting: false if the limit is reached by threads that have
+    //! not been joined yet
+    DLLLOCAL static bool tryChargeOsThreadImpl(QoreSandboxManager* b);
+    //! The same with the lock of the OS thread counts held (lib/QoreSandboxManager.cpp)
+    DLLLOCAL static bool tryChargeOsThreadLocked(QoreSandboxManager* b);
+    DLLLOCAL bool tryChargeOsThread() {
+        return tryChargeOsThreadImpl(b);
+    }
+
+    //! Stops counting an OS thread counted with chargeOsThread(), once it was joined, and wakes the threads waiting
+    //! in chargeOsThread() and the thread pools waiting for a slot
+    DLLLOCAL static void releaseOsThreadImpl(QoreSandboxManager* b);
+    DLLLOCAL void releaseOsThread() {
+        releaseOsThreadImpl(b);
+    }
+
+    //! The number of OS threads counted against this sandbox that have not been joined yet (for the tests; a
+    //! composition has no count of its own)
+    DLLLOCAL static int getOsThreadCountImpl(QoreSandboxManager* b);
+    DLLLOCAL int getOsThreadCount() {
+        return getOsThreadCountImpl(b);
+    }
+
+    //! Waits until at most \a max_count OS threads are counted against this sandbox or \a timeout_ms has passed (for
+    //! the tests); returns the count
+    DLLLOCAL static int waitOsThreadCountImpl(QoreSandboxManager* b, int max_count, int64_t timeout_ms);
+    DLLLOCAL int waitOsThreadCount(int max_count, int64_t timeout_ms) {
+        return waitOsThreadCountImpl(b, max_count, timeout_ms);
+    }
+
     //! Counts a new thread like acquireThreadSlot() without waking the thread pools waiting for a slot
     /** For a ThreadPool taking a slot with its lock held.  A composition that cannot take a slot of every member
         releases the slots it took again; \a released is then set to true, and the caller must call

@@ -3901,6 +3901,9 @@
         @ref httpclientdataprovider_v1_2 for all changes
 
     - @ref httpserverintro "HttpServer" module
+      - the default number of idle connection threads is twice the CPUs available to the calling thread (its CPU
+        affinity mask, at most a container's CPU limit) where these can be read, instead of twice the CPUs of the host
+        (<a href="https://github.com/qoretechnologies/qore/issues/9437">issue 9437</a>)
       - the server calls @ref HttpServer::AbstractHttpRequestHandler::upgradeAbandoned() "upgradeAbandoned()" of a
         handler whose protocol upgrade or extended \c CONNECT stream it did not start
         (<a href="https://github.com/qoretechnologies/qore/issues/9111">issue 9111</a>)

@@ -81,7 +81,17 @@ ThreadPoolThread::ThreadPoolThread(ThreadPool& n_tp, ExceptionSink* xsink) : tp(
         return;
     }
 #endif
-    id = q_start_thread(xsink, (q_thread_t)tpt_start_thread, this, QTF_EXTERNAL_LIFECYCLE | QTF_NO_SANDBOX_INHERIT);
+    // the OS thread counts against the sandbox's thread limit until it is joined (qore#9437); the pool holds its lock,
+    // so it does not wait for the threads of the sandbox that ended and are not joined yet: the pool waits for a slot
+    // (see ThreadPool::getThreadUnlocked())
+    QoreOsThreadCharge os_charge;
+    if (tp.sandboxManager() && !os_charge.tryCharge(tp.sandboxManager())) {
+        os_limited = true;
+        id = -1;
+        return;
+    }
+    id = q_start_thread_charged(xsink, (q_thread_t)tpt_start_thread, this,
+        QTF_EXTERNAL_LIFECYCLE | QTF_NO_SANDBOX_INHERIT, &os_charge);
     if (id > 0) {
         tp.ref();
     }
@@ -264,9 +274,17 @@ ThreadPool::ThreadPool(ExceptionSink* xsink, int n_max, int n_minidle, int n_max
         finish_state->finished = true;
         return;
     }
-    // the pool's own thread only manages workers for every submitter; tasks carry their own sandbox (see ThreadTask)
-    if (q_start_thread(xsink, (q_thread_t)tp_start_thread, this, QTF_EXTERNAL_LIFECYCLE | QTF_NO_SANDBOX_INHERIT)
-            == -1) {
+    // the pool's own thread only manages workers for every submitter; tasks carry their own sandbox (see ThreadTask);
+    // its OS thread counts against the sandbox's thread limit until it is joined (qore#9437), and no pool lock is held
+    QoreOsThreadCharge os_charge;
+    if (sbx && os_charge.charge(sbx, xsink)) {
+        stopped = true;
+        finish_state->finished = true;
+        qore_sandbox_manager_ops(sbx).releaseThreadSlot();
+        return;
+    }
+    if (q_start_thread_charged(xsink, (q_thread_t)tp_start_thread, this, QTF_EXTERNAL_LIFECYCLE | QTF_NO_SANDBOX_INHERIT,
+            &os_charge) == -1) {
         assert(*xsink);
         // no manager thread: the pool has stopped and finished
         stopped = true;
@@ -735,9 +753,18 @@ ThreadPool::constructor(int max_threads = 0, int min_idle_threads = 0, int max_i
 
     // the workers count against the thread limit of the sandbox of the Program that creates the pool, if it has one
     // (its own manager combined with the sandbox that it keeps of the code that created it)
+    // a pool that the code of a shared module creates for a sandboxed caller (ex: the pool of an HttpServer) is
+    // counted against the sandbox that governs the calling thread, which the threads that it starts inherit
+    // (QoreInheritedSandbox::capture()), not against the Program of the module, which has none (qore#9437)
     QoreSandboxManager* pool_sm;
     try {
-        pool_sm = qore_program_private::get(*getProgram())->getSandboxManagerRef();
+        QoreSandboxContext governing;
+        if (governing.manager) {
+            governing.manager->ref();
+            pool_sm = governing.manager;
+        } else {
+            pool_sm = qore_program_private::get(*getProgram())->getSandboxManagerRef();
+        }
     } catch (std::bad_alloc&) {
         xsink->outOfMemory();
         return;

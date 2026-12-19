@@ -94,6 +94,8 @@ HttpServer::HttpServer method handleRequest(object<::Priv::RequestHelper> reques
 HttpServer::HttpServer method init(hash<::HttpServer::HttpServerOptionInfo> opts)
 HttpServer::HttpServer method isEventStreamMediaType(auto ct)
 HttpServer::HttpServer method mergeResponseHeaders(hash<auto> base, *hash<auto> hdr)
+HttpServer::HttpServer method parseCpuList(*string list)
+HttpServer::HttpServer method parseCpuQuota(*string value)
 HttpServer::HttpServer method refuseNonTunnelExtendedConnectResponse(hash<auto> cx, hash<auto> hdr, hash<auto> rv)
 HttpServer::HttpServer method runStop(bool drain)
 HttpServer::HttpServer method sendReply(object<::Priv::RequestHelper> request_helper, object<::HttpServer::HttpListener> listener, object<::Qore::Socket> s, *object<::HttpServer::AbstractHttpRequestHandler> handler, hash<auto> rv, reference<hash> cx, hash<auto> hdr, bool head, *reference<hash<::Priv::HttpAsyncResponseInfo>> async_response_out)

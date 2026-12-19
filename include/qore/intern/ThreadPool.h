@@ -277,6 +277,7 @@ class ThreadPool;
 class ThreadPoolThread {
 protected:
     int id;
+    bool os_limited = false;
     ThreadPool& tp;
     ThreadTask* task = nullptr;
     QoreCondition c,
@@ -308,6 +309,12 @@ public:
 
     DLLLOCAL bool valid() const {
         return id != -1;
+    }
+
+    //! True if the worker was not started because the OS threads of the pool's sandbox, which include the threads
+    //! that ended and are not joined yet, are at its thread limit (qore#9437); no exception is raised
+    DLLLOCAL bool osLimited() const {
+        return os_limited;
     }
 
     DLLLOCAL void worker(ExceptionSink* xsink);
@@ -763,8 +770,12 @@ protected:
         }
         std::unique_ptr<ThreadPoolThread> tpth(new ThreadPoolThread(*this, xsink));
         if (!tpth->valid()) {
-            assert(*xsink);
             releaseWorkerSlotUnlocked();
+            // the OS threads of the sandbox are at its limit: like the thread limit, no exception (qore#9437)
+            if (tpth->osLimited()) {
+                return 1;
+            }
+            assert(*xsink);
             return -1;
         }
 
@@ -784,6 +795,8 @@ protected:
         assert(xsink);
         // true if a slot was taken for a new worker
         bool new_worker = false;
+        // the new worker, started in the loop below
+        std::unique_ptr<ThreadPoolThread> new_tpt;
         // registers the pool as waiting for a slot while it waits for one
         SlotWaitRegistration slot_wait(*this);
         // false after a failed attempt that this pool's own release followed, until a slot may be free again
@@ -791,12 +804,24 @@ protected:
         while (!stopflag && fh.empty()) {
             if (try_slot && (!max || (int)ah.size() < max)) {
                 // register before trying, so that a slot released after a failed attempt wakes this pool
-                if (sbx && !reserved) {
+                // (also with a reserved slot: the OS thread count can be at the limit, qore#9437)
+                if (sbx) {
                     slot_wait.set();
                 }
                 if (acquireWorkerSlotUnlocked()) {
-                    new_worker = true;
-                    break;
+                    std::unique_ptr<ThreadPoolThread> tpt_pt(new ThreadPoolThread(*this, xsink));
+                    if (tpt_pt->valid()) {
+                        new_tpt = std::move(tpt_pt);
+                        new_worker = true;
+                        break;
+                    }
+                    releaseWorkerSlotUnlocked();
+                    if (!tpt_pt->osLimited()) {
+                        assert(*xsink);
+                        return nullptr;
+                    }
+                    // the OS threads of the sandbox, which include the threads that ended and are not joined yet, are
+                    // at its limit: wait for a thread to be joined (notifySlotReleased()), like for a slot
                 }
                 // the sandbox thread limit is reached: wait for a busy worker of the pool to become free, as when
                 // max is reached, or for another thread of the sandbox to release a slot (notifySlotReleased())
@@ -821,6 +846,9 @@ protected:
             if (new_worker) {
                 releaseWorkerSlotUnlocked();
             }
+            // the lock was held from the start of the worker to this check, so the pool cannot have been stopped
+            // meanwhile (stopflag is checked by the loop)
+            assert(!new_tpt);
             return nullptr;
         }
 
@@ -831,13 +859,7 @@ protected:
             tpt = fh.front();
             fh.pop_front();
         } else {
-            std::unique_ptr<ThreadPoolThread> tpt_pt(new ThreadPoolThread(*this, xsink));
-            if (!tpt_pt->valid()) {
-                assert(*xsink);
-                releaseWorkerSlotUnlocked();
-                return nullptr;
-            }
-            tpt = tpt_pt.release();
+            tpt = new_tpt.release();
             // a later failure is reported again
             start_failure_reported = false;
         }
@@ -850,6 +872,11 @@ protected:
     }
 
 public:
+    //! The sandbox manager of the Program that created the pool, or nullptr
+    DLLLOCAL QoreSandboxManager* sandboxManager() const {
+        return sbx;
+    }
+
     //! Creates the pool
     /** @param n_sbx the sandbox manager of the Program that creates the pool, which the pool takes over the reference
         of, or nullptr if the Program has none; the workers of the pool count against its thread limit

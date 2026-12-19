@@ -2627,6 +2627,56 @@ private:
     bool applied = false;
 };
 
+//! Counts an OS thread against the thread limit of the sandbox manager that governs it, until the thread is joined
+/** A thread stops counting against @ref QoreSandboxManager::setMaxThreads() when its work ends
+    (QoreInheritedSandbox::releaseSlot()), which is before the OS thread is joined by a reaper, so threads that start
+    and end quickly can exist in much larger numbers than the limit.  This count ends when the thread is joined, and
+    is the one that bounds the OS threads (qore#9437).  Moves with the thread: the thread function takes it from the
+    ThreadArg or the QoreInheritedSandbox, and hands it to the reaper, which destroys it after the join.
+*/
+class QoreOsThreadCharge {
+public:
+    DLLLOCAL QoreOsThreadCharge() = default;
+    DLLLOCAL QoreOsThreadCharge(QoreOsThreadCharge&& o) noexcept : sm(o.sm) {
+        o.sm = nullptr;
+    }
+    DLLLOCAL QoreOsThreadCharge& operator=(QoreOsThreadCharge&& o) noexcept {
+        if (this != &o) {
+            reset();
+            sm = o.sm;
+            o.sm = nullptr;
+        }
+        return *this;
+    }
+    DLLLOCAL ~QoreOsThreadCharge() {
+        reset();
+    }
+
+    //! Counts an OS thread of \a m (referenced); waits while the limit is reached by threads that ended and are not
+    //! joined yet
+    /** @return 0 for OK, -1 if the wait was cancelled or interrupted (an exception was raised)
+    */
+    DLLLOCAL int charge(QoreSandboxManager* m, ExceptionSink* xsink);
+
+    //! Counts an OS thread of \a m (referenced) without waiting
+    /** @return true if the thread is counted, false if the limit is reached
+    */
+    DLLLOCAL bool tryCharge(QoreSandboxManager* m);
+
+    //! Stops counting the thread
+    DLLLOCAL void reset();
+
+    DLLLOCAL explicit operator bool() const {
+        return sm != nullptr;
+    }
+
+    DLLLOCAL QoreOsThreadCharge(const QoreOsThreadCharge&) = delete;
+    DLLLOCAL QoreOsThreadCharge& operator=(const QoreOsThreadCharge&) = delete;
+
+private:
+    QoreSandboxManager* sm = nullptr;
+};
+
 //! The sandbox that a new thread inherits from the code that starts it
 /** Captured in the starting thread by the \c background operator and q_start_thread(), and applied in the new thread
     for its whole life with QoreInheritedSandboxHelper.  The sandbox governs the new thread as the outermost caller
@@ -2655,6 +2705,11 @@ public:
     */
     DLLLOCAL void releaseSlot();
 
+    //! Takes the count of the OS thread, which the thread function keeps until the thread is joined (qore#9437)
+    DLLLOCAL QoreOsThreadCharge takeOsCharge() {
+        return std::move(os_charge);
+    }
+
     DLLLOCAL QoreInheritedSandbox(const QoreInheritedSandbox&) = delete;
     DLLLOCAL QoreInheritedSandbox& operator=(const QoreInheritedSandbox&) = delete;
 
@@ -2665,8 +2720,19 @@ private:
     //! The manager the thread is counted against (referenced), or nullptr
     QoreSandboxManager* counted = nullptr;
 
+    //! The count of the OS thread against the limit of the manager, until the thread function takes it
+    QoreOsThreadCharge os_charge;
+
     DLLLOCAL QoreInheritedSandbox() = default;
 };
+
+//! Starts a thread like q_start_thread(), and counts it against the thread limit of \a os_sm until it is joined
+/** For a worker of a pool that the sandbox \a os_sm governs: the pool counts the worker in its slots itself, and the
+    OS thread is bounded by the same limit (qore#9437).  \a os_charge is the count of the new OS thread, which the
+    thread takes over if it is started (it is left as it was if not), or nullptr
+*/
+DLLLOCAL int q_start_thread_charged(ExceptionSink* xsink, q_thread_t f, void* arg, int flags,
+        QoreOsThreadCharge* os_charge);
 
 //! Finds the Program whose code called the running code: the caller Program (qore#6852)
 /** The caller Program is the first Program, from the running code outward, that is not a module's Program: library
