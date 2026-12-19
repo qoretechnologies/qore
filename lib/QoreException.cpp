@@ -981,7 +981,8 @@ static bool host_path_starts_with(const std::string& path, const std::string& pr
 /** A path is an absolute path token (see the cases in scrub()); one that the receiving code's file-system policy
     declares as its own (QoreSandboxComposition::ownsPathLexically()), or that is in its temporary directory, is kept;
     another one is replaced with its last component (qore_path_file_name()), the form that restricted code gets for
-    exception locations and module loader messages (qore#7507).  The policy and the temporary directory are looked up
+    the locations in its own files and in module loader messages (qore#7507; it gets no locations in code that it does
+    not see, qore#9255).  The policy and the temporary directory are looked up
     once, for the first path found
 */
 class QoreHostPathScrub {

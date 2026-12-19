@@ -510,9 +510,11 @@ sub escape(string path) {
                 hash<ExceptionInfo> ex = p.callFunction("catch_text", desc);
                 assertEq(desc, ex.desc, sprintf("%s: %y", m.key, desc));
             }
-            # the exception's location names the library's file by its name alone, as before (qore#7507)
+            # the exception's location is in the code of the library, whose Program restricted code does not see: it
+            # is redacted (qore#9255)
             hash<ExceptionInfo> ex = p.callFunction("catch_text", h);
-            assertEq("HostPathRaiser.qm", ex.file, m.key);
+            assertEq("<builtin>", ex.file, m.key);
+            assertEq(-1, ex.line, m.key);
         }
     }
 
