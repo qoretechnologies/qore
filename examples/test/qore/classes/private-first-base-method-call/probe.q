@@ -72,6 +72,7 @@ class G {
     private string m() { return "G::m"; }
     string methodGate(string n) { return "gate:" + n; }
 }
+# inherits the methodGate() of G (qore#9375), which a call of a private method does not reach
 class GX inherits A, G {}
 
 class GB {

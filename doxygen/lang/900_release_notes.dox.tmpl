@@ -119,6 +119,12 @@
     resource limits where they are tighter, and its limit setters raise \c SANDBOX-ACCESS-ERROR for a looser limit
     (see @ref sandbox_limit_caps; <a href="https://github.com/qoretechnologies/qore/issues/9420">issue 9420</a>).
 
+    @par Subclasses Inherit User-Defined Gate Methods
+    Subclasses now inherit the user-defined \c memberGate(), \c methodGate() and \c memberNotification() methods of
+    their parent classes at parse time and at run time (see @ref gate_inheritance); the
+    @ref broken-gate-inheritance "%broken-gate-inheritance" parse option restores the old behavior
+    (<a href="https://github.com/qoretechnologies/qore/issues/9375">issue 9375</a>).
+
     @par Chained Implied Constructor Calls Raise a Parse Error
     Chained call arguments on an implied constructor declaration such as <tt>MyClass x(1)(2);</tt> now raise
     \c INVALID-CODE-REFERENCE-CALL at parse time instead of silently discarding the first argument list on local

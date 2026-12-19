@@ -7367,6 +7367,10 @@
     "named": false
   },
   {
+    "type": "%broken-gate-inheritance",
+    "named": false
+  },
+  {
     "type": "%broken-int-assignments",
     "named": false
   },

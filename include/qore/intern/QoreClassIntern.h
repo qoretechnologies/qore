@@ -119,6 +119,14 @@ typedef std::map<std::string, QoreMethod*> hm_method_t;
 // forward reference to private class implementation
 class qore_class_private;
 
+//! the kinds of the gate methods of a class, which the subclasses of a class inherit (qore#9375)
+enum QoreGateKind : unsigned char {
+    QGK_METHOD_GATE = 0,            //!< methodGate()
+    QGK_MEMBER_GATE = 1,            //!< memberGate()
+    QGK_MEMBER_NOTIFICATION = 2,    //!< memberNotification()
+    QGK_NUM = 3,                    //!< the number of kinds
+};
+
 //! returns the methods of a method map in the order in which they were declared (issue #7169)
 /** The iteration order of the map itself is not defined: see qore_method_private::decl_seq
 */
@@ -4550,6 +4558,9 @@ public:
     //! true if the class was declared with PO_ALLOW_BARE_REFS, so that a member is reached by its unscoped name in
     //! the class (issue #3286)
     bool parse_abr = false;
+    //! true if the class was declared with %broken-gate-inheritance: it does not inherit the user-defined gates of its
+    //! parent classes (qore#9375)
+    bool broken_gate_inheritance = false;
     qc_ref_map_t qcrefs;            // QoreClass pointers associated with this private object (besides cls); guarded by
                                     // dataLock()
 
@@ -4589,6 +4600,13 @@ public:
         * methodGate = nullptr,
         * memberGate = nullptr,
         * memberNotification = nullptr;
+
+    //! the user-defined gates that the subclasses of the class inherit from its parent classes, by QoreGateKind
+    /** The gate of the first parent class in declaration order that has one for its subclasses (getInheritableGate()),
+        reached through a parent class that the class does not inherit with private:internal; set with the gates
+        that the class inherits itself (qore#9375)
+    */
+    const QoreMethod* parent_gates[QGK_NUM] = {nullptr, nullptr, nullptr};
 
     q_member_write_gate_t member_write_gate = nullptr;
     qore_classid_t member_write_gate_classid = 0;
@@ -6430,6 +6448,45 @@ public:
     //! imports the members of the parent class \a qc into the member map \a target of this class (the class's own,
     //! or the map in which its members are built again, see rebuildBuiltinMembers())
     DLLLOCAL void parseImportMembers(qore_class_private& qc, ClassAccess access, QoreMemberMap& target);
+
+    //! the name of the gate method of the kind
+    DLLLOCAL static const char* gateName(QoreGateKind kind) {
+        switch (kind) {
+            case QGK_METHOD_GATE: return "methodGate";
+            case QGK_MEMBER_GATE: return "memberGate";
+            case QGK_MEMBER_NOTIFICATION: return "memberNotification";
+            default: break;
+        }
+        assert(false);
+        return "";
+    }
+
+    //! the pointer to the gate method of the kind that the class uses (its own or an inherited one)
+    DLLLOCAL const QoreMethod*& gateRef(QoreGateKind kind) {
+        switch (kind) {
+            case QGK_METHOD_GATE: return methodGate;
+            case QGK_MEMBER_GATE: return memberGate;
+            default: break;
+        }
+        assert(kind == QGK_MEMBER_NOTIFICATION);
+        return memberNotification;
+    }
+
+    //! returns true if the class declares a gate method of the kind, also an abstract one or one not yet committed
+    DLLLOCAL bool parseHasOwnGate(QoreGateKind kind) const {
+        const char* gname = gateName(kind);
+        if (hm.find(gname) != hm.end()) {
+            return true;
+        }
+        AbstractReadGuard g(*this);
+        return ahm.find(gname) != ahm.end();
+    }
+
+    //! returns the user-defined gate method of the kind that the subclasses of the class inherit, if any (qore#9375)
+    /** The class's own gate, unless it is private:internal, otherwise the gate that its subclasses inherit from its
+        parent classes (\a parent_gates), as the method resolution of a subclass finds a method of the name
+    */
+    DLLLOCAL const QoreMethod* getInheritableGate(QoreGateKind kind) const;
 
     DLLLOCAL bool parseHasMemberGate() const {
         if (memberGate || hm.find("memberGate") != hm.end()) {
@@ -10477,6 +10534,11 @@ public:
 
     // returns the lowest access code for all variants
     DLLLOCAL ClassAccess getAccess() const;
+
+    //! raises a parse error and returns -1 if the gate method would replace a final gate that its class inherits
+    /** (qore#9375)
+    */
+    DLLLOCAL int parseCheckFinalGate(const QoreProgramLocation& loc) const;
 
     // returns the lowest access code for all variants including uncommitted variants
     DLLLOCAL static ClassAccess getAccess(const QoreMethod& m) {

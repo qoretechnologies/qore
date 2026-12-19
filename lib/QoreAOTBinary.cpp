@@ -22794,14 +22794,18 @@ void QoreAOTBinaryDeserializer::commitClassPrepareOf(uint32_t i) {
     // from AbstractDataProviderType; calling the Type overload at runtime
     // raises RUNTIME-OVERLOAD-ERROR because the ilist only sees the derived
     // variant. Runs in topo order — parent hm is populated first.
-    // Special methods (constructor/destructor/copy) are skipped by
-    // initializeHierarchy; mirror that via checkSpecial().
+    // Special methods (constructor/destructor/copy and the gates) are skipped by
+    // initializeHierarchy (checkSpecial()), and are skipped here too: a gate
+    // method calls its own variant only, so that a private:internal gate is
+    // not replaced by the gate of a parent class when the runtime calls it
+    // from outside the class, as with the source (qore#9375)
     if (priv->scl) {
         // the access of the ancestors is computed once for the lists of the methods (qore#7410)
         AncestorAccessCache ancestor_access;
         for (auto& mi : priv->hm) {
             const char* mn = mi.second->getName();
-            if (strcmp(mn, "constructor") && strcmp(mn, "destructor") && strcmp(mn, "copy")) {
+            if (strcmp(mn, "constructor") && strcmp(mn, "destructor") && strcmp(mn, "copy")
+                    && strcmp(mn, "methodGate") && strcmp(mn, "memberGate") && strcmp(mn, "memberNotification")) {
                 priv->parseAddAncestors(mi.second, &ancestor_access);
             }
         }

@@ -1393,6 +1393,10 @@ int qore_method_private::parseInit() {
                         err = -1;
                     }
                 }
+                // the gate cannot replace a final gate that the class would inherit (qore#9375)
+                if (parseCheckFinalGate(*sig->getParseLocation()) && !err) {
+                    err = -1;
+                }
             }
         } else {
             // make sure the method doesn't override a "final" method in a base class
@@ -1413,6 +1417,36 @@ int qore_method_private::parseInit() {
 
 ClassAccess qore_method_private::getAccess() const {
     return func->getAccess();
+}
+
+int qore_method_private::parseCheckFinalGate(const QoreProgramLocation& loc) const {
+    const qore_class_private& cls = *qore_class_private::get(*parent_class);
+    // a class declared with %broken-gate-inheritance inherits no user-defined gate (qore#9375)
+    if (cls.broken_gate_inheritance || !cls.scl) {
+        return 0;
+    }
+    const char* name = func->getName();
+    QoreGateKind kind = !strcmp(name, "methodGate")
+        ? QGK_METHOD_GATE
+        : (!strcmp(name, "memberGate") ? QGK_MEMBER_GATE : QGK_MEMBER_NOTIFICATION);
+    assert(!strcmp(name, qore_class_private::gateName(kind)));
+    // the gate that the class would inherit: that of the first parent class that has one for its subclasses
+    for (auto& i : *cls.scl) {
+        if (!(*i).sclass) {
+            continue;
+        }
+        const QoreMethod* m = (*i).sclass->priv->getInheritableGate(kind);
+        if (!m) {
+            continue;
+        }
+        if (!m->priv->func->hasFinal()) {
+            return 0;
+        }
+        parse_error(loc, "%s::%s() cannot be declared, as it would replace the final %s::%s() method that class '%s' "
+            "inherits", cls.name.c_str(), name, m->getClass()->getName(), name, cls.name.c_str());
+        return -1;
+    }
+    return 0;
 }
 
 void SignatureHash::set(const QoreString& str) {
@@ -2730,6 +2764,7 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
     }
     // the bare references option of the declaration (issue #3286)
     parse_abr = old.parse_abr;
+    broken_gate_inheritance = old.broken_gate_inheritance;
     QORE_TRACE("qore_class_private::qore_class_private(const qore_class_private& old)");
     // the copy is committed: a later parse must not write its parse state (issue #6106)
     hierarchy_initialized = old.hierarchy_initialized;
@@ -2831,10 +2866,17 @@ qore_class_private::qore_class_private(const qore_class_private& old, qore_ns_pr
         QORE_CLASS_COPY_FAULT_POINT();
     }
 
-    // Inherited builtin member gates are not entries in the local method map. Base classes
-    // keep their method objects alive, just as they do for inherited method dispatch.
-    if (!memberGate && old.memberGate && old.memberGate->isBuiltin()) {
-        memberGate = old.memberGate;
+    // Inherited member gates are not entries in the local method map. Base classes keep their method objects alive,
+    // just as they do for inherited method dispatch; the inherited user-defined gates are those of the copies of the
+    // parent classes once they are resolved (resolveCopy())
+    for (unsigned k = 0; k < QGK_NUM; ++k) {
+        QoreGateKind kind = static_cast<QoreGateKind>(k);
+        const QoreMethod*& gate = gateRef(kind);
+        const QoreMethod* old_gate = const_cast<qore_class_private&>(old).gateRef(kind);
+        if (!gate && old_gate) {
+            gate = old_gate;
+        }
+        parent_gates[k] = old.parent_gates[k];
     }
 
     // copy static methods
@@ -3598,9 +3640,47 @@ static void inherit_builtin_member_gates(qore_class_private& cls, const qore_cla
         cls.member_write_gate = base.member_write_gate;
         cls.member_write_gate_classid = base.member_write_gate_classid;
     }
-    // Notifications and user-defined gates retain their existing non-inherited semantics.
+    // builtin member gates are inherited also with %broken-gate-inheritance; user-defined gates: see
+    // inherit_user_gates()
     if (!cls.parseHasMemberGate() && base.memberGate && base.memberGate->isBuiltin()) {
         cls.memberGate = base.memberGate;
+    }
+}
+
+const QoreMethod* qore_class_private::getInheritableGate(QoreGateKind kind) const {
+    hm_method_t::const_iterator i = hm.find(gateName(kind));
+    // a builtin gate is inherited by inherit_builtin_member_gates()
+    if (i != hm.end() && !i->second->isBuiltin() && qore_method_private::getAccess(*i->second) < Internal) {
+        return i->second;
+    }
+    // a private:internal gate is used by its own class only; its subclasses find the gate of a parent class, as they
+    // find any other method of the name
+    return parent_gates[kind];
+}
+
+//! the user-defined gates (methodGate(), memberGate(), memberNotification()) that \a cls inherits from its parent
+//! class \a base, which it inherits with \a bc_access (qore#9375)
+/** Called for each parent class in declaration order, before the class is published, with
+    inherit_builtin_member_gates(): the first parent class that has a gate for its subclasses gives it, unless the class
+    has a gate of its own or was declared with %broken-gate-inheritance.  Its own subclasses inherit the gates of the
+    parent classes that it does not inherit with private:internal, also if it does not use them itself
+    (%broken-gate-inheritance) or uses one of its own: \a parent_gates.
+*/
+static void inherit_user_gates(qore_class_private& cls, const qore_class_private& base, ClassAccess bc_access) {
+    for (unsigned k = 0; k < QGK_NUM; ++k) {
+        QoreGateKind kind = static_cast<QoreGateKind>(k);
+        const QoreMethod* m = base.getInheritableGate(kind);
+        if (!m) {
+            continue;
+        }
+        assert(!m->isBuiltin());
+        if (bc_access < Internal && !cls.parent_gates[k]) {
+            cls.parent_gates[k] = m;
+        }
+        const QoreMethod*& gate = cls.gateRef(kind);
+        if (!cls.broken_gate_inheritance && !gate && !cls.parseHasOwnGate(kind)) {
+            gate = m;
+        }
     }
 }
 
@@ -5094,6 +5174,7 @@ void qore_class_private::parseCommit() {
                     (*i).sclass->priv->parseCommit();
                     // AOT loading skips initializeIntern(); inherit after the parent has committed.
                     inherit_builtin_member_gates(*this, *(*i).sclass->priv);
+                    inherit_user_gates(*this, *(*i).sclass->priv, (*i).access);
                     do_sig(csig, *i);
                 }
             }
@@ -5917,6 +5998,7 @@ int BCNode::initialize(QoreClass* cls) {
 
     rc = sclass->priv->initializeIntern();
     inherit_builtin_member_gates(*cls->priv, *sclass->priv);
+    inherit_user_gates(*cls->priv, *sclass->priv, access);
     // include all base class domains in this class's domain
     if (!sclass->priv->addBaseClassesToSubclass(cls, is_virtual)) {
         // the list of ancestors of the class can have another class with the ID of the base class (qore#8504)
@@ -16938,14 +17020,11 @@ static bool parent_created_abstract_method(const BCList& scl) {
 
 //! returns true if the method of the name has an inheritance list
 /** As in initializeHierarchy(), where none of the special methods of a parsed class has been assigned yet
-    (checkSpecial()), and in insertBuiltinMethod(); for a class loaded from compiled code (\a aot), as in
-    QoreAOTBinaryDeserializer::commitClassesPrepare()
+    (checkSpecial()), in insertBuiltinMethod() and in QoreAOTBinaryDeserializer::commitClassesPrepare() for a class
+    loaded from compiled code, which skips the gates too (qore#9375)
 */
-static bool has_ancestor_list(const char* mname, bool aot) {
-    if (!strcmp(mname, "constructor") || !strcmp(mname, "destructor") || !strcmp(mname, "copy")) {
-        return false;
-    }
-    return aot || (strcmp(mname, "methodGate") && strcmp(mname, "memberGate") && strcmp(mname, "memberNotification"));
+static bool has_ancestor_list(const char* mname) {
+    return !is_special_method_name(mname);
 }
 
 void qore_class_private::parseUpdateAbstractAncestors(bool aot) {
@@ -16961,7 +17040,7 @@ void qore_class_private::parseUpdateAbstractAncestors(bool aot) {
         QoreMethod* m = i.second;
         MethodFunctionBase* f = qore_method_private::get(*m)->getFunction();
         // a parsed class's methods are all new (a committed class is not resolved again)
-        if ((!aot && !f->committedEmpty()) || !has_ancestor_list(m->getName(), aot)) {
+        if ((!aot && !f->committedEmpty()) || !has_ancestor_list(m->getName())) {
             continue;
         }
         f->clearAncestors();
@@ -16996,7 +17075,7 @@ void qore_class_private::runtimeUpdateAbstractAncestors() {
     for (auto& i : hm) {
         QoreMethod* m = i.second;
         // the special methods have no inheritance lists (insertBuiltinMethod())
-        if (!has_ancestor_list(m->getName(), false)) {
+        if (!has_ancestor_list(m->getName())) {
             continue;
         }
         qore_method_private::get(*m)->getFunction()->clearAncestors();
@@ -17102,6 +17181,24 @@ void qore_class_private::resolveCopy() {
         scl->resolveCopy(released);
         for (QoreClass* c : released) {
             qore_class_private::derefClass(*c, false, false, false);
+        }
+        // the user-defined gates that the class inherits are those of the copies of its parent classes, which are
+        // resolved (qore#9375)
+        for (unsigned k = 0; k < QGK_NUM; ++k) {
+            QoreGateKind kind = static_cast<QoreGateKind>(k);
+            const QoreMethod*& gate = gateRef(kind);
+            if (gate && !gate->isBuiltin()) {
+                hm_method_t::const_iterator i = hm.find(gateName(kind));
+                if (i == hm.end() || i->second != gate) {
+                    gate = nullptr;
+                }
+            }
+            parent_gates[k] = nullptr;
+        }
+        for (auto& i : *scl) {
+            if ((*i).sclass) {
+                inherit_user_gates(*this, *(*i).sclass->priv, (*i).access);
+            }
         }
     }
 }
@@ -21927,6 +22024,9 @@ QoreParseClass::QoreParseClass(const QoreProgramLocation* loc) {
     priv = new qore_class_private(this, std::move(name), std::move(path), QDOM_DEFAULT);
     priv->loc = loc;
     priv->parse_abr = (bool)(parse_get_parse_options() & PO_ALLOW_BARE_REFS);
+    // a class declared with %broken-gate-inheritance does not inherit the user-defined gates of its parent classes
+    // (qore#9375)
+    priv->broken_gate_inheritance = (bool)(parse_get_parse_options() & QoreParseOptions::BROKEN_GATE_INHERITANCE);
 }
 
 class qore_parent_class_iterator_private {
