@@ -770,8 +770,8 @@ The scan has limits, which a reviewer of a change to a registry keeps in mind:
   through listed helpers, not those of other gates; a gate that a registry's code calls instead of a check must
   therefore be a helper;
 - the list has definitions only: a registry that any code reads through a public static member of an exported class
-  (no getter; `AbstractDataProvider::ExtraExpressionImplementations` is such a member, and the removed
-  `AbstractConnection::post_processing` was one, qore#9491) cannot be listed, and is found only by a
+  (no getter; the removed `AbstractDataProvider::ExtraExpressionImplementations` (qore#9497) and
+  `AbstractConnection::post_processing` (qore#9491) were such members) cannot be listed, and is found only by a
   review;
 - it matches calls by name (a C++ helper only in C++ code, a Qore one only in Qore code) and does not read the parser
   and scanner sources (`lib/parser.ypp`, `lib/scanner.lpp`, whose module path directives ask
