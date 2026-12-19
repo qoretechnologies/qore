@@ -1625,10 +1625,13 @@ bool qore_object_private::inProgramUpdateScope() const {
     if (qore_shared_update_scopes.empty()) {
         return false;
     }
-    // the innermost scope only: its code is the code that runs; an outer scope's code called it
+    // the innermost scope only: its code is the code that runs; an outer scope's code called it.
+    // Both the running code (::getProgram()) and this object (this->pgm) must belong to the scope's Program so an
+    // update scope of one trusted Program cannot submit to a shared pool owned by another trusted Program (qore#8245)
     const SharedUpdateScope& scope = qore_shared_update_scopes.back();
-    const QoreProgram* pgm = getProgram();
-    return pgm && scope.pgm == pgm && !qore_thread_sandboxed_entered_since(scope.marker, false)
+    const QoreProgram* cur_pgm = ::getProgram();
+    return cur_pgm && pgm == cur_pgm && scope.pgm == cur_pgm
+        && !qore_thread_sandboxed_entered_since(scope.marker, false)
         && !qore_thread_restricted_entered_since(scope.marker);
 }
 

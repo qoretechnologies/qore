@@ -229,6 +229,42 @@ class PoolAppender inherits StatefulAppender {
     }
 }
 
+#! a PoolAppender variant that runs an optional hook in its update scope and can submit to another pool (qore#8245)
+our *code pool_before_submit;
+
+class HookedPoolAppender inherits PoolAppender {
+    public {
+        *ThreadPool target_tp;
+    }
+
+    constructor(string name, *ThreadPool target_tp) : PoolAppender(name) {
+        self.target_tp = target_tp;
+    }
+
+    public processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            string msg = cast<LoggerEvent>(params).getMessage();
+            if (pool_before_submit) {
+                pool_before_submit();
+            }
+            ThreadPool pool = target_tp ?? tp;
+            string rv;
+            try {
+                pool.submit(sub () { pool_delivered.push(msg); });
+                rv = "OK";
+            } catch (hash<ExceptionInfo> ex) {
+                rv = ex.err;
+            }
+            if (rv != "OK") {
+                AutoLock al(m);
+                submit_errors += rv;
+            }
+        } else {
+            PoolAppender::processEventImpl(type, params);
+        }
+    }
+}
+
 #! an object of the host whose method checks its caller with SandboxManager::checkSharedObjectUpdate(), as a method
 #! that the object's own code calls in an update scope does
 class ScopedObject {
@@ -549,6 +585,8 @@ string sub set_socket_controller_logger(object l) {
         addTestCase("restricted code cannot process an event of a frozen appender directly", \directProcessEventTest());
         addTestCase("an appender hands a restricted caller's event to a frozen thread pool of its own",
             \poolAppenderTest());
+        addTestCase("update-scope pool submit exemption pins Program match and each restricted entry site",
+            \poolAppenderExemptionBoundariesTest());
         addTestCase("restricted code cannot process an event of a frozen ring or archive appender directly",
             \directProcessEventImplTest());
         addTestCase("restricted code cannot process an event of a server's frozen callback appender directly",
@@ -907,6 +945,122 @@ string sub set_socket_controller_logger(object l) {
         # nothing refused was delivered
         assertEq(0, pool_delivered.size());
         assertEq((SharedError, SharedError), app.submit_errors);
+    }
+
+    poolAppenderExemptionBoundariesTest() {
+        # another trusted Program (no sandbox) with its own frozen ThreadPool and a plain helper function
+        Program other_trusted(PO_NEW_STYLE);
+        other_trusted.parse("%modern
+ThreadPool sub make_pool() {
+    ThreadPool tp(1);
+    SandboxManager::shareObject(tp);
+    return tp;
+}
+int sub noop() {
+    return 1;
+}
+", "other-trusted-pool-pgm");
+        ThreadPool other_tp = other_trusted.callFunction("make_pool");
+        on_exit other_tp.stopWait();
+        assertTrue(SandboxManager::isSharedObject(other_tp));
+
+        Program p = tenant();
+
+        # N2: inside the host appender's update scope, submitting to a frozen pool of ANOTHER trusted Program
+        # must be refused with SHARED-OBJECT-ERROR (scope.pgm != pool.getProgram())
+        {
+            pool_delivered = new Queue();
+            Logger logger("other-pool", LoggerLevel::getLevelInfo());
+            HookedPoolAppender app("other-pool", other_tp);
+            on_exit app.tp.stopWait();
+            logger.addAppender(app);
+            set_async_io_logger(logger);
+            on_exit set_async_io_logger();
+            assertEq("OK", p.callFunction("log_through", logger));
+            assertEq((SharedError,), app.submit_errors, "N2: frozen pool of another trusted Program must be refused");
+            assertEq(0, pool_delivered.size());
+        }
+
+        # N4: entering a restricted Program's plain function directly via a call reference (set_thread_current_pgm(),
+        # no class method and no Program::callFunction() QoreCallerSandboxHelper) ends the exemption
+        {
+            Program rp(PO_NEW_STYLE);
+            rp.setSandboxManager(new SandboxManager());
+            rp.parse("%modern
+int sub rp_noop() {
+    return 1;
+}
+code sub get_ref() {
+    return \\rp_noop();
+}
+", "rp-direct-func");
+            code rp_ref = rp.callFunction("get_ref");
+
+            pool_delivered = new Queue();
+            pool_before_submit = sub () { rp_ref(); };
+            on_exit remove pool_before_submit;
+            Logger logger("n4-direct", LoggerLevel::getLevelInfo());
+            HookedPoolAppender app("n4-direct");
+            on_exit app.tp.stopWait();
+            logger.addAppender(app);
+            set_async_io_logger(logger);
+            on_exit set_async_io_logger();
+            assertEq("OK", p.callFunction("log_through", logger));
+            assertEq((SharedError,), app.submit_errors, "N4: restricted Program function call must end exemption");
+            assertEq(0, pool_delivered.size());
+        }
+
+        # N5: calling a method of a class declared while its Program's sandbox was restricting, after the sandbox is
+        # relaxed to governed-trusted (qore_program_is_restricted() is now False, so set_thread_current_pgm /
+        # foreign-code-entry / code_pgm / sandbox-context do not count it; only cls->sandbox_ctx latched at commit in
+        # qore_scope_class_frame_record() counts it) ends the exemption
+        {
+            SandboxManager relaxed_sm();
+            Program rp_relaxed(PO_NEW_STYLE);
+            rp_relaxed.setSandboxManager(relaxed_sm);
+            rp_relaxed.parse("%modern
+public class TenantRelaxedClass {
+    noop() {
+    }
+}
+object sub make_obj() {
+    return new TenantRelaxedClass();
+}
+", "rp-relaxed-n5");
+            object tb = rp_relaxed.callFunction("make_obj");
+            relaxed_sm.setUncontrolledApiPolicy(True);
+
+            pool_delivered = new Queue();
+            pool_before_submit = sub () { tb.noop(); };
+            on_exit remove pool_before_submit;
+            Logger logger("n5-class", LoggerLevel::getLevelInfo());
+            HookedPoolAppender app("n5-class");
+            on_exit app.tp.stopWait();
+            logger.addAppender(app);
+            set_async_io_logger(logger);
+            on_exit set_async_io_logger();
+            assertEq("OK", p.callFunction("log_through", logger));
+            assertEq((SharedError,), app.submit_errors, "N5: restricted class method must end exemption");
+            assertEq(0, pool_delivered.size());
+        }
+
+        # N6: invoking Program::getCallReference() on another UNRESTRICTED trusted Program while a sandboxed caller is
+        # on the stack (constructs QoreCallerSandboxHelper with no restricted Program switch and no class frame) ends
+        # the exemption
+        {
+            pool_delivered = new Queue();
+            pool_before_submit = sub () { other_trusted.getCallReference("noop"); };
+            on_exit remove pool_before_submit;
+            Logger logger("n6-caller-sandbox", LoggerLevel::getLevelInfo());
+            HookedPoolAppender app("n6-caller-sandbox");
+            on_exit app.tp.stopWait();
+            logger.addAppender(app);
+            set_async_io_logger(logger);
+            on_exit set_async_io_logger();
+            assertEq("OK", p.callFunction("log_through", logger));
+            assertEq((SharedError,), app.submit_errors, "N6: QoreCallerSandboxHelper entry must end exemption");
+            assertEq(0, pool_delivered.size());
+        }
     }
 
     directProcessEventImplTest() {
