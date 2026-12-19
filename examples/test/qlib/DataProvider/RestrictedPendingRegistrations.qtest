@@ -207,6 +207,26 @@ public auto sub load(string path) {
     return run(sub () { load_module(path); });
 }
 
+#! reads the lazy value of a module that this Program loaded, through the module's code
+public auto sub lazy_value(string mod) {
+    return call_static_method(mod + '::Fixture', 'getValue');
+}
+
+#! returns True if the initialization or the lazy value builder of a module that this Program loaded ran
+public bool sub module_init_ran(string mod) {
+    return call_static_method(mod + '::Fixture', 'initRan');
+}
+
+#! returns a call reference to DataProviderActionCatalog::registerApp(), library code, that this Program creates
+public code sub register_app_ref() {
+    return \\DataProviderActionCatalog::registerApp();
+}
+
+#! returns a call reference to ConnectionSchemeCache::registerScheme(), library code, that this Program creates
+public code sub register_scheme_ref() {
+    return \\ConnectionSchemeCache::registerScheme();
+}
+
 public auto sub pending_call(string kind, hash<auto> app, code c, hash<auto> arg) {
     return run(sub () {
         code init = sub () {
@@ -327,7 +347,7 @@ public sub reg_scheme(string scheme) {
 
 #! the source of a module whose initialization makes a deferred registration of the given kind (\c "app",
 #! \c "action" or \c "lazy") with a data provider factory, or registers a lazy value whose builder registers one
-#! (\c "value") or registers the app (\c "value-app"); the name of the module and of the app are given
+#! (\c "value"); the name of the module and of the app are given
 const ModuleSource = "%%modern
 %%requires DataProvider
 
@@ -371,6 +391,11 @@ public class Fixture {
         static int value_id;
     }
 
+    #! returns True if the initialization or the builder ran
+    static bool initRan() {
+        return Fixture::init_ran ?? False;
+    }
+
     #! returns the lazy value of the \"value\" kind: only the module's code can read it
     static auto getValue() {
         return DataProviderActionCatalog::getLazyValue(Fixture::value_id);
@@ -401,19 +426,9 @@ public class Fixture {
         }
         if (kind == \"value\") {
             # a lazy value whose builder registers a factory of the module: the builder is the module's code
-            Fixture::value_id = DataProviderActionCatalog::registerLazyValue(sub () {
+            Fixture::value_id = DataProviderActionCatalog::registerLazyValue(auto sub () {
                 Fixture::init_ran = True;
                 DataProvider::registerFactory(new F(app.name));
-                return 1;
-            });
-            return;
-        }
-        if (kind == \"value-app\") {
-            # a lazy value whose builder registers the app, plain data with no restricted origin: only the rule for
-            # its caller, the module's restricted code, refuses it
-            Fixture::value_id = DataProviderActionCatalog::registerLazyValue(sub () {
-                Fixture::init_ran = True;
-                DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(app));
                 return 1;
             });
             return;
@@ -488,6 +503,10 @@ class Holder {
     public {
         #! a hash that a weak reference designates, kept alive here
         static *hash<auto> keep;
+        #! a restricted Program and a call reference that restricted code created, which a trusted initialization
+        #! reaches when it runs, not through what it captured
+        static *Program restricted;
+        static *code restricted_ref;
         #! the objects that the initializations of the test are bound to, kept alive here as the state of a
         #! registrant would be (a call reference to a method does not keep its object alive)
         static list<Holder> alive = ();
@@ -699,51 +718,42 @@ public bool sub stored() {
 
     byPathLazyValueTest() {
         # a module that restricted code loads first by its path takes its restrictions; it registers a lazy value
-        # whose builder registers a factory of a class that the module declares (refused for the factory's
-        # restricted origin), or the app, plain data with no restricted origin (refused only because its caller, the
-        # builder, is restricted code).  The builder runs on the thread of the first reader, here a trusted deferred
-        # initialization of the host that reads the value through a Program without restrictions: the builder is
-        # checked as the module's own code, not as trusted code, and the refusal is raised to the reader, as the
-        # initialization's failure
+        # whose builder registers a factory of a class that the module declares.  The builder runs on the thread of
+        # the first reader, here a trusted deferred initialization of the host that reads the value through the
+        # module's code: the builder is checked as the module's own code, so the factory is refused and the refusal is
+        # raised to the reader, as the initialization's failure.  Only the restricted Program that loaded the module
+        # may call its code (qore#5986), and the registration refuses an initialization that captured that Program:
+        # the initialization reaches it when it runs, through a static member set after the registration
         string dir = make_tmp_dir("q8245c-");
         on_exit remove_tree(dir);
-        hash<string, string> refusals = {
-            "value": "DATA-PROVIDER-REGISTRATION-DENIED.*an object of class 'F' that records the restrictions of the "
-                "code that created it or declared its class",
-            "value-app": "DATA-PROVIDER-REGISTRATION-DENIED.*code that is restricted or acts for restricted code "
-                "cannot register application",
-        };
-        foreach hash<auto> i in (refusals.pairIterator()) {
-            string kind = i.key;
-            string mod = kind == "value" ? "Q8245cByPathValue" : "Q8245cByPathValueApp";
-            string path = dir + "/" + mod + ".qm";
-            hash<auto> app = newApp("path-" + kind);
-            on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
-            File f();
-            f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
-            f.write(sprintf(ModuleSource, mod, mod, mod, app.name, kind));
-            f.close();
-            Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
-            # the load registers only the lazy value, which is not built
-            assertEq(NOTHING, p.callFunction("load", path), kind + ": load");
+        string mod = "Q8245cByPathValue";
+        string path = dir + "/" + mod + ".qm";
+        hash<auto> app = newApp("path-value");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(app.name);
+        File f();
+        f.open2(path, O_CREAT | O_WRONLY | O_TRUNC);
+        f.write(sprintf(ModuleSource, mod, mod, mod, app.name, "value"));
+        f.close();
+        Program p = registrant(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        # the load registers only the lazy value, which is not built
+        assertEq("OK", p.callFunction("load", path), "load");
+        assertFalse(p.callFunction("module_init_ran", mod), "not built at the load");
 
-            # a Program of the host without restrictions that reads the value through the module's code
-            Program h(PO_NEW_STYLE);
-            h.parse(sprintf("%%requires %s\nauto sub get() { return %s::Fixture::getValue(); }\n", path, mod),
-                "reader");
-            hash<auto> reader_app = newApp("path-" + kind + "-reader");
-            on_exit DataProviderActionCatalog::deregisterDynamicApp(reader_app.name);
-            DataProviderActionCatalog::registerPendingApp(reader_app.name, sub () {
-                h.callFunction("get");
-                DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(reader_app));
-            });
-            assertEq("none", read("host", reader_app.name), kind + ": the initialization failed");
-            list<hash<auto>> failures = DataProviderActionCatalog::getInitializationFailures((reader_app.name,));
-            assertEq(1, failures.size(), kind + ": one failure");
-            assertRegex(i.value, sprintf("%y", failures[0]), kind + ": the builder's refusal");
-            assertEq(NOTHING, DataProvider::getFactory(app.name), kind + ": no factory");
-            assertEq("none", read("host", app.name), kind + ": the builder registered no app");
-        }
+        hash<auto> reader_app = newApp("path-value-reader");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(reader_app.name);
+        DataProviderActionCatalog::registerPendingApp(reader_app.name, sub () {
+            Holder::restricted.callFunction("lazy_value", mod);
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(reader_app));
+        });
+        Holder::restricted = p;
+        on_exit remove Holder::restricted;
+        assertEq("none", read("host", reader_app.name), "the initialization failed");
+        assertTrue(p.callFunction("module_init_ran", mod), "the builder ran");
+        list<hash<auto>> failures = DataProviderActionCatalog::getInitializationFailures((reader_app.name,));
+        assertEq(1, failures.size(), "one failure");
+        assertRegex("DATA-PROVIDER-REGISTRATION-DENIED.*an object of class 'F' that records the restrictions of the "
+            "code that created it or declared its class", sprintf("%y", failures[0]), "the builder's refusal");
+        assertEq(NOTHING, DataProvider::getFactory(app.name), "no factory");
     }
 
     libraryModuleTest() {
@@ -928,6 +938,37 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
         assertEq(1, failures.size(), "sandboxed: failure recorded");
         assertEq("DATA-PROVIDER-REGISTRATION-DENIED", failures[0].error, "sandboxed: failure");
 
+        # library code that restricted code reached: a call reference to DataProviderActionCatalog::registerApp() that
+        # the code of a sandboxed Program with restrictions created, which the initialization reaches when it runs
+        # (through a static member set after the registration, which the registration's check of what the
+        # initialization captured cannot see).  The calling code that is not a module's is the registrant's own, which
+        # is not sandboxed, but the call reference keeps the restrictions of its creator: the app, plain data, is
+        # refused only by the rule for the calling code (isCallerRestricted() in inTrustedDeferredInit())
+        SandboxManager rsm();
+        Program r(PO_NEW_STYLE | PO_NO_TERMINAL_IO);
+        r.setSandboxManager(rsm);
+        r.parse(CatalogSource, "restricted-sandboxed");
+        hash<auto> rapp = newApp("trusted-restricted-ref");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(rapp.name);
+        hash<auto> rreader = newApp("trusted-restricted-ref-reader");
+        on_exit DataProviderActionCatalog::deregisterDynamicApp(rreader.name);
+        ran = False;
+        DataProviderActionCatalog::registerPendingApp(rreader.name, sub () {
+            ran = True;
+            Holder::restricted_ref(cast<hash<DataProviderAppInfo>>(rapp));
+            DataProviderActionCatalog::registerApp(cast<hash<DataProviderAppInfo>>(rreader));
+        });
+        Holder::restricted_ref = r.callFunction("register_app_ref");
+        on_exit remove Holder::restricted_ref;
+        assertEq("none", read("host", rreader.name), "restricted reference: the initialization failed");
+        assertTrue(ran, "restricted reference: run");
+        assertEq("none", read("host", rapp.name), "restricted reference: not registered");
+        failures = DataProviderActionCatalog::getInitializationFailures((rreader.name,));
+        assertEq(1, failures.size(), "restricted reference: failure recorded");
+        # the name has no regular expression metacharacters (see newName())
+        assertRegex("^code that is restricted or acts for restricted code cannot register application \""
+            + rapp.name + "\"", failures[0].description, "restricted reference: refused");
+
         # an action and a lazy action registration of the same kind
         foreach string kind in ("action", "lazy") {
             hash<auto> owner = newApp("trusted-sandboxed-" + kind);
@@ -990,6 +1031,34 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
         }
         assertTrue(ran, "scheme: run");
         assertEq(NOTHING, ConnectionSchemeCache::getScheme(scheme + "-sandboxed"), "scheme: not registered");
+
+        # and library code that restricted code reached, as for the app above: a call reference to
+        # ConnectionSchemeCache::registerScheme() that the sandboxed Program with restrictions created, which the
+        # initialization of a pending scheme reaches when it runs; only isCallerRestricted() in trustedSchemeInit()
+        # refuses the scheme
+        string rscheme = newName("trusted-restricted-ref-scheme");
+        on_exit {
+            ConnectionSchemeCache::deregisterScheme(rscheme);
+            ConnectionSchemeCache::deregisterScheme(rscheme + "-restricted");
+        }
+        ran = False;
+        ConnectionSchemeCache::registerPendingScheme(rscheme, sub () {
+            ran = True;
+            Holder::restricted_ref(rscheme + "-restricted", <ConnectionSchemeInfo>{
+                "cls": Class::forName("HttpConnection"),
+            });
+            ConnectionSchemeCache::registerScheme(rscheme, <ConnectionSchemeInfo>{
+                "cls": Class::forName("HttpConnection"),
+            });
+        });
+        Holder::restricted_ref = r.callFunction("register_scheme_ref");
+        # the name has no regular expression metacharacters (see newName())
+        assertThrows("DATA-PROVIDER-REGISTRATION-DENIED", "^code that is restricted or acts for restricted code cannot "
+            "register connection scheme \"" + rscheme + "-restricted\"", \ConnectionSchemeCache::getScheme(),
+            (rscheme,), "restricted reference scheme: refused to the reader");
+        assertTrue(ran, "restricted reference scheme: run");
+        assertEq(NOTHING, ConnectionSchemeCache::getScheme(rscheme + "-restricted"),
+            "restricted reference scheme: not registered");
 
         # the registrant's own code keeps its trust when the initialization runs on the thread of a sandboxed reader
         string scheme2 = newName("trusted-scheme-sandboxed-reader");
@@ -1282,7 +1351,7 @@ printf(\"%%y\\n\", exists DataProvider::getFactory(%y));
             "scheme busy: registered when the lock is free");
 
         # a check stopped at a checkpoint (every 4096 values), as a limit or the cancellation of the thread stops it
-        list<int> many = range(1, 5000);
+        list<int> many = range(0, 5000);
         hash<auto> app2 = newApp("uncheckable-stopped");
         on_exit DataProviderActionCatalog::deregisterDynamicApp(app2.name);
         code init_many = sub () {
