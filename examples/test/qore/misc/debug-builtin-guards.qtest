@@ -387,8 +387,9 @@ class DebugBuiltinSources {
             foreach hash<RegexMatchInfo> m in (regex_extract_detailed(f.text, call, RE_Global) ?? ()) {
                 int ls = f.text.rfind("\n", m.offset - 1) + 1;
                 string pre = f.text.substr(ls, m.offset - ls);
-                # a comment, a preprocessor line, or a declaration or the definition: the name follows a type
-                if (pre =~ /^\s*(\/\/|\*|\/\*|#)/
+                # SkipLiterals already excludes comments. A leading * can dereference an output pointer.
+                # Exclude preprocessor lines and declarations or definitions where the name follows a type.
+                if (pre =~ /^\s*#/
                         || pre =~ /^\s*(?!return\b|else\b)[A-Za-z_][\w:<>\*&\s]*[\s\*&]$/) {
                     continue;
                 }
@@ -1938,6 +1939,7 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
         f.open2(r + "/lib/setup.cpp", O_CREAT | O_WRONLY | O_TRUNC);
         f.write("static void ut_setup(UnitTestCounters& c) {\n"
             "    if (ok) { fixture2(); }\n"
+            "    install_real();\n"
             "    by_address();\n"
             "}\n"
             "struct Setup {\n"
@@ -1962,6 +1964,17 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
             "static void always() {\n"
             "    ns.addBuiltinVariant(\"sample_normal\", f, QCF_NO_FLAGS);\n"
             "}\n"
+            "static void install_real() {\n"
+            "#ifdef DEBUG\n"
+            "    ns.addBuiltinVariant(\"sample_real\", f, QCF_NO_FLAGS);\n"
+            "#endif\n"
+            "}\n"
+            "void getInstall(void (**out)()) {\n"
+            "    *out = &install_real;\n"
+            "    /*\n"
+            "     *out = &fixture2;\n"
+            "     */\n"
+            "}\n"
             "auto setup = &by_address;\n"
             "auto setup2 = always;\n"
             "#ifdef DEBUG\n"
@@ -1977,7 +1990,7 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
         f.close();
         hash<string, hash<DebugBuiltinInfo>> names = new DebugBuiltinSources(r).get();
         assertEq(("sample_collision", "sample_hidden", "sample_if_defined", "sample_ifdef", "sample_inline",
-            "sample_pointer", "sample_qpp", "sample_shared"),
+            "sample_pointer", "sample_qpp", "sample_real", "sample_shared"),
             sort(keys names));
         assertEq("lib/debug.cpp:2", names.sample_hidden.location, "registered in a function called only under DEBUG");
         assertEq("lib/debug.cpp:7", names.sample_ifdef.location, "a unit test's fixture registers no builtin");
