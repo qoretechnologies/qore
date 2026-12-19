@@ -24112,15 +24112,24 @@ QoreValue executeLVListRangeSliceRemove(LValueHelper& lvh, qore_type_t ct,
         // the list of a weak reference is shared with its owners
         size_t diff = static_cast<size_t>(stop) - static_cast<size_t>(start);
         size_t count = (diff == std::numeric_limits<size_t>::max()) ? std::numeric_limits<size_t>::max() : (diff + 1);
+        // check padding overflow and allocation before mutating the list with extract() (qore#9538)
+        size_t extra_diff = 0;
+        if (stop >= static_cast<int64>(orig_size)) {
+            extra_diff = static_cast<size_t>(stop) - orig_size;
+            size_t extracted = (start >= 0 && static_cast<size_t>(start) < orig_size)
+                ? std::min(count, orig_size - static_cast<size_t>(start))
+                : 0;
+            if (extra_diff >= qore_list_private::MaxListEntries
+                    || (extra_diff + 1) > qore_list_private::MaxListEntries - extracted) {
+                qore_throw_bad_alloc();
+            }
+            ReferenceHolder<QoreListNode> pre(new QoreListNode(autoTypeInfo), xsink);
+            qore_list_private::get(**pre)->reserve(extracted + extra_diff + 1);
+        }
         ReferenceHolder<QoreListNode> nl(qore_list_private::get(*l)->extract(start, count), xsink);
         if (stop >= static_cast<int64>(orig_size)) {
             // the elements past the end of the list are NOTHING, so the removed list has the or-nothing element
             // type of the list, as in the AST interpreter (LValueRemoveHelper::doRemove(); qore#6434)
-            size_t extra_diff = static_cast<size_t>(stop) - orig_size;
-            if (extra_diff >= qore_list_private::MaxListEntries
-                    || (extra_diff + 1) > qore_list_private::MaxListEntries - nl->size()) {
-                qore_throw_bad_alloc();
-            }
             qore_list_private::get(**nl)->resize(nl->size() + extra_diff + 1);
             qore_list_private::get(**nl)->setOrNothingElementType();
         }

@@ -8640,15 +8640,18 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsRangeOperatorNode* op)
                 AbstractQoreNode* v;
                 switch (t) {
                     case NT_LIST: {
-                        v = new QoreListNode(autoTypeInfo);
                         if (broken_list_range) {
-                            int d = stop - start;
-                            if (d < 0)
-                                d = -d;
-                            ++d;
-                            while (d--) {
-                                static_cast<QoreListNode*>(v)->push(QoreValue(), xsink);
+                            uint64_t diff = (stop >= start)
+                                ? (static_cast<uint64_t>(stop) - static_cast<uint64_t>(start))
+                                : (static_cast<uint64_t>(start) - static_cast<uint64_t>(stop));
+                            if (diff >= qore_list_private::MaxListEntries) {
+                                qore_throw_bad_alloc();
                             }
+                            ReferenceHolder<QoreListNode> nl(new QoreListNode(autoTypeInfo), xsink);
+                            qore_list_private::get(**nl)->resize(static_cast<size_t>(diff) + 1);
+                            v = nl.release();
+                        } else {
+                            v = new QoreListNode(autoTypeInfo);
                         }
                         break;
                     }
@@ -8695,17 +8698,26 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsRangeOperatorNode* op)
             size_t count = (diff == std::numeric_limits<size_t>::max())
                 ? std::numeric_limits<size_t>::max()
                 : (diff + 1);
+            // check padding overflow and allocation before mutating the list with extract() (qore#9538)
+            size_t extra_diff = 0;
+            if (stop >= (int64)orig_size) {
+                extra_diff = static_cast<size_t>(stop) - orig_size;
+                size_t extracted = (start >= 0 && static_cast<size_t>(start) < orig_size)
+                    ? std::min(count, orig_size - static_cast<size_t>(start))
+                    : 0;
+                if (extra_diff >= qore_list_private::MaxListEntries
+                        || (extra_diff + 1) > qore_list_private::MaxListEntries - extracted) {
+                    qore_throw_bad_alloc();
+                }
+                ReferenceHolder<QoreListNode> pre(new QoreListNode(autoTypeInfo), xsink);
+                qore_list_private::get(**pre)->reserve(extracted + extra_diff + 1);
+            }
             ReferenceHolder<QoreListNode> nl(qore_list_private::get(*l)->extract(start, count), xsink);
             // add additional elements if necessary
             //printd(5, "l->size: %d start: %d stop: %d\n", (int)orig_size, (int)start, (int)stop);
             if (stop >= (int64)orig_size) {
                 // the elements past the end of the list are NOTHING, so the removed list has the or-nothing element
                 // type of the list (list<*int> for a list<int>), as a range past the end of a list does (qore#6434)
-                size_t extra_diff = static_cast<size_t>(stop) - orig_size;
-                if (extra_diff >= qore_list_private::MaxListEntries
-                        || (extra_diff + 1) > qore_list_private::MaxListEntries - nl->size()) {
-                    qore_throw_bad_alloc();
-                }
                 qore_list_private* npriv = qore_list_private::get(**nl);
                 npriv->resize(nl->size() + extra_diff + 1);
                 npriv->setOrNothingElementType();

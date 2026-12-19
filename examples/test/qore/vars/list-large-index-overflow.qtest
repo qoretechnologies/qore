@@ -89,15 +89,27 @@ public class ListLargeIndexOverflowTest inherits QUnit::Test {
         assertEq((1, 2), r, "remove q[0..INT64_MAX] returns clamped range under modern mode");
         assertEq((), q, "list is empty after clamped range remove");
 
-        # under %broken-list-range, extending the removed range to INT64_MAX raises MEMORY-ALLOCATION-ERROR
+        # under %broken-list-range, extending the removed range past MaxListEntries raises MEMORY-ALLOCATION-ERROR
+        # and leaves the list unchanged (B1)
         Program p(PO_NEW_STYLE | PO_BROKEN_LIST_RANGE);
-        p.parse("sub run() { list<auto!> q = (1, 2); int big = 9223372036854775807; remove q[0..big]; }",
-            "broken-list-range-test");
-        try {
-            p.callFunction("run");
-            fail("broken-list-range remove q[0..INT64_MAX] did not throw");
-        } catch (hash<ExceptionInfo> ex) {
-            assertEq("MEMORY-ALLOCATION-ERROR", ex.err, "broken-list-range remove q[0..INT64_MAX] error code");
+        p.parse("hash<auto> sub run(int start, int stop) {
+            list<auto!> q = (1, 2, 3);
+            *string err;
+            try {
+                remove q[start..stop];
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            return {\"err\": err, \"list\": q};
+        }", "broken-list-range-test");
+        foreach list<int> rng in (((0, 9223372036854775807), (1, 9223372036854775807),
+                (1, 576460752303423487), (1, 576460752303423486),
+                (10, 9223372036854775807))) {
+            hash<auto> res = p.callFunction("run", rng[0], rng[1]);
+            assertEq("MEMORY-ALLOCATION-ERROR", res.err,
+                sprintf("broken-list-range remove q[%d..%d] error code", rng[0], rng[1]));
+            assertEq((1, 2, 3), res.list,
+                sprintf("broken-list-range remove q[%d..%d] leaves list unchanged", rng[0], rng[1]));
         }
     }
 
