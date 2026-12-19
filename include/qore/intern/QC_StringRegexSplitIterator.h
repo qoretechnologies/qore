@@ -44,8 +44,8 @@ DLLEXPORT extern qore_classid_t CID_STRINGREGEXSPLITITERATOR;
 //! Lazy iterator over a QoreStringNode split by a PCRE2 regex.
 /** Per-call pcre2_match() from the current offset; getValue() returns a
     piece in the original subject's encoding.  Iteration matches eager
-    split-by-regex semantics: trailing-empty-piece for a terminal match,
-    whole string when the pattern never matches.
+    split-by-regex semantics: no trailing empty piece for a terminal match,
+    whole nonempty string when the pattern never matches.
 
     Primary wins over the eager ListIterator wrapper:
       - early termination (select / foldl short-circuiting)
@@ -105,17 +105,12 @@ private:
 
     bool with_separator;
 
-    size_t offset = 0;  // Start of the next piece: the end of the last separator.
-
     // Byte range of the current piece (set by next(), consumed by getValue()).
     size_t piece_off = 0;
     size_t piece_len = 0;
 
     // true after next() has produced a piece.
     bool m_valid = false;
-
-    // true once the final piece has been produced; next() will return false.
-    bool exhausted = false;
 
     //! the separators: the matches on the subject, as PCRE2's global match loop finds them (qore#8957); created by
     //! the first next()

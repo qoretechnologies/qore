@@ -137,7 +137,9 @@ pcre2_match_context* qore_pcre2_thread_match_context() {
 
 void QoreRegexBase::jitCompile() {
     assert(p);
-    if (!qore_pcre2_jit_enabled()) {
+    // PCRE2 JIT can retry after (*SKIP) even with PCRE2_ANCHORED, e.g. a(*SKIP)(*FAIL)| on "ab".
+    // Use the interpreter for explicitly anchored patterns so every attempt respects the start offset (#9259).
+    if ((options & PCRE2_ANCHORED) || !qore_pcre2_jit_enabled()) {
         return;
     }
     // ignore errors; PCRE2 uses the interpreter when no JIT code is attached

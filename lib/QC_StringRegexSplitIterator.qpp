@@ -58,7 +58,7 @@ StringRegexSplitIterator::StringRegexSplitIterator(const QoreStringNode* s, cons
 StringRegexSplitIterator::StringRegexSplitIterator(const StringRegexSplitIterator& old, ExceptionSink* xsink)
         : subject(old.subject), original(old.original ? old.original->stringRefSelf() : nullptr),
           regex(old.regex), with_separator(old.with_separator) {
-    // Fresh iterator; offset / piece_* / m_valid / exhausted default-initialise.
+    // Fresh iterator; matches / piece_* / m_valid default-initialise.
     if (subject) {
         subject->ref();
     }
@@ -81,52 +81,15 @@ StringRegexSplitIterator::~StringRegexSplitIterator() {
 }
 
 bool StringRegexSplitIterator::next(ExceptionSink* xsink) {
-    if (exhausted || !subject || !regex || !md) {
+    if (!subject || !regex || !md) {
         m_valid = false;
-        if (!exhausted) {
-            exhausted = true;
-        }
         return false;
     }
-
-    const size_t src_len = subject->size();
-
     if (!matches) {
-        matches = std::make_unique<QoreRegexGlobalMatch>(regex->getPattern(), subject->c_str(), src_len, md);
-    } else if (matches->isDone()) {
-        // the last separator was an empty match at the end of the subject, which ends the last piece
-        exhausted = true;
-        m_valid = false;
-        return false;
+        matches = std::make_unique<QoreRegexGlobalMatch>(regex->getPattern(), subject->c_str(), subject->size(), md);
     }
-
-    int rc = matches->next(xsink);
-    if (rc < 0) {
-        // an error, which has raised an exception, rather than silently truncating the iteration
-        assert(*xsink);
-        exhausted = true;
-        m_valid = false;
-        return false;
-    }
-    if (!rc) {
-        // no more separators: the last piece is the rest of the subject
-        piece_off = offset;
-        piece_len = src_len - offset;
-        offset = src_len;
-        exhausted = true;
-        m_valid = true;
-        return true;
-    }
-
-    const PCRE2_SIZE* ovector = pcre2_get_ovector_pointer(md);
-    size_t match_start = ovector[0];
-    size_t match_end = ovector[1];
-
-    piece_off = offset;
-    piece_len = (with_separator ? match_end : match_start) - offset;
-    offset = match_end;
-    m_valid = true;
-    return true;
+    m_valid = matches->nextPiece(piece_off, piece_len, with_separator, xsink) > 0;
+    return m_valid;
 }
 
 QoreValue StringRegexSplitIterator::getValue(ExceptionSink* xsink) {
@@ -145,11 +108,9 @@ QoreValue StringRegexSplitIterator::getValue(ExceptionSink* xsink) {
 
 void StringRegexSplitIterator::reset() {
     matches.reset();
-    offset = 0;
     piece_off = 0;
     piece_len = 0;
     m_valid = false;
-    exhausted = false;
 }
 
 const QoreTypeInfo* StringRegexSplitIterator::getElementType() const {
@@ -159,7 +120,8 @@ const QoreTypeInfo* StringRegexSplitIterator::getElementType() const {
 //! Lazy iterator over a string split by a regular expression.
 /** Each call to next() runs one PCRE2 match from the current offset; getValue()
     returns the current piece in the original subject's encoding.  Semantics match the eager
-    @ref <string>::splitRegex / @ref <string>::splitLinesRegex variants.
+    @ref <string>::splitRegex method. An empty subject yields no pieces. A separator at the end
+    terminates the last piece without adding a trailing empty piece.
 
     Primary wins over the eager variant:
       - early termination in @ref select / @ref foldl
@@ -172,7 +134,7 @@ const QoreTypeInfo* StringRegexSplitIterator::getElementType() const {
     @par Example:
     @code{.py}
 # stop at the first line containing "FATAL"
-*string fatal = first(select log.splitLinesRegex("\r?\n|\r", 0, False, True),
+*string fatal = first(select log.splitLinesRegex("\r?\n|\r", 0, False),
                       $1 =~ /FATAL/);
     @endcode
 

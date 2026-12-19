@@ -274,10 +274,10 @@ l = ("aaa" =~ x/(a)a/g);                       # ("a",)
     @ref Qore::RegexMatchIterator "RegexMatchIterator" and
     @ref Qore::StringRegexSplitIterator "StringRegexSplitIterator" classes
 
-    @note as in earlier versions, @ref <string>::splitRegex() "<string>::splitRegex()" returns no piece after a
-    separator that ends at the end of the subject, and no piece for an empty subject; the
-    @ref Qore::StringRegexSplitIterator "StringRegexSplitIterator" class (also as in earlier versions) gives an
-    empty last piece in both cases
+    @note @ref <string>::splitRegex() "<string>::splitRegex()" and
+    @ref Qore::StringRegexSplitIterator "StringRegexSplitIterator" give no pieces for an empty subject.
+    A final separator ends the last piece. For example, splitting <tt>",a,"</tt> on a comma gives
+    <tt>("", "a")</tt>.
 
     @section qore_regex_escape_patterns Qore Regular Expression Escape Codes
 

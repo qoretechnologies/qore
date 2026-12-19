@@ -286,6 +286,31 @@ public:
         return rc;
     }
 
+    //! Returns the next split piece as a byte range, using the global matches as separators
+    /** Returns 1 for a piece, 0 at the end and -1 on error.  At the split limit, take the remaining bytes
+        without looking for another separator.
+    */
+    DLLLOCAL int nextPiece(size_t& offset, size_t& len, bool with_separator, ExceptionSink* xsink,
+            bool remainder = false) {
+        // An empty subject has no pieces. A separator ending at the end of the subject ends the last
+        // piece, even if the pattern could also match the empty string there (qore#8957, qore#9259).
+        if (done || start == length) {
+            return 0;
+        }
+        offset = start;
+        int rc = remainder ? 0 : next(xsink);
+        if (rc < 0) {
+            return -1;
+        }
+        if (!rc) {
+            done = true;
+            len = length - offset;
+        } else {
+            len = pcre2_get_ovector_pointer(md)[with_separator ? 1 : 0] - offset;
+        }
+        return 1;
+    }
+
     //! Returns true if there are no more matches: next() returned 0 or -1, or its last match was the last one
     DLLLOCAL bool isDone() const {
         return done;
