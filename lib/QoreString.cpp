@@ -5454,33 +5454,50 @@ unsigned int QoreString::getUnicodePointFromUTF8(qore_offset_t offset) const {
         return 0;
     }
 
-    // Start with a clear error flag before the length and byte offset lookups.
     bool invalid = false;
     const char* b = priv->effective_buf();
-    size_t clen = priv->getLengthFrom(b, 0, invalid);
-    if (invalid)
-        return -1;
-
-    //printd(0, "splice_complex(offset=" QSD ") clen=" QSD "\n", offset, clen);
-    if (offset < 0) {
-        offset = clen + offset;
-        if (offset < 0)
-            offset = 0;
-    } else if ((size_t)offset >= clen)
-        return 0;
-
-    // calculate byte offset
-    if (offset) {
-        offset = priv->getByteLenFrom(b, 0, offset, invalid);
-        if (invalid)
+    // A forward UTF-8 lookup validates the prefix while locating the character. Negative offsets
+    // need the character count, and other encodings keep their own length and end-of-string rules.
+    bool forward_utf8 = offset >= 0 && priv->getEncoding() == QCS_UTF8;
+    if (forward_utf8) {
+        if (priv->getAsciiPrefix(b, priv->len) == priv->len) {
+            return (size_t)offset < priv->len ? b[offset] : 0;
+        }
+    } else {
+        size_t clen = priv->getLengthFrom(b, 0, invalid);
+        if (invalid) {
             return -1;
+        }
+        if (offset < 0) {
+            offset = clen + offset;
+            if (offset < 0) {
+                offset = 0;
+            }
+        } else if ((size_t)offset >= clen) {
+            return 0;
+        }
     }
 
-    size_t bl = priv->getByteLenFrom(b, offset, 1, invalid);
-    if (invalid)
+    size_t pos = offset ? priv->getByteLenFrom(b, 0, offset, invalid) : 0;
+    if (invalid) {
         return -1;
-
-    return get_unicode_from_utf8(b + offset, bl);
+    }
+    // The UTF-8 byte walk stops at the end even when fewer characters were available.
+    if (forward_utf8 && pos == priv->len) {
+        return 0;
+    }
+    size_t bl = priv->getByteLenFrom(b, pos, 1, invalid);
+    if (invalid) {
+        return -1;
+    }
+    // An invalid suffix must still fail the lookup, even for offset zero.
+    if (forward_utf8 && pos + bl < priv->len) {
+        priv->getLengthFrom(b, pos + bl, invalid);
+        if (invalid) {
+            return -1;
+        }
+    }
+    return get_unicode_from_utf8(b + pos, bl);
 }
 
 unsigned int QoreString::getUnicodePoint(qore_offset_t offset, ExceptionSink* xsink) const {
