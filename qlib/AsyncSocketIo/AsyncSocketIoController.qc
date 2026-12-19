@@ -413,7 +413,7 @@ public class AsyncSocketIoController inherits LoggerWrapper {
     bool cancelEx(Socket sock) {
         if (!cancel(sock)) {
             throw "CONTROLLER-CANCEL-ERROR", sprintf("Socket %y has no operation in progress",
-                sock.uniqueHash());
+                get_object_unique_hash(sock));
         }
         return True;
     }

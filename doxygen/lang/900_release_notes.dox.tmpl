@@ -3773,7 +3773,11 @@
         restoreThreadLocalData() with a @ref HttpServer::ServerFrameMarker "ServerFrameMarker" that the handler can
         verify (see @ref hsu_handler_context_boundary; <a href="https://github.com/qoretechnologies/qore/issues/9079">issue
         9079</a>, <a href="https://github.com/qoretechnologies/qore/issues/9323">issue 9323</a>)
-      - see @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
+      - the methods that the listeners of a server call act only for a listener that the server created, by the
+        identity of the object, so that a listener made with the ID of another cannot end or hold its stop or take
+        over a connection (see @ref http1_12; <a href="https://github.com/qoretechnologies/qore/issues/9539">issue
+        9539</a>)
+      - see @ref http1_12, @ref http1_10, @ref http1_9, @ref http1_8 and @ref http1_7 for all changes
 
     - @ref httpserverutilintro "HttpServerUtil" module
       - the server modules no longer call the \c uniqueHash(), \c className() or \c hasCallableMethod() method of a
@@ -3934,6 +3938,11 @@
         Doxygen 1.17+ so generated documentation graphs are reproducible across builds
         (<a href="https://github.com/qoretechnologies/qore/issues/9010">issue 9010</a>)
       - see @ref qdx_1_1_3 for all changes
+
+    - @ref qorizeintro "Qorize" module (0.1.3)
+      - the table of the objects that a call has written already is keyed by the engine's identity of an object, so
+        that an object whose class declares \c uniqueHash() is not written as a reference to another
+        (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
 
     - @ref qunitintro "QUnit" module
       - the summary of a test lists the test cases that failed or ended with an error, with the failed assertion or
@@ -4141,8 +4150,8 @@
         fragments only in a structured form, gets copies of a table's description objects and creates no object of a
         subclass that it declares (see @ref sqlutil_sandbox_sql_text and @ref sqlutil_sandbox_subclasses;
         <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>)
-      - see @ref sqlutilv3_16_0, @ref sqlutilv3_15_0, @ref sqlutilv3_14_0, @ref sqlutilv3_13_0, @ref sqlutilv3_12_0 and
-        @ref sqlutilv3_11_0 for all changes
+      - see @ref sqlutilv3_18_0, @ref sqlutilv3_16_0, @ref sqlutilv3_15_0, @ref sqlutilv3_14_0, @ref sqlutilv3_13_0,
+        @ref sqlutilv3_12_0 and @ref sqlutilv3_11_0 for all changes
 
     - @ref tablemapperintro "TableMapper" module
       - a mapper that restricted code or a tenant was only lent gives it no connection or statement, and code whose

@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.10";
+    version = "1.12";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -532,6 +532,16 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
+
+    @section http1_12 HttpServer 1.12
+    - the methods that the listeners of a server call (listenerStopped(), stopListenerAccepting(),
+      removeAsyncListener(), startControllerStop(), endDeletedListenerStop(), returnConnectionToAsyncIo() and
+      closeConnectionAfterResponse()) act only for a listener that the server created, by the identity of the object,
+      so that an @ref HttpServer::HttpListener "HttpListener" that other code makes with the ID of a listener of the
+      server cannot end or hold the stop of that listener, release the server's count of it or take over a
+      connection; the server's tables of listeners and connections use @ref Qore::get_object_unique_hash()
+      "get_object_unique_hash()"
+      (<a href="https://github.com/qoretechnologies/qore/issues/9539">issue 9539</a>)
 
     @section http1_10 HttpServer 1.10
     - the server's tables of handlers and its error text use @ref Qore::get_object_unique_hash()
@@ -2061,6 +2071,19 @@ public class HttpServer inherits HttpServer::AbstractLogger {
         #! (listenerStopped()): listener ID -> True; protected by lm (qore#7692)
         hash<string, bool> draining_lids = {};
 
+        #! The listeners that this server created and whose stop has not ended: listener ID -> the engine's identity of
+        #! the listener (get_object_unique_hash()); written under lm (qore#9539)
+        /** The methods that only the listeners call (listenerStopped(), stopListenerAccepting(), removeAsyncListener(),
+            startControllerStop(), endDeletedListenerStop(), returnConnectionToAsyncIo(),
+            closeConnectionAfterResponse()) are public, as the listeners are objects of another class: they act only
+            for a listener of this table, so that another object, also an HttpListener made with the ID of a listener
+            of this server, changes nothing (see isOwnListener())
+        */
+        hash<string, string> own_listeners = {};
+
+        #! The reverse of #own_listeners: the engine's identity of a listener -> its ID; written under lm (qore#9539)
+        hash<string, string> own_listener_ids = {};
+
         #! True while #draining_lids has an entry; read on each reply before the listener is asked whether it drains
         bool listeners_draining = False;
 
@@ -3113,7 +3136,14 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         # pinned for the scope: see @ref httpserver_lock_pin
         WaitGroup c_pin = c;
         c_pin.add();
-        on_error c_pin.done();
+        # the listener is the server's from here on; its count is released once: by its stop (listenerStopped()), or
+        # here if its setup fails before it stopped (qore#9539)
+        registerOwnListener(lid, http_listener);
+        on_error {
+            if (unregisterOwnListener(lid)) {
+                c_pin.done();
+            }
+        }
         http_listener.setServerStopWaitGroup(c_pin);
 
         # the fast routes of the server, if any, are answered for the HTTP/3 requests of the listener's sessions; the
@@ -3504,6 +3534,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         removeListener() gracefully.
     */
     removeAsyncListener(HttpListener l) {
+        # only a listener of this server (qore#9539)
+        if (!isOwnListener(l)) {
+            return;
+        }
         if (asyncIo) {
             try {
                 asyncIo.removeListener(l);
@@ -3522,6 +3556,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         (qore#7690)
     */
     stopListenerAccepting(HttpListener l) {
+        # only a listener of this server (qore#9539)
+        if (!isOwnListener(l)) {
+            return;
+        }
         string lid = string(l.getID());
         *HttpListener quic_l;
         {
@@ -3585,7 +3623,53 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
 
     # only called from the listeners - do not call externally
     listenerStopped(HttpListener l) {
-        listenerStoppedIntern(string(l.getID()), l.uniqueHash(), l.getAddress(), l.getName());
+        # only a listener of this server, once (qore#9539)
+        if (!isOwnListener(l)) {
+            return;
+        }
+        listenerStoppedIntern(string(l.getID()), get_object_unique_hash(l), l.getAddress(), l.getName());
+    }
+
+    #! Registers a listener that this server created, once its count in the server's wait group was added (qore#9539)
+    private:internal registerOwnListener(softstring lid, HttpListener l) {
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
+        string oid = get_object_unique_hash(l);
+        own_listeners{lid} = oid;
+        own_listener_ids{oid} = lid;
+    }
+
+    #! Removes a listener of this server from #own_listeners (qore#9539)
+    /** @return @ref True if it was there: the caller releases its count in the server's wait group then, as its stop
+        did not
+    */
+    private:internal bool unregisterOwnListener(softstring lid) {
+        # pinned for the scope: see @ref httpserver_lock_pin
+        Gate lm_pin = lm;
+        AutoGate ag(lm_pin);
+        return removeOwnListenerUnlocked(lid);
+    }
+
+    #! Removes a listener of this server from #own_listeners and #own_listener_ids; lm must be held (qore#9539)
+    /** @return @ref True if it was there
+    */
+    private:internal bool removeOwnListenerUnlocked(string lid) {
+        *string oid = remove own_listeners{lid};
+        if (!oid) {
+            return False;
+        }
+        remove own_listener_ids{oid};
+        return True;
+    }
+
+    #! Returns @ref True if the given object is a listener that this server created and whose stop has not ended
+    /** By the engine's identity of the object, which no method of the object can change: an object that gives the ID
+        of a listener of this server is not that listener (qore#9539)
+    */
+    private:internal bool isOwnListener(HttpListener l) {
+        # one read of the member, which is atomic: the call is made for each keep-alive response, and does not take lm
+        return own_listener_ids.hasKey(get_object_unique_hash(l));
     }
 
     #! @cond nodoc
@@ -3618,7 +3702,8 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             # pinned for the scope: see @ref httpserver_lock_pin
             Gate lm_pin = lm;
             AutoGate ag(lm_pin);
-            if (!listeners.hasKey(lid)) {
+            # only the listener of this server with the given ID, by its identity (qore#9539)
+            if (!listeners.hasKey(lid) || own_listeners{lid} != lhash) {
                 return False;
             }
             if (quic_listener_map.hasKey(lid)) {
@@ -3685,6 +3770,10 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         @param reason why the controller stopped the listener's accepts, for the log
     */
     startControllerStop(HttpListener l, string reason) {
+        # only a listener of this server (qore#9539)
+        if (!isOwnListener(l)) {
+            return;
+        }
         {
             # pinned for the scope: see @ref httpserver_lock_pin
             Mutex stop_m_pin = stop_m;
@@ -3761,7 +3850,7 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
             Gate lm_pin = lm;
             AutoGate ag(lm_pin);
             # a listener that has been stopped and removed already, or that is not this server's
-            if (!listeners{lid} || listeners{lid}.uniqueHash() != l.uniqueHash()) {
+            if (!listeners{lid} || listeners{lid} !== l) {
                 return;
             }
             controller_stopped{lid} = True;
@@ -3807,13 +3896,18 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
     private:internal listenerStoppedIntern(string lid, string lhash, auto address, string name) {
         # pinned for the on_exit: see @ref httpserver_lock_pin
         WaitGroup c_pin = c;
+        # set below if this call ends the stop of a listener of this server: only then is its count released, once
+        # (qore#9539)
+        bool own;
         # decrement listener count (guard against double-call from async cleanup + stop)
         on_exit {
-            try {
-                c_pin.done();
-            } catch (hash<ExceptionInfo> ex) {
-                if (ex.err != "WAITGROUP-ERROR") {
-                    rethrow;
+            if (own) {
+                try {
+                    c_pin.done();
+                } catch (hash<ExceptionInfo> ex) {
+                    if (ex.err != "WAITGROUP-ERROR") {
+                        rethrow;
+                    }
                 }
             }
         }
@@ -3825,6 +3919,12 @@ server.setCompressionLevels({"br": 4, "zstd": 3});
         on_exit {
             lm_pin.exit();
         }
+        # the stop of a listener is ended once, and only for a listener of this server (by the identity of the object
+        # that the callers checked): a second call, or one for another object, changes nothing (qore#9539)
+        if (!removeOwnListenerUnlocked(lid)) {
+            return;
+        }
+        own = True;
         # the reservation of the stop (see reserveListenerStopUnlocked()) ends, and the calls that wait for the stop
         # return, also when an exception is raised below; the listener no longer drains (qore#7692)
         on_exit {
@@ -6243,6 +6343,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         @since HttpServer 1.5
     */
     returnConnectionToAsyncIo(Socket sock, hash<auto> cx, HttpListener listener) {
+        # the connections of the server are kept only for its own listeners, by their identity: a connection given with
+        # another object, also an HttpListener made with the ID of a listener of this server, is closed (qore#9539)
+        if (!isOwnListener(listener)) {
+            sock.close();
+            return;
+        }
         if (asyncIo && asyncTarget) {
             asyncIo.addIdleConnection(sock, listener, getAsyncConnectionContext(cx), asyncTarget, ttl);
         }
@@ -6274,7 +6380,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
         @since HttpServer 1.7
     */
     closeConnectionAfterResponse(Socket sock, hash<auto> cx, HttpListener listener) {
-        if (asyncIo && asyncTarget) {
+        # the connection is closed with the server's controller only for its own listeners, by their identity
+        # (qore#9539)
+        if (asyncIo && asyncTarget && isOwnListener(listener)) {
             asyncIo.closeConnection(sock, listener, getAsyncConnectionContext(cx), asyncTarget);
         } else {
             sock.close();
@@ -6816,6 +6924,9 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             listeners{id} = l;
             smap{sock} = id;
             nmap{info.name} = id;
+            # the listener is the server's from here on; its count is released once: by its stop (listenerStopped()),
+            # or by removeFailedListener() (qore#9539)
+            registerOwnListener(id, l);
 
             # rename listener if a wildcard service was provided
             string effective_sock = sock;
@@ -7042,7 +7153,8 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             logErrorIntern("could not stop listener %d after its setup failed: %s: %s: %s", id, get_ex_pos(ex), ex.err,
                 ex.desc);
         }
-        if (!l.isStopped()) {
+        # the count is released here only if the stop did not release it (qore#9539)
+        if (unregisterOwnListener(id)) {
             try {
                 c.done();
             } catch (hash<ExceptionInfo> ex) {
@@ -8294,7 +8406,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                     # the context that a handler of restricted code got, for its upgradeAbandoned() (qore#9111)
                     *hash<auto> handler_rcx;
                     if (!is_multiplexed && !thread_contexts && !restricted_handler) {
-                        phi.attempt = asyncIo.reservePersistentSessionAttempt(s.uniqueHash(), handler);
+                        phi.attempt = asyncIo.reservePersistentSessionAttempt(get_object_unique_hash(s), handler);
                         cx.persistent_session_attempt = phi.attempt;
                     }
                     {
@@ -13751,8 +13863,8 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             # HTTP/3 uses "hash:quic:session_id" to isolate each QUIC session;
             # the UDP listener socket is shared by all sessions
             sock_key = header_info.http3
-                ? s.uniqueHash() + ":quic:" + header_info.session_id
-                : s.uniqueHash();
+                ? get_object_unique_hash(s) + ":quic:" + header_info.session_id
+                : get_object_unique_hash(s);
         } else {
             # HTTP/1.x persistent handlers need this key while the initial
             # request is being dispatched, before the queued persistent loop
@@ -13760,7 +13872,7 @@ public class HttpListener inherits Qore::Socket, HttpServer::HttpListenerInterfa
             # handleRequest() left cx.sock_key unset for handler-created
             # thread-affine resources, so an external abort could not signal
             # their owner queue and had to wait for connection close.
-            sock_key = s.uniqueHash();
+            sock_key = get_object_unique_hash(s);
         }
 
         # The handler gets the session token of the connection (of the QUIC session for HTTP/3), which names its
@@ -18821,7 +18933,7 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         @param cx connection context
     */
     onIdleTimeout(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
-        log(LoggerLevel::DEBUG, "idle timeout for connection %y", sock.uniqueHash());
+        log(LoggerLevel::DEBUG, "idle timeout for connection %y", get_object_unique_hash(sock));
         try {
             sock.close();
         } catch () {
@@ -18838,7 +18950,7 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         @param cx connection context
     */
     onError(Socket sock, hash<ExceptionInfo> ex, *HttpServer::HttpListenerInterface listener, *hash<auto> cx) {
-        log(LoggerLevel::ERROR, "async I/O error for %y: %s: %s", sock.uniqueHash(), ex.err, ex.desc);
+        log(LoggerLevel::ERROR, "async I/O error for %y: %s: %s", get_object_unique_hash(sock), ex.err, ex.desc);
         try {
             sock.close();
         } catch () {
@@ -18854,7 +18966,7 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         @param cx connection context
     */
     onSseDisconnect(Socket sock, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
-        log(LoggerLevel::DEBUG, "SSE disconnect for %y", sock.uniqueHash());
+        log(LoggerLevel::DEBUG, "SSE disconnect for %y", get_object_unique_hash(sock));
         try {
             sock.close();
         } catch () {
@@ -18881,7 +18993,8 @@ class HttpServerNativeAsyncTarget inherits HttpServerAsyncIo::HttpAsyncTarget {
         @param cx connection context
     */
     onWebSocketClose(Socket sock, int code, string reason, *HttpServer::HttpListenerInterface listener, hash<auto> cx) {
-        log(LoggerLevel::DEBUG, "WebSocket close for %y: code=%d reason=%y", sock.uniqueHash(), code, reason);
+        log(LoggerLevel::DEBUG, "WebSocket close for %y: code=%d reason=%y", get_object_unique_hash(sock), code,
+            reason);
         try {
             sock.close();
         } catch () {

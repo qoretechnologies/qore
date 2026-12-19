@@ -1238,6 +1238,14 @@ declare `uniqueHash()` to return the key of another object and replace, remove, 
 call of `uniqueHash()` in the sources of the modules that it checks, also on the result of an expression
 (`cast<T>(x).uniqueHash()`); a call whose value only names an object in a message is listed in its `ALLOWED` table.
 
+A public method that only the objects that a module creates are meant to call (the methods of `HttpServer` that its
+listeners call: `listenerStopped()`, `stopListenerAccepting()` and others) acts only for an object that the module
+created, by its identity: anyone can make an object of a public class (an `HttpListener` with the ID of a listener of
+a server), and a comparison of its ID or of a value that its class returns acts for another object.  `HttpServer`
+keeps the identities of its own listeners and checks them with `isOwnListener()`, and the same test fails on a method
+of `HttpServer` that is not private, takes an `HttpListener` and does not check it, except the methods listed in its
+`UNCHECKED_LISTENER_METHODS` table, which change no state of the server for the listener (qore#9539).
+
 #### Secrets of lent objects
 
 A class that a host creates and lends to restricted code (a client, a connection manager, a connection) holds secrets

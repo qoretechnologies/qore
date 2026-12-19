@@ -1,0 +1,74 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+#
+# HttpClientRequestPollOperation submits its operation to the async I/O controller with an owner made from the
+# engine's identity of the operation (get_object_unique_hash()), not from a uniqueHash() method that a subclass can
+# declare (qore#9539): an operation of a subclass that returns the identity of another operation from uniqueHash() has
+# an owner of its own, so cancelling one operation by its owner does not cancel the other
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires HttpClientIo
+
+%exec-class RequestOwnerIdentityTest
+
+#! an operation that claims the identity of another operation with its uniqueHash() method
+class ClaimingRequest inherits HttpClientRequestPollOperation {
+    private {
+        string claimed;
+    }
+
+    constructor(HttpClientConnectionManager mgr, string url, string claimed)
+            : HttpClientRequestPollOperation(mgr, url) {
+        self.claimed = claimed;
+    }
+
+    string uniqueHash() {
+        return claimed;
+    }
+}
+
+#! a hang guard only, never a timing assertion
+const HangGuard = 20s;
+
+class RequestOwnerIdentityTest inherits QUnit::Test {
+    constructor() : Test("RequestOwnerIdentityTest", "1.0") {
+        addTestCase("an operation that claims the identity of another has an owner of its own", \ownerTest());
+        set_return_value(main());
+    }
+
+    ownerTest() {
+        # a server that accepts connections and never answers: both requests stay in progress
+        Socket ls();
+        ls.bind("127.0.0.1:0");
+        ls.listen();
+        on_exit ls.close();
+        string url = sprintf("http://127.0.0.1:%d/", ls.getSocketInfo().port);
+        HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"protocol": "h1"});
+        on_exit mgr.closeAll();
+
+        HttpClientRequestPollOperation victim(mgr, url);
+        list<Socket> conns = ();
+        on_exit map $1.close(), conns;
+        victim.startAsync();
+        # the request was sent: the operation waits for the response
+        push conns, readRequest(ls);
+        ClaimingRequest claiming(mgr, url, get_object_unique_hash(victim));
+        assertEq(get_object_unique_hash(victim), claiming.uniqueHash(), "the subclass claims the other's identity");
+        claiming.startAsync();
+        push conns, readRequest(ls);
+
+        assertEq(1, AsyncIoController::cancelByOwner("httpclient-request:" + get_object_unique_hash(victim)),
+            "cancelling by the owner of the operation cancels only that operation");
+        assertEq(1, AsyncIoController::cancelByOwner("httpclient-request:" + get_object_unique_hash(claiming)),
+            "the claiming operation has an owner of its own");
+    }
+
+    #! accepts a connection and reads the header of its request
+    private static Socket readRequest(Socket ls) {
+        Socket c = ls.accept(HangGuard);
+        c.readHTTPHeader(HangGuard);
+        return c;
+    }
+}
