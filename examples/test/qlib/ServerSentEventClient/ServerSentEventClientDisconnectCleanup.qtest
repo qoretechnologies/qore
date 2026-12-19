@@ -303,7 +303,7 @@ class ServerSentEventClientDisconnectCleanupTest inherits QUnit::Test {
         Queue accepted();
         background sub () {
             try {
-                *Socket peer = listener.accept(HangGuard);
+                *Socket peer = TestConnectionCount::acceptOwn(listener, HangGuard);
                 accepted.push(peer);
             } catch (hash<ExceptionInfo> ex) {
                 accepted.push(ex);

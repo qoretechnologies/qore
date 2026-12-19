@@ -6,6 +6,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires ../../TestSocketDir.qm
 %requires Util
@@ -141,6 +142,9 @@ class KeepAliveServer {
                 peer = listener.accept();
             } catch (hash<ExceptionInfo> ex) {
                 return;
+            }
+            if (port && TestConnectionCount::rejectForeign(peer)) {
+                continue;
             }
             {
                 AutoLock al(m);

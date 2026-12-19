@@ -7,6 +7,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires Util
 %requires QUnit
 %requires Mime
@@ -328,7 +329,7 @@ class HalfOpenH1Server {
         try {
             while (!stop_flag) {
                 *Socket client = listener.accept(500ms);
-                if (!client) {
+                if (!client || TestConnectionCount::rejectForeign(client)) {
                     continue;
                 }
                 int n;
@@ -4004,7 +4005,7 @@ public class HttpServerTest inherits QUnit::Test {
             try {
                 while (!server_stop) {
                     *Socket client = listener.accept(500ms);
-                    if (!client) {
+                    if (!client || TestConnectionCount::rejectForeign(client)) {
                         continue;
                     }
                     # Handle each accepted connection in a background thread so
@@ -4135,7 +4136,7 @@ public class HttpServerTest inherits QUnit::Test {
                 try {
                     while (!srv3_stop) {
                         *Socket client = srv3_listener.accept(500ms);
-                        if (!client) {
+                        if (!client || TestConnectionCount::rejectForeign(client)) {
                             continue;
                         }
                         # Serve one request, then delay close by 500ms
@@ -4309,7 +4310,7 @@ public class HttpServerTest inherits QUnit::Test {
                     int conn_num = 0;
                     while (!srv4b_stop) {
                         *Socket client = srv4b_listener.accept(500ms);
-                        if (!client) {
+                        if (!client || TestConnectionCount::rejectForeign(client)) {
                             continue;
                         }
                         ++conn_num;
@@ -4497,11 +4498,7 @@ public class HttpServerTest inherits QUnit::Test {
                 Socket client();
                 held += client;
                 client.connect(sprintf("127.0.0.1:%d", port), 30s);
-                *Socket server_end = listener.accept(30s);
-                if (!server_end) {
-                    throw "ACCEPT-ERROR", "the connection that holds the TCP port was not accepted";
-                }
-                held += server_end;
+                held += TestConnectionCount::acceptMatching(listener, client, 30s);
             } catch (hash<ExceptionInfo> ex) {
                 map $1.close(), held;
                 rethrow;

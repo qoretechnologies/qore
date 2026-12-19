@@ -7,6 +7,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires HttpClientIo
 %requires ConnectionProvider
@@ -96,7 +97,7 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
             for (int i = 0; i < expected; ++i) {
                 *Socket s;
                 try {
-                    s = server.accept(Timeout);
+                    s = TestConnectionCount::acceptOwn(server, Timeout);
                 } catch (hash<ExceptionInfo> ex) {
                     break;
                 }
@@ -335,7 +336,7 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
                 on_exit done.dec();
                 try {
                     # the first connection answers the first request, then receives the second without answering it
-                    Socket s = server.accept(Timeout);
+                    Socket s = TestConnectionCount::acceptOwn(server, Timeout);
                     m.lock();
                     kept = s;
                     ++accepted;
@@ -344,7 +345,7 @@ class HttpClientRetriedErrorChainTest inherits QUnit::Test {
                     s.send("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: keep-alive\r\n\r\n");
                     s.recv(-1, Timeout);
                     # the request sent again on a new connection: its connection is closed without a response
-                    Socket s2 = server.accept(Timeout);
+                    Socket s2 = TestConnectionCount::acceptOwn(server, Timeout);
                     m.lock();
                     ++accepted;
                     m.unlock();
