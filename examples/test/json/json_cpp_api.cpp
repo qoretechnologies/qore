@@ -112,6 +112,31 @@ int main() {
         check(!xsink && l1 && l1->getEncoding() == QEM.findCreate("ISO-8859-1"),
             "generate(): honours the requested encoding");
 
+        // an encoding that is not compatible with ASCII: the JSON is valid in it, with its control characters escaped
+        // as RFC 8259 has them (qore#9494)
+        {
+            const QoreEncoding* u16 = QEM.findCreate("UTF-16LE");
+            QoreStringNodeHolder cs(new QoreStringNode("a\x07" "b\x0b" "c\n", QCS_UTF8));
+            QoreStringNodeHolder j16(json->generate(*cs, JGF_NONE, u16, &xsink));
+            check(!xsink && j16 && j16->getEncoding() == u16, "generate(UTF-16LE): output in UTF-16LE");
+            QoreStringNodeHolder j8(j16 ? j16->convertEncoding(QCS_UTF8, &xsink) : nullptr);
+            check(!xsink && j8 && !strcmp(j8->c_str(), "\"a\\u0007b\\u000bc\\n\""),
+                "generate(UTF-16LE): valid UTF-16LE with JSON escapes");
+
+            QoreString d16(u16);
+            check(!json->serialize_value(d16, *cs, -1, &xsink) && !xsink,
+                "serialize_value(UTF-16LE string): returns 0");
+            QoreStringNodeHolder d8(new QoreStringNode(d16.c_str(), d16.size(), u16));
+            QoreStringNodeHolder d8u(d8->convertEncoding(QCS_UTF8, &xsink));
+            check(!xsink && d8u && !strcmp(d8u->c_str(), "\"a\\u0007b\\u000bc\\n\""),
+                "serialize_value(UTF-16LE string): valid UTF-16LE with JSON escapes");
+
+            QoreString l16(u16);
+            check(!json->serialize_list(l16, *l, -1, &xsink, 1) && !xsink && l16.size() == 10
+                && !memcmp(l16.c_str(), "[\0" "2\0" ",\0" "3\0" "]\0", 10),
+                "serialize_list(UTF-16LE string): \"[2,3]\" in UTF-16LE");
+        }
+
         // negative: trailing garbage after a complete value
         QoreString bad("{\"a\":1} trailing");
         ValueHolder bv(json->parse(bad, &xsink), &xsink);
