@@ -34,6 +34,7 @@
 %modern
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires ../../TestConnectionCount.qm
 %requires QUnit
 %requires HttpClientIo
 %requires ../../TestCertificates.qm
@@ -177,6 +178,9 @@ class Http1TlsServer {
                     try { client.close(); } catch () {}
                     break;
                 }
+            }
+            if (TestConnectionCount::rejectForeign(client)) {
+                continue;
             }
             handlers.inc();
             background handleConnection(client);

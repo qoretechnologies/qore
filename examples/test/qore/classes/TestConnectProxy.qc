@@ -6,7 +6,7 @@
     credentials, answering requests without them with 407.  With a certificate, it is an HTTPS proxy: clients connect
     to it with TLS.
 
-    Include it with %include; the including test must require the Util module.
+    Include it with %include; the including test must require Util and TestConnectionCount.
 */
 class TestConnectProxy {
     public {
@@ -17,6 +17,7 @@ class TestConnectProxy {
 
     private {
         Socket listener();
+        bool child_client;
         int port;
         #! the Proxy-Authorization value that is required, if any
         *string required_auth;
@@ -40,10 +41,12 @@ class TestConnectProxy {
         @param cert the certificate of an HTTPS proxy; clients then connect to the proxy with TLS
         @param key the private key of \a cert
         @param host_map the addresses to connect to for target host names, such as a name in a test certificate
+        @param child_client the test starts its client in a separate process (qget)
         @param request_client_certificate request an optional client certificate and record its presence
     */
     constructor(*string required_auth, *SSLCertificate cert, *SSLPrivateKey key, *hash<string, string> host_map,
-            bool request_client_certificate = False) {
+            bool request_client_certificate = False, bool child_client = False) {
+        self.child_client = child_client;
         self.required_auth = required_auth;
         self.cert = cert;
         self.key = key;
@@ -105,7 +108,7 @@ class TestConnectProxy {
                 }
                 throw ex;
             }
-            if (s) {
+            if (s && (child_client || !TestConnectionCount::rejectForeign(s))) {
                 threads.inc();
                 background serve(s);
             }
