@@ -44,7 +44,7 @@
 %enable-debug
 
 module HttpServer {
-    version = "1.11";
+    version = "1.12";
     desc = "HttpServer module for a multi-threaded HTTP server";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -340,6 +340,15 @@ class DecoupledReplyHandler inherits AbstractHttpRequestHandler {
     @ref Qore::Socket::getRemoteCertificate() "getRemoteCertificate()": the request context gives them, in
     \c cx."peer-info" and \c cx."client-cert" (see @ref httpserverutil_request_context).
 
+    The response that the handler of an HTTP/2 or HTTP/3 request started through the socket of its request (its header,
+    and the data that it sent) is the response of the request's stream, as that of an HTTP/1.x request is: the
+    response that the handler returns is not sent on the stream (a second response on it is a malformed message), and
+    the server ends the stream when the handler returns if the handler did not end it, so that the client does not wait
+    for a stream that is never ended (a handler whose response goes on after it returns, such as an event stream or an
+    interactive streaming handler, returns \c streaming set to @ref True "True" and ends the stream itself).  The error response of a request whose handler returned
+    \c reply_sent without having sent a response has the same body, \c "the handler sent no response", for HTTP/1.x,
+    HTTP/2 and HTTP/3 (the log names the handler).
+
     @section httpserver_listener_addresses The Addresses of a Listener
 
     The addresses of the Internet listeners that @ref HttpServer::addListeners() "addListeners()" adds for a bind
@@ -532,6 +541,14 @@ log("started listener on %s", lh.desc);
 */
 /** @page http_relnotes HttpServer Module Release Notes
 
+
+    @section http1_12 HttpServer 1.12
+    - the response that the handler of an HTTP/2 or HTTP/3 request started through the socket of its request is the
+      response of the stream: the response that the handler returns is not sent, and the server ends the stream when
+      the handler returns if the handler did not end it, instead of leaving the client to wait for its request
+      timeout; the error response of a handler that returns \c reply_sent without sending a response has the same
+      body for HTTP/1.x, HTTP/2 and HTTP/3 (see @ref httpserver_handler_socket;
+      <a href="https://github.com/qoretechnologies/qore/issues/9540">issue 9540</a>)
 
     @section http1_11 HttpServer 1.11
     - the handler and listener errors that the server logs, and the \c log and \c errlog texts of a handler response,
@@ -8372,7 +8389,7 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                             logViaHandlerIfPossible(handler, cx.id, err);
                             rv = <HttpResponseInfo>{
                                 "code": 500,
-                                "body": "the handler sent no response",
+                                "body": HandlerSentNoResponseText,
                                 "hdr": {"Content-Type": "text/plain"},
                             };
                             cx.close = True;
@@ -8452,6 +8469,24 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 request_helper.stream_error_sender.resetStream(s);
             }
 
+            # the response of an HTTP/2 or HTTP/3 stream that the handler started through the socket of its request is
+            # the response of the stream, whatever the handler returns (qore#9540): the response that it returns is
+            # not sent (a second response on the stream is a malformed message), and a response that the handler did
+            # not end is ended, so that the client does not wait for a stream that is never ended, also for a handler
+            # that reads its request body in parts (want_streaming describes the input).  A handler whose response is
+            # a stream that continues after it returns (an event stream) returns streaming; an interactive streaming
+            # handler returns after it sent its response and half-closed the stream
+            if (is_multiplexed && !rv.streaming && request_helper.stream_error_sender
+                    && request_helper.hs_state && request_helper.hs_state.isStreamResponseStarted()
+                    && !request_helper.stream_error_sender.hasSubmittedError()
+                    && !request_helper.handlerResponseSendsRefused()) {
+                if (!rv.reply_sent) {
+                    logIntern("cid %d: handler %y returned a response after it started the response of its stream: "
+                        "the response that it returned is not sent", cx.id, cx.handler_name);
+                }
+                request_helper.stream_error_sender.endStream(s, request_helper.hs_state.isStreamResponseEnded());
+            }
+
             if (is_multiplexed && request_helper.stream_error_sender
                     && request_helper.stream_error_sender.hasSubmittedError()) {
                 if (rv.after_send) {
@@ -8473,8 +8508,11 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # (early 200 headers + DATA frames + END_STREAM) via the stream-context/wakeSocket
             # model.  It signals completion with reply_sent; mark response-sent so the block
             # below tells the controller to leave the now-half-closed stream alone.
+            # (a handler that returns reply_sent without having started a response through the socket of its
+            # request has sent none: it is answered with an error below, as any other handler, qore#9540)
             if (want_streaming && rv.reply_sent
                     && (cx."header-info".http2 || cx."header-info".http3)
+                    && request_helper.hs_state && request_helper.hs_state.isStreamResponseStarted()
                     && !request_helper.handlerResponseSendsRefused()) {
                 cx."response-sent" = True;
             }
@@ -8521,7 +8559,12 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                         string err = sprintf("handler %y set reply_sent without sending a response",
                             cx.handler_name);
                         logErrorIntern("%s", err);
-                        async_response_out = buildAsyncErrorResponse(500, err, cx, listener, s, False);
+                        # the response is that of an HTTP/1.x request whose handler returned reply_sent without
+                        # sending one (the handler is named in the log only; qore#9540)
+                        async_response_out = buildAsyncErrorResponse(500, HandlerSentNoResponseText, cx, listener, s,
+                            False);
+                        async_response_out.body = HandlerSentNoResponseText;
+                        async_response_out.hdr."Content-Type" = "text/plain";
                     }
                 } else if (!is_multiplexed && rv."code" >= 200) {
                     cx."response-sent" = True;
@@ -10877,6 +10920,10 @@ class HttpHandlerThreadContexts {
         remove saved;
     }
 }
+
+#! The body of the error response of a request whose handler returned reply_sent without having sent a response, the
+#! same for HTTP/1.x, HTTP/2 and HTTP/3 (qore#9540); the handler is named in the log only
+const HandlerSentNoResponseText = "the handler sent no response";
 
 #! The keys of a request context that the server sets and that keep its own values after the handler's code
 /** The connection, its transport and the request's stream (\c "header-info"), and the server's connection state;
@@ -15434,6 +15481,7 @@ Socket sub http_handler_socket(Socket s, *hash<auto> header_info, *RequestHelper
         if (rh) {
             st = rh.hs_state ?? (rh.hs_state = new HandlerSocketState());
             st.stream_response_started = False;
+            st.stream_response_ended = False;
             rh.stream_error_sender = sender;
         }
         send_error = sub (Socket stream, int status, hash<auto> hdr, *data body, *InputStream input_stream) {
@@ -15490,6 +15538,32 @@ class MultiplexedErrorSender {
         error_submitted = True;
         StreamSendBound::resetStream(s, send_info.http3 ? send_info.session_id : NOTHING, send_info.stream_id,
             send_info.io_wake);
+    }
+
+    #! Ends the response of the request's stream that its handler started and did not end (qore#9540)
+    /** The handler's response is the response of the stream: the server sends no other response on it (a second one
+        would be a malformed message), so it ends the stream after the data that the handler sent, so that the client
+        does not wait for a stream that is never ended.  Nothing is sent on the stream afterwards
+        (hasSubmittedError() returns @ref True).  A stream that cannot be ended is reset.  Raises no exception: a
+        stream or a connection that is gone is not ended
+
+        @param s the connection's socket of the request
+        @param ended True if the handler ended the response itself: the stream is only left alone
+    */
+    final endStream(Socket s, bool ended) {
+        error_submitted = True;
+        if (ended) {
+            return;
+        }
+        try {
+            StreamSendBound bound = StreamSendBound::forHeaderInfo(StreamStallTimeout, send_info);
+            bound.send(s, send_info.http3 ? send_info.session_id : NOTHING, send_info.stream_id, binary(), True,
+                send_info.io_wake);
+        } catch (hash<ExceptionInfo> ex) {
+            # the response cannot be ended: the client gets an error instead of a stream that is never ended
+            StreamSendBound::resetStream(s, send_info.http3 ? send_info.session_id : NOTHING, send_info.stream_id,
+                send_info.io_wake);
+        }
     }
 
     #! Sends on the request's stream; the connection controller writes the queued frames
@@ -15752,9 +15826,10 @@ class Http3HandlerSocket inherits Qore::Socket {
         checkStream(session_id, stream_id);
         checkSend("submitQuicResponse");
         real.submitQuicResponse(session_id, stream_id, status_code, headers, body);
-        # the response is started once the call has succeeded (qoretechnologies/qore#7212)
+        # the response is started once the call has succeeded (qoretechnologies/qore#7212), and ended: the response
+        # is complete, and the connection sends it with the end of the stream by itself (qore#9253)
         if (session_id == self.session_id && stream_id == self.stream_id) {
-            setResponseStarted();
+            setResponseEnded();
         }
     }
 
@@ -15822,7 +15897,12 @@ class Http3HandlerSocket inherits Qore::Socket {
     int submitQuicStreamWebSocketClose(int session_id, int stream_id, binary frame, softbool end_stream = False) {
         checkStream(session_id, stream_id);
         checkSend("submitQuicStreamWebSocketClose", False);
-        return real.submitQuicStreamWebSocketClose(session_id, stream_id, frame, end_stream);
+        int rv = real.submitQuicStreamWebSocketClose(session_id, stream_id, frame, end_stream);
+        # the end of the stream was staged after the frame (qore#9253)
+        if (!rv && end_stream && stream_id == self.stream_id) {
+            setResponseEnded();
+        }
+        return rv;
     }
 
     *WebSocketCloseRecord getQuicStreamWebSocketCloseRecord(int session_id, int stream_id) {
@@ -15836,7 +15916,12 @@ class Http3HandlerSocket inherits Qore::Socket {
         if (exists body && body.size()) {
             checkSend("submitQuicStreamData", False);
         }
-        return real.submitQuicStreamData(session_id, stream_id, body, end_stream);
+        int rv = real.submitQuicStreamData(session_id, stream_id, body, end_stream);
+        # the end of the stream was queued after the data, which a full buffer (1) did not take (qore#9253)
+        if (!rv && end_stream && stream_id == self.stream_id && isResponseStarted()) {
+            setResponseEnded();
+        }
+        return rv;
     }
 
     nothing setQuicInputStreamSendBound(int session_id, int min_rate, timeout window, timeout stall_timeout = 30m) {
@@ -15850,9 +15935,10 @@ class Http3HandlerSocket inherits Qore::Socket {
         checkSend("submitQuicStreamingResponseWithStream");
         auto rv = real.submitQuicStreamingResponseWithStream(session_id, stream_id, status_code, headers, body);
         # the response is started once the call has succeeded and taken the response (0); with 1, nothing was
-        # submitted (qoretechnologies/qore#7212)
+        # submitted (qoretechnologies/qore#7212); the response is complete: the connection sends the rest of the
+        # stream and its end by itself (qore#9253)
         if (!rv && session_id == self.session_id && stream_id == self.stream_id) {
-            setResponseStarted();
+            setResponseEnded();
         }
         return rv;
     }
@@ -15999,6 +16085,10 @@ class Http3HandlerSocket inherits Qore::Socket {
         # the end of the stream (FIN) after its pending data
         try {
             real.submitQuicStreamData(session_id, stream_id, NOTHING, True);
+            # a response that the stream ends (qore#9253)
+            if (isResponseStarted()) {
+                setResponseEnded();
+            }
         } catch (hash<ExceptionInfo> ex) {
             if (!cancel_if_needed) {
                 # the stream is not ended: a later close() cancels it, or, if close() was called while the graceful
@@ -16092,6 +16182,23 @@ class Http3HandlerSocket inherits Qore::Socket {
     #! Records that a response was submitted on the handler's own stream
     private:internal synchronized setResponseStartedIntern() {
         response_started = True;
+    }
+
+    #! Records that the response of the handler's own stream was ended, also on the server's object of the request
+    /** The end of the stream was queued after the response, which the connection sends by itself: the server does not
+        reset the stream when the handler raises an exception afterwards (qore#9253)
+    */
+    private:internal setResponseEnded() {
+        setResponseStartedIntern();
+        if (rh) {
+            rh.markStreamResponseEnded();
+        }
+    }
+
+    #! Returns @ref True "True" if the response of the request's stream was started, by the handler through this
+    #! object or by the server (see RequestHelper::markStreamResponseStarted())
+    private:internal synchronized bool isResponseStarted() {
+        return response_started || (rh && rh.isStreamResponseStarted());
     }
 }
 
@@ -16398,9 +16505,10 @@ class Http2HandlerSocket inherits Qore::Socket {
         checkSend("submitHttp2Response");
         real.submitHttp2Response(stream_id, status_code, headers, body);
         # the response is started once the call has succeeded: a refused response leaves the stream to be
-        # reset by close() (qoretechnologies/qore#7212)
+        # reset by close() (qoretechnologies/qore#7212); it is also ended: the response is complete, and the
+        # connection sends it with END_STREAM by itself (qore#9253)
         if (stream_id == self.stream_id) {
-            setResponseStarted();
+            setResponseEnded();
         }
     }
 
@@ -16451,12 +16559,21 @@ class Http2HandlerSocket inherits Qore::Socket {
             checkSend("sendHttp2StreamData", False, stream_id);
         }
         real.sendHttp2StreamData(stream_id, data, end_stream);
+        # END_STREAM was queued after the data (qore#9253)
+        if (end_stream && stream_id == self.stream_id && isResponseStarted()) {
+            setResponseEnded();
+        }
     }
 
     int sendHttp2StreamWebSocketClose(int stream_id, binary frame, softbool end_stream = False) {
         checkStream(stream_id);
         checkSend("sendHttp2StreamWebSocketClose", False, stream_id);
-        return real.sendHttp2StreamWebSocketClose(stream_id, frame, end_stream);
+        int rv = real.sendHttp2StreamWebSocketClose(stream_id, frame, end_stream);
+        # END_STREAM was queued after the frame (qore#9253)
+        if (!rv && end_stream && stream_id == self.stream_id && isResponseStarted()) {
+            setResponseEnded();
+        }
+        return rv;
     }
 
     *WebSocketCloseRecord getHttp2StreamWebSocketCloseRecord(int stream_id) {
@@ -16468,6 +16585,10 @@ class Http2HandlerSocket inherits Qore::Socket {
         checkStream(stream_id);
         checkSend("sendHttp2Trailers");
         real.sendHttp2Trailers(stream_id, trailers);
+        # the trailers end the stream (qore#9253)
+        if (stream_id == self.stream_id && isResponseStarted()) {
+            setResponseEnded();
+        }
     }
 
     nothing cleanupHttp2Stream(int stream_id) {
@@ -16494,9 +16615,10 @@ class Http2HandlerSocket inherits Qore::Socket {
         checkSend("submitHttp2StreamingResponseWithStream");
         auto rv = real.submitHttp2StreamingResponseWithStream(stream_id, status_code, headers, body);
         # the response is started once the call has succeeded and taken the response (0): a refused response, or
-        # one that was not submitted (1), leaves the stream to be reset by close() (qoretechnologies/qore#7212)
+        # one that was not submitted (1), leaves the stream to be reset by close() (qoretechnologies/qore#7212); the
+        # response is complete: the connection sends the rest of the stream and END_STREAM by itself (qore#9253)
         if (!rv && stream_id == self.stream_id) {
-            setResponseStarted();
+            setResponseEnded();
         }
         return rv;
     }
@@ -16562,6 +16684,17 @@ class Http2HandlerSocket inherits Qore::Socket {
         response_started = True;
     }
 
+    #! Records that the response of the handler's own stream was ended, also on the server's object of the request
+    /** END_STREAM was queued after the response, which the connection sends by itself: the server does not reset the
+        stream when the handler raises an exception afterwards (qore#9253)
+    */
+    private:internal setResponseEnded() {
+        setResponseStartedIntern();
+        if (rh) {
+            rh.markStreamResponseEnded();
+        }
+    }
+
     #! Returns @ref True "True" if the response of the request's stream was started, by the handler through this
     #! object or by the server (an SSE stream, the response to an extended CONNECT; see
     #! RequestHelper::markStreamResponseStarted())
@@ -16598,6 +16731,8 @@ class Http2HandlerSocket inherits Qore::Socket {
         # the end of the stream (END_STREAM) after its pending data
         try {
             real.sendHttp2StreamData(stream_id, NOTHING, True);
+            # a response that the stream ends (qore#9253)
+            setResponseEnded();
         } catch (hash<ExceptionInfo> ex) {
             if (!reset_if_needed) {
                 # the stream is not ended: a later close() resets it, or, if close() was called while the graceful
@@ -20065,6 +20200,11 @@ class HandlerSocketState {
         #! True once the handler of the request of an HTTP/2 or HTTP/3 stream started its response on the stream
         #! through its socket, or the server did (qore#7214, qore#7212, qore#7305); reset by the server for each request
         bool stream_response_started = False;
+
+        #! True once the handler of the request of an HTTP/2 or HTTP/3 stream ended the response of its stream through
+        #! its socket: the end of the stream (\c END_STREAM, or the \c FIN of an HTTP/3 stream) was queued after the
+        #! response, which the connection sends by itself (qore#9253); reset by the server for each request
+        bool stream_response_ended = False;
     }
 
     private {
@@ -20529,6 +20669,20 @@ class HandlerSocketState {
     #! Returns True if the response of the request of an HTTP/2 or HTTP/3 stream was started
     synchronized bool isStreamResponseStarted() {
         return stream_response_started;
+    }
+
+    #! Records that the handler of the request of an HTTP/2 or HTTP/3 stream ended its response (qore#9253)
+    /** The end of the stream was queued after the response: the connection sends the rest of the response and the end
+        of the stream by itself, also after the handler raised an exception
+    */
+    synchronized markStreamResponseEnded() {
+        stream_response_started = True;
+        stream_response_ended = True;
+    }
+
+    #! Returns True if the response of the request of an HTTP/2 or HTTP/3 stream was ended (qore#9253)
+    synchronized bool isStreamResponseEnded() {
+        return stream_response_ended;
     }
 
     #! Ends the socket of the current HTTP/1.x request; returns its counter of sends and reads, if any
