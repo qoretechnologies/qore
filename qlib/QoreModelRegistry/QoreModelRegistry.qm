@@ -379,6 +379,9 @@ reg.loadExecutable("torch-source", vid);
       access (@ref Qore::PO_NO_DATABASE "PO_NO_DATABASE") that uses a datasource, table or database object that the
       host lent it through the classes of this module gets the same outcome whether or not a sandbox governs it
       (<a href="https://github.com/qoretechnologies/qore/issues/8774">issue 8774</a>)
+    - the \c datasource option of the model registry data provider is declared sensitive, as a connection string
+      holds the password of the database (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue
+      9297</a>)
 
     @section qoremodelregistry_1_0 QoreModelRegistry Module Version 1.0
     - initial release

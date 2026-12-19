@@ -50,7 +50,7 @@
 module WebSocketClient {
     # the module registers process-wide functionality (data provider factories, types, apps or callbacks)
     domains = "PROCESS_CONTROL,THREAD_CONTROL";
-    version = "2.7";
+    version = "2.8";
     desc = "user module for providing client support for the WebSocket protocol";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -428,6 +428,10 @@ foreach hash<DataProviderDebugInfo> debug in (info) {
 */
 /** @page websocketclient_relnotes WebSocketClient Module Release History
 
+
+    @section wsc_v2_8 v2.8
+    - the \c cookie connection option is declared sensitive, as a cookie usually carries a session or an
+      authentication token (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
 
     @section wsc_v2_7 v2.7
     - added the \c handshake_hook option and the
@@ -8506,6 +8510,8 @@ public class WebSocketConnectionObject inherits ConnectionProvider::AbstractConn
                     "type": "string",
                     "desc": "An optional cookie value (e.g., `name=value` or `n1=v1; n2=v2`) sent as a "
                         "`Cookie` header with the initial HTTP WebSocket upgrade request",
+                    # a cookie usually carries a session or an authentication token (qore#9297)
+                    "sensitive": True,
                 },
                 "token": <ConnectionOptionInfo>{
                     "display_name": "Authorization token",

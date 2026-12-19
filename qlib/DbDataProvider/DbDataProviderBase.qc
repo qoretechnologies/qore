@@ -39,6 +39,8 @@ public class DbDataProviderBase inherits AbstractDataProvider {
         const ConstructorOptions = {
             "datasource": <DataProviderOptionInfo>{
                 "display_name": "Datasource",
+                # a connection string holds the password of the database (qore#9297)
+                "sensitive": True,
                 "short_desc": "The datasource connection string to use (or an 'AbstractDatasource' object)",
                 "type": (
                     AbstractDataProviderType::get(StringType),
