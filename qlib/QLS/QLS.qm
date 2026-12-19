@@ -96,6 +96,18 @@ module QLS {
     QLS is installed as the @c qls system command and communicates via JSON-RPC over
     stdin/stdout, making it compatible with any editor that supports the LSP standard.
 
+    For Emacs 29+, Neovim, Classic Vim, Helix, KDE Kate, and Zed, run @c qore-setup-editors
+    to automatically compile and install the @c tree-sitter-qore grammar, highlighting/indentation/folding/textobject
+    queries, filetype detection, and @c qls LSP configuration for your installed editors:
+
+    @code{.sh}
+qore-setup-editors
+    @endcode
+
+    Manual setup instructions, plugins, and configurations for Emacs, Neovim, Classic Vim, Helix,
+    KDE Kate, Zed, Sublime Text, JetBrains IDEs, and Eclipse IDE are also installed in
+    @c <prefix>/share/qore/editors/ (and in @c contrib/editors/ in the source tree).
+
     @section qls_vscode VS Code Configuration
 
     Add the following to your VS Code <tt>settings.json</tt> to use QLS:

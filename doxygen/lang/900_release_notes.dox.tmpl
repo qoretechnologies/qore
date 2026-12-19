@@ -2168,6 +2168,12 @@
 
     @subsection qore_3_0_0_new_features New Features in Qore
 
+    @par Editor Syntax Highlighting and LSP Integration
+    Tree-sitter queries (\c indents.scm, \c folds.scm, \c locals.scm, \c textobjects.scm alongside \c highlights.scm),
+    editor integrations for Emacs 29+, Neovim, Vim, Helix, KDE Kate, Zed, Eclipse, Sublime Text, and JetBrains IDEs,
+    and the \c qore-setup-editors setup helper provide syntax highlighting and @ref qlsintro "QLS" LSP support across
+    common editors (see @ref qls_editor).
+
     @par Identity Functions That Call No Method of the Object
     @ref Qore::get_object_unique_hash() "get_object_unique_hash()" and @ref Qore::has_callable_method()
     "has_callable_method()" answer for an object without calling a method of its class, also one that declares a method

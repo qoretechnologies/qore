@@ -1,0 +1,55 @@
+.TH qore-setup-editors 1 "2026" "Qore" "Qore User Commands"
+.SH NAME
+qore-setup-editors \- configure Qore syntax highlighting and LSP support for local editors
+.SH SYNOPSIS
+.B qore-setup-editors
+[\fIOPTIONS\fR]
+.SH DESCRIPTION
+.B qore-setup-editors
+compiles the bundled \fBtree-sitter-qore\fR grammar and installs Qore filetype
+detection, syntax highlighting, indentation, and \fBqls\fR (Qore Language Server)
+configuration into the current user's editor directories.
+.PP
+By default, it auto-detects installed editors (\fBemacs\fR, \fBnvim\fR, \fBvim\fR,
+and \fBhx\fR) and configures each one idempotently.
+.SH OPTIONS
+.TP
+.B \-\-all
+Configure all detected installed editors (default).
+.TP
+.B \-\-emacs
+Configure Emacs 29+ (\fBqore-ts-mode\fR, \fBtreesit\fR grammar, and \fBeglot\fR/\fBlsp-mode\fR for \fBqls\fR).
+.TP
+.B \-\-neovim
+Configure Neovim (tree-sitter grammar, queries, and native \fBqls\fR LSP).
+.TP
+.B \-\-vim
+Configure Classic Vim (filetype detection, syntax highlighting, indentation, and ftplugin).
+.TP
+.B \-\-helix
+Configure Helix (tree-sitter grammar, queries, and \fBqls\fR in \fBlanguages.toml\fR).
+.TP
+.B \-\-kate
+Configure KDE Kate's built-in LSP Client with \fBqls\fR.
+.TP
+.B \-\-zed
+Stage a ready-to-install Zed dev extension (grammar, queries, and \fBqls\fR) in \fI~/.local/share/qore/zed-qore\fR.
+.TP
+.B \-\-dry\-run
+Print the actions that would be taken without modifying any files.
+.TP
+.BR \-h ", " \-\-help
+Display usage information and exit.
+.SH ENVIRONMENT
+.TP
+.B QORE_EDITORS_DIR
+Override the directory containing Qore editor integration files.
+.TP
+.B QORE_TREESITTER_DIR
+Override the directory containing the \fBtree-sitter-qore\fR grammar and queries.
+.TP
+.B CC
+C compiler used to compile the tree-sitter grammar (default: \fBcc\fR).
+.SH SEE ALSO
+.BR qls (1),
+.BR qore (1)

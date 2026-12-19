@@ -1,0 +1,9 @@
+{
+    "clients": {
+        "qls": {
+            "enabled": true,
+            "command": ["qls"],
+            "selector": "source.qore"
+        }
+    }
+}

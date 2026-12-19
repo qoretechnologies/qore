@@ -1,0 +1,186 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires Util
+%requires FsUtil
+%requires json
+
+%exec-class QoreSetupEditorsTest
+
+class QoreSetupEditorsTest inherits QUnit::Test {
+    private {
+        string repo_root;
+        string script_path;
+        string grammar_dir;
+        string editors_dir;
+    }
+
+    constructor() : QUnit::Test("qore-setup-editors", "1.0", \ARGV) {
+        repo_root = normalize_dir(get_script_dir() + "/../../../..");
+        script_path = repo_root + "/bin/qore-setup-editors";
+        grammar_dir = repo_root + "/modules/astparser/grammars/tree-sitter-qore";
+        editors_dir = repo_root + "/contrib/editors";
+
+        addTestCase("help and unknown option", \testCliOptions());
+        addTestCase("dry-run for every editor", \testDryRun());
+        addTestCase("missing directory overrides", \testMissingDirOverrides());
+        addTestCase("vim, kate, and zed install and idempotency", \testNonCompiledEditors());
+        addTestCase("tree-sitter query and editor config files", \testEditorArtifacts());
+        set_return_value(main());
+    }
+
+    private hash<auto> runScript(list<string> args, *hash<string, string> env_overrides) {
+        hash<string, string> env = ENV + (env_overrides ?? {});
+        list<string> env_prefix = ();
+        foreach hash<auto> pair in (env_overrides.pairIterator()) {
+            env_prefix += sprintf("%s=%s", pair.key, QoreSetupEditorsTest::shellQuote(pair.value));
+        }
+        string cmd = (env_prefix ? "env " + env_prefix.join(" ") + " " : "")
+            + QoreSetupEditorsTest::shellQuote(script_path);
+        foreach string a in (args) {
+            cmd += " " + QoreSetupEditorsTest::shellQuote(a);
+        }
+        int rc;
+        string out = backquote(cmd + " 2>&1", \rc);
+        return {"rc": rc, "output": out};
+    }
+
+    static string shellQuote(string s) {
+        return "'" + replace(s, "'", "'\\''") + "'";
+    }
+
+    testCliOptions() {
+        hash<auto> help_res = runScript(("--help",));
+        assertEq(0, help_res.rc, help_res.output);
+        assertRegex("Usage: qore-setup-editors", help_res.output);
+        assertRegex("--emacs", help_res.output);
+        assertRegex("--neovim", help_res.output);
+        assertRegex("--vim", help_res.output);
+        assertRegex("--helix", help_res.output);
+        assertRegex("--kate", help_res.output);
+        assertRegex("--zed", help_res.output);
+
+        hash<auto> bad_res = runScript(("--no-such-editor-flag",));
+        assertEq(2, bad_res.rc, bad_res.output);
+        assertRegex("unknown option", bad_res.output);
+    }
+
+    testDryRun() {
+        TmpDir tmp("qore-setup-editors-dry-");
+        hash<string, string> env = {
+            "HOME": tmp.path,
+            "XDG_CONFIG_HOME": tmp.path + "/config",
+            "XDG_DATA_HOME": tmp.path + "/share",
+            "QORE_EDITORS_DIR": editors_dir,
+            "QORE_TREESITTER_DIR": grammar_dir,
+        };
+
+        foreach string flag in (("--emacs", "--neovim", "--vim", "--helix", "--kate", "--zed")) {
+            hash<auto> res = runScript((flag, "--dry-run"), env);
+            assertEq(0, res.rc, sprintf("dry-run %s failed: %s", flag, res.output));
+            assertRegex("\\[dry-run\\]", res.output, sprintf("expected [dry-run] for %s", flag));
+        }
+
+        # Dry-run must not create any files in HOME
+        assertFalse(is_dir(tmp.path + "/.emacs.d"));
+        assertFalse(is_dir(tmp.path + "/.vim"));
+        assertFalse(is_dir(tmp.path + "/config"));
+        assertFalse(is_dir(tmp.path + "/share"));
+    }
+
+    testMissingDirOverrides() {
+        TmpDir tmp("qore-setup-editors-err-");
+        hash<auto> res = runScript(("--vim", "--dry-run"), {
+            "HOME": tmp.path,
+            "QORE_EDITORS_DIR": tmp.path + "/nonexistent-editors",
+            "QORE_TREESITTER_DIR": grammar_dir,
+        });
+        # When override dir does not exist, script falls back to repo_root/contrib/editors and succeeds
+        assertEq(0, res.rc, res.output);
+
+        # Copy script to an isolated tmpdir with no sibling contrib/editors or grammar dir
+        string isolated_bin = tmp.path + "/bin";
+        mkdir(isolated_bin);
+        string isolated_script = isolated_bin + "/qore-setup-editors";
+        File f();
+        f.open2(isolated_script, O_CREAT | O_WRONLY | O_TRUNC, 0755);
+        f.write(ReadOnlyFile::readTextFile(script_path));
+        f.close();
+
+        # Force missing CC for a tree-sitter editor
+        res = runScript(("--emacs", "--dry-run"), {
+            "HOME": tmp.path,
+            "CC": "nonexistent-qore-cc-binary-12345",
+        });
+        assertEq(1, res.rc, res.output);
+        assertRegex("C compiler .* not found", res.output);
+    }
+
+    testNonCompiledEditors() {
+        TmpDir tmp("qore-setup-editors-install-");
+        hash<string, string> env = {
+            "HOME": tmp.path,
+            "XDG_CONFIG_HOME": tmp.path + "/config",
+            "XDG_DATA_HOME": tmp.path + "/share",
+            "QORE_EDITORS_DIR": editors_dir,
+            "QORE_TREESITTER_DIR": grammar_dir,
+        };
+
+        # First install
+        hash<auto> res = runScript(("--vim", "--kate", "--zed"), env);
+        assertEq(0, res.rc, res.output);
+
+        # Verify Vim package & .vimrc
+        assertTrue(is_file(tmp.path + "/.vim/pack/qore/start/qore/ftdetect/qore.vim"));
+        assertTrue(is_file(tmp.path + "/.vim/pack/qore/start/qore/syntax/qore.vim"));
+        assertTrue(is_file(tmp.path + "/.vim/pack/qore/start/qore/indent/qore.vim"));
+        assertTrue(is_file(tmp.path + "/.vim/pack/qore/start/qore/ftplugin/qore.vim"));
+        string vimrc = ReadOnlyFile::readTextFile(tmp.path + "/.vimrc");
+        assertRegex("syntax enable", vimrc);
+
+        # Verify Kate syntax XML, LSP settings.json, and katerc
+        assertTrue(is_file(tmp.path + "/share/org.kde.syntax-highlighting/syntax/qore.xml"));
+        string kate_json = ReadOnlyFile::readTextFile(tmp.path + "/config/kate/lspclient/settings.json");
+        hash<auto> kate_cfg = parse_json(kate_json);
+        assertEq(("qls",), kate_cfg.servers.qore.command);
+        string katerc = ReadOnlyFile::readTextFile(tmp.path + "/config/katerc");
+        assertRegex("lspclientplugin=true", katerc);
+
+        # Verify Zed dev extension staging
+        string zed_dir = tmp.path + "/share/qore/zed-qore";
+        assertTrue(is_file(zed_dir + "/extension.toml"));
+        assertTrue(is_file(zed_dir + "/Cargo.toml"));
+        assertTrue(is_file(zed_dir + "/src/lib.rs"));
+        assertTrue(is_file(zed_dir + "/languages/qore/config.toml"));
+        foreach string q in (("highlights.scm", "indents.scm", "folds.scm", "locals.scm", "textobjects.scm")) {
+            assertTrue(is_file(zed_dir + "/languages/qore/" + q), sprintf("missing zed query %s", q));
+        }
+
+        # Idempotency: running a second time must not duplicate marked blocks
+        hash<auto> res2 = runScript(("--vim", "--kate", "--zed"), env);
+        assertEq(0, res2.rc, res2.output);
+        string vimrc2 = ReadOnlyFile::readTextFile(tmp.path + "/.vimrc");
+        assertEq(vimrc, vimrc2);
+    }
+
+    testEditorArtifacts() {
+        foreach string q in (("highlights.scm", "indents.scm", "folds.scm", "locals.scm", "textobjects.scm")) {
+            string path = grammar_dir + "/queries/" + q;
+            assertTrue(is_file(path), sprintf("missing query file %s", path));
+            assertTrue(ReadOnlyFile::readTextFile(path).length() > 0, sprintf("empty query file %s", path));
+        }
+
+        # Validate JSON config files parse cleanly
+        hash<auto> subl = parse_json(ReadOnlyFile::readTextFile(editors_dir + "/sublime/LSP-qls.sublime-settings"));
+        assertEq(("qls",), subl.clients.qls.command);
+
+        hash<auto> kate = parse_json(ReadOnlyFile::readTextFile(editors_dir + "/kate/lspclient-settings.json"));
+        assertEq(("qls",), kate.servers.qore.command);
+    }
+}
