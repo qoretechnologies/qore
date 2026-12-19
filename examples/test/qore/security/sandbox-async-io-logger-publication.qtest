@@ -956,6 +956,14 @@ ThreadPool sub make_pool() {
     SandboxManager::shareObject(tp);
     return tp;
 }
+string sub submit_own(ThreadPool tp) {
+    try {
+        tp.submit(sub () {});
+        return \"OK\";
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
 int sub noop() {
     return 1;
 }
@@ -979,6 +987,28 @@ int sub noop() {
             assertEq("OK", p.callFunction("log_through", logger));
             assertEq((SharedError,), app.submit_errors, "N2: frozen pool of another trusted Program must be refused");
             assertEq(0, pool_delivered.size());
+        }
+
+        # N2a: the running Program owns the pool but did not open the scope. Get the call reference before
+        # logging so the lookup itself does not end the exemption (N6). The host can still submit after the call.
+        {
+            code submit_own = other_trusted.getCallReference("submit_own");
+            assertEq("OK", submit_own(other_tp));
+            string result;
+            pool_delivered = new Queue();
+            pool_before_submit = sub () { result = submit_own(other_tp); };
+            on_exit remove pool_before_submit;
+            Logger logger("other-owner", LoggerLevel::getLevelInfo());
+            HookedPoolAppender app("other-owner");
+            on_exit app.tp.stopWait();
+            logger.addAppender(app);
+            set_async_io_logger(logger);
+            on_exit set_async_io_logger();
+            assertTrue(SandboxManager::isSharedObject(app.tp));
+            assertEq("OK", p.callFunction("log_through", logger));
+            assertEq(SharedError, result, "N2a: another trusted Program cannot use the host's scope for its own pool");
+            assertEq((), app.submit_errors);
+            assertEq("logged by the tenant", pool_delivered.get(20s));
         }
 
         # N4: entering a restricted Program's plain function directly via a call reference (set_thread_current_pgm(),
