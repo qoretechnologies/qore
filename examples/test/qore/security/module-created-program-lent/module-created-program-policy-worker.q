@@ -45,7 +45,7 @@ tf.write("x");
 tf.close();
 
 Socket srv();
-srv.bind(0);
+srv.bind("127.0.0.1:0");
 srv.listen();
 string port = srv.getSocketInfo().port.toString();
 
