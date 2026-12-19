@@ -1751,7 +1751,8 @@ int qore_plugin_get_lowering_infos(QoreProgram* pgm, qore_type_t node_type,
     return 0;
 }
 
-int qore_plugin_resolve_program_operation_info(QoreProgram* pgm, const QoreTypeInfo* lhs_type,
+//! Looks up the operation; \a xsink is only for the exceptions that the lookup itself raises
+static int resolve_program_operation_info_intern(QoreProgram* pgm, const QoreTypeInfo* lhs_type,
         const QoreTypeInfo* rhs_type, const char* operation_name, QorePluginHelperAbi helper_abi,
         QorePluginResolvedOperationInfo& info, ExceptionSink* xsink) {
     info = QorePluginResolvedOperationInfo();
@@ -1817,6 +1818,27 @@ int qore_plugin_resolve_program_operation_info(QoreProgram* pgm, const QoreTypeI
     }
 
     return 1;
+}
+
+int qore_plugin_resolve_program_operation_info(QoreProgram* pgm, const QoreTypeInfo* lhs_type,
+        const QoreTypeInfo* rhs_type, const char* operation_name, QorePluginHelperAbi helper_abi,
+        QorePluginResolvedOperationInfo& info, ExceptionSink* xsink) {
+    if (!xsink) {
+        return resolve_program_operation_info_intern(pgm, lhs_type, rhs_type, operation_name, helper_abi, info,
+            nullptr);
+    }
+    // the sink of the caller can already hold exceptions that have nothing to do with the lookup: the parse sink of
+    // a program holds those of the parse so far, and the operators that resolve an operation during parse
+    // initialization pass it (qore#9455).  The lookup fails only on an exception that it raises itself, which is
+    // then given to the caller's sink
+    ExceptionSink local_xsink;
+    int rc = resolve_program_operation_info_intern(pgm, lhs_type, rhs_type, operation_name, helper_abi, info,
+        &local_xsink);
+    if (local_xsink) {
+        xsink->assimilate(local_xsink);
+        return rc < 0 ? rc : -1;
+    }
+    return rc;
 }
 
 bool qore_plugin_operation_may_apply(QoreProgram* pgm, const QoreTypeInfo* lhs_type, const QoreTypeInfo* rhs_type,
