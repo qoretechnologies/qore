@@ -1013,7 +1013,7 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         });
 
         # 2. Scale test: 4,000 distinct 2-byte invalid-UTF-8 keys all normalizing to "\uFFFD\uFFFD", followed by valid
-        # keys "\uFFFD\uFFFD" and "\uFFFD\uFFFD#1". Quadratic probing takes >20 s here; per-base counter stays O(n).
+        # keys "\uFFFD\uFFFD" and "\uFFFD\uFFFD#1". Only #1 is occupied in the suffix search.
         int num_invalid = 4000;
         hash<auto> big_arg = {};
         int count = 0;
@@ -1027,6 +1027,11 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         assertEq(num_invalid, count, "scale fixture built 4,000 distinct colliding invalid keys");
         big_arg{"\uFFFD\uFFFD"} = "real_base";
         big_arg{"\uFFFD\uFFFD#1"} = "real_s1";
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            # Only #1 is occupied on the first search. Each later search must start at the next free suffix.
+            assertEq(1, call_static_method("ProviderIndex::ProviderIndex", "dbgCountSuffixCollisions", big_arg),
+                "remember the next suffix instead of scanning the occupied suffixes again for each key");
+        }
         DataProviderActionCatalog::registerPendingApp(scale_app, sub () {
             throw "QORE-TEST-COLLIDE-SCALE", "scale collision", big_arg;
         });
@@ -1134,11 +1139,14 @@ public class ProviderIndexAppFailuresTest inherits QUnit::Test {
         assertEq(1, worker_entries.size(), "worker plain_data=True failure recorded");
         hash<auto> warg = worker_entries[0].argument;
         assertEq(NT_STRING, warg.obj.typeCode(),
-            "worker normalizeHashKeys(True) converts Mutex under valid key to plain string");
+            "worker normalizeHashKeys(True) converts StringOutputStream under valid key to plain string");
         assertEq(NT_STRING, warg.fn.typeCode(),
             "worker normalizeHashKeys(True) converts closure under valid key to plain string");
         assertEq(NT_STRING, warg{"\uFFFD"}.typeCode(),
-            "worker normalizeHashKeys(True) converts Mutex under normalized invalid-UTF-8 key to plain string");
+            "worker converts StringOutputStream under normalized invalid-UTF-8 key to plain string");
+        assertEq("<object of class StringOutputStream>", warg.obj);
+        assertEq("<call reference>", warg.fn);
+        assertEq("<object of class StringOutputStream>", warg{"\uFFFD"});
     }
 
     repeatTest() {
