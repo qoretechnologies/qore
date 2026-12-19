@@ -198,5 +198,8 @@ of the walk.
 - `examples/test/qore/security/lent-program-imports.qtest`: imports, child Programs, the DEBUGGER domain and the
   `ProgramControl` operations in a lent call, and their fail-closed paths (qore#8782)
 - `examples/test/qore/security/module-created-program-lent.qtest`: the code of a module-created Program for a restricted
-  caller (qore#8703), the refusals of a lent call there, and a record decided while a carried record could not be
-  pushed (qore#8782)
+  caller (qore#8703), the refusals of a lent call there (the DEBUGGER domain, also allowed for a caller that allows the
+  debugger, the `ProgramControl` and `DebugProgram` operations of module code that it calls, a child, an import, an
+  object by name and from data, each matched by its error and description) and the carried record of a reference made
+  there, and a record decided while a carried record could not be pushed, also by `Program::getCallReference()`, whose
+  reference trusted code calls later (qore#8782)

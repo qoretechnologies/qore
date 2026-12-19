@@ -73,9 +73,10 @@ public namespace ModuleCreatedProgramProbe {
         "sub clearDtor() { dtor_kind = \"\"; dtor_target = \"\"; }\n";
 
     #! the code of a Program that module code created, with the debugger, for the operations that a lent Program call
-    #! refuses (qore#8782): each operation says what it made or the error that refused it; "control" asks the module's
-    #! helper object to read a global variable of another Program with a ProgramControl, "callref" keeps a reference
-    #! made by name for the caller to call later
+    #! refuses (qore#8782): each operation says what it made or the error and the description that refused it;
+    #! "control" asks the module's helper object to read a global variable of another Program with a ProgramControl,
+    #! "debug_program" asks it to remove that Program from the module's debugger, "import" imports a function of this
+    #! Program into an independent Program, "callref" keeps a reference made by name for the caller to call later
     const LentOpsSource = "%modern\n"
         "our *object helper;\n"
         "our *code last_ref;\n"
@@ -93,6 +94,10 @@ public namespace ModuleCreatedProgramProbe {
         "                object h = helper;\n"
         "                return h.targetGlobal();\n"
         "            }\n"
+        "            if (name == \"debug_program\") {\n"
+        "                object h = helper;\n"
+        "                return h.removeTarget();\n"
+        "            }\n"
         "            if (name == \"child\") {\n"
         "                Program c(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION);\n"
         "                return c.getProgramId() > 0 ? \"made\" : \"none\";\n"
@@ -109,13 +114,18 @@ public namespace ModuleCreatedProgramProbe {
         "                object o = Serializable::deserialize(Serializable::serialize(new Ser()));\n"
         "                return o.v;\n"
         "            }\n"
+        "            if (name == \"import\") {\n"
+        "                Program x(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION, True);\n"
+        "                x.importFunction(\"probe\", \"imported_probe\");\n"
+        "                return \"imported\";\n"
+        "            }\n"
         "            if (name == \"callref\") {\n"
         "                last_ref = get_call_reference(\"probe\");\n"
         "                return \"made\";\n"
         "            }\n"
         "            return \"unknown operation \" + name;\n"
         "        } catch (hash<ExceptionInfo> ex) {\n"
-        "            return ex.err + (ex.desc =~ /functional domain: DEBUGGER\\b/ ? \" (DEBUGGER)\" : \"\");\n"
+        "            return ex.err + \": \" + ex.desc;\n"
         "        }\n"
         "    }\n"
         "}\n"
@@ -137,9 +147,27 @@ public namespace ModuleCreatedProgramProbe {
     our *object g_lobj;
     our *code g_lclo;
     our *Program g_ltarget;
+    our *LentOpsDebugger g_ldbg;
+
+    #! the module's debugger, which debugs no Program: the module's helper calls its operations on a Program
+    class LentOpsDebugger inherits DebugProgram {
+        nothing onAttach(ProgramControl program, reference run_state, reference run_to_statement_id) {}
+        nothing onDetach(ProgramControl program, reference run_state, reference run_to_statement_id) {}
+        nothing onStep(ProgramControl program, int block_statement_id, *int statement_id, *int breakpoint_id,
+            reference flow, reference run_state, reference run_to_statement_id) {}
+        nothing onFunctionEnter(ProgramControl program, int statement_id, reference run_state,
+            reference run_to_statement_id) {}
+        nothing onFunctionExit(ProgramControl program, int statement_id, reference return_value,
+            reference run_state, reference run_to_statement_id) {}
+        nothing onException(ProgramControl program, int statement_id, hash exception, reference dismiss,
+            reference run_state, reference run_to_statement_id) {}
+        nothing onExit(ProgramControl program, int statement_id, reference return_value, reference run_state,
+            reference run_to_statement_id) {}
+    }
 
     #! the module's helper that the code of the operations Program calls: its code is the module's, so the DEBUGGER
-    #! domain is not decided for it, but the operations on a ProgramControl are refused while a lent record applies
+    #! domain is not decided for it, but the operations on a ProgramControl and the DebugProgram operations are refused
+    #! while a lent record applies
     class LentOpsHelper {
         string targetGlobal() {
             ProgramControl pc = ProgramControl::resolveProgramId(g_ltarget.getProgramId());
@@ -147,7 +175,18 @@ public namespace ModuleCreatedProgramProbe {
                 string v = pc.getGlobalVariable("marker");
                 return v;
             } catch (hash<ExceptionInfo> ex) {
-                return "getGlobalVariable: " + ex.err;
+                return "getGlobalVariable: " + ex.err + ": " + ex.desc;
+            }
+        }
+
+        #! removes the Program of the global variable from the module's debugger, which does not debug it
+        string removeTarget() {
+            ProgramControl pc = ProgramControl::resolveProgramId(g_ltarget.getProgramId());
+            try {
+                g_ldbg.removeProgram(pc);
+                return "removed";
+            } catch (hash<ExceptionInfo> ex) {
+                return "removeProgram: " + ex.err + ": " + ex.desc;
             }
         }
     }
@@ -195,7 +234,7 @@ public namespace ModuleCreatedProgramProbe {
         }
 
         #! creates the Program of the operations that a lent call refuses, with the debugger, an object and a closure of
-        #! its code, and the Program whose global variable the module's helper reads (qore#8782)
+        #! its code, the Program whose global variable the module's helper reads, and the module's debugger (qore#8782)
         static initOps(ExecMode mode) {
             if (g_lprog) {
                 return;
@@ -205,6 +244,7 @@ public namespace ModuleCreatedProgramProbe {
             t.parse(LentOpsTargetSource, "ops target");
             t.callFunction("setMarker");
             g_ltarget = t;
+            g_ldbg = new LentOpsDebugger();
             Program p(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPSULATION | PO_ALLOW_DEBUGGER);
             p.setExecMode(mode);
             p.parse(LentOpsSource, "ops");
@@ -342,6 +382,7 @@ public namespace ModuleCreatedProgramProbe {
             remove g_lobj;
             remove g_lprog;
             remove g_ltarget;
+            remove g_ldbg;
             remove g_ctl_obj;
             remove g_ctl_prog;
             remove g_nested;

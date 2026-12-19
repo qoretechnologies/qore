@@ -7,7 +7,10 @@
 # Program that module code created (qore#8703) and calls another Program with Program::callFunction(), and each of
 # these entries decides a record of its own while no record of the borrower is known (lent_program_info_failed); the
 # decision must fail closed, as the code answers for a borrower that is not known, and not take the path of trusted
-# code with no lent call on the thread; the record that the reference carries is made to fail with
+# code with no lent call on the thread; a reference that the code gets then from another Program with
+# Program::getCallReference() carries a record decided in the same way, so it answers for a borrower that is not known
+# also when trusted code calls it after the call (a record that the fast path for trusted code decided would carry
+# none, and the reference would answer for the host); the record that the reference carries is made to fail with
 # dbg_fail_next_carried_lent_record(), so this script runs only with a library that has debugging (see
 # ../module-created-program-lent.qtest)
 # args: <sandboxed|restricted> <execution mode of the Programs>
@@ -29,8 +32,10 @@ const Opts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS | PO_STRONG_ENCAPS
 
 #! the host Program's code: enter_module_program() and call_other() probe a function of the external information
 #! domain in their own code, then in the code of a Program that they enter: the Program that the module created,
-#! through a method of its object, and another Program, in a lent call; a reference made by name with mkref() in a
-#! lent call of this Program carries the record of the call
+#! through a method of its object, and another Program, in a lent call; ref_other() returns a reference to the probe
+#! of another Program that Program::getCallReference() gives, which carries the record that a lent call of that
+#! Program would make; a reference made by name with mkref() in a lent call of this Program carries the record of the
+#! call
 const HostCode = "%modern\n%requires ModuleCreatedProgramProbe\n"
     "string sub probe() {\n"
     "    try { getuid(); return \"ALLOWED\"; } catch (hash<ExceptionInfo> ex) { return ex.err; }\n"
@@ -46,6 +51,7 @@ const HostCode = "%modern\n%requires ModuleCreatedProgramProbe\n"
     "    string inner = other.callFunction(\"probe\");\n"
     "    return own + \" \" + inner;\n"
     "}\n"
+    "code sub ref_other(Program other) { return other.getCallReference(\"probe\"); }\n"
     "code sub mkref(string name) { return get_call_reference(name); }\n";
 
 #! the code of another Program, which is not restricted
@@ -76,6 +82,17 @@ string sub call_ref(code c, *Program other) {
     }
 }
 
+#! calls the reference to ref_other() as trusted code, then the reference to the other Program's probe that it
+#! returned, after the call: what the probe answers when trusted code calls it; returns the error if one is raised
+string sub call_returned_ref(code c, Program other) {
+    try {
+        code r = c(other);
+        return r();
+    } catch (hash<ExceptionInfo> ex) {
+        return "raised " + ex.err;
+    }
+}
+
 # the module creates its Program while the host, which is not restricted, uses it first
 ModuleCreatedProgramProbe::Maker::init(mode);
 
@@ -97,6 +114,7 @@ p.parse(CallerCode, "caller");
 
 code mref = p.callFunction("getref", hp, "enter_module_program");
 code oref = p.callFunction("getref", hp, "call_other");
+code rref = p.callFunction("getref", hp, "ref_other");
 
 list<string> results;
 
@@ -115,6 +133,16 @@ push results, "another Program, with the record: " + call_ref(oref, other);
 fail_next();
 push results, "another Program, without the record: " + call_ref(oref, other);
 push results, "another Program, with the record again: " + call_ref(oref, other);
+
+# a reference that the code of the call gets from another Program: with the record, it carries the record that a lent
+# call of that Program makes for the borrower; without it, the record of a borrower that is not known (fails closed),
+# not none, so trusted code that calls it after the call gets what the borrower would; the host's own reference
+# carries none
+push results, "host's own reference to another Program: " + call_returned_ref(hp.getCallReference("ref_other"), other);
+push results, "reference to another Program, with the record: " + call_returned_ref(rref, other);
+fail_next();
+push results, "reference to another Program, without the record: " + call_returned_ref(rref, other);
+push results, "reference to another Program, with the record again: " + call_returned_ref(rref, other);
 
 # the calls above are over: nothing of them is left on the thread
 push results, "host's own call of the module's Program after: " + hp.callFunction("enter_module_program");

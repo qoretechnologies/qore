@@ -146,8 +146,8 @@ class LentProgramImportsTest inherits QUnit::Test {
 
     testIrTier() {
         foreach string kind in (Kinds) {
-            assertEq(expected(kind), ExecModeHarness::run_ir_tier(sprintf("%s%s -b --enable-debug --exec-mode=tiered %s "
-                "%s tiered", env(), quote(qore_bin), quote(worker), kind)), kind);
+            assertEq(expected(kind), ExecModeHarness::run_ir_tier(sprintf("%s%s -b --enable-debug "
+                "--exec-mode=tiered %s %s tiered", env(), quote(qore_bin), quote(worker), kind)), kind);
         }
     }
 

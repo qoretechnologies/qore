@@ -3256,9 +3256,9 @@ pgm.setTempDir(tmp);
     %Program that runs for a caller restricted from external information is refused what the code of a lent %Program
     is refused in a call (described below): the functions and classes of the \c DEBUGGER domain unless the caller
     allows the debugger, the methods that give the code, the data or the control of a %Program, a child %Program of
-    its own %Program, and an object of a class of its own %Program made by name or from serialized data, while a call
-    reference that its code makes by name answers for that caller also when other code calls it later.  A %Program
-    that C++ code of a module creates with no %Program on the stack is not recognized.
+    its own %Program, an import from its own %Program, and an object of a class of its own %Program made by name or
+    from serialized data, while a call reference that its code makes by name answers for that caller also when other
+    code calls it later.  A %Program that C++ code of a module creates with no %Program on the stack is not recognized.
 
     Only the calls made through the %Program object's methods listed above answer as the borrower, as for a lent
     object (see @ref sandbox_program_capability): a value that the %Program's code hands out (a closure, a call
