@@ -228,6 +228,11 @@ code sub grpc_method() {
                 t.results.get(Timeout), proto + ": the send after the filter is refused");
             hash<auto> r = res.get(Timeout);
             assertEq(-1, r.body.find("TENANT-SECRET-after-filter"), proto + ": nothing sent after the filter");
+            # the server resets the stream, whose response the method started and cannot end: the client's request
+            # fails with the reset, not with its own request timeout (the stream was left open before)
+            assertEq(-1, r.code, proto + ": the request fails");
+            assertEq(-1, r.body.find("HTTPCLIENT-TIMEOUT"), proto + ": the request fails with the reset of its "
+                "stream: " + r.body);
         }
     }
 

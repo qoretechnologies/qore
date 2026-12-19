@@ -5735,7 +5735,12 @@ server.setRequestQueryLogMasking(HttpQueryLogMasking::NameMasked, "tenant_ref");
         sends that the socket makes afterwards.  The handler's response is the one that it returns, which the filter
         sees; an exception that the refusal raises gets the error response of a handler's exception, which the filter
         sees, and \c reply_sent after a send was refused gets an error response unless the response was started
-        before the filter was set.  Such a handler therefore cannot use interactive HTTP/2 or HTTP/3 streaming (see
+        before the filter was set.  The HTTP/2 or HTTP/3 stream of a response that was started before the filter was
+        set and whose later send was refused is reset instead (\c RST_STREAM, or \c RESET_STREAM and
+        \c STOP_SENDING for HTTP/3), whatever the handler returns or raises: another response cannot be sent on the
+        stream, and the client gets an error instead of a stream that is never ended; the same applies to the stream
+        of any HTTP/2 or HTTP/3 request whose handler raises an exception after its response was started.  Such a
+        handler therefore cannot use interactive HTTP/2 or HTTP/3 streaming (see
         @ref HttpServer::AbstractStreamRequest::wantsInteractiveStreaming() "AbstractStreamRequest::wantsInteractiveStreaming()")
         while a filter is set.
 
@@ -8427,6 +8432,15 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
                 }
             }
 
+            # a handler whose socket refused a send on the stream whose response it started (a filter that was set
+            # while it sent; qore#9253) cannot end its response, and the server cannot send another on the stream:
+            # the stream is reset, so that the client does not wait for a stream that is never ended
+            if (is_multiplexed && request_helper.stream_error_sender && request_helper.hs_state
+                    && request_helper.hs_state.stream_response_started
+                    && request_helper.handlerResponseSendsRefused()) {
+                request_helper.stream_error_sender.resetStream(s);
+            }
+
             if (is_multiplexed && request_helper.stream_error_sender
                     && request_helper.stream_error_sender.hasSubmittedError()) {
                 if (rv.after_send) {
@@ -8558,6 +8572,14 @@ printf("/ready answered %d requests; %d took the normal path because a cell was 
             # set.  It is not granted, and is ended (with the SqlUtilPersistentDataHelper and its DB transaction) in
             # this thread once the error response has been sent, as any persistence that is not granted (see the
             # on_exit after the routing above; qore#7011)
+
+            # the stream of an HTTP/2 or HTTP/3 request whose response the handler or the server started: an error
+            # response on it would be a second response, which the connection refuses, and the stream would never be
+            # ended; it is reset instead, so that the client gets an error (qore#9253)
+            if (is_multiplexed && request_helper.stream_error_sender && request_helper.hs_state
+                    && request_helper.hs_state.stream_response_started) {
+                request_helper.stream_error_sender.resetStream(s);
+            }
 
             if (is_multiplexed && request_helper.stream_error_sender
                     && request_helper.stream_error_sender.hasSubmittedError()) {
@@ -15426,6 +15448,20 @@ class MultiplexedErrorSender {
 
     final bool hasSubmittedError() {
         return error_submitted;
+    }
+
+    #! Resets the request's stream (RST_STREAM, or RESET_STREAM for HTTP/3) for a response that cannot be completed
+    /** For a stream whose response was started and that the server cannot end (qore#9253): a second response on it
+        would be a malformed message; the client gets the reset instead of a stream that is never ended.  Nothing is
+        sent on the stream afterwards (hasSubmittedError() returns @ref True).  Raises no exception: a stream or a
+        connection that is gone is not reset
+
+        @param s the connection's socket of the request
+    */
+    final resetStream(Socket s) {
+        error_submitted = True;
+        StreamSendBound::resetStream(s, send_info.http3 ? send_info.session_id : NOTHING, send_info.stream_id,
+            send_info.io_wake);
     }
 
     #! Sends on the request's stream; the connection controller writes the queued frames
