@@ -515,10 +515,10 @@ public class HttpAsyncSocketIoController {
         - \c peer_hostname_lookup: if @ref True "True", the reverse DNS lookup of each client address is started when
           the connection is accepted and is set in the \c "peer-info-future" key of the connection context (default
           @ref False "False")
-        - \c io_operation_timeout: the time allowed for an I/O operation of a connection: reading the first request
-          of a connection, reading a request header after the idle time (\c ttl) of a keep-alive connection, and
-          waiting for progress sending an HTTP/1 response (default @ref AsyncSocketIoController::DefaultIoOperationTimeout); must be greater than
-          zero
+        - \c io_operation_timeout: the time allowed for an I/O operation of a connection: the TLS handshake of a
+          connection to an HTTPS listener, reading the first request of a connection, reading a request header
+          after the idle time (\c ttl) of a keep-alive connection, and waiting for progress sending an HTTP/1
+          response (default @ref AsyncSocketIoController::DefaultIoOperationTimeout); must be greater than zero
         - \c request_query_log_mask: a @ref HttpServer::HttpQueryLogMask "HttpQueryLogMask" object: how the
           query values of the request targets that the diagnostics log are masked (default: the values of parameters
           with a sensitive name; see @ref httpserverutil_query_log_masking)
@@ -5099,7 +5099,10 @@ public class HttpAsyncSocketIoController {
             "spop": op,
             "key": op_key,
             "owner": owner,
-            "to": -1s,  # no timeout for accepts
+            # no timeout for accepts: the operation accepts the TCP connection only (do_ssl_handshake = False); the
+            # TLS handshake runs in an operation of its own with the io_operation_timeout deadline (see
+            # handleAcceptResult()), so a peer that does not complete it holds no accept operation (qore#9470)
+            "to": -1s,
         });
     }
 
@@ -5169,6 +5172,10 @@ public class HttpAsyncSocketIoController {
         int retry_delay = 0;
         bool backoff_started = False;
         bool backoff_ended = False;
+        # an operation that accepted a connection that then failed (its setup, for example) failed for that
+        # connection, not for the listener, whatever the error (qore#9470)
+        bool connection_failed = exists result.ex && result.spop instanceof HttpAcceptPollOperationBase
+            && cast<HttpAcceptPollOperationBase>(result.spop).connectionAccepted();
         {
             AutoWriteLock al(m_pin);
             *hash<HttpListenerInfo> li = listeners{owner};
@@ -5196,7 +5203,11 @@ public class HttpAsyncSocketIoController {
             # no state behind
             if (has_listener && !server_draining && !stopped_accepting{owner}) {
                 if (result.ex) {
-                    retry_delay = accept_backoff.error(owner);
+                    # an operation that accepted a connection that then failed (its TLS handshake, for example)
+                    # failed for that connection, not for the listener, whatever the error: the failures of
+                    # connections that peers control do not delay the listener's accepts (qore#9470); the connection
+                    # is not handed off, as the exception is handled below
+                    retry_delay = accept_backoff.recordFailure(owner, connection_failed, \backoff_ended);
                     backoff_started = retry_delay > 0 && accept_backoff.getErrors(owner) == 2;
                 } else {
                     backoff_ended = accept_backoff.success(owner);
@@ -5279,11 +5290,17 @@ public class HttpAsyncSocketIoController {
                 HttpAcceptErrorBackoff::MaxDelay.durationMilliseconds());
         }
         if (backoff_ended) {
-            logIntern(LoggerLevel::INFO, "Listener %y accepts connections again", owner);
+            logIntern(LoggerLevel::INFO, "Listener %y accepts connections again, ending backoff", owner);
         }
 
         if (result.ex) {
-            logIntern(LoggerLevel::WARN, "Accept error: %s: %s", result.ex.err, result.ex.desc);
+            # the failure of an accepted connection is caused by its peer, and is no error of the listener
+            if (connection_failed) {
+                logIntern(LoggerLevel::INFO, "Connection setup error on listener %y: %s: %s", owner, result.ex.err,
+                    result.ex.desc);
+            } else {
+                logIntern(LoggerLevel::WARN, "Accept error: %s: %s", result.ex.err, result.ex.desc);
+            }
             return;
         }
 
@@ -6929,7 +6946,9 @@ public class HttpAsyncSocketIoController {
         }
 
         if (result.ex) {
-            logIntern(LoggerLevel::ERROR, "SSL handshake error for %s: %s: %s",
+            # a failed handshake is caused by the peer (no TLS, an aborted or refused handshake, or its deadline),
+            # and is no error of the listener: it is logged at INFO, as any peer can cause it at any rate
+            logIntern(LoggerLevel::INFO, "SSL handshake error for %s: %s: %s",
                 uh, result.ex.err, result.ex.desc);
             *hash<HttpActiveConnectionInfo> cinfo;
             {

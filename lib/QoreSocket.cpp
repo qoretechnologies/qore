@@ -20019,6 +20019,7 @@ int SocketAcceptPollOperation::checkContinuePoll(ExceptionSink* xsink) {
             assert(dynamic_cast<SocketAcceptPollState*>(poll_state.get()));
             int descriptor = reinterpret_cast<SocketAcceptPollState*>(poll_state.get())->getDescriptor();
             accepted_socket = new QoreSocketObject(*sock, descriptor);
+            connection_accepted = true;
             // accepted with qore_accept_nonblock(); the constructor, which other code can give any descriptor, does
             // not assume it
             qore_socket_private::get(*accepted_socket->priv->socket)->fd_nonblocking.store(true,

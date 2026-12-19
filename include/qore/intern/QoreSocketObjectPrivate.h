@@ -701,6 +701,18 @@ public:
     //! operation on a connection that an earlier fatal error ended
     DLLLOCAL void dbgForceSslReadRefused();
 
+    //! Debug-only: the next accept() of the listening socket fails with \a err before it takes a connection from the
+    //! queue (qore#9470)
+    DLLLOCAL void dbgForceAcceptError(int err);
+
+    //! Debug-only: the setup of the next \a count connections that an HTTP accept operation accepts from the listening
+    //! socket fails, as when their peers reset them right after they were accepted (qore#9470)
+    DLLLOCAL void dbgForceAcceptSetupError(int count);
+
+    //! Debug-only: returns true, once for each connection set with dbgForceAcceptSetupError(), if the setup of a
+    //! connection accepted from the listening socket is to fail
+    DLLLOCAL bool dbgTakeAcceptSetupError();
+
     //! Debug-only: the next TLS write stages its ciphertext, as with a full socket buffer, and the drain of it fails as
     //! when the peer reset the connection
     DLLLOCAL void dbgForceStagedWriteFailure();
