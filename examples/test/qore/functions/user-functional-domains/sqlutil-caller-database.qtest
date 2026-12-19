@@ -92,11 +92,11 @@ class SqlUtilCallerDatabaseTest inherits QUnit::Test {
                     "Table-hash", "Database", "Database-hash")) {
                 cr{sprintf("%s.direct.%s", caller, call)} = restricted ? "PARSE-EXCEPTION-DATABASE" : Allowed;
             }
-            # a function of the trusted host decides for itself, and a connection that the host created can be used
+            # a function of the trusted host decides for itself, and a connection that the host created and lent can
+            # be used by every caller, also restricted sandboxed code: the module code that the connection runs
+            # declares the DATABASE domain (qore#8774), and a borrower may use everything that the object holds
             cr{caller + ".host-function"} = Allowed;
-            # (a sandboxed caller's restrictions are composed into the module code that runs for it, so the
-            # connection's own code is refused the Datasource that it creates for such a caller)
-            cr{caller + ".host-connection"} = caller == "restricted-sandboxed" ? "INVALID-FUNCTION-ACCESS" : Allowed;
+            cr{caller + ".host-connection"} = Allowed;
             # a subclass that replaces the setup of the connection still checks the caller; with a sandbox, the
             # subclass cannot set the connection's private members at all (qore#6843)
             bool sandboxed = caller =~ /-sandboxed/;
