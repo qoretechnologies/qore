@@ -8692,41 +8692,27 @@ void LValueRemoveHelper::doRemove(const QoreSquareBracketsRangeOperatorNode* op)
                 return;
             }
             assert(weak_list || l->reference_count() == 1);
+            assert(start >= 0 && stop >= start);
             size_t orig_size = l->size();
             // the list of a weak reference is shared with its owners
             size_t diff = static_cast<size_t>(stop) - static_cast<size_t>(start);
             size_t count = (diff == std::numeric_limits<size_t>::max())
                 ? std::numeric_limits<size_t>::max()
                 : (diff + 1);
-            // check padding overflow and allocation before mutating the list with extract() (qore#9538)
-            size_t extra_diff = 0;
-            if (stop >= (int64)orig_size) {
-                extra_diff = static_cast<size_t>(stop) - orig_size;
-                size_t extracted = (start >= 0 && static_cast<size_t>(start) < orig_size)
-                    ? std::min(count, orig_size - static_cast<size_t>(start))
-                    : 0;
-                if (extra_diff >= qore_list_private::MaxListEntries
-                        || (extra_diff + 1) > qore_list_private::MaxListEntries - extracted) {
+            size_t pad = 0;
+            if (stop >= static_cast<int64>(orig_size)) {
+                size_t extra_diff = static_cast<size_t>(stop) - orig_size;
+                if (extra_diff >= qore_list_private::MaxListEntries) {
                     qore_throw_bad_alloc();
                 }
-                ReferenceHolder<QoreListNode> pre(new QoreListNode(autoTypeInfo), xsink);
-                qore_list_private::get(**pre)->reserve(extracted + extra_diff + 1);
+                pad = extra_diff + 1;
             }
-            ReferenceHolder<QoreListNode> nl(qore_list_private::get(*l)->extract(start, count), xsink);
-            // add additional elements if necessary
-            //printd(5, "l->size: %d start: %d stop: %d\n", (int)orig_size, (int)start, (int)stop);
-            if (stop >= (int64)orig_size) {
-                // the elements past the end of the list are NOTHING, so the removed list has the or-nothing element
-                // type of the list (list<*int> for a list<int>), as a range past the end of a list does (qore#6434)
-                qore_list_private* npriv = qore_list_private::get(**nl);
-                npriv->resize(nl->size() + extra_diff + 1);
-                npriv->setOrNothingElementType();
-            }
+            // reserve the actual result storage before mutating the list and reverse in place (qore#9538)
+            ReferenceHolder<QoreListNode> nl(
+                qore_list_private::get(*l)->extractRange(static_cast<size_t>(start), count, pad, reverse),
+                xsink);
             if (*xsink) {
                 return;
-            }
-            if (reverse) {
-                nl = nl->reverse();
             }
             v = nl.release();
             break;

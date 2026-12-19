@@ -1645,13 +1645,13 @@ QoreValue QoreListNode::max(const ResolvedCallReferenceNode* fr, ExceptionSink* 
 }
 
 QoreListNode* QoreListNode::reverse() const {
-    QoreListNode* l = priv->getCopy();
+    ReferenceHolder<QoreListNode> l(priv->getCopy(), nullptr);
     l->priv->resize(priv->length);
     l->priv->obj_count = priv->obj_count;
     for (size_t i = 0; i < priv->length; ++i) {
         l->priv->entry[i] = priv->entry[priv->length - i - 1].refSelf();
     }
-    return l;
+    return l.release();
 }
 
 int QoreListNode::getAsString(QoreString &str, int foff, ExceptionSink* xsink) const {

@@ -1317,6 +1317,69 @@ struct qore_list_private {
     //! which a remove changes in place (qore#7306)
     DLLLOCAL QoreListNode* extract(ptrdiff_t offset, ptrdiff_t len);
 
+    //! Reverses the entries of this list in place without allocating memory (qore#9538)
+    DLLLOCAL void reverseInPlace() noexcept {
+        for (size_t i = 0, j = length - 1; i < j; ++i, --j) {
+            std::swap(entry[i], entry[j]);
+        }
+    }
+
+    //! Extracts up to \a count entries starting at \a offset, appends \a pad NOTHING entries (for
+    //! %broken-list-range removals past the end of the list), and reverses the result in place when \a reverse
+    //! is true.  Reserves the full final result storage before mutating this list so any allocation failure
+    //! leaves this list unchanged and leaks nothing (qore#9538).
+    DLLLOCAL QoreListNode* extractRange(size_t offset, size_t count, size_t pad, bool reverse) {
+        size_t n_offset = offset > length ? length : offset;
+        size_t avail = length - n_offset;
+        size_t n_len = count > avail ? avail : count;
+        if (pad > MaxListEntries || n_len > MaxListEntries - pad) {
+            qore_throw_bad_alloc();
+        }
+        size_t total_len = n_len + pad;
+
+        // Allocate the actual result list, reserve its full final capacity, and compute its or-nothing element
+        // type BEFORE mutating this list so any std::bad_alloc leaves this list unchanged and releases rvh.
+        ReferenceHolder<QoreListNode> rvh(getCopy(), nullptr);
+        if (total_len) {
+            rvh->priv->reserve(total_len);
+        }
+        if (pad) {
+            // the elements past the end of the list are NOTHING, so the removed list has the or-nothing element
+            // type of the list (list<*int> for a list<int>), as a range past the end of a list does (qore#6434)
+            rvh->priv->setOrNothingElementType();
+        }
+        if (n_len) {
+            copyWeakSharedEntries(n_offset, n_offset + n_len);
+        }
+        QoreListNode* rv = rvh.release();
+
+        // Everything below is noexcept: no allocations occur after this point.
+        if (n_len) {
+            size_t end = n_offset + n_len;
+            for (size_t i = n_offset; i < end; ++i) {
+                removeEntry(entry[i], rv);
+            }
+            if (end != length) {
+                memmove(static_cast<void*>(entry + n_offset), entry + end, sizeof(QoreValue) * (length - end));
+            }
+            zeroEntries(length - n_len, length);
+            // Shrinking length never allocates
+            resize(length - n_len);
+        }
+
+        if (pad) {
+            assert(rv->priv->allocated >= total_len);
+            rv->priv->zeroEntries(n_len, total_len);
+            rv->priv->length = total_len;
+        }
+
+        if (reverse && total_len > 1) {
+            rv->priv->reverseInPlace();
+        }
+
+        return rv;
+    }
+
     //! raises RUNTIME-TYPE-ERROR for delete or remove of element \a ind of a list whose element type does not take
     //! NOTHING reached through a weak reference, which keeps the type that its owners declared (qore#7306)
     DLLLOCAL void raiseWeakElementRemovalError(size_t ind, bool for_del, ExceptionSink* xsink) const;
