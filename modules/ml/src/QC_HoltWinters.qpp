@@ -146,6 +146,9 @@ hw.fit(monthly_sales_data);
     @throw ML-HOLTWINTERS-ERROR not enough data (< 2 * period values)
 */
 nothing HoltWinters::fit(list<float> series) {
+    if (qore_check_shared_object_change(self, "fit HoltWinters", xsink)) {
+        return QoreValue();
+    }
     VectorXd vec = qoreListToVector(series, xsink);
     if (*xsink) {
         return QoreValue();
@@ -167,6 +170,9 @@ printf("Next forecast: %.2f\n", result.forecast);
     @throw ML-HOLTWINTERS-ERROR model not fitted
 */
 hash<HoltWintersResult> HoltWinters::update(float value) {
+    if (qore_check_shared_object_change(self, "update HoltWinters", xsink)) {
+        return QoreValue();
+    }
     return hw->update(value, xsink);
 }
 

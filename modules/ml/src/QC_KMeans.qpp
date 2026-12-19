@@ -137,6 +137,9 @@ km.fit(data_records);
     @throw ML-DATA-ERROR data format errors
 */
 nothing KMeans::fit(list<hash<auto>> data) {
+    if (qore_check_shared_object_change(self, "fit KMeans", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::string> field_names;
     MatrixXd matrix = qoreListOfHashesToMatrix(data, field_names, xsink);
     if (*xsink) {
@@ -153,6 +156,9 @@ nothing KMeans::fit(list<hash<auto>> data) {
     @throw ML-DATA-ERROR data format errors
 */
 nothing KMeans::fitMatrix(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit KMeans", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();
@@ -167,6 +173,9 @@ nothing KMeans::fitMatrix(list<list<float>> matrix) {
     @throw ML-DATA-ERROR data format errors
 */
 nothing KMeans::update(list<hash<auto>> data) {
+    if (qore_check_shared_object_change(self, "update KMeans", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::string> field_names;
     MatrixXd matrix = qoreListOfHashesToMatrix(data, field_names, xsink);
     if (*xsink) {
@@ -182,6 +191,9 @@ nothing KMeans::update(list<hash<auto>> data) {
     @throw ML-DATA-ERROR data format errors
 */
 nothing KMeans::updateMatrix(list<auto> matrix) {
+    if (qore_check_shared_object_change(self, "update KMeans", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();

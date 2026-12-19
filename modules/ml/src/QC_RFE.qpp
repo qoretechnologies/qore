@@ -88,6 +88,9 @@ RFE::copy() {
     @param target list of target values
 */
 nothing RFE::fitMatrix(list<auto> matrix, list<auto> target) {
+    if (qore_check_shared_object_change(self, "fit RFE", xsink)) {
+        return QoreValue();
+    }
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) { return QoreValue(); }
     VectorXd y = qoreListToVector(target, xsink);
@@ -121,6 +124,9 @@ list<auto> RFE::transformMatrix(list<list<float>> matrix) {
     @return list of row lists with only selected features
 */
 list<auto> RFE::fitTransformMatrix(list<auto> matrix, list<auto> target) {
+    if (qore_check_shared_object_change(self, "fit RFE", xsink)) {
+        return QoreValue();
+    }
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) { return QoreValue(); }
     VectorXd y = qoreListToVector(target, xsink);

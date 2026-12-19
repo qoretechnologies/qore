@@ -149,6 +149,9 @@ GradientBoostedTrees::copy() {
     @param target_field the target column name
 */
 nothing GradientBoostedTrees::fit(list<hash<auto>> data, string target_field) {
+    if (qore_check_shared_object_change(self, "fit GradientBoostedTrees", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::string> field_names;
     MatrixXd matrix = qoreListOfHashesToMatrix(data, field_names, xsink);
     if (*xsink) { return QoreValue(); }
@@ -185,6 +188,9 @@ nothing GradientBoostedTrees::fit(list<hash<auto>> data, string target_field) {
     @param target list of target values
 */
 nothing GradientBoostedTrees::fitMatrix(list<auto> matrix, list<auto> target) {
+    if (qore_check_shared_object_change(self, "fit GradientBoostedTrees", xsink)) {
+        return QoreValue();
+    }
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) { return QoreValue(); }
     VectorXd y = qoreListToVector(target, xsink);

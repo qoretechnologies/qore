@@ -1,0 +1,526 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+# SPDX-License-Identifier: MIT
+
+%modern
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
+
+%requires QUnit
+%requires ml
+%requires QoreOnnxExport
+
+%exec-class MlSharedObjectMutatorsTest
+
+#! Shared ML objects refuse mutating methods from restricted callers while allowing inference/reads (qore#9139)
+class MlSharedObjectMutatorsTest inherits QUnit::Test {
+    private {
+        Program restricted;
+        Program governed_trusted;
+    }
+
+    constructor() : QUnit::Test("ml shared-object mutators", "1.0", \ARGV) {
+        initPrograms();
+        addTestCase("drift detectors (ADWIN, DDM, PageHinkley)", \driftDetectorsTest());
+        addTestCase("scalers and preprocessing (StandardScaler, MinMaxScaler, Imputer, PCA)", \preprocessingTest());
+        addTestCase("encoders and feature selection", \encodersAndFeaturesTest());
+        addTestCase("linear models (LinearRegression, Ridge, Lasso, ElasticNet, LogisticRegression)", \linearModelsTest());
+        addTestCase("clustering, anomaly, trees, neighbors, SVM, NB, time-series", \estimatorsTest());
+        addTestCase("MLPipeline step additions and fitting", \pipelineTest());
+        addTestCase("ONNX classes (OnnxRunOptions, OnnxIoBinding, OnnxModel, OnnxSessionPool, OnnxSessionLease)", \onnxTest());
+        set_return_value(main());
+    }
+
+    private initPrograms() {
+        string helper_code = '
+%modern
+%requires ml
+
+*string sub try_call(code fn, auto obj) {
+    try {
+        fn(obj);
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+*string sub try_call2(code fn, auto a, auto b) {
+    try {
+        fn(a, b);
+        return NOTHING;
+    } catch (hash<ExceptionInfo> ex) {
+        return ex.err;
+    }
+}
+
+auto sub run_call(code fn, auto obj) {
+    return fn(obj);
+}
+';
+        restricted = new Program(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        restricted.setSandboxManager(new SandboxManager());
+        restricted.parse(helper_code, "restricted-ml-caller");
+
+        governed_trusted = new Program(PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS);
+        SandboxManager trusted_sm();
+        trusted_sm.setUncontrolledApiPolicy(True);
+        governed_trusted.setSandboxManager(trusted_sm);
+        governed_trusted.parse(helper_code, "governed-trusted-ml-caller");
+    }
+
+    private assertSharedRefused(auto obj, code fn, string label) {
+        *string err = restricted.callFunction("try_call", fn, obj);
+        assertEq("SHARED-OBJECT-ERROR", err, sprintf("%s must raise SHARED-OBJECT-ERROR on shared object", label));
+    }
+
+    private assertAllowedRestricted(auto obj, code fn, string label) {
+        *string err = restricted.callFunction("try_call", fn, obj);
+        assertEq(NOTHING, err, sprintf("%s must succeed for restricted caller", label));
+    }
+
+    private assertAllowedTrusted(auto obj, code fn, string label) {
+        *string err = governed_trusted.callFunction("try_call", fn, obj);
+        assertEq(NOTHING, err, sprintf("%s must succeed for governed-trusted caller", label));
+    }
+
+    private auto shareObj(auto obj) {
+        SandboxManager::shareObject(obj);
+        return obj;
+    }
+
+    driftDetectorsTest() {
+        # ADWIN
+        ML::ADWIN adwin({"delta": 0.002});
+        adwin.add(1.0);
+        adwin.add(2.0);
+        shareObj(adwin);
+        int total_before = adwin.getTotal();
+        assertSharedRefused(adwin, sub (auto o) { o.add(3.0); }, "ADWIN::add");
+        assertSharedRefused(adwin, sub (auto o) { o.reset(); }, "ADWIN::reset");
+        assertEq(total_before, adwin.getTotal(), "ADWIN state unchanged after refused mutators");
+        assertEq(2, restricted.callFunction("run_call", auto sub (auto o) { return o.getTotal(); }, adwin));
+        assertAllowedTrusted(adwin, sub (auto o) { o.add(3.0); }, "ADWIN::add trusted");
+        assertEq(3, adwin.getTotal());
+        # Option C: non-shared lent object can be mutated by restricted caller
+        ML::ADWIN lent_adwin({"delta": 0.002});
+        assertAllowedRestricted(lent_adwin, sub (auto o) { o.add(1.0); o.reset(); }, "ADWIN non-shared lent");
+
+        # DDM
+        ML::DDM ddm();
+        ddm.add(0);
+        shareObj(ddm);
+        assertSharedRefused(ddm, sub (auto o) { o.add(1); }, "DDM::add");
+        assertSharedRefused(ddm, sub (auto o) { o.reset(); }, "DDM::reset");
+        assertEq(1, ddm.getTotal());
+        assertEq(1, restricted.callFunction("run_call", auto sub (auto o) { return o.getTotal(); }, ddm));
+        assertAllowedTrusted(ddm, sub (auto o) { o.add(0); }, "DDM::add trusted");
+
+        # PageHinkley
+        ML::PageHinkley ph();
+        ph.add(1.0);
+        shareObj(ph);
+        assertSharedRefused(ph, sub (auto o) { o.add(2.0); }, "PageHinkley::add");
+        assertSharedRefused(ph, sub (auto o) { o.reset(); }, "PageHinkley::reset");
+        assertEq(1, ph.getTotal());
+        assertEq(1, restricted.callFunction("run_call", auto sub (auto o) { return o.getTotal(); }, ph));
+        assertAllowedTrusted(ph, sub (auto o) { o.add(2.0); }, "PageHinkley::add trusted");
+    }
+
+    preprocessingTest() {
+        list<hash<auto>> hdata = ({"a": 1.0, "b": 2.0}, {"a": 3.0, "b": 4.0}, {"a": 5.0, "b": 6.0});
+        list<list<float>> mdata = ((1.0, 2.0), (3.0, 4.0), (5.0, 6.0));
+        list<list<float>> coldata = ((1.0, 3.0, 5.0), (2.0, 4.0, 6.0));
+
+        # StandardScaler
+        ML::StandardScaler ss();
+        ss.fitMatrix(mdata);
+        list<float> ss_mean = ss.getMean();
+        shareObj(ss);
+        assertSharedRefused(ss, sub (auto o) { o.fit(hdata); }, "StandardScaler::fit");
+        assertSharedRefused(ss, sub (auto o) { o.fitMatrix(((10.0, 20.0), (30.0, 40.0))); }, "StandardScaler::fitMatrix");
+        assertSharedRefused(ss, sub (auto o) { o.fitTransform(hdata); }, "StandardScaler::fitTransform");
+        assertSharedRefused(ss, sub (auto o) { o.fitTransformMatrix(mdata); }, "StandardScaler::fitTransformMatrix");
+        assertSharedRefused(ss, sub (auto o) { o.fitTransformMatrixColumns(coldata); }, "StandardScaler::fitTransformMatrixColumns");
+        assertEq(ss_mean, ss.getMean(), "StandardScaler state unchanged");
+        assertAllowedRestricted(ss, sub (auto o) { o.transformMatrix(((2.0, 3.0),)); }, "StandardScaler::transformMatrix read");
+        assertAllowedTrusted(ss, sub (auto o) { o.fitMatrix(((10.0, 20.0), (30.0, 40.0))); }, "StandardScaler::fitMatrix trusted");
+        # Option C: non-shared lent object
+        ML::StandardScaler lent_ss();
+        assertAllowedRestricted(lent_ss, sub (auto o) { o.fitMatrix(mdata); }, "StandardScaler non-shared lent");
+
+        # MinMaxScaler
+        ML::MinMaxScaler mms();
+        mms.fitMatrix(mdata);
+        shareObj(mms);
+        assertSharedRefused(mms, sub (auto o) { o.fit(hdata); }, "MinMaxScaler::fit");
+        assertSharedRefused(mms, sub (auto o) { o.fitMatrix(mdata); }, "MinMaxScaler::fitMatrix");
+        assertSharedRefused(mms, sub (auto o) { o.fitTransform(hdata); }, "MinMaxScaler::fitTransform");
+        assertSharedRefused(mms, sub (auto o) { o.fitTransformMatrix(mdata); }, "MinMaxScaler::fitTransformMatrix");
+        assertSharedRefused(mms, sub (auto o) { o.fitTransformMatrixColumns(coldata); }, "MinMaxScaler::fitTransformMatrixColumns");
+        assertAllowedRestricted(mms, sub (auto o) { o.transformMatrix(((2.0, 3.0),)); }, "MinMaxScaler::transformMatrix read");
+
+        # Imputer
+        ML::Imputer imp({"strategy": "mean"});
+        imp.fitMatrix(mdata);
+        shareObj(imp);
+        assertSharedRefused(imp, sub (auto o) { o.fit(hdata); }, "Imputer::fit");
+        assertSharedRefused(imp, sub (auto o) { o.fitMatrix(mdata); }, "Imputer::fitMatrix");
+        assertSharedRefused(imp, sub (auto o) { o.fitTransform(hdata); }, "Imputer::fitTransform");
+        assertSharedRefused(imp, sub (auto o) { o.fitTransformMatrix(mdata); }, "Imputer::fitTransformMatrix");
+        assertAllowedRestricted(imp, sub (auto o) { o.transformMatrix(((2.0, 3.0),)); }, "Imputer::transformMatrix read");
+
+        # PCA
+        ML::PCA pca({"n_components": 1});
+        pca.fitMatrix(mdata);
+        shareObj(pca);
+        assertSharedRefused(pca, sub (auto o) { o.fit(hdata); }, "PCA::fit");
+        assertSharedRefused(pca, sub (auto o) { o.fitMatrix(mdata); }, "PCA::fitMatrix");
+        assertSharedRefused(pca, sub (auto o) { o.fitTransform(hdata); }, "PCA::fitTransform");
+        assertSharedRefused(pca, sub (auto o) { o.fitTransformMatrix(mdata); }, "PCA::fitTransformMatrix");
+        assertSharedRefused(pca, sub (auto o) { o.fitTransformMatrixColumns(coldata); }, "PCA::fitTransformMatrixColumns");
+        assertAllowedRestricted(pca, sub (auto o) { o.transformMatrix(((2.0, 3.0),)); }, "PCA::transformMatrix read");
+    }
+
+    encodersAndFeaturesTest() {
+        list<list<float>> mdata = ((1.0, 2.0, 1.0), (2.0, 4.0, 1.0), (3.0, 6.0, 2.0), (4.0, 8.0, 2.0));
+        list<float> y = (1.0, 2.0, 3.0, 4.0);
+
+        # LabelEncoder
+        ML::LabelEncoder le();
+        le.fit(("a", "b", "c"));
+        shareObj(le);
+        assertSharedRefused(le, sub (auto o) { o.fit(("x", "y")); }, "LabelEncoder::fit");
+        assertSharedRefused(le, sub (auto o) { o.fitTransform(("x", "y")); }, "LabelEncoder::fitTransform");
+        assertAllowedRestricted(le, sub (auto o) { o.transform(("a", "b")); }, "LabelEncoder::transform read");
+
+        # OneHotEncoder
+        ML::OneHotEncoder ohe();
+        ohe.fitMatrix(((0.0,), (1.0,)));
+        shareObj(ohe);
+        assertSharedRefused(ohe, sub (auto o) { o.fitMatrix(((0.0,), (1.0,))); }, "OneHotEncoder::fitMatrix");
+        assertSharedRefused(ohe, sub (auto o) { o.fitTransformMatrix(((0.0,), (1.0,))); }, "OneHotEncoder::fitTransformMatrix");
+        assertAllowedRestricted(ohe, sub (auto o) { o.transformMatrix(((0.0,),)); }, "OneHotEncoder::transformMatrix read");
+
+        # PolynomialFeatures
+        ML::PolynomialFeatures pf({"degree": 2});
+        pf.fitMatrix(((1.0, 2.0), (3.0, 4.0)));
+        shareObj(pf);
+        assertSharedRefused(pf, sub (auto o) { o.fitMatrix(((1.0, 2.0), (3.0, 4.0))); }, "PolynomialFeatures::fitMatrix");
+        assertSharedRefused(pf, sub (auto o) { o.fitTransformMatrix(((1.0, 2.0), (3.0, 4.0))); }, "PolynomialFeatures::fitTransformMatrix");
+        assertAllowedRestricted(pf, sub (auto o) { o.transformMatrix(((1.0, 2.0),)); }, "PolynomialFeatures::transformMatrix read");
+
+        # RFE
+        ML::RFE rfe({"n_features_to_select": 1});
+        rfe.fitMatrix(mdata, y);
+        shareObj(rfe);
+        assertSharedRefused(rfe, sub (auto o) { o.fitMatrix(mdata, y); }, "RFE::fitMatrix");
+        assertSharedRefused(rfe, sub (auto o) { o.fitTransformMatrix(mdata, y); }, "RFE::fitTransformMatrix");
+        assertAllowedRestricted(rfe, sub (auto o) { o.transformMatrix(mdata); }, "RFE::transformMatrix read");
+
+        # SelectKBest
+        ML::SelectKBest skb({"k": 1});
+        skb.fitMatrix(mdata, y);
+        shareObj(skb);
+        assertSharedRefused(skb, sub (auto o) { o.fitMatrix(mdata, y); }, "SelectKBest::fitMatrix");
+        assertSharedRefused(skb, sub (auto o) { o.fitTransformMatrix(mdata, y); }, "SelectKBest::fitTransformMatrix");
+        assertAllowedRestricted(skb, sub (auto o) { o.transformMatrix(mdata); }, "SelectKBest::transformMatrix read");
+
+        # TextFeatures
+        ML::TextFeatures tf();
+        tf.fit(("hello world", "world foo"));
+        shareObj(tf);
+        assertSharedRefused(tf, sub (auto o) { o.fit(("bar baz",)); }, "TextFeatures::fit");
+        assertSharedRefused(tf, sub (auto o) { o.fitTransform(("bar baz",)); }, "TextFeatures::fitTransform");
+        assertAllowedRestricted(tf, sub (auto o) { o.transform(("hello",)); }, "TextFeatures::transform read");
+
+        # VarianceThreshold
+        ML::VarianceThreshold vt({"threshold": 0.0});
+        vt.fitMatrix(mdata);
+        shareObj(vt);
+        assertSharedRefused(vt, sub (auto o) { o.fitMatrix(mdata); }, "VarianceThreshold::fitMatrix");
+        assertSharedRefused(vt, sub (auto o) { o.fitTransformMatrix(mdata); }, "VarianceThreshold::fitTransformMatrix");
+        assertAllowedRestricted(vt, sub (auto o) { o.transformMatrix(mdata); }, "VarianceThreshold::transformMatrix read");
+    }
+
+    linearModelsTest() {
+        list<hash<auto>> hreg = ({"x": 1.0, "y": 2.0}, {"x": 2.0, "y": 4.0}, {"x": 3.0, "y": 6.0}, {"x": 4.0, "y": 8.0});
+        list<list<float>> X = ((1.0,), (2.0,), (3.0,), (4.0,));
+        list<float> y_reg = (2.0, 4.0, 6.0, 8.0);
+        list<float> y_cls = (0.0, 0.0, 1.0, 1.0);
+        list<hash<auto>> hcls = ({"x": 1.0, "y": 0.0}, {"x": 2.0, "y": 0.0}, {"x": 3.0, "y": 1.0}, {"x": 4.0, "y": 1.0});
+        ML::SparseMatrix sm(X);
+
+        # LinearRegression
+        ML::LinearRegression lr();
+        lr.fitMatrix(X, y_reg);
+        shareObj(lr);
+        assertSharedRefused(lr, sub (auto o) { o.fit(hreg, "y"); }, "LinearRegression::fit");
+        assertSharedRefused(lr, sub (auto o) { o.fitMatrix(X, y_reg); }, "LinearRegression::fitMatrix");
+        assertSharedRefused(lr, sub (auto o) { o.fitMatrixSparse(sm, y_reg); }, "LinearRegression::fitMatrixSparse");
+        assertSharedRefused(lr, sub (auto o) { o.update(hreg, 0.01); }, "LinearRegression::update");
+        assertSharedRefused(lr, sub (auto o) { o.updateMatrix(X, y_reg, 0.01); }, "LinearRegression::updateMatrix");
+        assertAllowedRestricted(lr, sub (auto o) { o.predictMatrix(((5.0,),)); }, "LinearRegression::predictMatrix read");
+
+        # Ridge
+        ML::Ridge ridge({"alpha": 0.1});
+        ridge.fitMatrix(X, y_reg);
+        shareObj(ridge);
+        assertSharedRefused(ridge, sub (auto o) { o.fit(hreg, "y"); }, "Ridge::fit");
+        assertSharedRefused(ridge, sub (auto o) { o.fitMatrix(X, y_reg); }, "Ridge::fitMatrix");
+        assertSharedRefused(ridge, sub (auto o) { o.fitMatrixSparse(sm, y_reg); }, "Ridge::fitMatrixSparse");
+        assertSharedRefused(ridge, sub (auto o) { o.update(hreg, 0.01); }, "Ridge::update");
+        assertSharedRefused(ridge, sub (auto o) { o.updateMatrix(X, y_reg, 0.01); }, "Ridge::updateMatrix");
+        assertAllowedRestricted(ridge, sub (auto o) { o.predictMatrix(((5.0,),)); }, "Ridge::predictMatrix read");
+
+        # Lasso
+        ML::Lasso lasso({"alpha": 0.1});
+        lasso.fitMatrix(X, y_reg);
+        shareObj(lasso);
+        assertSharedRefused(lasso, sub (auto o) { o.fit(hreg, "y"); }, "Lasso::fit");
+        assertSharedRefused(lasso, sub (auto o) { o.fitMatrix(X, y_reg); }, "Lasso::fitMatrix");
+        assertSharedRefused(lasso, sub (auto o) { o.fitMatrixSparse(sm, y_reg); }, "Lasso::fitMatrixSparse");
+        assertAllowedRestricted(lasso, sub (auto o) { o.predictMatrix(((5.0,),)); }, "Lasso::predictMatrix read");
+
+        # ElasticNet
+        ML::ElasticNet en({"alpha": 0.1, "l1_ratio": 0.5});
+        en.fitMatrix(X, y_reg);
+        shareObj(en);
+        assertSharedRefused(en, sub (auto o) { o.fit(hreg, "y"); }, "ElasticNet::fit");
+        assertSharedRefused(en, sub (auto o) { o.fitMatrix(X, y_reg); }, "ElasticNet::fitMatrix");
+        assertSharedRefused(en, sub (auto o) { o.fitMatrixSparse(sm, y_reg); }, "ElasticNet::fitMatrixSparse");
+        assertAllowedRestricted(en, sub (auto o) { o.predictMatrix(((5.0,),)); }, "ElasticNet::predictMatrix read");
+
+        # LogisticRegression
+        ML::LogisticRegression logreg();
+        logreg.fitMatrix(X, y_cls);
+        shareObj(logreg);
+        assertSharedRefused(logreg, sub (auto o) { o.fit(hcls, "y"); }, "LogisticRegression::fit");
+        assertSharedRefused(logreg, sub (auto o) { o.fitMatrix(X, y_cls); }, "LogisticRegression::fitMatrix");
+        assertSharedRefused(logreg, sub (auto o) { o.fitMatrixSparse(sm, y_cls); }, "LogisticRegression::fitMatrixSparse");
+        assertSharedRefused(logreg, sub (auto o) { o.update(hcls, 0.01); }, "LogisticRegression::update");
+        assertSharedRefused(logreg, sub (auto o) { o.updateMatrix(X, y_cls, 0.01); }, "LogisticRegression::updateMatrix");
+        assertAllowedRestricted(logreg, sub (auto o) { o.predictMatrix(((2.5,),)); }, "LogisticRegression::predictMatrix read");
+    }
+
+    estimatorsTest() {
+        list<hash<auto>> h2d = (
+            {"a": 1.0, "b": 1.0}, {"a": 1.1, "b": 1.2},
+            {"a": 10.0, "b": 10.0}, {"a": 10.2, "b": 10.1},
+        );
+        list<list<float>> m2d = ((1.0, 1.0), (1.1, 1.2), (10.0, 10.0), (10.2, 10.1));
+        list<hash<auto>> hcls = (
+            {"a": 1.0, "b": 1.0, "y": 0.0}, {"a": 1.1, "b": 1.2, "y": 0.0},
+            {"a": 10.0, "b": 10.0, "y": 1.0}, {"a": 10.2, "b": 10.1, "y": 1.0},
+        );
+        list<float> y_cls = (0.0, 0.0, 1.0, 1.0);
+
+        # KMeans
+        ML::KMeans km({"k": 2, "seed": 42});
+        km.fitMatrix(m2d);
+        shareObj(km);
+        assertSharedRefused(km, sub (auto o) { o.fit(h2d); }, "KMeans::fit");
+        assertSharedRefused(km, sub (auto o) { o.fitMatrix(m2d); }, "KMeans::fitMatrix");
+        assertSharedRefused(km, sub (auto o) { o.update(h2d); }, "KMeans::update");
+        assertSharedRefused(km, sub (auto o) { o.updateMatrix(m2d); }, "KMeans::updateMatrix");
+        assertAllowedRestricted(km, sub (auto o) { o.predictMatrix(((1.0, 1.0),)); }, "KMeans::predictMatrix read");
+
+        # GMM
+        ML::GMM gmm({"n_components": 2, "seed": 42});
+        gmm.fitMatrix(m2d);
+        shareObj(gmm);
+        assertSharedRefused(gmm, sub (auto o) { o.fit(h2d); }, "GMM::fit");
+        assertSharedRefused(gmm, sub (auto o) { o.fitMatrix(m2d); }, "GMM::fitMatrix");
+        assertSharedRefused(gmm, sub (auto o) { o.update(h2d); }, "GMM::update");
+        assertSharedRefused(gmm, sub (auto o) { o.updateMatrix(m2d); }, "GMM::updateMatrix");
+        assertAllowedRestricted(gmm, sub (auto o) { o.predictMatrix(((1.0, 1.0),)); }, "GMM::predictMatrix read");
+
+        # IsolationForest
+        ML::IsolationForest iso({"n_trees": 5, "seed": 42});
+        iso.fitMatrix(m2d);
+        shareObj(iso);
+        assertSharedRefused(iso, sub (auto o) { o.fit(h2d); }, "IsolationForest::fit");
+        assertSharedRefused(iso, sub (auto o) { o.fitMatrix(m2d); }, "IsolationForest::fitMatrix");
+        assertAllowedRestricted(iso, sub (auto o) { o.scoreMatrix(((1.0, 1.0),)); }, "IsolationForest::scoreMatrix read");
+
+        # LOF
+        ML::LOF lof({"k": 2});
+        lof.fitMatrix(m2d);
+        shareObj(lof);
+        assertSharedRefused(lof, sub (auto o) { o.fit(h2d); }, "LOF::fit");
+        assertSharedRefused(lof, sub (auto o) { o.fitMatrix(m2d); }, "LOF::fitMatrix");
+        assertAllowedRestricted(lof, sub (auto o) { o.scoreMatrix(((1.0, 1.0),)); }, "LOF::scoreMatrix read");
+
+        # DecisionTree
+        ML::DecisionTree dt({"task": "classification", "max_depth": 2, "seed": 42});
+        dt.fitMatrix(m2d, y_cls);
+        shareObj(dt);
+        assertSharedRefused(dt, sub (auto o) { o.fit(hcls, "y"); }, "DecisionTree::fit");
+        assertSharedRefused(dt, sub (auto o) { o.fitMatrix(m2d, y_cls); }, "DecisionTree::fitMatrix");
+        assertAllowedRestricted(dt, sub (auto o) { o.predictClassificationMatrix(((1.0, 1.0),)); }, "DecisionTree::predictClassificationMatrix read");
+
+        # RandomForest
+        ML::RandomForest rf({"task": "classification", "n_trees": 3, "seed": 42});
+        rf.fitMatrix(m2d, y_cls);
+        shareObj(rf);
+        assertSharedRefused(rf, sub (auto o) { o.fit(hcls, "y"); }, "RandomForest::fit");
+        assertSharedRefused(rf, sub (auto o) { o.fitMatrix(m2d, y_cls); }, "RandomForest::fitMatrix");
+        assertAllowedRestricted(rf, sub (auto o) { o.predictClassificationMatrix(((1.0, 1.0),)); }, "RandomForest::predictClassificationMatrix read");
+
+        # GradientBoostedTrees
+        ML::GradientBoostedTrees gbt({"task": "classification", "n_estimators": 3, "seed": 42});
+        gbt.fitMatrix(m2d, y_cls);
+        shareObj(gbt);
+        assertSharedRefused(gbt, sub (auto o) { o.fit(hcls, "y"); }, "GradientBoostedTrees::fit");
+        assertSharedRefused(gbt, sub (auto o) { o.fitMatrix(m2d, y_cls); }, "GradientBoostedTrees::fitMatrix");
+        assertAllowedRestricted(gbt, sub (auto o) { o.predictClassificationMatrix(((1.0, 1.0),)); }, "GradientBoostedTrees::predictClassificationMatrix read");
+
+        # KNN
+        ML::KNN knn({"k": 2, "task": "classification"});
+        knn.fitMatrix(m2d, y_cls);
+        shareObj(knn);
+        assertSharedRefused(knn, sub (auto o) { o.fit(hcls, "y"); }, "KNN::fit");
+        assertSharedRefused(knn, sub (auto o) { o.fitMatrix(m2d, y_cls); }, "KNN::fitMatrix");
+        assertAllowedRestricted(knn, sub (auto o) { o.predictClassificationMatrix(((1.0, 1.0),)); }, "KNN::predictClassificationMatrix read");
+
+        # NaiveBayes
+        ML::NaiveBayes nb();
+        nb.fitMatrix(m2d, y_cls);
+        shareObj(nb);
+        assertSharedRefused(nb, sub (auto o) { o.fit(hcls, "y"); }, "NaiveBayes::fit");
+        assertSharedRefused(nb, sub (auto o) { o.fitMatrix(m2d, y_cls); }, "NaiveBayes::fitMatrix");
+        assertSharedRefused(nb, sub (auto o) { o.updateMatrix(m2d, y_cls); }, "NaiveBayes::updateMatrix");
+        assertAllowedRestricted(nb, sub (auto o) { o.predictMatrix(((1.0, 1.0),)); }, "NaiveBayes::predictMatrix read");
+
+        # SVM
+        ML::SVM svm({"max_iterations": 20});
+        svm.fitMatrix(m2d, y_cls);
+        shareObj(svm);
+        assertSharedRefused(svm, sub (auto o) { o.fit(hcls, "y"); }, "SVM::fit");
+        assertSharedRefused(svm, sub (auto o) { o.fitMatrix(m2d, y_cls); }, "SVM::fitMatrix");
+        assertAllowedRestricted(svm, sub (auto o) { o.predictMatrix(((1.0, 1.0),)); }, "SVM::predictMatrix read");
+
+        # HoltWinters
+        ML::HoltWinters hw({"period": 2});
+        hw.fit((1.0, 2.0, 1.5, 2.5, 2.0, 3.0));
+        shareObj(hw);
+        assertSharedRefused(hw, sub (auto o) { o.fit((1.0, 2.0, 1.5, 2.5)); }, "HoltWinters::fit");
+        assertSharedRefused(hw, sub (auto o) { o.update(3.5); }, "HoltWinters::update");
+        assertAllowedRestricted(hw, sub (auto o) { o.forecast(2); }, "HoltWinters::forecast read");
+    }
+
+    pipelineTest() {
+        ML::MLPipeline pipe();
+        pipe.addStandardScaler("scale", new ML::StandardScaler());
+        pipe.fitMatrix(((1.0, 2.0), (3.0, 4.0), (5.0, 6.0)));
+        shareObj(pipe);
+        assertSharedRefused(pipe, sub (auto o) { o.addStandardScaler("s2", new ML::StandardScaler()); }, "MLPipeline::addStandardScaler");
+        assertSharedRefused(pipe, sub (auto o) { o.addMinMaxScaler("mm", new ML::MinMaxScaler()); }, "MLPipeline::addMinMaxScaler");
+        assertSharedRefused(pipe, sub (auto o) { o.addImputer("imp", new ML::Imputer({"strategy": "mean"})); }, "MLPipeline::addImputer");
+        assertSharedRefused(pipe, sub (auto o) { o.addPCA("pca", new ML::PCA({"n_components": 1})); }, "MLPipeline::addPCA");
+        assertSharedRefused(pipe, sub (auto o) { o.addLinearRegression("lr", new ML::LinearRegression()); }, "MLPipeline::addLinearRegression");
+        assertSharedRefused(pipe, sub (auto o) { o.addKMeans("km", new ML::KMeans({"k": 2})); }, "MLPipeline::addKMeans");
+        assertSharedRefused(pipe, sub (auto o) { o.addIsolationForest("iso", new ML::IsolationForest()); }, "MLPipeline::addIsolationForest");
+        assertSharedRefused(pipe, sub (auto o) { o.addLOF("lof", new ML::LOF({"k": 2})); }, "MLPipeline::addLOF");
+        assertSharedRefused(pipe, sub (auto o) { o.addGMM("gmm", new ML::GMM({"n_components": 2})); }, "MLPipeline::addGMM");
+        assertSharedRefused(pipe, sub (auto o) { o.addLogisticRegression("logreg", new ML::LogisticRegression()); }, "MLPipeline::addLogisticRegression");
+        assertSharedRefused(pipe, sub (auto o) { o.addKNNClassification("knn", new ML::KNN({"k": 2, "task": "classification"})); }, "MLPipeline::addKNNClassification");
+        assertSharedRefused(pipe, sub (auto o) { o.fitMatrix(((1.0, 2.0), (3.0, 4.0))); }, "MLPipeline::fitMatrix");
+        assertSharedRefused(pipe, sub (auto o) { o.fitMatrixWithTarget(((1.0, 2.0), (3.0, 4.0)), (1.0, 2.0)); }, "MLPipeline::fitMatrixWithTarget");
+        assertEq(1, pipe.getNumSteps(), "MLPipeline step count unchanged");
+        assertAllowedRestricted(pipe, sub (auto o) { o.transformMatrix(((2.0, 3.0),)); }, "MLPipeline::transformMatrix read");
+        assertAllowedTrusted(pipe, sub (auto o) { o.addMinMaxScaler("mm_trusted", new ML::MinMaxScaler()); }, "MLPipeline::addMinMaxScaler trusted");
+        assertEq(2, pipe.getNumSteps());
+
+        # A non-shared pipeline containing a shared step must also refuse fitMatrix from restricted callers
+        ML::StandardScaler shared_step();
+        shared_step.fitMatrix(((1.0, 2.0), (3.0, 4.0)));
+        list<float> step_mean = shared_step.getMean();
+        shareObj(shared_step);
+        ML::MLPipeline own_pipe();
+        own_pipe.addStandardScaler("shared_scale", shared_step);
+        assertSharedRefused(own_pipe, sub (auto o) { o.fitMatrix(((100.0, 200.0), (300.0, 400.0))); },
+            "MLPipeline::fitMatrix with shared step");
+        assertEq(step_mean, shared_step.getMean(), "shared step unchanged after refused pipeline fitMatrix");
+    }
+
+    onnxTest() {
+        if (!ML::ml_get_capabilities().has_onnx) {
+            testSkip("ONNX Runtime not available");
+            return;
+        }
+        binary model_bytes = identityModel();
+
+        # OnnxRunOptions
+        ML::OnnxRunOptions ro();
+        shareObj(ro);
+        assertSharedRefused(ro, sub (auto o) { o.setTerminate(); }, "OnnxRunOptions::setTerminate");
+        assertSharedRefused(ro, sub (auto o) { o.unsetTerminate(); }, "OnnxRunOptions::unsetTerminate");
+        assertAllowedRestricted(ro, sub (auto o) { o.getInfo(); }, "OnnxRunOptions::getInfo read");
+        assertAllowedTrusted(ro, sub (auto o) { o.setTerminate(); o.unsetTerminate(); }, "OnnxRunOptions trusted");
+
+        # OnnxModel
+        ML::OnnxModel model(model_bytes, <ML::OnnxSessionConfig>{"providers": ()});
+        shareObj(model);
+        assertSharedRefused(model, sub (auto o) { o.endProfiling(); }, "OnnxModel::endProfiling");
+        assertSharedRefused(model, sub (auto o) { o.resetInferenceStats(); }, "OnnxModel::resetInferenceStats");
+        assertAllowedRestricted(model, sub (auto o) { o.run({"a_in": ((1.0,),), "b_in": ((2.0,),)}); }, "OnnxModel::run read");
+        assertAllowedTrusted(model, sub (auto o) { o.resetInferenceStats(); }, "OnnxModel::resetInferenceStats trusted");
+
+        # OnnxIoBinding (shared binding)
+        ML::OnnxIoBinding binding = model.createBinding();
+        binding.bindInputs({"a_in": ((1.0,),), "b_in": ((2.0,),)});
+        binding.bindOutputs();
+        shareObj(binding);
+        ML::Tensor out_t(data: ((0.0,),), dtype: "float32");
+        assertSharedRefused(binding, sub (auto o) { o.bindInput("a_in", ((5.0,),)); }, "OnnxIoBinding::bindInput");
+        assertSharedRefused(binding, sub (auto o) { o.bindInputs({"a_in": ((5.0,),), "b_in": ((6.0,),)}); }, "OnnxIoBinding::bindInputs");
+        assertSharedRefused(binding, sub (auto o) { o.bindOutput("a_out"); }, "OnnxIoBinding::bindOutput");
+        assertSharedRefused(binding, sub (auto o) { o.bindOutputs(); }, "OnnxIoBinding::bindOutputs");
+        # bindOutputDevice/bindOutputsDevice carry dom=UNCONTROLLED_API, so restricting sandboxes refuse them
+        # at the domain gate before reaching the method body (defense-in-depth with qore_check_shared_object_change)
+        assertEq("INVALID-FUNCTION-ACCESS", restricted.callFunction("try_call", sub (auto o) { o.bindOutputDevice("a_out"); }, binding),
+            "OnnxIoBinding::bindOutputDevice refused by restricting sandbox");
+        assertEq("INVALID-FUNCTION-ACCESS", restricted.callFunction("try_call", sub (auto o) { o.bindOutputsDevice(); }, binding),
+            "OnnxIoBinding::bindOutputsDevice refused by restricting sandbox");
+        assertSharedRefused(binding, sub (auto o) { o.bindOutputTensor("a_out", out_t); }, "OnnxIoBinding::bindOutputTensor");
+        assertSharedRefused(binding, sub (auto o) { o.clearInputs(); }, "OnnxIoBinding::clearInputs");
+        assertSharedRefused(binding, sub (auto o) { o.clearOutputs(); }, "OnnxIoBinding::clearOutputs");
+        assertAllowedRestricted(binding, sub (auto o) { o.run(); }, "OnnxIoBinding::run read");
+
+        # OnnxIoBinding::bindOutputTensor with non-shared binding + shared Tensor must also refuse
+        ML::OnnxIoBinding own_binding = model.createBinding();
+        ML::Tensor shared_tensor(data: ((0.0,),), dtype: "float32");
+        shareObj(shared_tensor);
+        *string err = restricted.callFunction("try_call2",
+            sub (auto b, auto t) { b.bindOutputTensor("a_out", t); }, own_binding, shared_tensor);
+        assertEq("SHARED-OBJECT-ERROR", err, "OnnxIoBinding::bindOutputTensor with shared Tensor must refuse");
+
+        # OnnxSessionPool and OnnxSessionLease
+        ML::OnnxSessionPool pool(model_bytes, <ML::OnnxSessionConfig>{"providers": ()});
+        shareObj(pool);
+        assertSharedRefused(pool, sub (auto o) { o.resetPoolStats(); }, "OnnxSessionPool::resetPoolStats");
+        assertAllowedRestricted(pool, sub (auto o) { o.run({"a_in": ((1.0,),), "b_in": ((2.0,),)}); }, "OnnxSessionPool::run read");
+        assertAllowedTrusted(pool, sub (auto o) { o.resetPoolStats(); }, "OnnxSessionPool::resetPoolStats trusted");
+
+        ML::OnnxSessionLease lease = pool.acquireSession();
+        shareObj(lease);
+        assertSharedRefused(lease, sub (auto o) { o.release(); }, "OnnxSessionLease::release");
+        assertTrue(lease.isHeld(), "OnnxSessionLease still held after refused release");
+        lease.release();
+        assertFalse(lease.isHeld());
+    }
+
+    private binary identityModel() {
+        hash<auto> model_hash = QoreOnnxExport::OnnxGraphBuilder::buildModel("qore_shared_obj_test",
+            (QoreOnnxExport::OnnxGraphBuilder::makeNode("Identity", ("a_in",), ("a_out",)),
+             QoreOnnxExport::OnnxGraphBuilder::makeNode("Identity", ("b_in",), ("b_out",))),
+            (QoreOnnxExport::OnnxGraphBuilder::makeInput("a_in", 1),
+             QoreOnnxExport::OnnxGraphBuilder::makeInput("b_in", 1)),
+            (QoreOnnxExport::OnnxGraphBuilder::makeOutput("a_out", 1),
+             QoreOnnxExport::OnnxGraphBuilder::makeOutput("b_out", 1)), (),
+            ({"domain": "", "version": 13},), "qore-ml-test");
+        model_hash.ir_version = 8;
+        return QoreOnnxExport::OnnxGraphBuilder::serialize(model_hash);
+    }
+}

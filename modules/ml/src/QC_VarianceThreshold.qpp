@@ -59,6 +59,9 @@ VarianceThreshold::copy() {
 /** @param matrix list of row lists
 */
 nothing VarianceThreshold::fitMatrix(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit VarianceThreshold", xsink)) {
+        return QoreValue();
+    }
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) { return QoreValue(); }
     vt->fit(X, xsink);
@@ -89,6 +92,9 @@ list<auto> VarianceThreshold::transformMatrix(list<list<float>> matrix) {
     @return list of row lists with low-variance features removed
 */
 list<auto> VarianceThreshold::fitTransformMatrix(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit VarianceThreshold", xsink)) {
+        return QoreValue();
+    }
     MatrixXd X = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) { return QoreValue(); }
     MatrixXd result = vt->fitTransform(X, xsink);

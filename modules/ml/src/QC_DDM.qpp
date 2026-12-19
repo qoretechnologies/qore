@@ -140,6 +140,9 @@ DDM::copy() {
     @return True if concept drift was detected after adding this value
 */
 bool DDM::add(float value) {
+    if (qore_check_shared_object_change(self, "add an observation to DDM", xsink)) {
+        return false;
+    }
     return ddm->add(value);
 }
 
@@ -176,5 +179,8 @@ int DDM::getTotal() [flags=CONSTANT] {
     after retraining a model to start monitoring the new model's performance.
 */
 nothing DDM::reset() {
+    if (qore_check_shared_object_change(self, "reset DDM", xsink)) {
+        return QoreValue();
+    }
     ddm->reset();
 }

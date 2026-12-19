@@ -83,6 +83,9 @@ ADWIN::copy() {
     @throw ML-ADWIN-ERROR the value is not a finite number; the window is unchanged
 */
 bool ADWIN::add(float value) {
+    if (qore_check_shared_object_change(self, "add an observation to ADWIN", xsink)) {
+        return false;
+    }
     // an observation that is not a finite number would make the sums of the window not a number (qore#7852)
     if (!std::isfinite(value)) {
         xsink->raiseException("ML-ADWIN-ERROR", "an observation must be a finite number; got %g", value);
@@ -124,5 +127,8 @@ int ADWIN::getTotal() [flags=CONSTANT] {
     to start monitoring the new model's performance.
 */
 nothing ADWIN::reset() {
+    if (qore_check_shared_object_change(self, "reset ADWIN", xsink)) {
+        return QoreValue();
+    }
     adwin->reset();
 }

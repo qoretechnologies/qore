@@ -94,6 +94,9 @@ MinMaxScaler::copy() {
     @throw ML-DATA-ERROR data format errors
 */
 nothing MinMaxScaler::fit(list<hash<auto>> data) {
+    if (qore_check_shared_object_change(self, "fit MinMaxScaler", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::string> field_names;
     MatrixXd matrix = qoreListOfHashesToMatrix(data, field_names, xsink);
     if (*xsink) {
@@ -110,6 +113,9 @@ nothing MinMaxScaler::fit(list<hash<auto>> data) {
     @throw ML-DATA-ERROR data format errors
 */
 nothing MinMaxScaler::fitMatrix(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit MinMaxScaler", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();
@@ -270,6 +276,9 @@ list<list<float>> MinMaxScaler::inverseTransformMatrix(list<list<float>> matrix)
     @throw ML-DATA-ERROR data format errors
 */
 list<hash<auto>> MinMaxScaler::fitTransform(list<auto> data) {
+    if (qore_check_shared_object_change(self, "fit MinMaxScaler", xsink)) {
+        return QoreValue();
+    }
     std::vector<std::string> field_names;
     MatrixXd matrix = qoreListOfHashesToMatrix(data, field_names, xsink);
     if (*xsink) {
@@ -299,6 +308,9 @@ list<hash<auto>> MinMaxScaler::fitTransform(list<auto> data) {
     @throw ML-DATA-ERROR data format errors
 */
 list<list<float>> MinMaxScaler::fitTransformMatrix(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit MinMaxScaler", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();
@@ -340,6 +352,9 @@ DataFrame::DataFrame scaled({
     @throw ML-DATA-ERROR data format errors
 */
 list<auto> MinMaxScaler::fitTransformMatrixColumns(list<list<float>> matrix) {
+    if (qore_check_shared_object_change(self, "fit MinMaxScaler", xsink)) {
+        return QoreValue();
+    }
     MatrixXd mat = qoreListOfListsToMatrix(matrix, xsink);
     if (*xsink) {
         return QoreValue();
