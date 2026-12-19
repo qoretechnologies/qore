@@ -34,6 +34,9 @@ class CapabilityReliefImpl {
         static code cap_stored = SandboxManager::createSystemPolicyCall(\CapabilityReliefImpl::run_stored(),
             DOM_UNCONTROLLED_API);
 
+        static code cap_thread = SandboxManager::createSystemPolicyCall(\CapabilityReliefImpl::probe_thread(),
+            DOM_UNCONTROLLED_API);
+
         #! a callback that the caller registered earlier (as an event handler is)
         static *code stored_cb;
     }
@@ -50,6 +53,20 @@ class CapabilityReliefImpl {
         return o.value();
     }
 
+    #! the operation in a thread that the capability's code starts: the thread is no code of the capability
+    static auto probe_thread() {
+        Queue q();
+        background (sub () {
+            try {
+                q.push(probe());
+            } catch (hash<ExceptionInfo> ex) {
+                q.push(ex.err);
+            }
+        })();
+        return q.get();
+    }
+
+    static auto call_thread() { code c = cap_thread; return c(); }
     static auto call_fixed() { code c = cap_fixed; return c(); }
     static auto call_fixed_ua() { code c = cap_fixed_ua; return c(); }
     static auto call_plain() { code c = cap_plain; return c(); }
@@ -103,3 +120,5 @@ public object sub capability_relief_getobj() { return new CapabilityReliefImpl()
 public sub capability_relief_store(code cb) { CapabilityReliefImpl::store(cb); }
 #! runs the registered callback inside a capability that declares the uncontrolled-API domain
 public auto sub capability_relief_run_stored() { return CapabilityReliefImpl::call_stored(); }
+#! the operation in a thread that a capability's code starts
+public auto sub capability_relief_thread() { return CapabilityReliefImpl::call_thread(); }

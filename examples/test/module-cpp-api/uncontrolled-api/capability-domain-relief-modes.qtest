@@ -55,7 +55,7 @@ public class CapabilityDomainReliefModesTest inherits QUnit::Test {
     private checkModes(string dir, string what) {
         foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
             hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(command(dir, mode));
-            assertRegex("Ran 5 test cases, 5 succeeded", r.stdout, sprintf("%s: %s (stderr: %s)", what, mode,
+            assertRegex("Ran 7 test cases, 7 succeeded", r.stdout, sprintf("%s: %s (stderr: %s)", what, mode,
                 r.stderr));
             assertEq("", r.stderr, sprintf("%s: %s: stderr", what, mode));
         }

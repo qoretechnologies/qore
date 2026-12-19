@@ -66,6 +66,7 @@ auto sub st_libref() {
         return capability_relief_run_stored();
     });
 }
+auto sub thread_probe() { return run(\\capability_relief_thread()); }
 auto sub cb_in_cap() {
     return run(sub () { return capability_relief_callback(sub () { return create_object(\"UncontrolledProbe::Probe\").value(); }); });
 }
@@ -78,6 +79,8 @@ auto sub cb_in_cap() {
         addTestCase("invalid declarations", \declarationTest());
         addTestCase("caller supplied code gets no relief", \callbackTest());
         addTestCase("unrestricted caller", \unrestrictedTest());
+        addTestCase("thread of the capability", \threadTest());
+        addTestCase("creation checks", \creationTest());
         set_return_value(main());
     }
 
@@ -155,5 +158,35 @@ auto sub cb_in_cap() {
         assertEq(42, p.callFunction("direct"), "unrestricted caller: direct");
         assertEq(42, p.callFunction("ua"), "unrestricted caller: capability");
         assertEq(42, p.callFunction("fixed"), "unrestricted caller: fixed call in a capability");
+    }
+
+    threadTest() {
+        # a thread that the capability's code starts is no code of the capability: it gets no relief
+        Program p = getCaller();
+        assertEq("CREATE-OBJECT-ERROR", p.callFunction("thread_probe"), "a thread started in a capability gets no relief");
+        assertEq(42, p.callFunction("ua"), "the capability itself is relieved afterwards");
+    }
+
+    creationTest() {
+        # a capability over a callback of another Program is refused
+        Program other(PO_NEW_STYLE);
+        other.parse("code sub mk() { return int sub () { return 1; }; }", "other");
+        code ocb = other.callFunction("mk");
+        assertThrows("SANDBOX-CAPABILITY-ERROR", \SandboxManager::createSystemPolicyCall(),
+            (ocb, DOM_UNCONTROLLED_API));
+        # a creator that is restricted from a domain that the capability declares is refused
+        Program r(PO_NEW_STYLE | PO_NO_FILESYSTEM);
+        r.parse("code sub mk() { return SandboxManager::createSystemPolicyCall(\\f(), DOM_FILESYSTEM); }
+int sub f() { return 1; }", "restricted-creator");
+        assertThrows("SANDBOX-CAPABILITY-ERROR", sub () { r.callFunction("mk"); });
+        # a creator restricted from uncontrolled APIs cannot name the method at all (the check at creation is the second line)
+        SandboxManager sm();
+        sm.setUncontrolledApiPolicy(True);
+        Program p(PO_NEW_STYLE | PO_NO_UNCONTROLLED_APIS);
+        p.setSandboxManager(sm);
+        assertThrows("PARSE-EXCEPTION", sub () {
+            p.parse("code sub mk() { return SandboxManager::createSystemPolicyCall(\\g(), DOM_UNCONTROLLED_API); }
+int sub g() { return 1; }", "sandboxed-creator");
+        });
     }
 }

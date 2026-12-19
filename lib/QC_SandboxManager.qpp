@@ -2693,8 +2693,10 @@ static code SandboxManager::createSystemPolicyCall(code call) [dom=UNCONTROLLED_
 
 //! Creates a system-policy capability that also relieves its own Program's code of domains of the caller's restrictions
 /** As createSystemPolicyCall(code), and the code of the %Program that creates the capability, while it runs directly in
-    the capability, is relieved of the declared domains: a domain that the caller's sandbox or inherited parse options
-    refuse is not refused to that code (qore#8624).  A fixed operation of trusted code, such as a parser of untrusted
+    the capability, is relieved of the declared domains (qore#8624): the uncontrolled-API restriction
+    (\c PO_NO_UNCONTROLLED_APIS) and the restriction classes of uncontrolled APIs that the code takes from its caller
+    are not applied to it, as declared.  It does not lift \c PO_NO_FILESYSTEM or \c PO_NO_NETWORK for the ordinary
+    builtins of that code, nor the policy of a sandbox manager that governs the call.  A fixed operation of trusted code, such as a parser of untrusted
     bytes that uses a class of a module that needs uncontrolled APIs, can then be offered to restricted code.
 
     The relief is declared by the site; nothing is implied:
@@ -2703,10 +2705,13 @@ static code SandboxManager::createSystemPolicyCall(code call) [dom=UNCONTROLLED_
       starts, or to other code
     - the creating code must not be restricted (as for createSystemPolicyCall(code)), @p call must be a plain callback
       of the creating %Program, and that %Program must itself be allowed every declared domain
+    - the options of the creating %Program are read at each call: a restriction that is put on it after it created
+      the capability (Program::setParseOptions()) is not relieved
 
     @param call a plain callback of the creating %Program; see createSystemPolicyCall(code)
-    @param domains the domains to relieve, a combination of \c Qore::DOM_FILESYSTEM,
-    \c Qore::DOM_NETWORK and \c Qore::DOM_EXTERNAL_PROCESS; any other value, or 0, is an error
+    @param domains the domains to relieve, a combination of \c Qore::DOM_UNCONTROLLED_API,
+    \c Qore::DOM_FILESYSTEM, \c Qore::DOM_NETWORK and \c Qore::DOM_EXTERNAL_PROCESS; any other value, or 0, is an
+    error
 
     @return a capability for the fixed callback
 

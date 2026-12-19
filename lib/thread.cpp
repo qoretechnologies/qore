@@ -13979,7 +13979,11 @@ int64 qore_capability_relief(const QoreProgram* code_pgm) {
             || (td->runtime_po_state.override_mask && td->runtime_po_state.override_pgm != code_pgm)) {
         return 0;
     }
-    return cr.classes;
+    // the creating Program's own options as they are now, not as they were when it created the capability: the options
+    // of a Program can be restricted after its commit (QoreProgram::setParseOptions(), which C++ code can call for a
+    // module's Program), and a class that the Program is restricted from is not relieved for its code (fail closed;
+    // the check at creation refuses a capability that declares such a class)
+    return cr.classes & ~qore_program_private::getParseOptions(*cr.pgm).getLo();
 }
 
 void QoreCapabilityReliefHelper::init(const QoreProgram* pgm, int64 classes, ExceptionSink* xsink) {

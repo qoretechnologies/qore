@@ -565,9 +565,12 @@ code read_sheet = SandboxManager::createSystemPolicyCall(\read_sheet(), DOM_UNCO
       runs in the capability, so a capability must never run a callable, an object or a name that its caller could
       have chosen, even one of the library's own code that an entry point handed out or stored for the caller (for
       example a callback that the caller registered earlier, or a function named by a string argument)
-    - is declared per capability and cannot be widened later: the callback must be a function, static method or closure
-      of the creating Program (not a bound callback or another capability), and the creating Program must itself be
-      allowed every declared domain
+    - is declared per capability and cannot be widened later: the callback must be a plain callback of the creating
+      Program, that is, code of that Program (a function, static method or closure, or a call reference to a method of
+      one of its objects), not a bound callback, another capability or code of another Program; and the creating
+      Program must itself be allowed every declared domain
+    - reads the options of the creating Program at each call: a restriction that is put on it after it created the
+      capability (Program::setParseOptions()) is not relieved
     - lifts only the restriction that module code takes from its caller; it grants no real domain. The file-system and
       network policies of the library's own Program and of the sandbox that governs the call still apply, and the domains
       that a restricted creator locked are never relieved
