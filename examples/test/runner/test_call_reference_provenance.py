@@ -66,7 +66,7 @@ TARGET = r"(?:%s)\w*\([^;()]*\)" % "|".join(METHODS)
 #! the return of the record of a lent Program call around the call (qore#8690), with the helper's own arguments, whose
 #! lambda only returns a delegated call
 LENT_DISPATCH = re.compile(r"\breturn\s+qore_call_reference_lent_dispatch\(\s*carried_lent,\s*lent_program,\s*pgm,"
-    r"\s*xsink,\s*\[[^\]]*\]\(\)\s*\{\s*return\s+(%s)\s*;\s*\}\s*\)\s*;" % TARGET)
+    r"\s*xsink,\s*\[[\w\s,&*]*\]\(\)\s*\{\s*return\s+(%s)\s*;\s*\}\s*\)\s*;" % TARGET)
 
 
 def body_at(text, open_brace):
@@ -213,9 +213,9 @@ class CallReferenceProvenanceTest(unittest.TestCase):
         helper gets its own arguments"""
         helper = "{ QoreSandboxProvenanceHelper provenance(this); return run(); }"
 
-        def lent(lambda_body, args="carried_lent, lent_program, pgm, xsink"):
-            return "{ return qore_call_reference_lent_dispatch(%s, [this, args, xsink]() {\n        %s\n    });\n}" \
-                % (args, lambda_body)
+        def lent(lambda_body, args="carried_lent, lent_program, pgm, xsink", captures="this, args, xsink"):
+            return "{ return qore_call_reference_lent_dispatch(%s, [%s]() {\n        %s\n    });\n}" \
+                % (args, captures, lambda_body)
 
         impls = {
             # as in lib/CallReferenceNode.cpp
@@ -243,12 +243,16 @@ class CallReferenceProvenanceTest(unittest.TestCase):
             "H::dispatchValueImpl": helper,
             # a lambda that runs code itself
             "I::dispatchValueLent": lent("return pgm->run(args);"),
+            # an init-capture that runs code
+            "J::dispatchValueLent": lent("return dispatchValueImpl(args, xsink);",
+                captures="this, x = pgm->run(args), args, xsink"),
+            "J::dispatchValueImpl": helper,
         }
         self.assertEqual(["C::dispatchValueImpl"], delegates("C", impls["C::dispatchValueLent"]))
         self.assertTrue(covered("C::dispatchValueLent", impls))
         self.assertTrue(covered("C::dispatchNamedLent", impls))
         self.assertFalse(covered("D::dispatchValueLent", impls))
-        for name in ("E", "F", "G", "H", "I"):
+        for name in ("E", "F", "G", "H", "I", "J"):
             self.assertIsNone(delegates(name, impls[name + "::dispatchValueLent"]), name)
             self.assertFalse(covered(name + "::dispatchValueLent", impls), name)
 

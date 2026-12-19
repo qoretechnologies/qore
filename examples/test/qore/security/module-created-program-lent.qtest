@@ -1,7 +1,7 @@
 #!/usr/bin/env qore
 # -*- mode: qore; indent-tabs-mode: nil -*-
 # Copyright (C) 2026 Qore Technologies, s.r.o.
-# test-exec-mode: children - all checks run in workers with explicit execution modes
+# test-exec-mode: children - all checks run in worker processes, each in the default or an explicit execution mode
 # test-platform: macos - the sandbox policy and lent Program records that follow the thread across Program switches
 
 %modern
@@ -38,8 +38,9 @@
     enters the code of the module's %Program and calls another %Program: each entry decides a record of its own while
     no record of the borrower is known, and must fail closed.  The code also gets a reference to a function of another
     %Program with Program::getCallReference(), which trusted code calls after the call: the reference carries the
-    record decided then, so it is refused as well, also in a release build, where no assertion checks the decision (for
-    the restricted caller without a sandbox, whose call reached the fast path for trusted code there).
+    record decided then, so it is refused as well; this pins the decision by its output, not only by the debug assertion
+    that the fast path for trusted code would fail (for the restricted caller without a sandbox, whose call reached that
+    path); the failure of the record can be made only with a library that has debugging.
 */
 class ModuleCreatedProgramLentTest inherits QUnit::Test {
     private {
@@ -113,7 +114,7 @@ class ModuleCreatedProgramLentTest inherits QUnit::Test {
     #! enters, whose records are decided without the borrower, and in a reference that this code gets from another
     #! Program, which carries such a record when trusted code calls it later (without the decision of qore#8782, the
     #! fast path for trusted code would decide no record for the restricted caller, which has no sandbox, so the
-    #! reference would answer ALLOWED, also in a release build; for the sandboxed caller the provenance of its sandbox
+    #! reference would answer ALLOWED where no assertion stops it; for the sandboxed caller the provenance of its sandbox
     #! takes the slow path); the host's own calls are not restricted
     private static string failClosedExpected() {
         return "host's own call of the module's Program: ALLOWED ALLOWED\n"
