@@ -1009,10 +1009,9 @@ constexpr uint16_t QORE_AOT_SIG_FLAG_DEPRECATED = 0x0020;
 //! arguments of its own call ($1, $$) outside any operator that sets them - its body, or for a constructor also its
 //! base class constructor arguments - which the parse of its source notes and which keeps it off the fast, inlined,
 //! native and direct call paths (UserVariantBase::readsImplicitArgs(), qore#5805); the reader marks the variant, so
-//! that the variant read takes the call paths of the variant parsed from source (qore#8601).  The format version is
-//! not changed for it: every reader ignores the signature-flag bits that it does not know, so a reader without the
-//! bit reads such an image as before, and an image written without it reads as a variant without the mark, the
-//! behaviour before the bit
+//! that the variant read takes the call paths of the variant parsed from source (qore#8601).  It came with format v58,
+//! the format floor (QORE_AOT_BINARY_MIN_VERSION), so every image that a reader accepts has it where the parse of the
+//! source sets the mark
 constexpr uint16_t QORE_AOT_SIG_FLAG_READS_IMPLICIT_ARGS = 0x0040;
 //! Closure-flags bits of CLOSURE_CREATE records (QORE_AOT_FEAT_CLOSURE_VARARGS_FLAGS; bits 1, 3, and 4 added in v57,
 //! qore#8236; bit 5 added in v58, qore#8613)
