@@ -3419,7 +3419,7 @@ public:
     }
 
     // resolves classes, parses arguments, and attempts to find constructor variant
-    DLLLOCAL int parseInit(BCList* bcl, const char* classname);
+    DLLLOCAL int parseInit(const QoreClass& owner);
 };
 
 typedef std::vector<BCANode*> bcalist_t;

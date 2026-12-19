@@ -8891,7 +8891,7 @@ static bool aotResolveBCAListForSerialization(const QoreClass* qc, const UserCon
         if (!aotBCANeedsParseResolution(bca)) {
             continue;
         }
-        if (bca->parseInit(priv->scl, qc->getName())) {
+        if (bca->parseInit(*qc)) {
             if (error) {
                 *error = "cannot resolve base-constructor arguments for class '";
                 *error += qc->getName();
