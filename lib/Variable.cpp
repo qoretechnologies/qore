@@ -6585,11 +6585,9 @@ int LValueHelper::assignImpl(QoreValue n, const char* desc, bool check_types, As
     // it, and an opaque one keeps the reference
     if constexpr (!WeakOrOpaque) {
         if ((val && val == local_var_lvalue ? qore_weak_shared_local(n) : qore_weak_shared(n))) [[unlikely]] {
-            try {
-                n = qore_weak_share_copy(n, vl.xsink);
-            } catch (std::bad_alloc&) {
-                rethrowKeepingInput(n);
-            }
+            // qore_weak_share_copy() takes ownership of n and releases it if copying throws std::bad_alloc;
+            // rethrowKeepingInput(n) would double-release n (qore#9538)
+            n = qore_weak_share_copy(n, vl.xsink);
         }
     }
 

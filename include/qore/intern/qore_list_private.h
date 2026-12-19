@@ -808,17 +808,32 @@ struct qore_list_private {
 
     //! replaces each list or hash among the entries [\a start, \a end) that a new holder takes as a copy of its own
     //! (qore_weak_shared(), qore#7342) with the copy, before the entries are moved to another list
-    /** The move then stores the entries with pushInternShared(), which cannot fail: the copy that pushIntern() made
-        while the entries were moved could fail with std::bad_alloc after it released the original, which the list
-        still held, and the entries moved before it, which the list held as well, were released again with the new
-        list (qore#8468).  A copy that cannot be made here fails with std::bad_alloc and leaves its entry and those
-        after it unchanged; those before it hold their copies, as a move stores them: the values of the list stay the
-        same, but a weak reference to an original that the list alone held no longer designates it.
+    /** All copies are staged in owned temporary storage before any entry of this list is replaced: if any copy fails
+        with std::bad_alloc, every staged copy is discarded and this list (including every weak reference to its
+        entries) is left completely unchanged (qore#8468, #9538).  Once all copies succeed, committing them and moving
+        the entries with pushInternShared() cannot fail.
     */
     DLLLOCAL void copyWeakSharedEntries(size_t start, size_t end) {
         if (!qore_weak_container_holders.load(std::memory_order_relaxed)) {
             return;
         }
+        struct StagedCopy {
+            size_t index;
+            QoreValue copy;
+        };
+        struct StagedList {
+            std::vector<StagedCopy> items;
+            ~StagedList() {
+                if (!items.empty()) {
+                    ExceptionSink xsink;
+                    for (auto& item : items) {
+                        item.copy.discard(&xsink);
+                    }
+                    assert(!xsink);
+                }
+            }
+        } staged;
+
         for (size_t i = start; i < end; ++i) {
             // only a value that needs a scan can be a container that a weak reference designates, as in
             // qore_store_needs_scan()
@@ -826,19 +841,28 @@ struct qore_list_private {
                 continue;
             }
             QoreValue orig = entry[i];
+            // reserve the staging slot before copying so push_back cannot throw after the copy is created
+            staged.items.reserve(staged.items.size() + 1);
             // the copy is made with a reference of its own to the original, which qore_weak_share_copy() releases
             QoreValue copy = qore_weak_share_copy(orig.refSelf(), nullptr);
+            staged.items.push_back({i, copy});
+        }
+
+        // all copies succeeded: commit atomically (noexcept from here on)
+        ExceptionSink xsink;
+        for (auto& item : staged.items) {
+            QoreValue orig = entry[item.index];
             bool orig_scan = needs_scan(orig);
-            bool copy_scan = needs_scan(copy);
-            entry[i] = copy;
+            bool copy_scan = needs_scan(item.copy);
+            entry[item.index] = item.copy;
             if (orig_scan != copy_scan) {
                 incScanCount(copy_scan ? 1 : -1);
             }
             // the copy holds the values of the original, so releasing the original runs no destructor
-            ExceptionSink xsink;
             orig.discard(&xsink);
             assert(!xsink);
         }
+        staged.items.clear();
     }
 
     //! grows the storage for one more entry, if needed, so that pushIntern() does not grow it; memory that cannot be

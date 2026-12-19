@@ -5,6 +5,7 @@
 
 %modern
 %no-child-restrictions
+%allow-weak-references
 
 %prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
 %requires QUnit
@@ -31,6 +32,8 @@ public class ListLargeIndexOverflowTest inherits QUnit::Test {
         addTestCase("list range remove up to INT64_MAX", \rangeRemoveTest());
         addTestCase("splice at INT64_MAX clamps to list end", \spliceClampTest());
         addTestCase("range remove allocation failure sweep", \allocationFailureSweepTest());
+        addTestCase("dynamic list extension local catch", \dynamicExtensionCatchTest());
+        addTestCase("staged weak copies and growth class sweep", \stagedWeakCopyAndClassSweepTest());
         set_return_value(main());
     }
 
@@ -305,5 +308,203 @@ public class ListLargeIndexOverflowTest inherits QUnit::Test {
         assertGt(0, rev_fn_caught, "reverse(big) sweep hit at least one allocation failure");
         assertEq(10001, big.size(), "reverse(big) source size unchanged");
         assertEq(99, big[10000], "reverse(big) source element unchanged");
+    }
+
+    dynamicExtensionCatchTest() {
+        # Dynamic index extension at MaxListEntries - 1 and above must raise catchable MEMORY-ALLOCATION-ERROR
+        # in all execution modes (including IR and tiered via getLValue sink-aware reserve; qore#9538 B1)
+        foreach int i in ((576460752303423486, 576460752303423487, 1152921504606846974,
+                1152921504606846975, 9223372036854775807)) {
+            list<auto!> l = (7,);
+            *string err;
+            try {
+                l[i] = 4;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("MEMORY-ALLOCATION-ERROR", err, sprintf("dynamic l[%d] = 4 caught locally", i));
+            assertEq((7,), l, sprintf("dynamic l[%d] = 4 leaves list unchanged", i));
+        }
+
+        if (Option::HAVE_LIBRARY_DEBUGGING) {
+            foreach int i in ((10000, 10001)) {
+                list<auto!> l = (7,);
+                *string err;
+                call_function("dbg_fail_allocation", 1, 65536);
+                on_exit {
+                    call_function("dbg_fail_allocation", 0);
+                }
+                try {
+                    l[i] = 4;
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                assertEq("MEMORY-ALLOCATION-ERROR", err, sprintf("dynamic l[%d] = 4 hook caught locally", i));
+                assertEq((7,), l, sprintf("dynamic l[%d] = 4 hook leaves list unchanged", i));
+            }
+        }
+    }
+
+    stagedWeakCopyAndClassSweepTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING) {
+            testSkip("requires debug build for dbg_fail_allocation");
+        }
+
+        # 1. B2: copyWeakSharedEntries stages all copies before mutating any entry, preserving every weak reference
+        #    on allocation failure across remove, extract, and splice in all 4 modes
+        foreach string op in (("remove", "extract", "splice")) {
+            int caught = 0;
+            for (int n = 1; n <= 4; ++n) {
+                list<auto!> a = (1, 2);
+                list<auto!> b = (3, 4);
+                a[10000] = 6;
+                b[10000] = 7;
+                list<auto> src = (remove a, remove b, 5);
+                auto w1;
+                auto w2;
+                w1 := src[0];
+                w2 := src[1];
+                *string err;
+                call_function("dbg_fail_allocation", n, 65536);
+                on_exit {
+                    call_function("dbg_fail_allocation", 0);
+                }
+                try {
+                    if (op == "remove") {
+                        auto r = remove src[0..1];
+                        assertEq(2, r.size(), sprintf("weak %s n=%d success size", op, n));
+                    } else if (op == "extract") {
+                        auto r = extract src, 0, 2;
+                        assertEq(2, r.size(), sprintf("weak %s n=%d success size", op, n));
+                    } else {
+                        splice src, 0, 2, (99,);
+                    }
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                if (exists err) {
+                    ++caught;
+                    assertEq("MEMORY-ALLOCATION-ERROR", err, sprintf("weak %s n=%d err", op, n));
+                    assertEq(3, src.size(), sprintf("weak %s n=%d src size unchanged", op, n));
+                    assertEq(1, w1[0], sprintf("weak %s n=%d w1 preserved", op, n));
+                    assertEq(3, w2[0], sprintf("weak %s n=%d w2 preserved", op, n));
+                }
+            }
+            assertGt(1, caught, sprintf("weak %s hit both first and second copy allocation failures", op));
+        }
+
+        # 2. Class sweep: splice and extract allocation failure caught locally in IR/tiered (and AST/JIT)
+        {
+            list<auto!> l;
+            l[10000] = 55;
+            l[0] = 11;
+            *string err;
+            call_function("dbg_fail_allocation", 1, 65536);
+            on_exit {
+                call_function("dbg_fail_allocation", 0);
+            }
+            try {
+                splice l, 0, 10000;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("MEMORY-ALLOCATION-ERROR", err, "splice allocation failure caught locally");
+            assertEq(10001, l.size(), "splice leaves list size unchanged");
+            assertEq(11, l[0], "splice leaves l[0] unchanged");
+            assertEq(55, l[10000], "splice leaves l[10000] unchanged");
+        }
+        {
+            list<auto!> l;
+            l[10000] = 55;
+            l[0] = 11;
+            *string err;
+            call_function("dbg_fail_allocation", 1, 65536);
+            on_exit {
+                call_function("dbg_fail_allocation", 0);
+            }
+            try {
+                auto r = extract l, 0, 10000;
+                fail(sprintf("extract unexpectedly succeeded with size %d", r.size()));
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("MEMORY-ALLOCATION-ERROR", err, "extract allocation failure caught locally");
+            assertEq(10001, l.size(), "extract leaves list size unchanged");
+            assertEq(11, l[0], "extract leaves l[0] unchanged");
+            assertEq(55, l[10000], "extract leaves l[10000] unchanged");
+        }
+
+        # 3. Class sweep: unshift (insert/insertCanonical) growth failure and weak-copy failure caught locally
+        {
+            list<auto!> big;
+            big[10000] = 88;
+            big[0] = 22;
+            auto wb;
+            wb := big;
+            list<auto!> dst = (1, 2);
+            *string err;
+            call_function("dbg_fail_allocation", 1, 65536);
+            on_exit {
+                call_function("dbg_fail_allocation", 0);
+            }
+            try {
+                unshift dst, big;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("MEMORY-ALLOCATION-ERROR", err, "unshift weak-copy failure caught locally");
+            assertEq((1, 2), dst, "unshift weak-copy failure leaves dst unchanged");
+            assertEq(22, wb[0], "unshift weak-copy failure preserves weak ref");
+        }
+        {
+            # Growth of a large list on unshift: allocate until exact capacity, then fail the next realloc (> 32 KiB)
+            list<auto!> l;
+            l[4096] = 99;
+            l[0] = 33;
+            int caught = 0;
+            for (int k = 0; k < 2000; ++k) {
+                *string err;
+                call_function("dbg_fail_allocation", 1, 32768);
+                on_exit {
+                    call_function("dbg_fail_allocation", 0);
+                }
+                int before_sz = l.size();
+                try {
+                    unshift l, k;
+                } catch (hash<ExceptionInfo> ex) {
+                    err = ex.err;
+                }
+                if (exists err) {
+                    ++caught;
+                    assertEq("MEMORY-ALLOCATION-ERROR", err, "unshift growth failure caught locally");
+                    assertEq(before_sz, l.size(), "unshift growth failure leaves size unchanged");
+                    break;
+                }
+            }
+            assertGt(0, caught, "unshift growth hit realloc failure");
+        }
+
+        # 4. Class sweep: setEntry weak-copy failure leaves existing element and list size unchanged
+        {
+            list<auto!> big;
+            big[10000] = 77;
+            big[0] = 44;
+            auto wb;
+            wb := big;
+            list<auto!> dst = ("keep",);
+            *string err;
+            call_function("dbg_fail_allocation", 1, 65536);
+            on_exit {
+                call_function("dbg_fail_allocation", 0);
+            }
+            try {
+                dst[0] = big;
+            } catch (hash<ExceptionInfo> ex) {
+                err = ex.err;
+            }
+            assertEq("MEMORY-ALLOCATION-ERROR", err, "setEntry weak-copy failure caught locally");
+            assertEq(("keep",), dst, "setEntry weak-copy failure leaves dst unchanged");
+            assertEq(44, wb[0], "setEntry weak-copy failure preserves weak ref");
+        }
     }
 }

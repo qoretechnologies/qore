@@ -13325,20 +13325,25 @@ static int qore_ir_run_lvalue_path_ternary_round(const QoreIRLValuePathInstructi
         if (path_inst->ternary_op == LVTernaryOp::Splice) {
             if (vt == NT_LIST) {
                 QoreListNode* vl = lvh.getValue().get<QoreListNode>();
-                if (length_val.isNothing() && replacement_val.isNothing()) {
-                    removed_list = vl->splice(offset);
-                } else {
-                    size_t length = static_cast<size_t>(length_val.getAsBigInt());
-                    if (replacement_val.isNothing()) {
-                        removed_list = vl->splice(offset, length);
+                try {
+                    if (length_val.isNothing() && replacement_val.isNothing()) {
+                        removed_list = vl->splice(offset);
                     } else {
-                        QoreListNode* removed;
-                        if (qore_rt_list_replace_with_bind_probe(lvh, *vl, offset, length, replacement_val, false,
-                                removed, xsink)) {
-                            return -1;
+                        size_t length = static_cast<size_t>(length_val.getAsBigInt());
+                        if (replacement_val.isNothing()) {
+                            removed_list = vl->splice(offset, length);
+                        } else {
+                            QoreListNode* removed;
+                            if (qore_rt_list_replace_with_bind_probe(lvh, *vl, offset, length, replacement_val, false,
+                                    removed, xsink)) {
+                                return -1;
+                            }
+                            removed_list = removed;
                         }
-                        removed_list = removed;
                     }
+                } catch (const std::bad_alloc&) {
+                    qore_raise_allocation_failure(xsink, "compiled code");
+                    return -1;
                 }
                 // the elements taken out of a list reached through a weak reference (qore#7373)
                 if (removed_list) {
@@ -13386,20 +13391,25 @@ static int qore_ir_run_lvalue_path_ternary_round(const QoreIRLValuePathInstructi
         } else {
             if (vt == NT_LIST) {
                 QoreListNode* vl = lvh.getValue().get<QoreListNode>();
-                if (length_val.isNothing() && replacement_val.isNothing()) {
-                    res = vl->extract(offset);
-                } else {
-                    size_t length = static_cast<size_t>(length_val.getAsBigInt());
-                    if (replacement_val.isNothing()) {
-                        res = vl->extract(offset, length);
+                try {
+                    if (length_val.isNothing() && replacement_val.isNothing()) {
+                        res = vl->extract(offset);
                     } else {
-                        QoreListNode* extracted;
-                        if (qore_rt_list_replace_with_bind_probe(lvh, *vl, offset, length, replacement_val, true,
-                                extracted, xsink)) {
-                            return -1;
+                        size_t length = static_cast<size_t>(length_val.getAsBigInt());
+                        if (replacement_val.isNothing()) {
+                            res = vl->extract(offset, length);
+                        } else {
+                            QoreListNode* extracted;
+                            if (qore_rt_list_replace_with_bind_probe(lvh, *vl, offset, length, replacement_val, true,
+                                    extracted, xsink)) {
+                                return -1;
+                            }
+                            res = extracted;
                         }
-                        res = extracted;
                     }
+                } catch (const std::bad_alloc&) {
+                    qore_raise_allocation_failure(xsink, "compiled code");
+                    return -1;
                 }
                 // the elements taken out of a list reached through a weak reference (qore#7373)
                 lvh.removedValueThroughWeak(res);
