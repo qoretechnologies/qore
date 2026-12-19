@@ -4,7 +4,10 @@
 %new-style
 %enable-all-warnings
 
+%prepend-module-path "${SCRIPT_DIR}/../../../qlib"
 %requires QUnit
+
+%exec-class ComplexContainerHashdeclCastTest
 
 public namespace complex_container_hashdecl_cast_test;
 
@@ -19,22 +22,28 @@ class ComplexContainerHashdeclCastTest inherits QUnit::Test {
         const TEST_VERSION = "1.0";
     }
 
+    constructor() : QUnit::Test(TEST_NAME, TEST_VERSION, \ARGV) {
+        addTestCase("list cast retypes nested hashdecl values", \testListCastRetypesNestedHashdeclValues());
+        addTestCase("hash cast retypes nested hashdecl values", \testHashCastRetypesNestedHashdeclValues());
+        set_return_value(main());
+    }
+
     testListCastRetypesNestedHashdeclValues() {
-        hash index = ("versions": (("version_id": "v1", "tags": ("stable")),));
+        hash index = ("versions": (("version_id": "v1", "tags": ("stable",)),));
 
         list<hash<VersionInfo>> versions = cast<list<hash<VersionInfo>>>(index.versions);
 
         assertEq(1, versions.size());
         assertEq("v1", versions[0].version_id);
-        assertEq(("stable"), versions[0].tags);
+        assertEq(("stable",), versions[0].tags);
     }
 
     testHashCastRetypesNestedHashdeclValues() {
-        hash index = ("latest": ("version_id": "v2", "tags": ("current")));
+        hash index = ("latest": ("version_id": "v2", "tags": ("current",)));
 
         hash<string, hash<VersionInfo>> versions = cast<hash<string, hash<VersionInfo>>>(index);
 
         assertEq("v2", versions.latest.version_id);
-        assertEq(("current"), versions.latest.tags);
+        assertEq(("current",), versions.latest.tags);
     }
 }
