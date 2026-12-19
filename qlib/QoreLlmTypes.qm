@@ -801,8 +801,15 @@ public hashdecl LlmTelemetryEvent {
     #! Time to first streamed delta in milliseconds
     *int time_to_first_delta_ms;
     #! Normalized error metadata
+    /** An \c "error" event of @ref QoreLlmUtils::LlmBackend "LlmBackend" gives the retry record of the error (see
+        @ref QoreLlmUtils::LlmBackend::getRetryRecord() "LlmBackend::getRetryRecord()") as \c retry here, when the
+        error has one.
+    */
     *hash<auto> error;
     #! Additional non-sensitive attributes
+    /** A \c "retry" event gives the failed request and the wait before the next one here; see
+        @ref AbstractLlmProvider::nextRetryDelay().
+    */
     *hash<auto> attributes;
 }
 
@@ -821,7 +828,10 @@ public hashdecl LlmTelemetryObserver {
     *code<nothing(hash<LlmTelemetryEvent>)> end_callback;
     #! Receives "error" events
     *code<nothing(hash<LlmTelemetryEvent>)> error_callback;
-    #! Receives "retry" events when a backend can surface retry attempts
+    #! Receives "retry" events: one before each wait of a call that retries a failed request
+    /** See @ref AbstractLlmProvider::nextRetryDelay() for the attributes of the event; a call that makes no retry
+        sends none.
+    */
     *code<nothing(hash<LlmTelemetryEvent>)> retry_callback;
 }
 
@@ -1708,7 +1718,15 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
         @c quota_detail and the @c retry_after_ms it asked for) and, for a call that ends with an error, @c stopped:
         why no further request was made (@c not_retryable, @c retries_spent, @c deadline or
         @c retry_after_too_long).  \a retry_info receives the record whether the call succeeds or fails, and the
-        error a call ends with carries it as @c retry in its argument when the argument is a hash.
+        error a call ends with carries it as @c retry in its argument when the argument is a hash.  A provider
+        wraps that error as the cause of its own (\c LLM-ERROR); the record of an error that a
+        @ref QoreLlmUtils::LlmBackend "LlmBackend" call raises is returned by
+        @ref QoreLlmUtils::LlmBackend::getRetryRecord() "LlmBackend::getRetryRecord()", which searches the error's
+        cause chain, and is given as @c retry in the error of its \c "error" telemetry event.
+
+        Before each wait, the call's telemetry observer receives a \c "retry" event (see @ref nextRetryDelay()), so
+        that a program can see that a call that succeeds needed retries; no event is sent for a call that makes no
+        retry.
 
         When @ref LlmRequestOptions::cancellation is set, the call is not made
         once the token is cancelled, a backoff wait ends as soon as it is
@@ -1792,6 +1810,23 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
         @param ex the error of the failed request
         @param opts the per-call request overrides given to @ref newRetryState()
 
+        When the request is retried, a \c "retry" @ref LlmTelemetryEvent is sent before this method returns to the
+        call's telemetry observer (@ref LlmRequestOptions::telemetry_observer, or when the call gives none,
+        @ref LlmBackendConfig::telemetry_observer), to its @ref LlmTelemetryObserver::event_callback "event_callback"
+        and @ref LlmTelemetryObserver::retry_callback "retry_callback"; the exceptions of the callbacks are ignored.
+        The event's @ref LlmTelemetryEvent::attributes "attributes" are:
+
+        |!Key|!Type|!Description
+        |\c attempt|\c int|the number of the request that failed, starting with 1
+        |\c wait_ms|\c int|the wait in milliseconds before the next request
+        |\c status|\c int|the HTTP status of the failed request, when it has one
+        |\c provider_code|\c string|the provider's own error code, when it gives one
+        |\c retry_after_ms|\c int|the wait that the provider asked for with @c Retry-After, when it did
+        |\c quota_detail|\c bool|@ref True when the provider's error details include a @c QuotaFailure
+
+        The event's operation is \c "request"; @ref QoreLlmUtils::LlmBackend "LlmBackend" reports the event with the
+        operation, model and telemetry context of the other events of its call.
+
         @return the time to wait in milliseconds before the next request, or @ref nothing if no further request is
         made, in which case \c state.record.stopped gives the reason
     */
@@ -1822,7 +1857,53 @@ deliverStreamEvent(callback, <ChatStreamEvent>{"done": True}, opts);
         }
         ++state.attempt;
         state.record.waits_ms += delay;
+        notifyRetry(state, failure, delay, opts);
         return delay;
+    }
+
+    #! Reports a retry that @ref nextRetryDelay() decided on to the telemetry observer of the call
+    /** Sends a \c "retry" @ref LlmTelemetryEvent to @ref LlmRequestOptions::telemetry_observer, or when the call gives
+        none, to @ref LlmBackendConfig::telemetry_observer; the exceptions of the observer's callbacks are ignored, so
+        that it cannot change the call.
+
+        @param state the retry state of the call, after the failure has been recorded
+        @param failure the evidence of the failed request from @ref getRetryFailureEvidence()
+        @param delay the wait in milliseconds before the next request
+        @param opts the per-call request overrides
+    */
+    private:internal notifyRetry(hash<auto> state, hash<auto> failure, int delay, *hash<LlmRequestOptions> opts) {
+        *hash<LlmTelemetryObserver> observer = opts.telemetry_observer ?? config_h.telemetry_observer;
+        if (!observer || (!observer.event_callback && !observer.retry_callback)) {
+            return;
+        }
+        hash<LlmTelemetryEvent> event = <LlmTelemetryEvent>{
+            "type": "retry",
+            "operation": "request",
+            "provider_mode": config_h.mode,
+            "timestamp": now_us(),
+            "attributes": {
+                "attempt": state.record.attempts,
+                "wait_ms": delay,
+            } + failure,
+        };
+        *string model = opts.model ?? config_h.model;
+        if (model.val()) {
+            event.model = model;
+        }
+        *hash<auto> telemetry_context = opts.telemetry_context ?? config_h.telemetry_context;
+        if (telemetry_context) {
+            event.telemetry_context = telemetry_context;
+        }
+        foreach *code<nothing(hash<LlmTelemetryEvent>)> cb in ((observer.event_callback, observer.retry_callback)) {
+            if (!cb) {
+                continue;
+            }
+            try {
+                cb(event);
+            } catch () {
+                # an observability sink cannot affect the call
+            }
+        }
     }
 
     #! Returns the evidence of a failed request that @ref withRetry() records
