@@ -91,6 +91,8 @@ class QoreCodeFormatTest inherits QUnit::Test {
         addTestCase("comments in literals", \testLiteralComments());
         addTestCase("blank lines", \testBlankLines());
         addTestCase("declarations with constructor arguments", \testConstructorArgDeclarations());
+        addTestCase("comments in expressions", \testCommentsInExpressions());
+        addTestCase("code is kept", \testCodeKept());
 
         set_return_value(main());
     }
@@ -2314,8 +2316,10 @@ hash<auto> sub values(hash<auto> h) {
         foreach string line in (lines) {
             assertTrue(resultLines.contains(line), "slice retained: " + line);
         }
-        assertTrue(resultLines.contains("    auto commented = h{\"a\"};"),
+        # the comment is kept (qore#9531), and its comma does not make a slice
+        assertTrue(resultLines.contains("    auto commented = h{\"a\" # a comma, in a comment"),
             "a comma in a comment does not make a slice");
+        assertTrue(resultLines.contains("    };"), "the lookup keeps its lines");
         QoreCodeFormat::CodeFormatter fmt2();
         assertEq(result, fmt2.format(result), "hash slice idempotency");
 
@@ -2618,6 +2622,506 @@ sub f() {
         \"a\": (1, 2),
         \"b\": 3,
     }, 4);
+}
+");
+    }
+
+    #! the formatter keeps all code: inactive conditional branches, every expression of a list and the parts of
+    #! declarations and statements that it once dropped, and the comments at the end of bodies (qore#9531)
+    testCodeKept() {
+        checkFormat("conditional members of a class", "%modern
+class C {
+    int a() {
+        return 1;
+    }
+%ifdef QoreDebug
+    # debug only
+    int b() {
+        return 2;
+    }
+%else
+    int c() {
+        return 3;
+    }
+%endif
+    int d() {
+        return 4;
+    }
+}
+", "%modern
+class C {
+    int a() {
+        return 1;
+    }
+
+%ifdef QoreDebug
+    # debug only
+    int b() {
+        return 2;
+    }
+%else
+    int c() {
+        return 3;
+    }
+%endif
+
+    int d() {
+        return 4;
+    }
+}
+");
+        checkFormat("parse directives in literals", "%modern
+const L = (
+    \"a\", \"b\",
+%ifndef NoXml
+    \"xml\",
+%endif
+    \"c\",
+);
+sub f() {
+    hash<auto> h = {
+        \"a\": 1,
+%ifdef QoreDebug
+        \"debug\": True,
+%endif
+    };
+}
+", "%modern
+const L = (
+    \"a\", \"b\",
+%ifndef NoXml
+    \"xml\",
+%endif
+    \"c\",
+);
+
+sub f() {
+    hash<auto> h = {
+        \"a\": 1,
+%ifdef QoreDebug
+        \"debug\": True,
+%endif
+    };
+}
+");
+        checkFormat("several expressions in a foreach list", "%modern
+sub f() {
+    foreach string key in (\"method\", \"http_version\") {
+        print(key);
+    }
+    foreach string key in (\"method\", \"http_version\", \"path\", \"a very long string to make the line too long\") {
+        print(key);
+    }
+    foreach hash<auto> h in ({\"a\": 1}, {\"b\": 2},) {
+        print(h);
+    }
+}
+", "%modern
+sub f() {
+    foreach string key in (\"method\", \"http_version\") {
+        print(key);
+    }
+    foreach string key in (
+        \"method\",
+        \"http_version\",
+        \"path\",
+        \"a very long string to make the line too long\",
+    ) {
+        print(key);
+    }
+    foreach hash<auto> h in (
+        {\"a\": 1},
+        {\"b\": 2},
+    ) {
+        print(h);
+    }
+}
+");
+        checkFormat("rethrow arguments", "%modern
+sub f() {
+    on_error rethrow \"X-ERROR\", sprintf(\"%s: %s\", $1.err, $1.desc);
+    on_error rethrow;
+}
+", "%modern
+sub f() {
+    on_error {
+        rethrow \"X-ERROR\", sprintf(\"%s: %s\", $1.err, $1.desc);
+    }
+    on_error {
+        rethrow;
+    }
+}
+");
+        checkFormat("comments at the end of bodies", "%modern
+class C {
+    public {
+        int a;
+        # after a
+    }
+    int f(int v) {
+        switch (v) {
+            case 1:
+                return 1;
+            default:
+                # nothing to do
+        }
+        return 0;
+    }
+    # the end of C
+}
+hashdecl H {
+    int a;
+    # after a in a hashdecl
+}
+enum E {
+    A = \"a\",
+    # after A in an enum
+}
+namespace N {
+    # nothing yet
+}
+", "%modern
+class C {
+    public {
+        int a;
+        # after a
+    }
+
+    int f(int v) {
+        switch (v) {
+            case 1:
+                return 1;
+            default:
+                # nothing to do
+        }
+        return 0;
+    }
+    # the end of C
+}
+
+hashdecl H {
+    int a;
+    # after a in a hashdecl
+}
+
+enum E {
+    A = \"a\",
+    # after A in an enum
+}
+
+namespace N {
+# nothing yet
+}
+");
+        checkFormat("comments before a declared value", "%modern
+const A = 1;
+
+# about B
+const B =
+    # the value of B
+    2;
+our int z =
+    # a global
+    4;
+class K {
+    const X =
+        # in a class
+        2;
+    public {
+        int y =
+            # a member
+            3;
+        int w =
+            5;
+    }
+}
+", "%modern
+const A = 1;
+
+# about B
+# the value of B
+const B = 2;
+
+# a global
+our int z = 4;
+
+class K {
+    # in a class
+    const X = 2;
+
+    public {
+        int y =
+            # a member
+            3;
+        int w =
+            5;
+    }
+}
+");
+        checkFormat("a comment in a nested operand of a chain", "%modern
+bool sub f(int a) {
+    return a == 1
+        || a == 2  # two
+        || a == 3
+        || a == 4;
+}
+", "%modern
+bool sub f(int a) {
+    return a == 1
+        || a == 2  # two
+        || a == 3
+        || a == 4;
+}
+");
+        checkFormat("regex options and copy method parameters", "%modern
+class P {
+    copy(P old) {
+        print(old);
+    }
+}
+sub f(string v) {
+    bool b = v =~ /^\\s*\\z/u;
+    b = v =~ /a.*b/U;
+    v =~ s/a/b/gu;
+    *string x = (v =~ x/(a+)/U)[0];
+}
+", "%modern
+class P {
+    copy(P old) {
+        print(old);
+    }
+}
+
+sub f(string v) {
+    bool b = v =~ /^\\s*\\z/u;
+    b = v =~ /a.*b/U;
+    v =~ s/a/b/gu;
+    *string x = (v =~ x/(a+)/U)[0];
+}
+");
+        checkFormat("regexes in brace forms", "%modern
+sub f(string url, string s) {
+    bool b = url !~ m{^https?://[^/?#\\s]+\\z}i;
+    s =~ s{a/b}{c/d}g;
+    s =~ tr{a-z}{A-Z};
+    *string x = (s =~ x{(a/+)}i)[0];
+}
+", "%modern
+sub f(string url, string s) {
+    bool b = url !~ m{^https?://[^/?#\\s]+\\z}i;
+    s =~ s{a/b}{c/d}g;
+    s =~ tr{a-z}{A-Z};
+    *string x = (s =~ x{(a/+)}i)[0];
+}
+");
+        checkFormat("an operator on a line before its operand", "%modern
+list<string> sub f(hash<auto> m) {
+    int i = 0;
+    i
+        ++;
+    bool b = !  # not
+        exists m.a;
+    return sort(keys
+            m{\"a\"});
+}
+", "%modern
+list<string> sub f(hash<auto> m) {
+    int i = 0;
+    i++;
+    bool b = !  # not
+        exists m.a;
+    return sort(keys m{\"a\"});
+}
+");
+        checkFormat("a comment between throw arguments", "%modern
+sub f(int c) {
+    throw \"X-ERROR\",
+        sprintf(\"failed with %d\", c),
+        # the info
+        {\"code\": c};
+}
+", "%modern
+sub f(int c) {
+    throw \"X-ERROR\",
+        sprintf(\"failed with %d\", c),
+        # the info
+        {\"code\": c};
+}
+");
+    }
+
+    testCommentsInExpressions() {
+        # a comment between the operands of a binary operator does not replace the operator, and the expression keeps
+        # its lines and comments (qore#9531)
+        checkFormat("comments in a binary chain", "%modern
+bool sub f(string e) {
+    return e == \"A\"  # one
+        || e == \"B\"  # two
+        || e == \"C\";
+}
+int sub g(int a) {
+    return a  # one
+        + 1;
+}
+int sub h(int a) {
+    return a /* block */ - 1;
+}
+", "%modern
+bool sub f(string e) {
+    return e == \"A\"  # one
+        || e == \"B\"  # two
+        || e == \"C\";
+}
+
+int sub g(int a) {
+    return a  # one
+        + 1;
+}
+
+int sub h(int a) {
+    return a /* block */ - 1;
+}
+");
+        # in a condition: the comment is in the condition, and not emitted again in the block
+        checkFormat("comments in a condition", "%modern
+sub f(bool a, bool b) {
+    if (a  # first
+        && b) {
+        return;
+    }
+}
+", "%modern
+sub f(bool a, bool b) {
+    if (a  # first
+        && b) {
+        return;
+    }
+}
+");
+        # the comments in constructor arguments are kept, at the top level, in a global and in a local declaration
+        checkFormat("comments in constructor arguments", "%modern
+class Foo {
+    constructor(auto a, auto b) {
+    }
+}
+Foo x(1, # keep ctor
+    2);
+
+our Foo z(1, # keep our
+    2);
+
+sub f() {
+    Foo y(1, # keep local
+        2);
+}
+", "%modern
+class Foo {
+    constructor(auto a, auto b) {
+    }
+}
+Foo x(1, # keep ctor
+    2);
+
+our Foo z(1, # keep our
+    2);
+
+sub f() {
+    Foo y(1, # keep local
+        2);
+}
+");
+        # a comment in the arguments of a base class constructor is not emitted again in the constructor's body
+        checkFormat("comment in base class constructor arguments", "%modern
+class B {
+    constructor(hash<auto> h) {
+    }
+}
+
+class C inherits B {
+    constructor() : B({
+        # about a
+        \"a\": 1,
+    }) {
+    }
+}
+", "%modern
+class B {
+    constructor(hash<auto> h) {
+    }
+}
+
+class C inherits B {
+    constructor() : B({
+        # about a
+        \"a\": 1,
+    }) {
+    }
+}
+");
+        # the comments in a module declaration are kept
+        checkFormat("comments in a module declaration", "%modern
+module M {
+    version = \"1.0\";
+    # why it has these domains
+    domains = \"PROCESS_CONTROL\";
+    # after the last attribute
+}
+", "%modern
+module M {
+    version = \"1.0\";
+    # why it has these domains
+    domains = \"PROCESS_CONTROL\";
+    # after the last attribute
+}
+");
+        # a comment that ends with an opening delimiter does not open a block: the blank line after it is kept
+        checkFormat("comment ending with a delimiter", "%modern
+int x = 1; # (
+
+int y = 2;
+# {
+
+int z = 3;
+", "%modern
+int x = 1; # (
+
+int y = 2;
+# {
+
+int z = 3;
+");
+        # an empty hash with a comment, and a block comment between a key and its value
+        checkFormat("comments in empty and simple hashes", "%modern
+hash<auto> h = {
+    # nothing yet
+};
+hash<auto> h2 = {\"a\": /* the first */ 1, \"b\": 2};
+", "%modern
+hash<auto> h = {
+    # nothing yet
+};
+hash<auto> h2 = {\"a\": /* the first */ 1, \"b\": 2};
+");
+        # a comment in a switch statement does not make it copied as written after it
+        checkFormat("comments in a switch statement", "%modern
+int sub f(string s) {
+    switch (s) {
+        case \"a\":
+            # about a
+            return 1;
+        default:
+            return 0;
+    }
+}
+", "%modern
+int sub f(string s) {
+    switch (s) {
+        case \"a\":
+            # about a
+            return 1;
+        default:
+            return 0;
+    }
 }
 ");
     }

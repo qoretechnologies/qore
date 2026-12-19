@@ -385,6 +385,8 @@ sub test() {
         addTestCase("Parse directives in string concatenation", \testParseDirectivesInStringConcat());
         addTestCase("Parse directives in module blocks", \testParseDirectivesInModuleBlocks());
         addTestCase("Parse directives in module decls", \testParseDirectivesInModuleDecls());
+        addTestCase("Conditional parsing switch", \testConditionalParsingSwitch());
+        addTestCase("Foreach trailing comma and regex options", \testForeachTrailingCommaRegexOptions());
         addTestCase("Hash literal multiline string", \testHashLiteralMultilineString());
         addTestCase("Hash literal long strings", \testHashLiteralLongStrings());
         addTestCase("Hash literal expression keys", \testHashLiteralExpressionKeys());
@@ -871,6 +873,47 @@ sub test() {
         *AstTree tree = parser.parseString(code);
         testAssertion("parseString returns tree", \exists(), (tree,));
         testAssertion("no parse errors", \equals(), (parser.getErrorCount(), 0));
+    }
+
+    #! Returns the names of the methods of the first class of a source
+    private list<string> getMethodNames(AstParser parser, string code) {
+        *AstTree tree = parser.parseString(code);
+        assertEq(0, parser.getErrorCount());
+        list<string> rv = ();
+        foreach hash<auto> node in (tree.getNodesInfo()[0].children) {
+            if (node.type == "method_declaration") {
+                foreach hash<auto> child in (node.children) {
+                    if (child.type == "identifier") {
+                        rv += code.split("\n")[child.loc.start_line].substr(child.loc.start_column,
+                            child.loc.end_column - child.loc.start_column);
+                        break;
+                    }
+                }
+            }
+        }
+        return rv;
+    }
+
+    #! conditional parsing is on by default and leaves out the inactive branches; off, every branch is parsed
+    testConditionalParsingSwitch() {
+        string code = "class C {\n    int a() { return 1; }\n%ifdef SOME_DEFINE\n    int b() { return 2; }\n"
+            "%else\n    int c() { return 3; }\n%endif\n    int d() { return 4; }\n}\n";
+        AstParser parser();
+        assertEq(("a", "c", "d"), getMethodNames(parser, code), "default: the active branch only");
+        parser.setDefines(("SOME_DEFINE",));
+        assertEq(("a", "b", "d"), getMethodNames(parser, code), "with the define: the other branch");
+        parser.setConditionalParsing(False);
+        assertEq(("a", "b", "c", "d"), getMethodNames(parser, code), "off: every branch");
+        parser.setConditionalParsing(True);
+        assertEq(("a", "b", "d"), getMethodNames(parser, code), "on again");
+    }
+
+    #! the syntax that the core parser accepts: a trailing comma in a foreach list and the ungreedy regex option
+    testForeachTrailingCommaRegexOptions() {
+        AstParser parser();
+        parser.parseString("foreach string k in (\"a\", \"b\",) {}\nbool b = \"x\" =~ /a.*b/U;\n"
+            "string s = \"a\"; s =~ s/a/b/gU;\n*string x = (s =~ x/(a+)/iU)[0];\n");
+        assertEq(0, parser.getErrorCount());
     }
 
     testParseDirectivesInModuleDecls() {

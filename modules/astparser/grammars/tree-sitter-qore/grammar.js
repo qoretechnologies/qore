@@ -802,6 +802,7 @@ module.exports = grammar({
       'in',
       '(',
       commaSep1($._expression),
+      optional(','),  // trailing comma allowed, as in a list literal
       ')',
       field('body', $._statement),
     ),
@@ -1589,7 +1590,7 @@ module.exports = grammar({
       '/',
       /([^\/\\]|\\.)*/,
       '/',
-      optional(/[gimxsun]+/),
+      optional(/[gimxsunU]+/),  // U: ungreedy, as in lib/scanner.lpp
     ))), seq('m{', $._brace_regex_match)),
 
     regex_subst: $ => choice(token(seq(
@@ -1598,7 +1599,7 @@ module.exports = grammar({
       '/',
       /([^\/\\]|\\.)*/,
       '/',
-      optional(/[gimxsun]+/),
+      optional(/[gimxsunU]+/),  // U: ungreedy, as in lib/scanner.lpp
     )), seq('s{', $._brace_regex_subst)),
 
     regex_trans: $ => choice(token(seq(
@@ -1613,7 +1614,7 @@ module.exports = grammar({
       'x/',
       /([^\/\\]|\\.)*/,
       '/',
-      optional(/[gimxsun]+/),
+      optional(/[gimxsunU]+/),  // U: ungreedy, as in lib/scanner.lpp
     )), seq('x{', $._brace_regex_extract)),
 
     // Each brace prefix is a reserved lexical token. The scanner consumes the

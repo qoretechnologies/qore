@@ -4245,6 +4245,18 @@
           ]
         },
         {
+          "type": "CHOICE",
+          "members": [
+            {
+              "type": "STRING",
+              "value": ","
+            },
+            {
+              "type": "BLANK"
+            }
+          ]
+        },
+        {
           "type": "STRING",
           "value": ")"
         },
@@ -9189,7 +9201,7 @@
                   "members": [
                     {
                       "type": "PATTERN",
-                      "value": "[gimxsun]+"
+                      "value": "[gimxsunU]+"
                     },
                     {
                       "type": "BLANK"
@@ -9248,7 +9260,7 @@
                 "members": [
                   {
                     "type": "PATTERN",
-                    "value": "[gimxsun]+"
+                    "value": "[gimxsunU]+"
                   },
                   {
                     "type": "BLANK"
@@ -9344,7 +9356,7 @@
                 "members": [
                   {
                     "type": "PATTERN",
-                    "value": "[gimxsun]+"
+                    "value": "[gimxsunU]+"
                   },
                   {
                     "type": "BLANK"

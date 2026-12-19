@@ -156,7 +156,14 @@ int AstParser::getErrorCount() {
 
 //! Enable or disable conditional parsing.
 /**
-    When enabled, conditional directives are evaluated and inactive branches are skipped.
+    When enabled (the default), conditional directives (@c %ifdef, @c %ifndef, @c %if, @c %elif, @c %else and
+    @c %endif) are evaluated with the defines of the parser and those of the source, and the code of the inactive
+    branches is left out of the parse.  When disabled, the code of every branch is parsed, and the directives are
+    extras of the grammar, as comments are: a source whose branches hold alternatives of one construct (two headers
+    of one class, for example) then has parse errors.  A tool that must keep all the code of a source, such as a
+    code formatter, disables it.
+
+    @param enabled True to evaluate conditional directives, False to parse the code of every branch
  */
 AstParser::setConditionalParsing(bool enabled) {
     aph->setConditionalParsing(enabled);

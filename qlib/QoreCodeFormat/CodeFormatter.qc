@@ -388,6 +388,9 @@ public class CodeFormatter {
         */
         hash<string, bool> exprComments;
 
+        #! The expressions kept as written, by location (see @ref locKey()), which are not wrapped
+        hash<string, bool> asWritten;
+
         #! Whether we're currently inside a class declaration
         bool inClassContext = False;
     }
@@ -402,10 +405,14 @@ public class CodeFormatter {
         emitter.reset();
         nextCommentIdx = 0;
         exprComments = {};
+        asWritten = {};
         inClassContext = False;
 
         # Parse the source
         AstParser parser();
+        # the code of every branch of a conditional directive is formatted, which does not lose the code of the
+        # branches that are not active here
+        parser.setConditionalParsing(False);
         *AstTree tree = parser.parseString(source);
         checkParse(parser, tree);
 
@@ -434,6 +441,13 @@ public class CodeFormatter {
             allComments = commentAttacher.getAllComments();
         } else {
             allComments = ();
+        }
+        # the parse directives inside declarations and blocks are emitted with the comments
+        list<hash<CommentInfo>> nested = getNestedDirectives(comments, parseDirectives);
+        if (nested) {
+            allComments = sort(allComments + nested, int sub (hash<CommentInfo> a, hash<CommentInfo> b) {
+                return a.loc.firstLine <=> b.loc.firstLine ?: a.loc.firstCol <=> b.loc.firstCol;
+            });
         }
 
         if (!exists nodes || nodes.size() == 0) {
@@ -489,16 +503,17 @@ public class CodeFormatter {
         for (int i = 0; i < emitItems.size(); ++i) {
             hash<auto> item = emitItems[i];
 
+            # Blank line between top-level declarations, before the comments that lead the declaration
+            if (item.type != "parse_directive" && !firstNode && item.data.nodetype == ANT_Declaration) {
+                emitter.blankLine();
+            }
+
             # Emit comments before this item
             emitCommentsBeforeLine1(item.line1);
 
             if (item.type == "parse_directive") {
                 emitter.emitLineAtColumn0(item.data.text);
             } else {
-                # Blank line between top-level declarations
-                if (!firstNode && item.data.nodetype == ANT_Declaration) {
-                    emitter.blankLine();
-                }
                 emitNode(item.data);
                 firstNode = False;
             }
@@ -659,6 +674,65 @@ public class CodeFormatter {
         return result;
     }
 
+    #! Emits the blank line between two declarations of a body, and the parse directives that close or continue a
+    #! conditional block of the declaration before it
+    /** An @c %else or an @c %endif that follows the declaration before without a blank line is emitted before the
+        blank line, an @c %else with no blank line after it; a directive that opens a conditional block is emitted
+        after the blank line with the comments of the declaration
+    */
+    private separateDeclarations(hash<auto> decl) {
+        if (exists decl.loc) {
+            int line1 = findRealStartLine1(decl);
+            while (nextCommentIdx < allComments.size()) {
+                hash<CommentInfo> c = allComments[nextCommentIdx];
+                if (c.kind != ACK_Directive || c.loc.firstLine >= line1 || blankBeforeLine1(c.loc.firstLine)
+                        || c.text !~ /^%(else|endif)\b/) {
+                    break;
+                }
+                emitComment(c);
+                ++nextCommentIdx;
+                if (c.text =~ /^%else\b/) {
+                    return;
+                }
+            }
+        }
+        emitter.newline();
+    }
+
+    #! Returns the parse directives that are not emitted at the top level, as comments of kind @ref ACK_Directive
+    /** A line that starts with \c % and is not in a block comment or a literal (the line breaks of literals are
+        replaced before formatting) is a parse directive
+    */
+    private list<hash<CommentInfo>> getNestedDirectives(*list<hash<auto>> comments,
+            list<hash<auto>> topLevel) {
+        hash<string, bool> excluded = map {string($1.line): True}, topLevel;
+        foreach hash<auto> c in (comments) {
+            if (c.kind == ACK_Block || c.kind == ACK_DocBlock) {
+                for (int ln = c.loc.firstLine; ln <= c.loc.lastLine; ++ln) {
+                    excluded{string(ln)} = True;
+                }
+            }
+        }
+        list<hash<CommentInfo>> rv = ();
+        for (int i = 0; i < sourceLines.size(); ++i) {
+            if (sourceLines[i] =~ /^%/ && !excluded{string(i + 1)}) {
+                string text = trim(sourceLines[i]);
+                rv += <CommentInfo>{
+                    "kind": ACK_Directive,
+                    "text": text,
+                    "loc": {
+                        "firstLine": i + 1,
+                        "firstCol": 1,
+                        "lastLine": i + 1,
+                        "lastCol": text.size() + 1,
+                    },
+                    "association": "directive",
+                };
+            }
+        }
+        return rv;
+    }
+
     #! Collect 1-indexed line numbers that are strictly inside top-level AST node ranges
     /** Only marks interior lines for top-level nodes (which contain expressions
         emitted via source extraction). Does not recurse into nodes with child
@@ -771,19 +845,13 @@ public class CodeFormatter {
         if (blankBeforeLine1(c.loc.firstLine)) {
             emitter.separate();
         }
-        string text = getCommentText(c);
-        if (c.kind == ACK_Line || c.kind == ACK_DocLine) {
-            emitter.emitLine(text);
-        } else {
-            # Block comments - use emitMultiLine for multi-line comments to
-            # normalize indentation (strip base indent, re-indent at current level)
-            if (text =~ /\n/) {
-                emitter.emitMultiLine(text);
-                emitter.newline();
-            } else {
-                emitter.emitLine(text);
-            }
+        if (c.kind == ACK_Directive) {
+            emitter.emitDirectiveLine(c.text);
+            return;
         }
+        # a multi-line block comment is emitted with emitMultiLine(), which normalizes its indentation (strips the
+        # base indent and indents it at the current level)
+        emitter.emitCommentLine(getCommentText(c));
     }
 
     #! Emit an AST node
@@ -954,6 +1022,14 @@ public class CodeFormatter {
             emitter.emitLine(fullLine);
             return;
         }
+        # an expression kept as written keeps its lines
+        # (also the right side of an assignment, which the wrapping below would rebuild from its parts)
+        if ((exists exprNode.loc && asWritten{locKey(exprNode.loc)})
+            || ((exprNode.kind == AEK_Assignment || exprNode.kind == AEK_Binary) && exists exprNode.right.loc
+                && asWritten{locKey(exprNode.right.loc)})) {
+            emitAsWritten(fullLine);
+            return;
+        }
 
         # Try wrapping based on expression kind
         if (exists exprNode) {
@@ -1026,6 +1102,17 @@ public class CodeFormatter {
             emitter.emitMultiLineLine(fullLine);
         } else {
             emitter.emitLine(fullLine);
+        }
+    }
+
+    #! Emits text kept as written, whose lines after the first are indented relative to the line it starts on
+    private emitAsWritten(string text) {
+        list<string> lines = text.split("\n");
+        emitter.emitLine(lines[0]);
+        string baseIndent = strmul(SourceEmitter::INDENT_STR, emitter.getIndentLevel());
+        for (int i = 1; i < lines.size(); ++i) {
+            # a parse directive stays at column 0
+            emitter.emitLineAtColumn0(lines[i] =~ /^%/ ? lines[i] : (lines[i] =~ /\S/ ? baseIndent + lines[i] : ""));
         }
     }
 
@@ -1107,7 +1194,7 @@ public class CodeFormatter {
         int minIndent = -1;
         for (int i = 1; i < lines.size(); ++i) {
             string line = lines[i];
-            if (line !~ /\S/) {
+            if (line !~ /\S/ || line =~ /^%/) {
                 continue;
             }
             int lead = line.length() - regex_subst(line, "^[ \t]+", "").length();
@@ -1119,7 +1206,10 @@ public class CodeFormatter {
         for (int i = 1; i < lines.size(); ++i) {
             string line = lines[i];
             rv += "\n";
-            if (line =~ /\S/) {
+            if (line =~ /^%/) {
+                # a parse directive stays at column 0
+                rv += line;
+            } else if (line =~ /\S/) {
                 rv += indent + line.substr(minIndent);
             }
         }
@@ -1309,9 +1399,9 @@ public class CodeFormatter {
             for (int i = 0; i < node.declarations.size(); ++i) {
                 hash<auto> decl = node.declarations[i];
 
-                # Blank line between class body declarations
+                # Blank line between class body declarations, with the directives that follow the one before
                 if (i > 0) {
-                    emitter.newline();
+                    separateDeclarations(decl);
                 }
 
                 # Emit comments before this declaration
@@ -1334,6 +1424,10 @@ public class CodeFormatter {
             }
         }
         inClassContext = savedClassContext;
+        # the comments and directives after the last declaration, on the lines before the closing brace
+        if (exists node.loc) {
+            emitCommentsBeforeLine1(node.loc.end_line + 1);
+        }
 
         emitter.dedent();
         emitter.emitLine("}");
@@ -1438,6 +1532,16 @@ public class CodeFormatter {
 
         # Body
         emitWrappedHeader(prefix, params, "(", ")", declSuffix + " {");
+        # the comments that the header holds (in source text such as base class constructor arguments) are not
+        # emitted again in the body
+        if (exists node.loc && exists node.body.loc) {
+            markEmittedComments({"loc": {
+                "start_line": node.loc.start_line,
+                "start_column": node.loc.start_column,
+                "end_line": node.body.loc.start_line,
+                "end_column": node.body.loc.start_column,
+            }}, prefix + params.join(", ") + declSuffix);
+        }
         emitter.indent();
         emitStatementBody(node.body);
         emitter.dedent();
@@ -1458,7 +1562,14 @@ public class CodeFormatter {
         header += "namespace " + name;
 
         if (!exists node.declarations || node.declarations.size() == 0) {
-            emitter.emitLine(header + " {}");
+            if (exists node.loc && hasCommentInRange(node.loc)) {
+                # a namespace with only comments keeps them in its body
+                emitter.emitLine(header + " {");
+                emitCommentsBeforeLine1(node.loc.end_line + 1);
+                emitter.emitLine("}");
+            } else {
+                emitter.emitLine(header + " {}");
+            }
             return;
         }
 
@@ -1469,7 +1580,7 @@ public class CodeFormatter {
         for (int i = 0; i < node.declarations.size(); ++i) {
             hash<auto> decl = node.declarations[i];
             if (i > 0) {
-                emitter.newline();
+                separateDeclarations(decl);
             }
             if (exists decl.loc) {
                 emitCommentsBeforeLine1(findRealStartLine1(decl));
@@ -1478,6 +1589,10 @@ public class CodeFormatter {
             if (exists decl.loc) {
                 skipNodeComments(decl.loc);
             }
+        }
+        # the comments and directives after the last declaration, on the lines before the closing brace
+        if (exists node.loc) {
+            emitCommentsBeforeLine1(node.loc.end_line + 1);
         }
 
         emitter.newline();
@@ -1500,6 +1615,10 @@ public class CodeFormatter {
         prefix += name + " = ";
 
         if (exists node.value) {
+            # the comments between the name and a value on a later line are emitted before the declaration
+            if (exists node.value.loc) {
+                emitCommentsBeforeLine1(node.value.loc.start_line + 1);
+            }
             emitExprLine(prefix, node.value, ";");
         } else {
             emitter.emitLine(prefix + ";");
@@ -1548,6 +1667,7 @@ public class CodeFormatter {
                     "name": {"name": name},
                 },
                 "args": node.ctorArgs,
+                "loc": node.ctorLoc,
             };
             emitExprLine(line, call, ";");
             if (exists node.loc) {
@@ -1559,6 +1679,10 @@ public class CodeFormatter {
         if (!exists node.value) {
             emitter.emitLine(line + ";");
             return;
+        }
+        # the comments between the name and a value on a later line are emitted before the declaration
+        if (exists node.value.loc) {
+            emitCommentsBeforeLine1(node.value.loc.start_line + 1);
         }
         emitExprLine(line + " " + node.assignOp + " ", node.value, ";");
         # Skip comments within the declaration's source range, which source-extracted value text may include
@@ -1600,6 +1724,11 @@ public class CodeFormatter {
                     skipNodeComments(decl.loc);
                 }
             }
+        }
+
+        # the comments and directives after the last declaration, on the lines before the closing brace
+        if (exists node.loc) {
+            emitCommentsBeforeLine1(node.loc.end_line + 1);
         }
 
         emitter.dedent();
@@ -1673,6 +1802,11 @@ public class CodeFormatter {
             }
         }
 
+        # the comments and directives after the last declaration, on the lines before the closing brace
+        if (exists node.loc) {
+            emitCommentsBeforeLine1(node.loc.end_line + 1);
+        }
+
         emitter.dedent();
         emitter.emitLine("}");
     }
@@ -1712,6 +1846,11 @@ public class CodeFormatter {
             }
         }
 
+        # the comments and directives after the last declaration, on the lines before the closing brace
+        if (exists node.loc) {
+            emitCommentsBeforeLine1(node.loc.end_line + 1);
+        }
+
         emitter.dedent();
         emitter.emitLine("}");
     }
@@ -1726,6 +1865,13 @@ public class CodeFormatter {
         if (exists node.attributes) {
             for (int i = 0; i < node.attributes.size(); ++i) {
                 hash<auto> attr = node.attributes[i];
+                # the comments before the attribute
+                if (exists attr.loc) {
+                    if (blankBeforeLine1(attr.loc.start_line + 1)) {
+                        emitter.separate();
+                    }
+                    emitCommentsBeforeLine1(attr.loc.start_line + 1);
+                }
                 emitExprLine(attr.key + " = ", attr.value, ";");
                 # Skip comments inside source-extracted attribute values (e.g., init closures)
                 if (exists attr.value && exists attr.value.loc) {
@@ -1734,6 +1880,10 @@ public class CodeFormatter {
             }
         }
 
+        # the comments after the last attribute
+        if (exists node.loc) {
+            emitCommentsBeforeLine1(node.loc.end_line + 1);
+        }
         emitter.dedent();
         emitter.emitLine("}");
     }
@@ -1807,7 +1957,7 @@ public class CodeFormatter {
                 emitter.emitLine("continue;");
                 break;
             case ASK_Rethrow:
-                emitter.emitLine("rethrow;");
+                emitThrowStmt(node, "rethrow");
                 break;
             case ASK_ThreadExit:
                 emitter.emitLine("thread_exit;");
@@ -2000,7 +2150,18 @@ public class CodeFormatter {
     #! Emit foreach statement
     private emitForeachStmt(hash<auto> node) {
         string val = emitExpressionStr(node.value);
-        emitExprLine("foreach " + val + " in (", node.source, ") {");
+        if (node.source.foreachList) {
+            # the elements of a list in the parentheses of the statement are laid out as a list literal
+            string line = "foreach " + val + " in " + emitLiteralElements(node.source, "(", ")", False) + " {";
+            markEmittedComments(node.source, line);
+            if (line =~ /\n/) {
+                emitter.emitMultiLineLine(line);
+            } else {
+                emitter.emitLine(line);
+            }
+        } else {
+            emitExprLine("foreach " + val + " in (", node.source, ") {");
+        }
         emitter.indent();
         emitStatementBody(node.statement);
         emitter.dedent();
@@ -2014,6 +2175,12 @@ public class CodeFormatter {
 
         if (exists node.body) {
             emitExpression(node.body);
+        }
+        # the comments after the statements of the last case, at the indent of its statements
+        if (exists node.loc) {
+            emitter.indent();
+            emitCommentsBeforeLine1(node.loc.end_line + 1);
+            emitter.dedent();
         }
 
         emitter.dedent();
@@ -2049,19 +2216,25 @@ public class CodeFormatter {
         }
     }
 
-    #! Emit throw statement
-    private emitThrowStmt(hash<auto> node) {
+    #! Emits a throw or a rethrow statement with its arguments
+    private emitThrowStmt(hash<auto> node, string keyword = "throw") {
         if (exists node.expression) {
             # throw args should not be wrapped in parens - use emitExpressionStrInner
             string exprStr = emitExpressionStrInner(node.expression);
-            string fullLine = "throw " + exprStr + ";";
+            string fullLine = keyword + " " + exprStr + ";";
+            # a statement whose arguments would lose a comment between them is kept as written
+            if (exists node.loc && losesComment(node.loc, fullLine)) {
+                emitAsWritten(extractRelativeSourceText(node.loc) + ";");
+                skipNodeComments(node.loc);
+                return;
+            }
             if (fullLine =~ /\n/) {
                 emitter.emitMultiLineLine(fullLine);
             } else {
                 emitter.emitLine(fullLine);
             }
         } else {
-            emitter.emitLine("throw;");
+            emitter.emitLine(keyword + ";");
         }
     }
 
@@ -2169,6 +2342,20 @@ public class CodeFormatter {
             return "";
         }
         string str = emitBareExpressionStr(node);
+        # an expression that would lose a comment in it is kept as written; as the operands are emitted first, it is
+        # the smallest expression around the comment
+        # a chain of one operator whose left operand (of the same operator) is kept as written is kept as written whole,
+        # as wrapping the chain would rebuild the operand and lose its comment
+        if (exists node.loc && !EmitterExpressionKinds{node.kind} && (losesComment(node.loc, str)
+                # an expression with a parse directive in it is kept as written, with the directive at column 0
+                || hasDirectiveInRange(node.loc)
+                || (node.kind == AEK_Binary && node.left.kind == AEK_Binary && node.left.op == node.op
+                    && !node.left.parens && exists node.left.loc && asWritten{locKey(node.left.loc)}))) {
+            str = extractRelativeSourceText(node.loc);
+            asWritten{locKey(node.loc)} = True;
+            # the source text has the parentheses around the expression if its location includes them
+            return str;
+        }
         if (!node.parens || str == "") {
             return str;
         }
@@ -2621,6 +2808,89 @@ public class CodeFormatter {
         }
     }
 
+    #! The kinds of expression nodes that are emitted with the emitter (their statements and comments), not as text
+    const EmitterExpressionKinds = {
+        AEK_SwitchBody: True,
+        AEK_Case: True,
+    };
+
+    #! Returns the index of the first comment at or after the given 0-based position in @ref allComments
+    private int firstCommentAt(int line, int col) {
+        int lo = 0;
+        int hi = allComments.size();
+        while (lo < hi) {
+            int mid = (lo + hi) / 2;
+            # comment lines and columns are 1-based
+            int cl = allComments[mid].loc.firstLine - 1;
+            int cc = allComments[mid].loc.firstCol - 1;
+            if (cl < line || (cl == line && cc < col)) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    #! Returns True if a comment in the range is not in the text that was emitted for it
+    private bool losesComment(hash<auto> loc, string text) {
+        if (!allComments) {
+            return False;
+        }
+        for (int i = firstCommentAt(loc.start_line, loc.start_column); i < allComments.size(); ++i) {
+            hash<CommentInfo> c = allComments[i];
+            int line = c.loc.firstLine - 1;
+            int col = c.loc.firstCol - 1;
+            if (line > loc.end_line || (line == loc.end_line && col >= loc.end_column)) {
+                break;
+            }
+            if (text.find(c.text) < 0 && text.find(getCommentText(c)) < 0) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns True if a parse directive is in a range of the source
+    private bool hasDirectiveInRange(hash<auto> loc) {
+        for (int i = firstCommentAt(loc.start_line, loc.start_column); i < allComments.size(); ++i) {
+            hash<CommentInfo> c = allComments[i];
+            if (c.loc.firstLine - 1 > loc.end_line) {
+                break;
+            }
+            if (c.kind == ACK_Directive) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns a key for a source location
+    private static string locKey(hash<auto> loc) {
+        return sprintf("%d:%d:%d:%d", loc.start_line, loc.start_column, loc.end_line, loc.end_column);
+    }
+
+    #! Returns the source text of a range with the lines after the first indented relative to the line it starts on
+    private string extractRelativeSourceText(hash<auto> loc) {
+        string text = stripTrailingSemicolon(extractSourceText(loc));
+        list<string> lines = text.split("\n");
+        if (lines.size() <= 1) {
+            return text;
+        }
+        # the indentation of the line that the range starts on
+        int base = (sourceLines[loc.start_line] =~ x/^([ \t]*)/)[0].size();
+        string rv = lines[0];
+        for (int i = 1; i < lines.size(); ++i) {
+            string line = lines[i];
+            int strip = 0;
+            while (strip < base && strip < line.size() && (line[strip] == " " || line[strip] == "\t")) {
+                ++strip;
+            }
+            rv += "\n" + line.substr(strip);
+        }
+        return rv;
+    }
+
     #! Returns the key of a comment in @ref exprComments
     private static string commentKey(hash<CommentInfo> c) {
         return sprintf("%d:%d", c.loc.firstLine, c.loc.firstCol);
@@ -2768,7 +3038,11 @@ public class CodeFormatter {
 
     #! Emit decl expression (variable declaration in expression context)
     private string emitDeclExpr(hash<auto> node) {
-        string decl = stripTrailingSemicolon(extractNormalizedSourceText(node.loc));
+        # a declaration on several lines keeps the indent of its lines relative to the first
+        string decl = extractRelativeSourceText(node.loc);
+        if (decl =~ /\n/) {
+            asWritten{locKey(node.loc)} = True;
+        }
         return exists node.scope ? node.scope + " " + decl : decl;
     }
 
@@ -2802,11 +3076,17 @@ public class CodeFormatter {
         if (node.dotAll) { flags += "s"; }
         if (node.multiline) { flags += "m"; }
         if (node.global) { flags += "g"; }
+        if (node.unicode) { flags += "u"; }
+        if (node.ungreedy) { flags += "U"; }
         return flags;
     }
 
     #! Emit regex match expression, reconstructing from AST fields
     private string emitRegexExpr(hash<auto> node) {
+        # a regex in a brace form is emitted as written
+        if (node.verbatim) {
+            return extractSourceText(node.loc);
+        }
         # Always reconstruct from AST fields since source extraction may not
         # include trailing flags (loc end_column may exclude them)
         string prefix = node.extractRegex ? "x/" : "/";
@@ -2816,6 +3096,9 @@ public class CodeFormatter {
 
     #! Emit regex substitution expression, reconstructing from AST fields
     private string emitRegexSubstExpr(hash<auto> node) {
+        if (node.verbatim) {
+            return extractSourceText(node.loc);
+        }
         # Escape / in source and target since AST stores unescaped patterns
         string source = escapeRegexSlashes(node.source ?? "");
         string target = escapeRegexSlashes(node.target ?? "");
@@ -2824,6 +3107,9 @@ public class CodeFormatter {
 
     #! Emit regex transliteration expression, reconstructing from AST fields
     private string emitRegexTransExpr(hash<auto> node) {
+        if (node.verbatim) {
+            return extractSourceText(node.loc);
+        }
         string source = escapeRegexSlashes(node.source ?? "");
         string target = escapeRegexSlashes(node.target ?? "");
         return "tr/" + source + "/" + target + "/";

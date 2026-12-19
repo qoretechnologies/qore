@@ -137,7 +137,8 @@ public class CSTTranslator {
             case "throw_statement":
                 return translateThrowStmt(node);
             case "rethrow_statement":
-                return {"nodetype": ANT_Statement, "kind": ASK_Rethrow, "loc": node.loc};
+                # a rethrow can give a new error, description and argument, as a throw does
+                return translateThrowStmt(node) + {"kind": ASK_Rethrow};
             case "break_statement":
                 return {"nodetype": ANT_Statement, "kind": ASK_Break, "loc": node.loc};
             case "continue_statement":
@@ -465,39 +466,31 @@ public class CSTTranslator {
         int endLine = rightNode.loc.start_line;
         int endCol = rightNode.loc.start_column;
 
-        # Extract the text between left end and right start
-        string between = "";
-        if (opLine == endLine && opLine < sourceLines.size()) {
-            string line = sourceLines[opLine];
-            if (opCol < line.size() && endCol <= line.size()) {
-                between = trim(source_substr(line, opCol, endCol));
-            }
-        } else if (opLine < sourceLines.size()) {
-            # Multi-line: first check left line after left end
-            string line = sourceLines[opLine];
-            if (opCol < line.size()) {
-                between = trim(source_substr(line, opCol));
-                # Strip inline comment (# ...) that may follow the operator
-                *list<string> m = (between =~ x/^([^#]+)/);
-                if (exists m) {
-                    between = trim(m[0]);
-                }
-            }
-            # If not found on left line, check right node's line before right start
-            # (operator-leading style: operator is at start of continuation line)
-            if (between == "" && endLine < sourceLines.size()) {
-                string rightLine = sourceLines[endLine];
-                if (endCol <= rightLine.size()) {
-                    between = trim(source_substr(rightLine, 0, endCol));
-                }
-            }
-        }
-
+        # The text between the end of the left operand and the start of the right one
+        string between = getCodeBetween(opLine, opCol, endLine, endCol);
         if (between != "") {
             return between;
         }
         throw "CST-TRANSLATOR-ERROR", sprintf("cannot extract binary operator from source at %s "
             "(left end: %d:%d, right start: %d:%d)", formatLoc(node.loc), opLine, opCol, endLine, endCol);
+    }
+
+    #! Returns the code between two 0-based source positions, which can be on different lines, without its comments
+    /** Comments can come before or after an operator on any of the lines; an operator never contains '#'
+    */
+    private string getCodeBetween(int startLine, int startCol, int endLine, int endCol) {
+        string between = "";
+        for (int ln = startLine; ln <= endLine && ln < sourceLines.size(); ++ln) {
+            string line = sourceLines[ln];
+            int from = ln == startLine ? startCol : 0;
+            int to = ln == endLine ? endCol : line.size();
+            if (from < to && from < line.size()) {
+                between += source_substr(line, from, to) + "\n";
+            }
+        }
+        # block comments, then line comments
+        between = regex_subst(between, "/\\*.*?\\*/", " ", RE_Global | RE_DotAll);
+        return trim(regex_subst(between, "#[^\\n]*", "", RE_Global));
     }
 
     #! Translate an expression CST node to old AST format
@@ -587,13 +580,13 @@ public class CSTTranslator {
             case "regex":
                 return translateRegex(node);
             case "regex_literal":
-                return translateRegexLiteral(node);
+                return markBraceRegex(node, translateRegexLiteral(node));
             case "regex_subst":
-                return translateRegexSubst(node);
+                return markBraceRegex(node, translateRegexSubst(node));
             case "regex_trans":
-                return translateRegexTrans(node);
+                return markBraceRegex(node, translateRegexTrans(node));
             case "regex_extract":
-                return translateRegexExtract(node);
+                return markBraceRegex(node, translateRegexExtract(node));
             case "string_concatenation":
                 return translateStringConcat(node);
             case "new_expression":
@@ -955,6 +948,29 @@ public class CSTTranslator {
         if (exists mods) {
             result.modifiers = mods;
         }
+        # the parameters of a copy method are children of the method (its grammar has no parameter list)
+        list<hash<auto>> params = ();
+        foreach hash<auto> child in (node.children ?? ()) {
+            if (child.type == "parameter") {
+                *hash<auto> param = translateParameter(child);
+                if (exists param) {
+                    params += param;
+                }
+            }
+        }
+        if (params) {
+            result.params = {
+                "nodetype": ANT_Expression,
+                "kind": AEK_List,
+                "elements": params,
+                "loc": {
+                    "start_line": params[0].loc.start_line,
+                    "start_column": params[0].loc.start_column,
+                    "end_line": params[-1].loc.end_line,
+                    "end_column": params[-1].loc.end_column,
+                },
+            };
+        }
         if (exists body) {
             result.body = translateNode(body);
         }
@@ -1161,6 +1177,11 @@ public class CSTTranslator {
             *hash<auto> argList = findType(declarator, "argument_list");
             if (exists nameNode && exists argList && declarator.children.size() == 2) {
                 result.ctorArgs = translateArgumentList(argList);
+                # the call's location: from the name to the end of the arguments
+                result.ctorLoc = nameNode.loc + {
+                    "end_line": argList.loc.end_line,
+                    "end_column": argList.loc.end_column,
+                };
             } else if (!exists nameNode || declarator.children.size() != (exists valueNode ? 2 : 1)) {
                 result.verbatim = True;
             } else if (exists valueNode) {
@@ -1312,6 +1333,7 @@ public class CSTTranslator {
             attrs += {
                 "key": exists aName ? getIdentName(aName) : "",
                 "value": exists aValue ? translateExpression(aValue) : NOTHING,
+                "loc": attr.loc,
             };
         }
 
@@ -1476,15 +1498,14 @@ public class CSTTranslator {
         *hash<auto> typeNode = findField(node, "type");
         *hash<auto> varNode = findField(node, "variable");
         *hash<auto> bodyNode = findField(node, "body");
-        # Source expression: the child with no field attribute.
-        # getNodesInfo() returns only named children: type(field), variable(field), expr(no field), body(field)
-        # The source expression is the only child without a field assignment.
-        *hash<auto> sourceNode;
-        if (exists node.children) {
-            foreach hash<auto> child in (node.children) {
-                if (!exists child.field) {
-                    sourceNode = child;
-                    break;
+        # Source expressions: the children with no field attribute; the parentheses of a foreach statement hold one
+        # or more comma-separated expressions
+        list<hash<auto>> sources = ();
+        foreach hash<auto> child in (node.children ?? ()) {
+            if (!exists child.field) {
+                *hash<auto> expr = translateExpression(child);
+                if (exists expr) {
+                    sources += expr;
                 }
             }
         }
@@ -1500,8 +1521,22 @@ public class CSTTranslator {
             "value": valueExpr,
             "loc": node.loc,
         };
-        if (exists sourceNode) {
-            result.source = translateExpression(sourceNode);
+        if (sources.size() == 1) {
+            result.source = sources[0];
+        } else if (sources) {
+            # several expressions are the elements of a list, whose parentheses are those of the statement
+            result.source = {
+                "nodetype": ANT_Expression,
+                "kind": AEK_List,
+                "elements": sources,
+                "foreachList": True,
+                "loc": {
+                    "start_line": sources[0].loc.start_line,
+                    "start_column": sources[0].loc.start_column,
+                    "end_line": sources[-1].loc.end_line,
+                    "end_column": sources[-1].loc.end_column,
+                },
+            };
         }
         if (exists bodyNode) {
             result.statement = translateNode(bodyNode);
@@ -1859,17 +1894,10 @@ public class CSTTranslator {
         if (exists opNode) {
             op = exists opNode.text ? opNode.text : extractText(opNode);
         } else if (exists operandNode) {
-            # operator is anonymous token — extract from source between node start and operand start
-            int opLine = node.loc.start_line;
-            int opCol = node.loc.start_column;
-            int endLine = operandNode.loc.start_line;
-            int endCol = operandNode.loc.start_column;
-            if (opLine == endLine && opLine < sourceLines.size()) {
-                string line = sourceLines[opLine];
-                if (opCol < line.size() && endCol <= line.size()) {
-                    op = trim(source_substr(line, opCol, endCol));
-                }
-            }
+            # operator is anonymous token — extract from source between node start and operand start, which can be on a
+            # later line
+            op = getCodeBetween(node.loc.start_line, node.loc.start_column, operandNode.loc.start_line,
+                operandNode.loc.start_column);
         }
 
         string opName = mapUnaryOp(op);
@@ -1895,16 +1923,8 @@ public class CSTTranslator {
             op = exists opNode.text ? opNode.text : extractText(opNode);
         } else if (exists operandNode) {
             # operator is anonymous token — extract from source between operand end and node end
-            int opLine = operandNode.loc.end_line;
-            int opCol = operandNode.loc.end_column;
-            int endLine = node.loc.end_line;
-            int endCol = node.loc.end_column;
-            if (opLine == endLine && opLine < sourceLines.size()) {
-                string line = sourceLines[opLine];
-                if (opCol < line.size() && endCol <= line.size()) {
-                    op = trim(source_substr(line, opCol, endCol));
-                }
-            }
+            op = getCodeBetween(operandNode.loc.end_line, operandNode.loc.end_column, node.loc.end_line,
+                node.loc.end_column);
         }
 
         string opName;
@@ -2414,6 +2434,14 @@ public class CSTTranslator {
         return result;
     }
 
+    #! Marks a regex in a brace form (ex: @c m{...}i), which is emitted as written
+    private hash<auto> markBraceRegex(hash<auto> node, hash<auto> regex) {
+        if (extractText(node) =~ /^(m|s|x|tr)\{/) {
+            regex.verbatim = True;
+        }
+        return regex;
+    }
+
     private hash<auto> translateRegex(hash<auto> node) {
         # regex node wraps a child: regex_literal, regex_subst, regex_trans, regex_extract
         if (exists node.children && node.children.size() > 0) {
@@ -2457,6 +2485,8 @@ public class CSTTranslator {
             "dotAll": (flags =~ /s/) ? True : False,
             "multiline": (flags =~ /m/) ? True : False,
             "global": (flags =~ /g/) ? True : False,
+            "unicode": (flags =~ /u/) ? True : False,
+            "ungreedy": (flags =~ /U/) ? True : False,
             "extractRegex": isExtract,
             "loc": node.loc,
         };
@@ -2486,6 +2516,8 @@ public class CSTTranslator {
                 "dotAll": (flags =~ /s/) ? True : False,
                 "multiline": (flags =~ /m/) ? True : False,
                 "global": (flags =~ /g/) ? True : False,
+                "unicode": (flags =~ /u/) ? True : False,
+                "ungreedy": (flags =~ /U/) ? True : False,
                 "loc": node.loc,
             };
         }

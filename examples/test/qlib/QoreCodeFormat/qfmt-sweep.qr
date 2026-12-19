@@ -1,0 +1,122 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+/*  qfmt-sweep.qr Copyright 2026 Qore Technologies, s.r.o.
+
+    Formats Qore sources twice with QoreCodeFormat and reports each file whose formatted text:
+    - does not parse (NO-PARSE),
+    - changes when it is formatted again (NOT-IDEMPOTENT),
+    - has fewer comments than the source (LOST-COMMENTS) or more (DUP-COMMENTS),
+    - has a word (an identifier, a keyword, a number or a word of a string or comment) fewer times than the source
+      (LOST-CODE): the formatter adds and moves code, but never removes it
+
+    A file that does not parse before formatting is not counted.  The exit status is 1 if a file has a problem.
+
+    usage: qfmt-sweep.qr [<file or directory>...]
+    with no arguments, sweeps the .qm, .qc and .qsd files under the qlib directory of this repository; run it in parts
+    to use more CPUs, ex.:
+        find qlib -name '*.q[cm]' | xargs -P 4 -n 200 qore examples/test/qlib/QoreCodeFormat/qfmt-sweep.qr
+*/
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires astparser
+%requires QoreCodeFormat
+
+const QlibDir = get_script_dir() + "/../../../../qlib";
+
+#! Returns the source files under a directory
+list<string> sub find_sources(string dir) {
+    list<string> rv = ();
+    Dir d();
+    d.chdir(dir);
+    foreach string f in (d.listFiles()) {
+        if (f =~ /\.(qm|qc|qsd)$/) {
+            rv += dir + DirSep + f;
+        }
+    }
+    foreach string sub_dir in (d.listDirs()) {
+        rv += find_sources(dir + DirSep + sub_dir);
+    }
+    return rv;
+}
+
+#! Returns the number of times each word occurs in a text
+/** A word of regex option letters is counted with its letters sorted, as the formatter writes the options of a regex
+    in a fixed order (\c gi becomes \c ig)
+*/
+hash<string, int> sub count_words(string text) {
+    hash<string, int> rv = {};
+    foreach string word in (text =~ x/(\w+)/g) {
+        if (word =~ /^[gimsxuU]+$/) {
+            word = sort(map word[$1], xrange(word.size())).join("");
+        }
+        rv{word} = (rv{word} ?? 0) + 1;
+    }
+    return rv;
+}
+
+#! Returns the comments of a source, or NOTHING if it does not parse
+*int sub count_comments(string src) {
+    AstParser parser();
+    *AstTree tree = parser.parseString(src);
+    if (!tree || parser.getErrorCount()) {
+        return;
+    }
+    return (tree.getComments() ?? ()).size();
+}
+
+list<string> files = ();
+foreach string arg in (ARGV ?? (QlibDir,)) {
+    files += is_dir(arg) ? find_sources(arg) : arg;
+}
+
+int checked = 0;
+int problems = 0;
+foreach string f in (files) {
+    string src = File::readTextFile(f);
+    *int before = count_comments(src);
+    if (!exists before) {
+        continue;
+    }
+    ++checked;
+    string pass1;
+    string pass2;
+    try {
+        pass1 = (new QoreCodeFormat::CodeFormatter()).format(src);
+        pass2 = (new QoreCodeFormat::CodeFormatter()).format(pass1);
+    } catch (hash<ExceptionInfo> ex) {
+        printf("NO-PARSE %s: %s: %s\n", f, ex.err, ex.desc);
+        ++problems;
+        continue;
+    }
+    if (pass1 != pass2) {
+        printf("NOT-IDEMPOTENT %s\n", f);
+        ++problems;
+    }
+    *int after = count_comments(pass1);
+    if (!exists after) {
+        printf("NO-PARSE %s: the formatted text does not parse\n", f);
+        ++problems;
+        continue;
+    }
+    hash<string, int> words = count_words(pass1);
+    list<string> lost = ();
+    foreach hash<auto> i in (count_words(src).pairIterator()) {
+        if ((words{i.key} ?? 0) < i.value) {
+            lost += sprintf("%s (%d -> %d)", i.key, i.value, words{i.key} ?? 0);
+        }
+    }
+    if (lost) {
+        printf("LOST-CODE %s: %s\n", f, lost.join(", "));
+        ++problems;
+    }
+    if (after < before) {
+        printf("LOST-COMMENTS %s: %d -> %d\n", f, before, after);
+        ++problems;
+    } else if (after > before) {
+        printf("DUP-COMMENTS %s: %d -> %d\n", f, before, after);
+        ++problems;
+    }
+}
+printf("%d files, %d problems\n", checked, problems);
+exit(problems ? 1 : 0);

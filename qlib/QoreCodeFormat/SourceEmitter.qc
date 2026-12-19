@@ -47,6 +47,8 @@ public class SourceEmitter {
 
         #! Number of consecutive blank lines emitted
         int consecutiveBlankLines = 0;
+        #! True if the last code emitted ends with an opening delimiter (comments are not code)
+        bool lastOpened = False;
     }
 
     #! Emit text to the output buffer
@@ -60,6 +62,7 @@ public class SourceEmitter {
             buf += text;
             atLineStart = False;
             consecutiveBlankLines = 0;
+            lastOpened = text =~ /[{(\[]\s*$/;
         }
     }
 
@@ -78,7 +81,8 @@ public class SourceEmitter {
         int minIndent = 999;
         for (int i = 1; i < parts.size(); i++) {
             string part = parts[i];
-            if (regex_subst(part, "^\\s+$", "").empty()) {
+            # an empty line or a parse directive, which stays at column 0, does not count
+            if (regex_subst(part, "^\\s+$", "").empty() || part =~ /^%/) {
                 continue;
             }
             int indent = 0;
@@ -115,7 +119,11 @@ public class SourceEmitter {
                 ++stripped;
             }
             string dedented = stripped > 0 ? part.substr(stripped) : part;
-            if (!dedented.empty()) {
+            if (part =~ /^%/) {
+                # a parse directive stays at column 0
+                buf += part;
+                atLineStart = False;
+            } else if (!dedented.empty()) {
                 buf += strmul(INDENT_STR, indentLevel) + dedented;
                 atLineStart = False;
             } else {
@@ -124,6 +132,7 @@ public class SourceEmitter {
             needsIndent = True;
         }
         consecutiveBlankLines = 0;
+        lastOpened = text =~ /[{(\[]\s*$/;
     }
 
     #! Appends text to the last emitted line, separated by a space
@@ -152,21 +161,33 @@ public class SourceEmitter {
     }
 
     #! Emits a blank line that separates two items as the source does
-    /** Nothing is emitted at the start of the output, after a blank line, or after a line that opens a block or a
+    /** Nothing is emitted at the start of the output, after a blank line, or after code that opens a block or a
         list, which a blank line does not separate from the item that follows it
     */
     separate() {
-        if (buf.empty() || consecutiveBlankLines != 1) {
-            return;
-        }
-        # the last line, without the line break that ends it
-        int end = buf.length() - 1;
-        int start = buf.rfind("\n", end - 1);
-        string last = trim(buf.substr(start + 1, end - start - 1));
-        if (last =~ /[{(\[]$/) {
+        if (buf.empty() || consecutiveBlankLines != 1 || lastOpened) {
             return;
         }
         newline();
+    }
+
+    #! Emits a parse directive on a line of its own at column 0
+    emitDirectiveLine(string text) {
+        emitLineAtColumn0(text);
+        lastOpened = False;
+    }
+
+    #! Emits a comment on a line of its own
+    /** A comment is not code: one that ends with an opening delimiter does not open a block
+    */
+    emitCommentLine(string text) {
+        if (text =~ /\n/) {
+            emitMultiLine(text);
+            newline();
+        } else {
+            emitLine(text);
+        }
+        lastOpened = False;
     }
 
     #! Emit a blank line (only if not already after a blank line)
@@ -183,6 +204,7 @@ public class SourceEmitter {
             atLineStart = False;
             needsIndent = False;
             consecutiveBlankLines = 0;
+            lastOpened = text =~ /[{(\[]\s*$/;
         } else {
             # If we're mid-line, emit a newline first
             newline();
@@ -190,6 +212,7 @@ public class SourceEmitter {
             atLineStart = False;
             needsIndent = False;
             consecutiveBlankLines = 0;
+            lastOpened = text =~ /[{(\[]\s*$/;
         }
     }
 
