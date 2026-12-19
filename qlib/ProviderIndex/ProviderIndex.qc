@@ -709,7 +709,8 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         index.failuremap = getFailureMap(qualification_report.unavailable, module_names);
         reportFailureMapDiagnostics(index.failuremap);
         # The scheme registry and data-provider catalog hold their registration locks across the O(1) revision
-        # checks and atomic file replacement, so neither can invalidate qualification between check and write.
+        # checks and atomic file replacement, so neither can invalidate qualification between check and write (the
+        # callers here are trusted: see publishStableRegistrySnapshot() for restricted callers, qore#9320).
         hash<auto> rv = ConnectionSchemeCache::publishStableRegistrySnapshot(
             scheme_registry_revision, hash<auto> sub () {
                 return DataProviderActionCatalog::publishQualifiedDiscovery(

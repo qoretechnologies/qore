@@ -47,7 +47,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.7";
+    version = "3.8";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -292,6 +292,15 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_8 ConnectionProvider 3.8
+    - security fix: a callback of restricted or sandboxed code given to
+      @ref ConnectionProvider::ConnectionSchemeCache::publishStableRegistrySnapshot()
+      "ConnectionSchemeCache::publishStableRegistrySnapshot()" or, as the scheme loader, to
+      @ref ConnectionProvider::ConnectionSchemeCache::getSchemeImpl() "ConnectionSchemeCache::getSchemeImpl()" runs
+      without the lock of the scheme registry, so it can no longer stop the scheme lookups and registrations of the
+      process, and the scheme that the loader of code restricted from process control gives is no longer registered
+      process-wide (see the methods; <a href="https://github.com/qoretechnologies/qore/issues/9320">issue 9320</a>)
 
     @section connectionprovider_3_7 ConnectionProvider 3.7
     - added @ref ConnectionProvider::ConnectionSchemeOptionAudit "ConnectionSchemeOptionAudit", which finds the options
