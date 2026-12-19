@@ -1090,6 +1090,25 @@ class KeyTest(unittest.TestCase):
         changed(lambda: missing.write_text("now"), missing.unlink)
         dir_times = restore_times(d)
         changed(lambda: (d / "new.jar").write_text("4"), lambda: ((d / "new.jar").unlink(), dir_times()))
+        # same-tick directory addition where the directory's stat_signature stays identical
+        # (coarse kernel mtime ticks; freeze only d's signature so the test is also independent
+        # of tmpfs directory st_size growth)
+        orig_stat_signature = qc.stat_signature
+        frozen_dir_sig = recorder.stats[str(d)]
+        recorded_dir_names = sorted(os.listdir(d))
+        try:
+            qc.stat_signature = lambda p: frozen_dir_sig if p == str(d) else orig_stat_signature(p)
+            (d / "new.jar").write_text("4")
+            self.assertEqual(frozen_dir_sig, qc.stat_signature(str(d)))
+            self.assertNotEqual(recorded_dir_names, sorted(os.listdir(d)))
+            with self.assertRaises(qc.CacheError):
+                recorder.unchanged()
+        finally:
+            qc.stat_signature = orig_stat_signature
+            if (d / "new.jar").exists():
+                (d / "new.jar").unlink()
+            dir_times()
+        recorder.unchanged()
         # (a link made again is a change, even with the same target)
         changed(lambda: retarget(other.name))
 

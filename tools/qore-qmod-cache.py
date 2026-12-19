@@ -243,6 +243,9 @@ class ContentRecorder:
         self.entries = 0
         # the status of each path read (stat_signature())
         self.stats = {}
+        # the sorted entry names of each directory read (catches same-tick additions/removals
+        # when filesystem mtime granularity does not advance st_mtime_ns)
+        self.dirs = {}
 
     def record(self, path, seen=frozenset(), depth=0):
         """The content of a file that the build reads, for a key: as file_record(), but a symbolic link is followed
@@ -283,8 +286,10 @@ class ContentRecorder:
             return rec
         if stat.S_ISDIR(mode):
             seen = seen | {real}
+            names = sorted(os.listdir(path))
+            self.dirs[path] = names
             entries = []
-            for name in sorted(os.listdir(path)):
+            for name in names:
                 entries.append([name, self.record(os.path.join(path, name), seen, depth + 1)])
             rec = ["DIR", digest_items(entries)]
         elif not stat.S_ISREG(mode):
@@ -299,6 +304,13 @@ class ContentRecorder:
         was compiled is no stable input)"""
         for path, sig in self.stats.items():
             if stat_signature(path) != sig:
+                raise CacheError("compile dependency '%s' changed while the module was compiled" % path)
+        for path, names in self.dirs.items():
+            try:
+                current = sorted(os.listdir(path))
+            except OSError:
+                raise CacheError("compile dependency '%s' changed while the module was compiled" % path)
+            if current != names:
                 raise CacheError("compile dependency '%s' changed while the module was compiled" % path)
 
 
