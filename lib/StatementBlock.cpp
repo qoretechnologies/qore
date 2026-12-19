@@ -1133,7 +1133,7 @@ int StatementBlock::parseInitConstructor(const QoreTypeInfo* typeInfo, UserVaria
         std::vector<qore_classid_t> seen_classes;
         const char* cname = QoreTypeInfo::getUniqueReturnClass(typeInfo)->getName();
         for (auto& i : *bcal) {
-            if (i->parseInit(bcl, cname) && !err) {
+            if (i->parseInit(cls) && !err) {
                 err = -1;
             }
             if (i->classid) {

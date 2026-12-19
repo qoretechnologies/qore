@@ -5542,7 +5542,7 @@ void BCEAList::deref(ExceptionSink* xsink) {
 }
 
 // resolves classes, parses arguments, and attempts to find constructor variant
-int BCANode::parseInit(BCList* bcl, const char* classname) {
+int BCANode::parseInit(const QoreClass& owner) {
     QoreClass* sclass = nullptr;
     if (ns) {
         sclass = qore_root_ns_private::parseFindScopedClass(loc, *ns);
@@ -5561,17 +5561,17 @@ int BCANode::parseInit(BCList* bcl, const char* classname) {
     int err = 0;
 
     if (sclass) {
-        if (!bcl->match(sclass)) {
+        if (!qore_class_private::getBaseClassList(owner)->match(sclass)) {
             parse_error(*loc, "%s in base constructor argument list is not a base class of %s", sclass->getName(),
-                classname);
+                owner.getName());
             err = -1;
         } else {
             classid = sclass->getID();
 
             // find constructor variant
             const QoreMethod* m = qore_class_private::get(*sclass)->parseGetConstructor();
-            QoreParseContext parse_context;
-            parse_context.oflag = qore_class_private::getSelfId(*sclass);
+            // The arguments are expressions in the calling constructor, just like its body (qore#9518).
+            QoreParseContext parse_context(qore_class_private::getSelfId(owner));
             if (m) {
                 // the variant search of the class's own call of the constructor of its base class sees the private
                 // constructors of a class that trusted code declared also in a class that sandboxed code declared, so
@@ -5592,7 +5592,7 @@ int BCANode::parseInit(BCList* bcl, const char* classname) {
             } else {
                 if (parse_args) {
                     parse_error(*loc, "base class %s of %s has no constructor and cannot be passed constructor "
-                        "arguments", sclass->getName(), classname);
+                        "arguments", sclass->getName(), owner.getName());
                     err = -1;
                 }
             }

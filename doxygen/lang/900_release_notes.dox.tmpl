@@ -4609,6 +4609,9 @@
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
 
+    - @ref base_class_constructor_args "Base class constructor arguments" can now call <tt>private:hierarchy</tt>
+      methods inherited from another parent class (<a href="https://github.com/qoretechnologies/qore/issues/9518">issue 9518</a>)
+
     - inherited member initializers that require evaluation now run in their declaring class's context (see
       @ref qore_classes), so they can access the declaring class's <tt>private:internal</tt> members and methods when
       constructing a subclass and raise \c PRIVATE-MEMBER (matching constructor bodies) if dynamically reading a
