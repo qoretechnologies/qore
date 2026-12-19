@@ -711,14 +711,23 @@ A registry that publishes a model of objects to every Program (types, fields, sc
 `SandboxManager::freezePublishedObjects(value, class_paths)` (C++ `qore_freeze_published_objects()`) after it has
 validated the value, outside of its lock and before it stores it, instead of `checkProcessWideRegistrationOf()`: it
 registers the value with the same admission, without waiting for any lock (`SANDBOX-REGISTRATION-BUSY` is
-retryable), and sets the shared mark on every object of the selected classes that the value reaches; a child that it
+retryable; a registry that publishes the value before it is reachable fails the registration instead, as DataProvider
+does), and sets the shared mark on every object of the selected classes that the value reaches; a child that it
 attaches later to a published object is published first (see `design/sandbox-published-objects.md`).
 
 `examples/test/runner/process-wide-registries.txt` classifies the definitions of the library, its binary modules and the
 standard modules that change or hand out a process-wide registry, with their kind (`entry`, `unchecked`, `getter`,
-`reader`, `helper`, `gate`) and the class of the registry: `data-only`, `never-handed-out`, `frozen-on-publish`,
-`copied-on-hand-out`, or `handed-out-live:<g>` for a registry of the group `<g>` (`a` to `f`, defined in the
-docstring of the test) that is not yet in one of the others, with `+code` when it stores code.  An `unchecked` line is
+`reader`, `helper`, `gate`, `share`) and the class of the registry: `data-only`, `never-handed-out`,
+`frozen-on-publish`, `copied-on-hand-out`, `shared-trusted-mutable`, or `handed-out-live:<g>` for a registry of the
+group `<g>` (`a` to `f`, defined in the docstring of the test) that is not yet in one of the others, with `+code` when
+it stores code.  A `shared-trusted-mutable` registry holds objects that trusted code creates and marks as shared objects
+(`SandboxManager::shareObject()`) when it creates them, so that only trusted code changes, deletes, copies or
+serializes them, while a getter hands them out live; whatever trusted code stores in them is published or marked at the
+store (the process-wide data provider type cache and its entries).  The test enforces it: such a registry has a `share`
+line (class `-`, naming the registry) whose definition calls `shareObject()`, where its objects are created, and each of
+its `entry` and `unchecked` lines is a store that calls `shareObject()`, `freezePublishedObjects()`, a `share` line's
+definition, a helper of the list that publishes, or another such store, or says `# stores no object` (a removal or a
+lock) at the end of its line.  An `unchecked` line is
 an entry that calls no check, with a comment at the end of the line that gives the reason or the issue (`# <reason>`);
 a definition that calls a check or a listed helper itself is an `entry`, and the test fails for an `unchecked` line
 whose definition does (one that the scan finds only through a followed gate may stay `unchecked`); a `reader` is a
@@ -848,7 +857,11 @@ owner, and was not created in a detached call (`qore_object_private::created_det
 context of its creation, and kept by a copy).  The other captured values and the callback of a bound callback are
 still followed, each reference judged on its own.  A governed walk or a checked walk always follows the edge: a
 registration of governed code accepts only references with no provenance, created in a detached call, and marks their
-objects.  The object of a host callback, and what it holds, are the host's (a server's application object bound to its
+objects.  Of the callbacks, a registration of governed code accepts only those bound to no object (a function or a
+static method) and closures built by code that no sandbox governs (qore#8245): `checkCallReference()` refuses every
+kind of method reference bound to an object, and a pseudo-method reference of an object, before its provenance test,
+whoever created it (decision code 10, `SANDBOX-REGISTRATION-ERROR` naming the remedy); the callback of a bound
+callback (`SandboxManager::bindCall()`) is judged by the same rule, so the wrapper cannot launder a bound object.  The object of a host callback, and what it holds, are the host's (a server's application object bound to its
 signal handler); a host that hands it to governed code is responsible for it, as for references (qore#8185).  A call
 reference created in a detached call is marked in the provenance side table (`qore_call_reference_created_detached()`,
 a set next to the provenance contexts, erased with them), so the object that it is bound to is followed whatever its

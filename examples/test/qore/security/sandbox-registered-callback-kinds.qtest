@@ -1,0 +1,321 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class SandboxRegisteredCallbackKindsTest
+
+#! The kinds of callbacks that code a sandbox governs registers in a process-wide registry (qore#8245)
+/** Code that a trusted (governed) sandbox governs registers a callback only if it is bound to no object (a function or
+    a static method) or is a closure built by code that no sandbox governs; a method reference bound to an object or a
+    pseudo-method reference of an object is refused whoever created it (also in SandboxManager::callDetached() or by
+    the host), and so is a bound callback (SandboxManager::bindCall()) whose callback is one.  The rule is that of the
+    central registration check, so it applies to a builtin registry, to the value-aware check and to a publication;
+    code that no sandbox governs registers every kind as before.
+*/
+
+#! a host class whose methods the callbacks call
+class HostCb {
+    public {
+        string name = "host-cb";
+    }
+
+    static string s() {
+        return "static";
+    }
+
+    string m() {
+        return "method";
+    }
+
+    #! a method reference bound to this object, made in a method of the class
+    code selfRef() {
+        return \m();
+    }
+
+    #! a closure of the host bound to this object
+    code closure() {
+        return string sub () { return m(); };
+    }
+}
+
+#! the host's object that the callbacks are bound to
+our *HostCb host_cb;
+
+#! a host function that the callbacks call
+string sub host_fn() {
+    return "fn";
+}
+
+#! the host creates a call reference to its function
+code sub host_fn_ref() {
+    return \host_fn();
+}
+
+#! returns the host's object
+HostCb sub host_obj() {
+    return host_cb;
+}
+
+#! the host creates a method reference bound to \a o
+code sub host_method_ref(HostCb o) {
+    return \o.m();
+}
+
+#! the host creates a pseudo-method reference of the object \a o
+code sub host_pseudo_obj(HostCb o) {
+    return \o.className();
+}
+
+#! the host creates a pseudo-method reference of a hash
+code sub host_pseudo_data(hash<auto> h) {
+    return \h.size();
+}
+
+#! the host creates a closure bound to no object
+code sub host_closure() {
+    return string sub () { return "closure"; };
+}
+
+#! the tenant's code: builds a callback of each kind and registers it in the way given
+const TenantSource = "
+string sub tenant_fn() {
+    return 'tenant';
+}
+
+code sub make(string kind) {
+    switch (kind) {
+        # made by the tenant's own code: records its sandbox (refused as before)
+        case 'function-tenant': return \\host_fn();
+        case 'closure-tenant': return sub () { return 'tenant'; };
+        case 'method-tenant': {
+            HostCb o = host_obj();
+            return \\o.m();
+        }
+        # made in callDetached()
+        case 'function': return SandboxManager::callDetached(sub () { return host_fn_ref(); });
+        case 'static': return SandboxManager::callDetached(sub () { return \\HostCb::s(); });
+        case 'method': return SandboxManager::callDetached(sub () { HostCb o = host_obj(); return \\o.m(); });
+        case 'method-host': return SandboxManager::callDetached(sub () { return host_method_ref(host_obj()); });
+        case 'method-self': return SandboxManager::callDetached(sub () { return host_obj().selfRef(); });
+        case 'pseudo-object': return SandboxManager::callDetached(sub () { return host_pseudo_obj(host_obj()); });
+        case 'pseudo-data': return SandboxManager::callDetached(sub () { return host_pseudo_data({'a': 1}); });
+        case 'pseudo-data-object':
+            return SandboxManager::callDetached(sub () { return host_pseudo_data({'o': host_obj()}); });
+        case 'closure-host': return SandboxManager::callDetached(sub () { return host_closure(); });
+        case 'closure-host-bound': return SandboxManager::callDetached(sub () { return host_obj().closure(); });
+        case 'bound-function':
+            return SandboxManager::callDetached(sub () { return SandboxManager::bindCall(host_fn_ref()); });
+        case 'bound-static':
+            return SandboxManager::callDetached(sub () { return SandboxManager::bindCall(\\HostCb::s()); });
+        case 'bound-function-tenant':
+            return SandboxManager::callDetached(sub () { return SandboxManager::bindCall(\\tenant_fn()); });
+        case 'bound-closure-tenant':
+            return SandboxManager::callDetached(sub () {
+                return SandboxManager::bindCall(sub () { return 'tenant'; });
+            });
+        case 'bound-method':
+            return SandboxManager::callDetached(sub () {
+                return SandboxManager::bindCall(host_method_ref(host_obj()));
+            });
+        case 'bound-pseudo-object':
+            return SandboxManager::callDetached(sub () {
+                return SandboxManager::bindCall(host_pseudo_obj(host_obj()));
+            });
+        case 'bound-closure-host':
+            return SandboxManager::callDetached(sub () { return SandboxManager::bindCall(host_closure()); });
+        case 'bound-closure-host-bound':
+            return SandboxManager::callDetached(sub () { return SandboxManager::bindCall(host_obj().closure()); });
+    }
+    throw 'UNKNOWN-KIND', kind;
+}
+
+auto sub value(string kind, string shape) {
+    code c = make(kind);
+    switch (shape) {
+        case 'plain': return c;
+        case 'in-hash': return {'cb': c};
+        case 'in-list': return (1, c);
+    }
+    throw 'UNKNOWN-SHAPE', shape;
+}
+
+string sub reg(string path, string kind, string shape, string key) {
+    try {
+        auto v = value(kind, shape);
+        switch (path) {
+            case 'app-registry': set_app_registry(key, v); break;
+            case 'check': SandboxManager::checkProcessWideRegistrationOf('register a callback', v); break;
+            case 'publish': SandboxManager::freezePublishedObjects(v, ()); break;
+        }
+        return 'ok';
+    } catch (hash<ExceptionInfo> ex) {
+        return outcome(ex);
+    }
+}
+
+string sub outcome(hash<ExceptionInfo> ex) {
+    if (ex.err == 'SANDBOX-REGISTRATION-ERROR'
+            && ex.desc =~ /register a function, a static method or a closure built in trusted code/) {
+        if (ex.desc =~ /a call reference to a method bound to an object/) {
+            return 'refused: method';
+        }
+    }
+    return 'refused: ' + ex.err;
+}
+";
+
+class SandboxRegisteredCallbackKindsTest inherits QUnit::Test {
+    public {
+        #! the result of the call of each kind that is accepted
+        const Calls = {
+            "function": "fn",
+            "static": "static",
+            "pseudo-data": 1,
+            "pseudo-data-object": 1,
+            "closure-host": "closure",
+            "closure-host-bound": "method",
+            "bound-function": "fn",
+            "bound-static": "static",
+            "bound-closure-host": "closure",
+            "bound-closure-host-bound": "method",
+        };
+
+        #! what code that a trusted (governed) sandbox governs gets for each kind
+        const Governed = {
+            # unchanged: values that record the tenant's sandbox
+            "function-tenant": "refused: SANDBOX-REGISTRATION-ERROR",
+            "closure-tenant": "refused: SANDBOX-REGISTRATION-ERROR",
+            # a bound callback of the tenant's own code
+            "bound-function-tenant": "refused: SANDBOX-REGISTRATION-ERROR",
+            "bound-closure-tenant": "refused: SANDBOX-REGISTRATION-ERROR",
+            # bound to an object: refused whoever made it (qore#8245)
+            "method-tenant": "refused: method",
+            "method": "refused: method",
+            "method-host": "refused: method",
+            "method-self": "refused: method",
+            # a pseudo-method of an object is called through a method reference
+            "pseudo-object": "refused: method",
+            "bound-method": "refused: method",
+            "bound-pseudo-object": "refused: method",
+            # bound to no object, or a closure built by the host
+            "function": "ok",
+            "static": "ok",
+            "pseudo-data": "ok",
+            "pseudo-data-object": "ok",
+            "closure-host": "ok",
+            "closure-host-bound": "ok",
+            "bound-function": "ok",
+            "bound-static": "ok",
+            "bound-closure-host": "ok",
+            "bound-closure-host-bound": "ok",
+        };
+
+        const Paths = ("app-registry", "check", "publish");
+        const Shapes = ("plain", "in-hash", "in-list");
+    }
+
+    constructor() : QUnit::Test("SandboxRegisteredCallbackKindsTest", "1.0") {
+        host_cb = new HostCb();
+        addTestCase("governed registrations of each kind of callback", \governedTest());
+        addTestCase("accepted callbacks registered by governed code run", \governedCallTest());
+        addTestCase("host registrations of each kind of callback", \hostTest());
+        set_return_value(main());
+    }
+
+    #! returns a new tenant Program with a trusted (governed) manager
+    private static Program tenant() {
+        SandboxManager sm();
+        sm.setFilesystemDefaultPolicy(True);
+        sm.setNetworkDefaultPolicy(True);
+        sm.setUncontrolledApiPolicy(True);
+        Program p(PO_NEW_STYLE);
+        foreach string f in (("host_fn", "host_fn_ref", "host_obj", "host_method_ref", "host_pseudo_obj", "host_pseudo_data",
+                "host_closure")) {
+            p.importFunction(f);
+        }
+        p.importClass("HostCb");
+        p.setSandboxManager(sm);
+        p.parse(TenantSource, "tenant");
+        return p;
+    }
+
+    governedTest() {
+        Program p = tenant();
+        hash<auto> got;
+        hash<auto> want;
+        foreach string path in (Paths) {
+            foreach string shape in (Shapes) {
+                foreach hash<auto> i in (Governed.pairIterator()) {
+                    string k = sprintf("%s/%s/%s", path, shape, i.key);
+                    want{k} = i.value;
+                    got{k} = p.callFunction("reg", path, i.key, shape, "q8245s4-" + k);
+                }
+            }
+        }
+        assertEq(want, got);
+        # nothing refused was registered
+        foreach hash<auto> i in (Governed.pairIterator()) {
+            if (i.value != "ok") {
+                foreach string shape in (Shapes) {
+                    assertNothing(get_app_registry(sprintf("q8245s4-app-registry/%s/%s", shape, i.key)),
+                        shape + "/" + i.key);
+                }
+            }
+        }
+    }
+
+    governedCallTest() {
+        Program p = tenant();
+        foreach hash<auto> i in (Calls.pairIterator()) {
+            string key = "q8245s4-call/" + i.key;
+            assertEq("ok", p.callFunction("reg", "app-registry", i.key, "plain", key), i.key);
+            code c = get_app_registry(key);
+            assertEq(i.value, c(), i.key);
+        }
+    }
+
+    #! the host registers callbacks of every kind, as before
+    hostTest() {
+        hash<auto> callbacks = {
+            "function": \host_fn(),
+            "static": \HostCb::s(),
+            "method": \host_cb.m(),
+            "method-self": host_cb.selfRef(),
+            "pseudo-object": host_pseudo_obj(host_cb),
+            "pseudo-data": host_pseudo_data({"a": 1}),
+            "closure": host_closure(),
+            "closure-bound": host_cb.closure(),
+            "bound-function": SandboxManager::bindCall(\host_fn()),
+            "bound-method": SandboxManager::bindCall(\host_cb.m()),
+            "bound-pseudo-object": SandboxManager::bindCall(host_pseudo_obj(host_cb)),
+        };
+        hash<auto> results = {
+            "function": "fn",
+            "static": "static",
+            "method": "method",
+            "method-self": "method",
+            "pseudo-object": "HostCb",
+            "pseudo-data": 1,
+            "closure": "closure",
+            "closure-bound": "method",
+            "bound-function": "fn",
+            "bound-method": "method",
+            "bound-pseudo-object": "HostCb",
+        };
+        foreach hash<auto> i in (callbacks.pairIterator()) {
+            string key = "q8245s4-host/" + i.key;
+            set_app_registry(key, i.value);
+            code c = get_app_registry(key);
+            assertEq(results{i.key}, c(), i.key);
+            SandboxManager::checkProcessWideRegistrationOf("register a callback", i.value);
+            SandboxManager::checkProcessWideRegistrationOf("register a callback", {"cb": i.value});
+            SandboxManager::freezePublishedObjects({"cb": i.value}, ());
+        }
+    }
+}

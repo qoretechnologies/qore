@@ -47,7 +47,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.7";
+    version = "3.9";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -64,16 +64,17 @@ module ConnectionProvider {
         # (conservative default).
         #
         # The callback runs on the threads of every caller: from the module path, this module is initialized with no
-        # sandbox provenance and registers it, and so when code that a trusted (governed) sandbox governs loads it,
-        # also a copy of it by path (qore#7745); when restricted code loads a copy of it by path, its initialization is
-        # governed by that sandbox, and it is not registered: no app is then treated as a REST app.
-        if (SandboxManager::isSandboxed()) {
+        # sandbox provenance and registers it, and so when code that a trusted (governed) sandbox governs loads it
+        # (qore#7745); it is not registered when the setter would refuse it, with the setter's own value-aware check
+        # (qore#7939, qore#8245): when restricted code loads a copy of the module by path, or code that a sandbox
+        # governs does, whose callback then records that sandbox; no app is then treated as a REST app.
+        code<*hash<auto>(string)> cb = *hash<auto> sub (string scheme) {
+            return ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme);
+        };
+        if (!SandboxManager::isProcessWideRegistrationAllowedFor(cb)) {
             return;
         }
-        DataProvider::DataProviderActionCatalog::setSchemeLookupCallback(
-            *hash<auto> sub (string scheme) {
-                return ConnectionProvider::ConnectionSchemeCache::getSchemeEx(scheme);
-            });
+        DataProvider::DataProviderActionCatalog::setSchemeLookupCallback(cb);
     };
 }
 
@@ -292,6 +293,14 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_9 ConnectionProvider 3.9
+    - @ref ConnectionProvider::ConnectionSchemeCache::registerPendingScheme() "registerPendingScheme()" runs the
+      initialization of code with a restricting parse option and no sandbox at once, not as trusted code, and raises
+      its error to the caller; code without restrictions cannot register an initialization that reaches what
+      restricted code created, and the code of a sandboxed or restricted Program that a trusted initialization calls
+      is checked as itself (see @ref sandbox_deferred_registrations)
+      (<a href="https://github.com/qoretechnologies/qore/issues/8245">issue 8245</a>)
 
     @section connectionprovider_3_7 ConnectionProvider 3.7
     - added @ref ConnectionProvider::ConnectionSchemeOptionAudit "ConnectionSchemeOptionAudit", which finds the options
