@@ -54,6 +54,7 @@ gate - lib/QoreObject.cpp qore_object_private::checkSharedCallback
 gate - lib/QoreObject.cpp qore_object_private::checkSharedCopy
 gate - lib/QoreObject.cpp qore_object_private::checkSharedMethodChange
 gate - lib/QoreObject.cpp qore_object_private::checkSharedOwnerChange
+gate - lib/QoreObject.cpp qore_object_private::checkSharedSubmitChange
 gate - lib/QoreObject.cpp qore_object_private::checkSharedUpdateChange
 gate - lib/QoreObject.cpp qore_object_private::checkSharedRuleIntern
 gate - lib/QoreObject.cpp qore_object_private::raiseRegisteredChangeError
@@ -359,7 +360,6 @@ gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog:
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::makeLazyCall
 unchecked data-only qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::markDiscoveryInventoryChanged discovery-revisions  # a registered source's name is enough to invalidate the snapshots and tokens (qore#8245)
 gate - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::module_diagnostic_sink
-helper - qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::needsTrustedRunner
 unchecked never-handed-out qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::publishQualifiedDiscovery discovery  # needs the token that sealDiscovery() gave its caller
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerAction
 entry handed-out-live:d+code qlib/DataProvider/DataProviderActionCatalog.qc DataProviderActionCatalog::registerApp
