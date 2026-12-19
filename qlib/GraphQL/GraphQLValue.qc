@@ -77,8 +77,11 @@ public class GraphQLValue {
         switch (node.kind) {
             case NK_INT:
                 return sprintf("%d", cast<hash<GraphQLIntValue>>(node).value);
-            case NK_FLOAT:
-                return sprintf("%g", cast<hash<GraphQLFloatValue>>(node).value);
+            case NK_FLOAT: {
+                # An integer token would change the AST node kind when parsed again.
+                string text = sprintf("%g", cast<hash<GraphQLFloatValue>>(node).value);
+                return text =~ /[.e]/ ? text : text + ".0";
+            }
             case NK_STRING:
                 return sprintf("%y", cast<hash<GraphQLStringValue>>(node).value);
             case NK_BOOLEAN:
