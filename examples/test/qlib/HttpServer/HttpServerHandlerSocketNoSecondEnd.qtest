@@ -1,0 +1,340 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+# The handler socket of an HTTP/2 or HTTP/3 request does not end the stream of its request again, and does not reset
+# or cancel it when that fails, after the response of the stream was ended: by the handler through any view of its
+# socket (the views of a request share one state), or by the server (qoretechnologies/qore#9540).  The classes of the
+# handler sockets are taken from the module and run with a socket that records the calls that reach the connection.
+
+%modern
+%no-child-restrictions
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class HttpServerHandlerSocketNoSecondEndTest
+
+class HttpServerHandlerSocketNoSecondEndTest inherits QUnit::Test {
+    private {
+        #! the class of the state that the views of a request share, as a stub that keeps its two flags
+        const StateStub = "
+class HandlerSocketState {
+    private {
+        bool started = False;
+        bool ended = False;
+    }
+
+    markStreamResponseStarted() {
+        started = True;
+    }
+
+    checkResponseSend(string err, string method, bool starts = True) {
+    }
+
+    bool isStreamResponseStarted() {
+        return started;
+    }
+
+    markStreamResponseEnded() {
+        started = True;
+        ended = True;
+    }
+
+    bool isStreamResponseEnded() {
+        return ended;
+    }
+}
+";
+
+        #! a connection's socket that records the calls that start, end, reset or cancel a stream; its end of a
+        #! stream can be made to fail
+        const H2Fake = "
+class FakeConnectionSocket inherits Socket {
+    public {
+        list<string> calls = ();
+        bool fail_end = False;
+    }
+
+    nothing submitHttp2StreamingResponseHeaders(int stream_id, int status_code, *hash<auto> headers) {
+        calls += \"headers\";
+    }
+
+    nothing sendHttp2StreamData(int stream_id, *binary data, softbool end_stream = False) {
+        if (end_stream) {
+            calls += \"end\";
+            if (fail_end) {
+                throw \"HTTP2-ERROR\", \"the end fails\";
+            }
+        } else {
+            calls += \"data\";
+        }
+    }
+
+    nothing resetHttp2Stream(int stream_id) {
+        calls += \"reset\";
+    }
+}
+
+hash<auto> sub run_case(string mode) {
+    FakeConnectionSocket fake();
+    HandlerSocketState state();
+    Http2HandlerSocket a(fake, 1, state);
+    Http2HandlerSocket b(fake, 1, state);
+    string err = \"\";
+    try {
+        switch (mode) {
+            case \"ended-by-server\": {
+                state.markStreamResponseEnded();
+                a.close();
+                break;
+            }
+            case \"ended-by-server-failing\": {
+                fake.fail_end = True;
+                state.markStreamResponseEnded();
+                a.close();
+                break;
+            }
+            case \"ended-by-server-shutdown\": {
+                state.markStreamResponseEnded();
+                a.shutdown();
+                break;
+            }
+            case \"second-view\": {
+                a.submitHttp2StreamingResponseHeaders(1, 200, {});
+                a.sendHttp2StreamData(1, binary(\"x\"), True);
+                fake.fail_end = True;
+                b.close();
+                b.shutdown();
+                a.close();
+                break;
+            }
+            case \"unstarted\": {
+                a.close();
+                break;
+            }
+            case \"unended-failing\": {
+                a.submitHttp2StreamingResponseHeaders(1, 200, {});
+                fake.fail_end = True;
+                a.close();
+                break;
+            }
+            case \"server-end\": {
+                a.submitHttp2StreamingResponseHeaders(1, 200, {});
+                MultiplexedErrorSender sender({\"http2\": True, \"stream_id\": 1});
+                sender.endStream(fake, state);
+                a.close();
+                b.shutdown();
+                b.close();
+                break;
+            }
+            case \"server-end-failing\": {
+                a.submitHttp2StreamingResponseHeaders(1, 200, {});
+                fake.fail_end = True;
+                MultiplexedErrorSender sender({\"http2\": True, \"stream_id\": 1});
+                sender.endStream(fake, state);
+                a.close();
+                b.close();
+                break;
+            }
+            case \"unended\": {
+                a.submitHttp2StreamingResponseHeaders(1, 200, {});
+                a.close();
+                break;
+            }
+            case \"unended-shutdown-then-close\": {
+                a.submitHttp2StreamingResponseHeaders(1, 200, {});
+                b.shutdown();
+                a.close();
+                break;
+            }
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err + \": \" + ex.desc;
+    }
+    return {\"calls\": fake.calls, \"err\": err};
+}
+";
+
+        const H3Fake = "
+class FakeConnectionSocket inherits Socket {
+    public {
+        list<string> calls = ();
+        bool fail_end = False;
+    }
+
+    nothing submitQuicResponseStreaming(int session_id, int stream_id, int status_code, *hash<auto> headers) {
+        calls += \"headers\";
+    }
+
+    int submitQuicStreamData(int session_id, int stream_id, *data body, softbool end_stream = False) {
+        if (end_stream) {
+            calls += \"end\";
+            if (fail_end) {
+                throw \"QUIC-ERROR\", \"the end fails\";
+            }
+        } else {
+            calls += \"data\";
+        }
+        return 0;
+    }
+
+    nothing cancelQuicStream(int session_id, int stream_id) {
+        calls += \"cancel\";
+    }
+}
+
+hash<auto> sub run_case(string mode) {
+    FakeConnectionSocket fake();
+    HandlerSocketState state();
+    Http3HandlerSocket a(fake, 7, 1, state);
+    Http3HandlerSocket b(fake, 7, 1, state);
+    string err = \"\";
+    try {
+        switch (mode) {
+            case \"ended-by-server\": {
+                state.markStreamResponseEnded();
+                a.close();
+                break;
+            }
+            case \"ended-by-server-failing\": {
+                fake.fail_end = True;
+                state.markStreamResponseEnded();
+                a.close();
+                break;
+            }
+            case \"ended-by-server-shutdown\": {
+                state.markStreamResponseEnded();
+                a.shutdown();
+                break;
+            }
+            case \"second-view\": {
+                a.submitQuicResponseStreaming(7, 1, 200, {});
+                a.submitQuicStreamData(7, 1, binary(\"x\"), True);
+                fake.fail_end = True;
+                b.close();
+                b.shutdown();
+                a.close();
+                break;
+            }
+            case \"unstarted\": {
+                a.close();
+                break;
+            }
+            case \"unended-failing\": {
+                a.submitQuicResponseStreaming(7, 1, 200, {});
+                fake.fail_end = True;
+                a.close();
+                break;
+            }
+            case \"server-end\": {
+                a.submitQuicResponseStreaming(7, 1, 200, {});
+                MultiplexedErrorSender sender({\"http3\": True, \"session_id\": 7, \"stream_id\": 1});
+                sender.endStream(fake, state);
+                a.close();
+                b.shutdown();
+                b.close();
+                break;
+            }
+            case \"server-end-failing\": {
+                a.submitQuicResponseStreaming(7, 1, 200, {});
+                fake.fail_end = True;
+                MultiplexedErrorSender sender({\"http3\": True, \"session_id\": 7, \"stream_id\": 1});
+                sender.endStream(fake, state);
+                a.close();
+                b.close();
+                break;
+            }
+            case \"unended\": {
+                a.submitQuicResponseStreaming(7, 1, 200, {});
+                a.close();
+                break;
+            }
+            case \"unended-shutdown-then-close\": {
+                a.submitQuicResponseStreaming(7, 1, 200, {});
+                b.shutdown();
+                a.close();
+                break;
+            }
+        }
+    } catch (hash<ExceptionInfo> ex) {
+        err = ex.err + \": \" + ex.desc;
+    }
+    return {\"calls\": fake.calls, \"err\": err};
+}
+";
+    }
+
+    constructor() : Test("HttpServerHandlerSocketNoSecondEnd", "1.0") {
+        foreach string proto in ("h2", "h3") {
+            addTestCase("an ended response is not ended again by close(): " + proto, \endedTest(), proto);
+            addTestCase("a stream that the handler ended through a view is not ended or reset by another view: "
+                + proto, \secondViewTest(), proto);
+            addTestCase("a started response that is not ended is ended once: " + proto, \unendedTest(), proto);
+            addTestCase("a stream that the server ended is not ended or reset again by the views of the handler socket: "
+                + proto, \serverEndTest(), proto);
+            addTestCase("a stream that is not ended is still reset or cancelled when it cannot be ended: " + proto,
+                \unendedFailingTest(), proto);
+        }
+        set_return_value(main());
+    }
+
+    private hash<auto> run(string proto, string mode) {
+        string src = ReadOnlyFile::readTextFile(get_script_dir() + "/../../../../qlib/HttpServer.qm");
+        *string cls = proto == "h2"
+            ? (src =~ x/(\nclass Http2HandlerSocket inherits Qore::Socket \{.*?\n\}\n)/s)[0]
+            : (src =~ x/(\nclass Http3HandlerSocket inherits Qore::Socket \{.*?\n\}\n)/s)[0];
+        assertTrue(exists cls, "the class is found in the module");
+        Program p(PO_NO_CHILD_PO_RESTRICTIONS);
+        *string sender = (src =~ x/(\nclass MultiplexedErrorSender \{.*?\n\}\n)/s)[0];
+        assertTrue(exists sender, "the server's sender is found in the module");
+        # the sender's send() of a response is not under test: the function that it calls is a stub
+        p.parse(sprintf("%%modern\n%%prepend-module-path \"%s/../../../../qlib\"\n%%requires HttpServerUtil\n",
+            get_script_dir()) + "nothing sub http_send_multiplexed_stream(Socket s, hash<auto> info, int status, "
+            "hash<auto> hdr, code<*binary()> producer, reference<bool> headers_sent) {}\n"
+            + cls + sender + StateStub + (proto == "h2" ? H2Fake : H3Fake), "fake");
+        return p.callFunction("run_case", mode);
+    }
+
+    endedTest(string proto) {
+        foreach string mode in ("ended-by-server", "ended-by-server-failing", "ended-by-server-shutdown") {
+            hash<auto> h = run(proto, mode);
+            assertEq((), h.calls, mode + ": no end, reset or cancel reaches the connection");
+            assertEq("", h.err, mode + ": no error");
+        }
+    }
+
+    secondViewTest(string proto) {
+        hash<auto> h = run(proto, "second-view");
+        assertEq(("headers", "end"), h.calls, "the end that the handler sent is the only one, and nothing is reset");
+        assertEq("", h.err);
+    }
+
+    serverEndTest(string proto) {
+        string fail = proto == "h2" ? "reset" : "cancel";
+        hash<auto> h = run(proto, "server-end");
+        assertEq(("headers", "end"), h.calls, "the server's end is the only one: the state records it");
+        assertEq("", h.err);
+        h = run(proto, "server-end-failing");
+        assertEq(("headers", "end", fail), h.calls, "the stream that the server could not end is reset once");
+        assertEq("", h.err);
+    }
+
+    unendedFailingTest(string proto) {
+        string fail = proto == "h2" ? "reset" : "cancel";
+        hash<auto> h = run(proto, "unended-failing");
+        assertEq(("headers", "end", fail), h.calls, "the end that fails is followed by the " + fail);
+        assertEq("", h.err);
+        h = run(proto, "unstarted");
+        # an HTTP/2 stream whose response did not start is reset (an end is not a response); an HTTP/3 stream is ended
+        assertEq(proto == "h2" ? ("reset",) : ("end",), h.calls, "a stream without a response is not left open");
+    }
+
+    unendedTest(string proto) {
+        foreach string mode in ("unended", "unended-shutdown-then-close") {
+            hash<auto> h = run(proto, mode);
+            assertEq(("headers", "end"), h.calls, mode + ": the stream is ended once");
+            assertEq("", h.err);
+        }
+    }
+}
