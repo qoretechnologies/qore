@@ -89,9 +89,13 @@ public class PromptInjectionDetector inherits AbstractGuardrailRule {
             - \c pattern_threshold (float): minimum accumulated weight from
               pattern matching to trigger a violation; default 0.5
         @param llm_config optional LlmBackendConfig for LLM-based classification
+
+        @throw GUARDRAIL-CONFIG-ERROR an unknown parameter, or a \c pattern_threshold out of its range (0.0 to 1.0)
     */
     constructor(string severity = GS_CRITICAL, *hash<auto> params,
             *hash<auto> llm_config) : AbstractGuardrailRule(severity) {
+        # an unknown parameter or value is an error, as it would leave the rule checking less than configured
+        checkParams(params, getConfigSchema(), NOTHING, getParamRanges());
         pattern_threshold = params.pattern_threshold ?? 0.5;
         if (llm_config) {
             llm = new QoreLlmUtils::LlmBackend(
@@ -106,6 +110,18 @@ public class PromptInjectionDetector inherits AbstractGuardrailRule {
     #! Prompt injection is an input-side concern by default
     string getDirection() {
         return direction_override ?? GD_INPUT;
+    }
+
+    #! Returns the ranges of the numeric parameters of this rule
+    /** A value outside its range is rejected: a pattern-match weight is at most 1.0, so a threshold above it never
+        matches
+
+        @since QoreGuardrails 1.0.0
+    */
+    public static hash<string, hash<GuardrailParamRange>> getParamRanges() {
+        return {
+            "pattern_threshold": <GuardrailParamRange>{"min": 0.0, "max": 1.0},
+        };
     }
 
     #! Returns the DataProvider-option schema for this rule's \c params hash
