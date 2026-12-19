@@ -222,27 +222,39 @@ public const OperatorStrings = {
 };
 
 #! Operator precedence table (higher number = tighter binding)
+/** The levels of the binary operators in lib/parser.ypp (its %left, %right and %nonassoc declarations): an operand
+    is put in parentheses only where Qore would group it otherwise; \c .. keeps its source text as its name
+*/
 public const OperatorPrecedence = {
-    "AOK_NullCoalesce": 1, "AOK_ValueCoalesce": 1,
-    "AOK_LogicalOr": 2, "AOK_BrokenLogicalOr": 2,
-    "AOK_WS_LOGICAL_OR": 2, "AOK_WS_BROKEN_LOGICAL_OR": 2,
-    "AOK_LogicalAnd": 3, "AOK_WS_LOGICAL_AND": 3,
-    "AOK_BinaryOr": 4, "AOK_BrokenBinaryOr": 4,
-    "AOK_BinaryXor": 5, "AOK_BrokenBinaryXor": 5,
-    "AOK_BinaryAnd": 6,
-    "AOK_Equals": 7, "AOK_NotEquals": 7,
-    "AOK_AbsoluteEquals": 7, "AOK_AbsoluteNotEquals": 7,
-    "AOK_WS_LOGICAL_EQ": 7, "AOK_WS_LOGICAL_NE": 7,
-    "AOK_WS_ABSOLUTE_EQ": 7, "AOK_WS_ABSOLUTE_NE": 7,
+    "AOK_..": 1,
+    "AOK_NullCoalesce": 2, "AOK_ValueCoalesce": 2,
+    "AOK_LogicalOr": 3, "AOK_WS_LOGICAL_OR": 3,
+    "AOK_LogicalAnd": 4, "AOK_WS_LOGICAL_AND": 4,
+    "AOK_BrokenLogicalOr": 4, "AOK_WS_BROKEN_LOGICAL_OR": 4,
+    "AOK_BinaryOr": 5,
+    "AOK_BinaryXor": 6,
+    "AOK_BinaryAnd": 7, "AOK_BrokenBinaryOr": 7, "AOK_BrokenBinaryXor": 7,
+    "AOK_Equals": 8, "AOK_NotEquals": 8,
+    "AOK_AbsoluteEquals": 8, "AOK_AbsoluteNotEquals": 8,
+    "AOK_WS_LOGICAL_EQ": 8, "AOK_WS_LOGICAL_NE": 8,
+    "AOK_WS_ABSOLUTE_EQ": 8, "AOK_WS_ABSOLUTE_NE": 8,
     "AOK_Comparison": 8, "AOK_WS_LOGICAL_CMP": 8,
     "AOK_GreaterThan": 8, "AOK_GreaterThanOrEquals": 8,
     "AOK_LessThan": 8, "AOK_LessThanOrEquals": 8,
     "AOK_WS_LOGICAL_GE": 8, "AOK_WS_LOGICAL_LE": 8,
     "AOK_RegexMatch": 8, "AOK_RegexNotMatch": 8,
-    "AOK_ShiftLeft": 9, "AOK_ShiftRight": 9,
-    "AOK_WS_SHIFT_LEFT": 9, "AOK_WS_SHIFT_RIGHT": 9,
-    "AOK_Plus": 10, "AOK_Minus": 10,
-    "AOK_Multiply": 11, "AOK_Divide": 11, "AOK_Modulo": 11,
+    "AOK_Instanceof": 9,
+    "AOK_ShiftLeft": 10, "AOK_ShiftRight": 10,
+    "AOK_WS_SHIFT_LEFT": 10, "AOK_WS_SHIFT_RIGHT": 10,
+    "AOK_Plus": 11, "AOK_Minus": 11,
+    "AOK_Modulo": 12,
+    "AOK_Multiply": 13, "AOK_Divide": 13,
+};
+
+#! The right-associative binary operators (lib/parser.ypp: %right NULL_COALESCING VALUE_COALESCING)
+public const RightAssociativeOperators = {
+    "AOK_NullCoalesce": True,
+    "AOK_ValueCoalesce": True,
 };
 
 #! Parse option kind to directive string mapping
@@ -1531,7 +1543,19 @@ public class CodeFormatter {
         }
 
         # Body
-        emitWrappedHeader(prefix, params, "(", ")", declSuffix + " {");
+        if (initStr && currentIndentWidth()
+                + (prefix + "(" + params.join(", ") + ")" + declSuffix + " {").split("\n")[0].size()
+                > MAX_LINE_LENGTH) {
+            # a header whose first line is too long puts each base class constructor call on a continuation line of
+            # its own:
+            #     constructor(...)
+            #             : Base1(args),
+            #               Base2(args) {
+            emitWrappedHeader(prefix, params, "(", ")", methodQualifier + attrStr);
+            emitConstructorInits(node.inits, returnsStr + " {");
+        } else {
+            emitWrappedHeader(prefix, params, "(", ")", declSuffix + " {");
+        }
         # the comments that the header holds (in source text such as base class constructor arguments) are not
         # emitted again in the body
         if (exists node.loc && exists node.body.loc) {
@@ -1546,6 +1570,35 @@ public class CodeFormatter {
         emitStatementBody(node.body);
         emitter.dedent();
         emitter.emitLine("}");
+    }
+
+    #! Emits the base class constructor calls of a constructor, each on a continuation line of its own
+    /** @param inits the base class constructor calls (an @ref AEK_ConstrInit expression)
+        @param suffix the text after the last call
+    */
+    private emitConstructorInits(hash<auto> inits, string suffix) {
+        string contIndent = strmul("    ", emitter.getIndentLevel()) + CONTINUATION_INDENT;
+        list<hash<auto>> calls = inits.inits ?? ();
+        for (int i = 0; i < calls.size(); ++i) {
+            string item = (i ? "  " : ": ") + emitExpressionStr(calls[i]) + (i < calls.size() - 1 ? "," : suffix);
+            # the further lines of a call that spans lines are indented one level more than the call, keeping
+            # their indentation relative to each other
+            list<string> lines = item.split("\n");
+            emitter.emitLineAtColumn0(contIndent + lines[0]);
+            *int minIndent;
+            for (int j = 1; j < lines.size(); ++j) {
+                if (lines[j] =~ /\S/) {
+                    int ind = (lines[j] =~ x/^( *)/)[0].size();
+                    if (!exists minIndent || ind < minIndent) {
+                        minIndent = ind;
+                    }
+                }
+            }
+            for (int j = 1; j < lines.size(); ++j) {
+                string line = lines[j] =~ /\S/ ? lines[j].substr(minIndent) : "";
+                emitter.emitLineAtColumn0(line ? contIndent + "  " + "    " + line : "");
+            }
+        }
     }
 
     #! Emit namespace declaration
@@ -1746,6 +1799,20 @@ public class CodeFormatter {
         string prefix = "";
         if (typeName != "") {
             prefix += typeName + " ";
+        }
+        if (exists node.ctorArgs) {
+            # a member with constructor arguments: its name and arguments are formatted as a call
+            emitExprLine(prefix, {
+                "nodetype": ANT_Expression,
+                "kind": AEK_Call,
+                "target": {"nodetype": ANT_Expression, "kind": AEK_Name, "name": {"name": name}},
+                "args": node.ctorArgs,
+                "loc": node.ctorLoc,
+            }, ";");
+            if (exists node.loc) {
+                skipNodeComments(node.loc);
+            }
+            return;
         }
         prefix += name;
         if (exists node.init) {
@@ -2353,8 +2420,9 @@ public class CodeFormatter {
                     && !node.left.parens && exists node.left.loc && asWritten{locKey(node.left.loc)}))) {
             str = extractRelativeSourceText(node.loc);
             asWritten{locKey(node.loc)} = True;
-            # the source text has the parentheses around the expression if its location includes them
-            return str;
+            # the location of a parenthesized expression is the one of the expression in the parentheses, so its
+            # source text does not have them, and they are written back as for any other expression: without them,
+            # the operands of an operator outside them would group differently (qore#9531)
         }
         if (!node.parens || str == "") {
             return str;
@@ -2560,11 +2628,12 @@ public class CodeFormatter {
 
     #! Get the precedence of an operator
     private int getOperatorPrecedence(string op) {
-        string key = op;
-        if (key !~ /^AOK_/) {
-            key = "AOK_" + key;
-        }
-        return OperatorPrecedence{key} ?? 0;
+        return OperatorPrecedence{getOperatorKey(op)} ?? 0;
+    }
+
+    #! Returns the key of an operator in @ref OperatorPrecedence
+    private static string getOperatorKey(string op) {
+        return op =~ /^AOK_/ ? op : "AOK_" + op;
     }
 
     #! Emit binary expression with precedence-aware parenthesization
@@ -2604,7 +2673,12 @@ public class CodeFormatter {
             return False;
         }
         int operandPrec = getOperatorPrecedence(operand.op);
-        return right ? operandPrec <= prec : operandPrec < prec;
+        if (operandPrec != prec) {
+            return operandPrec < prec;
+        }
+        # an operand of the same level needs them on the side that its associativity does not group
+        bool rightAssoc = RightAssociativeOperators{getOperatorKey(operand.op)} ?? False;
+        return right ? !rightAssoc : rightAssoc;
     }
 
     #! Emit call expression
@@ -3001,7 +3075,8 @@ public class CodeFormatter {
     private string emitHashdeclHashExpr(hash<auto> node) {
         string type = node{"hashdecl"}.name ?? "";
         string hash_val = emitExpressionStr(node{"hash"});
-        return "<" + type + ">" + hash_val;
+        # hash<Type>{...} keeps its form: no whitespace before the '{', as Qore reads hash<Type>{ as one token
+        return (node.hashPrefix ? "hash<" : "<") + type + ">" + hash_val;
     }
 
     #! Emit closure expression
@@ -3134,7 +3209,7 @@ public class CodeFormatter {
             emitter.emitLine("default:");
         } else {
             string caseExpr = emitExpressionStr(node.caseExpr);
-            emitter.emitLine("case " + caseExpr + ":");
+            emitter.emitLine("case " + (node.regexOp ? node.regexOp + " " : "") + caseExpr + ":");
         }
         emitter.indent();
         if (exists node.statements) {

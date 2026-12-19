@@ -161,6 +161,8 @@ public class CSTTranslator {
             case "assert_statement":
                 return {"nodetype": ANT_Statement, "kind": ASK_Assert, "loc": node.loc};
             case "debug_statement":
+            # @discard(expr); is kept as written, as @debug(...); is
+            case "discard_statement":
                 return {"nodetype": ANT_Statement, "kind": ASK_Debug, "loc": node.loc};
             case "context_statement":
                 return {"nodetype": ANT_Statement, "kind": ASK_Context, "loc": node.loc};
@@ -950,12 +952,22 @@ public class CSTTranslator {
         }
         # the parameters of a copy method are children of the method (its grammar has no parameter list)
         list<hash<auto>> params = ();
+        *hash<auto> lastParamLoc;
         foreach hash<auto> child in (node.children ?? ()) {
             if (child.type == "parameter") {
+                lastParamLoc = child.loc;
                 *hash<auto> param = translateParameter(child);
                 if (exists param) {
                     params += param;
                 }
+            }
+        }
+        {
+            # the varargs marker is an anonymous token after the last parameter, before the body
+            *hash<auto> varargs = getVarargs(lastParamLoc, node.loc, body ? body.loc.start_line : node.loc.end_line,
+                body ? body.loc.start_column : node.loc.end_column);
+            if (varargs) {
+                params += varargs;
             }
         }
         if (params) {
@@ -1229,6 +1241,12 @@ public class CSTTranslator {
             }
             if (exists mDefault) {
                 m."init" = translateExpression(mDefault);
+            }
+            # a member with constructor arguments (T x(); T x(args)) has a default value of its own
+            *hash<auto> argList = findType(member, "argument_list");
+            if (exists argList && exists mName) {
+                m.ctorArgs = translateArgumentList(argList);
+                m.ctorLoc = mName.loc + {"end_line": argList.loc.end_line, "end_column": argList.loc.end_column};
             }
             members += m;
         }
@@ -1609,6 +1627,15 @@ public class CSTTranslator {
             };
             if (exists caseExpr) {
                 caseNode.caseExpr = caseExpr;
+            }
+            # case =~ /re/: and case !~ /re/: (which inverts the match) have their operator as an anonymous token
+            # between the case keyword and the regex
+            if (exists caseValue) {
+                *string regexOp = (getCodeBetween(sc.loc.start_line, sc.loc.start_column, caseValue.loc.start_line,
+                    caseValue.loc.start_column) =~ x/^case\s*([=!]~)$/)[0];
+                if (regexOp) {
+                    caseNode.regexOp = regexOp;
+                }
             }
             if (caseStmts.size() > 0) {
                 caseNode.statements = {
@@ -2189,22 +2216,30 @@ public class CSTTranslator {
         # Distinguish cast<Type>(expr) from <Type>expr (hashdecl hash init)
         # Check if source starts with "cast" or "<"
         bool isHashdeclHash = False;
+        # hash<Type>{...}: the typed hash form that names the hash type
+        bool hashPrefix = False;
         int startLine = node.loc.start_line;
         int startCol = node.loc.start_column;
         if (startLine < sourceLines.size()) {
             string line = sourceLines[startLine];
             if (startCol < line.size()) {
                 isHashdeclHash = line[startCol] == "<";
+                if (!isHashdeclHash && source_substr(line, startCol, startCol + 4) == "hash") {
+                    isHashdeclHash = hashPrefix = True;
+                }
             }
         }
 
         if (isHashdeclHash) {
-            # <Type>{...} hashdecl hash init
+            # <Type>{...} or hash<Type>{...} hashdecl hash init
             hash<auto> result = {
                 "nodetype": ANT_Expression,
                 "kind": AEK_HashdeclHash,
                 "loc": node.loc,
             };
+            if (hashPrefix) {
+                result.hashPrefix = True;
+            }
             if (exists typeNode) {
                 result."hashdecl" = {"name": extractText(typeNode)};
             }
@@ -2891,12 +2926,39 @@ public class CSTTranslator {
                 params += translated;
             }
         }
+        # the varargs marker is an anonymous token after the last parameter
+        *hash<auto> varargs = getVarargs(paramNodes ? paramNodes[-1].loc : NOTHING, node.loc, node.loc.end_line,
+            node.loc.end_column);
+        if (varargs) {
+            params += varargs;
+        }
 
         return {
             "nodetype": ANT_Expression,
             "kind": AEK_List,
             "elements": params,
             "loc": node.loc,
+        };
+    }
+
+    #! Returns a name expression for the varargs marker \c ... of a parameter list, if the code after its last
+    #! parameter (or after its start, if it has none) and before the given end has one
+    /** @param lastParam the location of the last parameter, if any
+        @param list the location of the parameter list (or of the declaration that has the parameters)
+        @param endLine the line of the end of the parameters
+        @param endCol the column of the end of the parameters
+    */
+    private *hash<auto> getVarargs(*hash<auto> lastParam, hash<auto> list, int endLine, int endCol) {
+        int startLine = lastParam ? lastParam.end_line : list.start_line;
+        int startCol = lastParam ? lastParam.end_column : list.start_column;
+        if (getCodeBetween(startLine, startCol, endLine, endCol) !~ /\.\.\./) {
+            return;
+        }
+        return {
+            "nodetype": ANT_Expression,
+            "kind": AEK_Name,
+            "name": {"name": "..."},
+            "loc": {"start_line": endLine, "start_column": endCol, "end_line": endLine, "end_column": endCol},
         };
     }
 
@@ -3019,6 +3081,71 @@ public class CSTTranslator {
         return result;
     }
 
+    #! Translates a declaration whose name has a member path or subscripts before its value
+    /** lib/parser.ypp accepts a member path and subscripts after a declared name: <tt>hash<auto> h.a = v</tt>,
+        <tt>hash<auto> h{k} = v</tt>, <tt>list<auto> l[i] = v</tt>.  The declaration with its path is kept as written,
+        up to the assignment operator; a path that is not on the line of the value is kept as written with its value
+
+        @param declarator the variable_declarator node
+        @param nameNode its name
+        @param valueNode its value
+        @param declLoc the location of the declaration up to the end of the name
+        @param wholeLoc the location of the declaration with its value
+        @param modifiers the modifiers of the declaration
+
+        @return the translated declaration, or nothing if the name has no path
+    */
+    private *hash<auto> translateDeclaredPath(hash<auto> declarator, hash<auto> nameNode, hash<auto> valueNode,
+            hash<auto> declLoc, hash<auto> wholeLoc, *string modifiers) {
+        # the last child before the value: the last part of the path after the name
+        *hash<auto> lastPathNode;
+        foreach hash<auto> child in (declarator.children) {
+            if (child.field != "value" && child.field != "name") {
+                lastPathNode = child;
+            }
+        }
+        if (!exists lastPathNode) {
+            return;
+        }
+        hash<auto> result;
+        int pathLine = lastPathNode.loc.end_line;
+        if (pathLine == valueNode.loc.start_line && pathLine < sourceLines.size()) {
+            # the closing bracket of the last part is an anonymous token between it and the operator
+            string gap = source_substr(sourceLines[pathLine], lastPathNode.loc.end_column,
+                valueNode.loc.start_column);
+            *list<*string> m = gap =~ x/^(\s*[\]})])?\s*=\s*$/;
+            if (exists m) {
+                result = {
+                    "nodetype": ANT_Expression,
+                    "kind": AEK_Assignment,
+                    "left": {
+                        "nodetype": ANT_Expression,
+                        "kind": AEK_Decl,
+                        "loc": declLoc + {
+                            "end_line": pathLine,
+                            "end_column": lastPathNode.loc.end_column + (m[0] ?? "").size(),
+                        },
+                    },
+                    "right": translateExpression(valueNode),
+                    "loc": wholeLoc,
+                };
+                if (exists modifiers) {
+                    result.left.modifiers = modifiers;
+                }
+                return result;
+            }
+        }
+        result = {
+            "nodetype": ANT_Expression,
+            "kind": AEK_Decl,
+            "loc": wholeLoc,
+        };
+        if (exists modifiers) {
+            result.modifiers = modifiers;
+        }
+        return result;
+    }
+
     private hash<auto> translateVarDeclarator(hash<auto> node) {
         *hash<auto> nameNode = findField(node, "name");
         *hash<auto> valueNode = findField(node, "value");
@@ -3026,6 +3153,12 @@ public class CSTTranslator {
         if (exists valueNode) {
             # AEK_Decl loc must cover only the name, not the "= value" part
             hash<auto> declLoc = exists nameNode ? nameNode.loc : node.loc;
+            if (exists nameNode) {
+                *hash<auto> pathExpr = translateDeclaredPath(node, nameNode, valueNode, nameNode.loc, node.loc);
+                if (exists pathExpr) {
+                    return pathExpr;
+                }
+            }
             hash<auto> declExpr = {
                 "nodetype": ANT_Expression,
                 "kind": AEK_Decl,
@@ -3114,6 +3247,13 @@ public class CSTTranslator {
                 };
                 if (isConst) {
                     declExpr.modifiers = "const";
+                }
+                if (exists nameNode) {
+                    *hash<auto> pathExpr = translateDeclaredPath(declarator, nameNode, valueNode, declLoc, node.loc,
+                        isConst ? "const" : NOTHING);
+                    if (exists pathExpr) {
+                        return pathExpr;
+                    }
                 }
 
                 # Extract operator between name and value from source text

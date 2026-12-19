@@ -93,6 +93,7 @@ class QoreCodeFormatTest inherits QUnit::Test {
         addTestCase("declarations with constructor arguments", \testConstructorArgDeclarations());
         addTestCase("comments in expressions", \testCommentsInExpressions());
         addTestCase("code is kept", \testCodeKept());
+        addTestCase("formatted code parses as the source does", \testCodeParsesAsWritten());
 
         set_return_value(main());
     }
@@ -2375,6 +2376,288 @@ class Sub inherits Base {
         p.replaceParseOptions(PO_NEW_STYLE);
         p.parsePending(result, label);
         p.parseRollback();
+    }
+
+    # each row's output must parse with Qore's parser to the same code (qore#9531): varargs, operator grouping,
+    # typed hashes, case regex operators, directives in comments, comments between operands and long constructor
+    # headers
+    testCodeParsesAsWritten() {
+        checkFormat("varargs", "sub f(string a, ...) {
+}
+
+sub g(...) {
+}
+
+class C {
+    m(int x, ...) {
+    }
+
+    abstract n(string s, ...);
+
+    constructor(...) {
+    }
+}
+
+code c = sub(string a, ...) { };
+code d = sub(...) { return argv; };
+", "sub f(string a, ...) {
+}
+
+sub g(...) {
+}
+
+class C {
+    m(int x, ...) {
+    }
+
+    abstract n(string s, ...);
+
+    constructor(...) {
+    }
+}
+
+code c = sub(string a, ...) { };
+code d = sub(...) { return argv; };
+");
+        checkFormat("operator grouping", "int a = 1;
+int b = 2;
+int c = 3;
+list<int> l = (1, 2, 3, 4);
+any r1 = l[1..c - 1];
+any r2 = a..b - c;
+any r3 = a % b * c;
+any r4 = (a % b) * c;
+any r5 = exists a + b;
+any r6 = (exists a) + b;
+any r7 = a == b < c;
+any r8 = a ?? b ?? c;
+any r9 = (a ?? b) ?? c;
+any r10 = a || b && c;
+any r11 = a - (b - c);
+", "int a = 1;
+int b = 2;
+int c = 3;
+list<int> l = (1, 2, 3, 4);
+any r1 = l[1..c - 1];
+any r2 = a .. b - c;
+any r3 = a % b * c;
+any r4 = (a % b) * c;
+any r5 = exists a + b;
+any r6 = (exists a) + b;
+any r7 = a == b < c;
+any r8 = a ?? b ?? c;
+any r9 = (a ?? b) ?? c;
+any r10 = a || b && c;
+any r11 = a - (b - c);
+");
+        checkFormat("typed hashes", "hashdecl T {
+    int a;
+}
+hash<T> t = hash<T>{\"a\": 1};
+hash<T> u = <T>{\"a\": 2};
+hash<auto> e = hash<auto>{};
+hash<auto> m = hash<auto>{
+    \"a\": 1,
+    \"b\": {\"c\": 2},
+};
+", "hashdecl T {
+    int a;
+}
+hash<T> t = hash<T>{\"a\": 1};
+hash<T> u = <T>{\"a\": 2};
+hash<auto> e = hash<auto>{};
+hash<auto> m = hash<auto>{
+    \"a\": 1,
+    \"b\": {\"c\": 2},
+};
+");
+        checkFormat("case regex operators", "string s = \"xyz\";
+switch (s) {
+    case !~ /^b/:
+        break;
+    case =~ /^a/i:
+        break;
+    case !~/x/:
+        break;
+    case /^c/:
+        break;
+}
+", "string s = \"xyz\";
+switch (s) {
+    case !~ /^b/:
+        break;
+    case =~ /^a/i:
+        break;
+    case !~ /x/:
+        break;
+    case /^c/:
+        break;
+}
+");
+        checkFormat("a directive in a block comment", "class C {
+    /* disabled:
+%ifdef Foo
+       m() {}
+%endif
+    */
+    n() {
+    }
+}
+", "class C {
+    /* disabled:
+%ifdef Foo
+       m() {}
+%endif
+    */
+    n() {
+    }
+}
+");
+        checkFormat("block comments between operands", "int a = 1;
+int x = a
+    /* note */ - 1;
+int y = a -
+    /* note */ 1;
+", "int a = 1;
+int x = a
+    /* note */ - 1;
+int y = a -
+    /* note */ 1;
+");
+        checkFormat("parentheses around an expression with a comment", "bool sub f(bool a, bool b, bool c) {
+    return a && (b
+        # why c
+        || c);
+}
+", "bool sub f(bool a, bool b, bool c) {
+    return a && (b
+        # why c
+        || c);
+}
+");
+        checkFormat("hashdecl members with constructor arguments", "hashdecl H {
+    list<auto> a();
+    hash<auto> b();
+    int c = 1;
+    string d;
+}
+", "hashdecl H {
+    list<auto> a();
+    hash<auto> b();
+    int c = 1;
+    string d;
+}
+");
+        # lib/parser.ypp accepts a member path and subscripts after a declared name
+        checkFormat("declarations with subscripts", "sub f(string k, list<auto> v) {
+    hash<auto> c{k}   =   v;
+    list<auto> l[1] = 2;
+    hash<auto> h{\"a\"}.b = 1;
+    hash<auto> g.a = 1;
+    hash<auto> g2.(k) = 1;
+    hash<auto> z{\"a\"} =
+        1;
+    hash<auto> w.a
+        = 1;
+}
+", "sub f(string k, list<auto> v) {
+    hash<auto> c{k} = v;
+    list<auto> l[1] = 2;
+    hash<auto> h{\"a\"}.b = 1;
+    hash<auto> g.a = 1;
+    hash<auto> g2.(k) = 1;
+    hash<auto> z{\"a\"} =
+        1;
+    hash<auto> w.a
+        = 1;
+}
+");
+        checkFormat("discard statements", "sub g(string s) {
+    @discard(trim(s));
+}
+", "sub g(string s) {
+    @discard(trim(s));
+}
+");
+        checkFormat("long constructor header with a base class call over lines", "class B {
+    constructor(hash<auto> h, string s) {
+    }
+}
+class C inherits B {
+    constructor(string a_long_parameter_name, string another_long_parameter_name, int third_parameter, string fourth_parameter_name) : B({
+        \"a\": a_long_parameter_name,
+        \"b\": another_long_parameter_name,
+    }, \"x\") {
+    }
+}
+", "class B {
+    constructor(hash<auto> h, string s) {
+    }
+}
+
+class C inherits B {
+    constructor(
+            string a_long_parameter_name,
+            string another_long_parameter_name,
+            int third_parameter,
+            string fourth_parameter_name
+    )
+            : B({
+                      \"a\": a_long_parameter_name,
+                      \"b\": another_long_parameter_name,
+                  }, \"x\") {
+    }
+}
+");
+        checkFormat("long constructor headers", "class B {
+    constructor(int a) {
+    }
+}
+
+class B2 {
+    constructor(int a, int b) {
+    }
+}
+
+class D inherits B, B2 {
+    constructor(int x) : B(x), B2(x, 2) {
+    }
+
+    constructor(string averyveryveryverylongparametername, string anotherveryveryverylongparametername) : B(1), B2(2, 3) {
+    }
+
+    constructor(string s, int i)
+            : B(max(i + 1000000000000000 + 2000000000000000 + 3000000000000000 + 4000000000000000 + 5000000000000000,
+                  2)),
+              B2(1, 2) {
+    }
+}
+", "class B {
+    constructor(int a) {
+    }
+}
+
+class B2 {
+    constructor(int a, int b) {
+    }
+}
+
+class D inherits B, B2 {
+    constructor(int x) : B(x), B2(x, 2) {
+    }
+
+    constructor(string averyveryveryverylongparametername, string anotherveryveryverylongparametername)
+            : B(1),
+              B2(2, 3) {
+    }
+
+    constructor(string s, int i)
+            : B(max(i + 1000000000000000 + 2000000000000000 + 3000000000000000 + 4000000000000000 + 5000000000000000,
+                  2)),
+              B2(1, 2) {
+    }
+}
+");
     }
 
     testLiteralLayout() {
