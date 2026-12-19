@@ -267,7 +267,8 @@ options), but not the function-local statics LLVM creates during its first compi
 
 `examples/test/ir/BgCompileTeardownDetach.qtest` tests it with the debug build's holds of the compile thread
 (`dbg_hold_bg_compile()` at the start of the lowering, at the start of the LLVM phase, at its end, before the result
-is installed, or in `finishBgCompileWork()` before it releases the work (`"finish"`), with
+is installed, in `finishBgCompileWork()` before it clears the compile in progress (`"finish"`), or after it
+(`"done"`), with
 `dbg_wait_bg_compile_held()`, `dbg_continue_bg_compile()` and `dbg_wait_bg_compile_teardown_waiting()`) and the count
 of discarded compiles (`dbg_get_bg_compile_discarded_count()`).
 A hold belongs to the Program that armed it (`QoreJIT::dbg_bg_hold_pgm`).  The teardown of that Program
@@ -283,6 +284,17 @@ calls it to end its holds whatever happened.  All of this state is protected by 
 taken with it.  `examples/test/ir/BgCompileHoldTeardown.qtest` tests it.
 `examples/test/ir/jit-code-release/BgCompileIdleDetached.qtest` holds a detached compile at `"finish"` and checks with
 `dbg_bg_compile_idle()` (the predicate of `waitForBgCompileQueue()`) that the compiler is not idle there (qore#7831).
+
+The compiler is idle (`waitForBgCompileQueue()`, `dbg_wait_bg_compile_idle()`) only once the compile thread has
+released the compile lock after the last work item: a claimed item stays in `bg_active_work` until the thread's
+`ActiveWorkRelease` guard, declared before the lock in the thread loop, calls `releaseBgActiveWork()` after the lock
+is released, so a thread that waited for the idle compiler finds the compile lock free.  The compile thread cleared
+the count in `finishBgCompileWork()` while it still held the lock until the end of its loop iteration, and a
+synchronous recompile that does not wait for the lock (`dbg_jit_recompile_native_code()`, `attemptJITRecompilation()`)
+then installed no native code (`make_native()` of `qore/functions/call-local-alloc-failure` failed so under load;
+qore#8653).  `examples/test/ir/jit-code-release/BgCompileIdleLockFree.qtest` holds the compile at `"done"`, where the
+thread holds the lock and the work is counted, and checks that the compiler is not idle there and that the function is
+compiled to native code once the wait for the idle compiler returns.
 
 ## Caches that outlive their objects
 

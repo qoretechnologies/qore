@@ -914,6 +914,9 @@ public:
         Install,
         //! at the end of a compile, before the compile in progress is cleared (finishBgCompileWork(), qore#7831)
         Finish,
+        //! at the end of a compile, after the compile in progress is cleared: the compile thread still holds the
+        //! compile lock, and the work is still counted as active, so that the compiler is not idle (qore#8653)
+        Done,
         //! the number of hold points: not a hold point; it stays last (the sizes of the tables indexed by a hold point)
         Count,
     };
@@ -1564,7 +1567,12 @@ private:
     std::condition_variable bg_queue_cv;                    //!< signals new work or queue empty
     std::atomic<bool> bg_accept_work{true};                 //!< false once shutdown begins
     std::atomic<bool> bg_thread_running{false};             //!< shutdown flag
-    std::atomic<int> bg_active_work{0};                     //!< count of pending+in-progress compilations
+    //! count of pending+in-progress compilations
+    /** A compile counts until the compile thread has released the compile lock after it (releaseBgActiveWork()), so
+        that a thread that waits for the compiler to be idle (waitForBgCompileQueue()) finds the compile lock free
+        (qore#8653)
+    */
+    std::atomic<int> bg_active_work{0};
     std::condition_variable bg_queue_empty_cv;              //!< signals when queue becomes empty
     //! the number of synchronous compiles that wait for compile_mutex; protected by bg_queue_mutex
     /** The background thread takes no more work while a synchronous compile waits: a thread waits for that compile
@@ -1821,8 +1829,16 @@ private:
     //! Cancel a queued background work item: reset its root's state, release refs, update the active count
     void cancelQueuedBgCompileWork(BgCompileWork& work);
 
-    //! Complete a background work item: release refs, update active count, and notify waiters.
+    //! Complete a background work item: release refs, clear the compile in progress, and notify waiters.
+    /** The work still counts as active: the compile thread calls releaseBgActiveWork() once it has released the
+        compile lock
+    */
     void finishBgCompileWork(BgCompileWork& work);
+
+    //! Removes a claimed work item from the active count and notifies the waiters for an idle compiler
+    /** Called by the compile thread after it released the compile lock that it held for the work (qore#8653)
+    */
+    void releaseBgActiveWork();
 };
 
 #ifdef DEBUG
