@@ -29,7 +29,7 @@
 
 %requires(reexport) Util
 %requires Logger
-%requires(reexport) DataProvider >= 3.22
+%requires(reexport) DataProvider >= 3.23
 %requires AsyncSocketIo
 %requires FtpClientIo
 %requires HttpClientIo >= 1.1
