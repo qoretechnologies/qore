@@ -42,7 +42,7 @@
 %allow-weak-references
 
 module HttpServerUtil {
-    version = "1.11";
+    version = "1.12";
     desc = "HttpServerUtil class definition";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -492,6 +492,12 @@ class MyHandler inherits AbstractHttpRequestHandler {
 */
 /** @page httpserverutil_relnotes HttpServerUtil Module Release Notes
 
+
+    @section httputil1_12 HttpServerUtil 1.12
+    - the classes of the sockets of a request that the dispatch capability of a host registers
+      (\c registerStreamViewClass()) are a checked process-wide registration: code that acts for sandboxed code cannot
+      add one either (see @ref sandbox_process_wide_registries;
+      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
 
     @section httputil1_11 HttpServerUtil 1.11
     - the handler tables of the server modules (the persistent-thread handlers, the handler thread contexts and the

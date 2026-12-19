@@ -45,7 +45,7 @@
 # enable all warnings
 
 module SqlUtil {
-    version = "3.17.0";
+    version = "3.18.0";
     desc = "user module for working with SQL data";
     author = "David Nichols <david@qore.org>";
     url = "http://qore.org";
@@ -846,6 +846,12 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
 /** @page sqlutil_relnotes Release Notes for the SqlUtil Module
 
 
+    @section sqlutilv3_18_0 SqlUtil v3.18.0
+    - a table that the process-wide table cache keeps, and the serializers and resolvers that the module's
+      configuration functions register, are checked and marked as registered, so that sandboxed code cannot change
+      them unchecked (see @ref sandbox_process_wide_registries;
+      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
+
     @section sqlutilv3_17_0 SqlUtil v3.17.0
     - code that a registered datasource serializer refuses for an object of its own is code restricted from external
       information or database access, restricted code, tenants and code at tenant isolation (\c PERMISSION-DENIED;
@@ -1021,10 +1027,6 @@ SandboxManager::transferObjectToProgram(ds, tenant_pgm);
       "AbstractColumnSupportingConstraint::hasSourceConstraints()", with which \c copy() decides if a copy of a table
       shares description objects, so that a subclass of a container or a constraint does not change the decision
       (<a href="https://github.com/qoretechnologies/qore/issues/8947">issue 8947</a>)
-    - a table that the process-wide table cache keeps, and the serializers and resolvers that the module's
-      configuration functions register, are checked and marked as registered, so that sandboxed code cannot change
-      them unchecked (see @ref sandbox_process_wide_registries;
-      (<a href="https://github.com/qoretechnologies/qore/issues/6948">issue 6948</a>))
 
     @section sqlutilv3_11_0 SqlUtil v3.11.0
     - code that may not use the connection of a table that it was only lent does not change the table object without
