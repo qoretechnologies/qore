@@ -67,9 +67,9 @@ class ModuleDocNavigationTest(unittest.TestCase):
                          or line in forms.values()]
                 self.assertEqual([expected], lines)
 
-    def dot_batch_configuration(self, directory, settings):
+    def dot_batch_configuration(self, directory, settings, template='@QORE_DOXYGEN_DOT_BATCH@\n'):
         root = Path(directory)
-        (root / 'Doxyfile.in').write_text('@QORE_DOXYGEN_DOT_BATCH@\n')
+        (root / 'Doxyfile.in').write_text(template)
         (root / 'configure.cmake').write_text(f'''include("{ROOT}/cmake/QoreMacros.cmake")
 {settings}
 _qore_doxygen_dot_batch_size(size)
@@ -106,6 +106,24 @@ qore_configure_module_doxygen("{root}/Doxyfile.in" "{root}/Doxyfile")
                     size, config = self.dot_batch_configuration(directory, settings)
                     self.assertEqual(expected, size)
                     self.assertEqual('DOT_BATCH_SIZE         = 1\n' if expected else '\n', config)
+
+    def test_external_template_without_dot_batch_placeholder(self):
+        # A module can bring its own template predating the SDK placeholder (#9034).
+        template = 'PROJECT_NAME = "@module_name@"\n# DOT_BATCH_SIZE = 8\n'
+        settings = 'set(module_name Example)\n'
+        configured = template.replace('@module_name@', 'Example')
+        with tempfile.TemporaryDirectory(prefix='external module ') as directory:
+            for version in ('', '1.16', '1.17', '1.18'):
+                with self.subTest(version=version):
+                    _, config = self.dot_batch_configuration(
+                        directory, settings + f'set(DOXYGEN_VERSION "{version}")', template)
+                    self.assertEqual(configured, config[:len(configured)])
+                    self.assertEqual(['DOT_BATCH_SIZE         = 1'] if version in ('1.17', '1.18') else [],
+                                     config[len(configured):].strip().splitlines())
+            explicit = '  DOT_BATCH_SIZE = 1\n'
+            _, config = self.dot_batch_configuration(directory, settings + 'set(DOXYGEN_VERSION 1.17)',
+                                                     template + explicit)
+            self.assertEqual(configured + explicit, config)
 
     def test_dot_batch_size_caches_doxygen_version(self):
         with tempfile.TemporaryDirectory(prefix='qore dot batch cache ') as directory:

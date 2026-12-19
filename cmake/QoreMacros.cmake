@@ -2379,6 +2379,8 @@ endfunction()
 
 # Configure external-module documentation with the installed language index and
 # only existing image directories. Keep TAGFILES supplied by the module intact.
+# For a module-local template, use qore_configure_module_doxygen(docs/Doxyfile.in Doxyfile)
+# instead of configure_file(... @ONLY) to get the version-dependent Graphviz settings.
 function(QORE_CONFIGURE_MODULE_DOXYGEN _template _output)
     # SDK assets are installed beside the template, independently of the
     # consuming module's CMAKE_INSTALL_PREFIX (and with arbitrary datadirs).
@@ -2424,7 +2426,17 @@ function(QORE_CONFIGURE_MODULE_DOXYGEN _template _output)
         endif()
     endif()
     _qore_doxygen_dot_batch(QORE_DOXYGEN_DOT_BATCH)
+    # Resolve relative output paths as configure_file does, also for the file operations below.
+    get_filename_component(_output "${_output}" ABSOLUTE BASE_DIR "${CMAKE_CURRENT_BINARY_DIR}")
     configure_file("${_template}" "${_output}" @ONLY)
+    # External templates can predate @QORE_DOXYGEN_DOT_BATCH@ (#9034). Check the configured file so
+    # both the SDK placeholder and an explicit module setting take precedence over the default.
+    if(NOT "${QORE_DOXYGEN_DOT_BATCH}" STREQUAL "")
+        file(STRINGS "${_output}" _dot_batch REGEX "^[ \t]*DOT_BATCH_SIZE[ \t]*=" LIMIT_COUNT 1)
+        if(NOT _dot_batch)
+            file(APPEND "${_output}" "\n${QORE_DOXYGEN_DOT_BATCH}\n")
+        endif()
+    endif()
     foreach(_image IN LISTS QORE_DOXYGEN_IMAGES)
         file(APPEND "${_output}" "\nHTML_EXTRA_FILES += \"${_image}\"\n")
     endforeach()
