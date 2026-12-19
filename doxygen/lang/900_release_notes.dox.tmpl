@@ -2211,6 +2211,11 @@
     requests, while the library's structured operations still work (see @ref sandbox_raw_sql and
     @ref sqlutil_sandbox_sql_fragments; <a href="https://github.com/qoretechnologies/qore/issues/9135">issue 9135</a>).
 
+    @par Detecting Private Keys in PEM Data
+    @ref Qore::SSLPrivateKey::hasPemPrivateKey() "SSLPrivateKey::hasPemPrivateKey()" tells whether OpenSSL's PEM
+    reader reads a private key object from PEM data, as from a file of CA certificates, without decoding the key
+    (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>).
+
     @par TLS Exporter Values and Channel Binding
     @ref Qore::Socket::getTlsExporter() "Socket::getTlsExporter()" returns exporter values of a TLS connection (RFC 9266
     \c tls-exporter channel binding), which @ref Qore::Socket::getQuicTlsExporter() "getQuicTlsExporter()" gives for a
@@ -4677,6 +4682,11 @@
     - @ref zohoinvoicerestclientintro "ZohoInvoiceRestClient": REST client for the Zoho Invoice API
 
     @subsection qore_3_0_0_bug_fixes Bug Fixes in Qore
+
+    - @ref Qore::HTTPClient "HTTPClient" and the clients based on it, such as @ref RestClient::RestClient "RestClient",
+      no longer give the path of a file of the \c ssl_cert_path or \c ssl_key_path option that cannot be read in their
+      error, which keeps its code and names the option
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 
     - adding or subtracting a @ref timeout_type "timeout" with <tt>+=</tt> or <tt>-=</tt> now changes an
       absolute or relative date by the same amount as the corresponding binary operator

@@ -136,6 +136,8 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
     constructor(string name, string description, string url, hash<auto> attributes = {}, hash<auto> options = {},
             *Logger::LoggerInterface logger)
             : AbstractConnectionWithInfo(name, description, url, attributes, options, logger) {
+        # a CA file that holds a private key or no PEM certificate is refused here, as by HttpConnection (qore#9124)
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! creates the RedisConnection object
@@ -157,6 +159,8 @@ public class RedisConnection inherits ConnectionProvider::AbstractConnectionWith
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(hash<auto> config, *hash<auto> attr) : AbstractConnectionWithInfo(config, attr) {
+        # a CA file that holds a private key or no PEM certificate is refused here, as by HttpConnection (qore#9124)
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! returns \c "redis"

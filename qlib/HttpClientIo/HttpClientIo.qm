@@ -24,6 +24,8 @@
 
 %modern
 
+# SSLPrivateKey::hasPemPrivateKey() (qore#9124)
+%requires qore >= 3.0
 %requires Logger >= 1.3
 %requires AsyncSocketIo
 %requires HttpServerUtil >= 1.6
@@ -32,7 +34,7 @@
 %requires Util
 
 module HttpClientIo {
-    version = "1.5";
+    version = "1.6";
     desc = "Unified HTTP/1.1, HTTP/2, and HTTP/3 client I/O";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -314,6 +316,21 @@ if (state == HttpClientConnectionState::Draining) {
     creates one (such as a logger that the restricted code created) cannot create a connection itself.
 
     @section httpclientio_relnotes Release Notes
+
+    @subsection httpclientio_v1_6 Version 1.6
+    - the CA certificates of an \c ssl_ca_file location with a scheme and of the \c ssl_ca_cert_data option are
+      checked for a private key with the new
+      @ref HttpClientIo::http_client_ca_data_has_private_key() "http_client_ca_data_has_private_key()", the one rule
+      of every CA certificate option, before the content is parsed: a key that OpenSSL's PEM reader reads, the BEGIN
+      header of a key in any form and case anywhere in a line, PEM text that holds the bytes of binary data (ex: a
+      key in DER format after the certificates), PEM blocks that are not complete blocks of the labels of a file of
+      CA certificates (certificates, CRLs, public keys and parameters) each of one DER structure that holds no key,
+      also not an encrypted or a wrapped one (a certificate block holds only its certificate, and trust settings too
+      small for a key), and one
+      certificate in DER format followed by more bytes;
+      a location is read as bytes, so that content that is not valid UTF-8 is checked too (see
+      @ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()")
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 
     @subsection httpclientio_v1_5 Version 1.5
     - the errors and values that the module logs from exceptions are masked with the masking functions of the
@@ -1521,9 +1538,15 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
         return v.typeCode() == NT_STRING && v =~ /^[A-Za-z][A-Za-z0-9+.\-]*:\/\//;
     }
 
-    #! Reads the text of the location of an \c ssl_ca_file option with the FileLocationHandler module
+    #! Reads the content of the location of an \c ssl_ca_file option with the FileLocationHandler module
     /** The module is loaded dynamically, as it requires the ConnectionProvider module, which requires this one.  The
         calling code reads the location, so the sandbox restrictions of the calling code apply to it.
+
+        The location is read as bytes, which are returned as ISO-8859-1 text (one character for each byte), so that
+        content that is not valid UTF-8 is checked by the rule of
+        @ref HttpClientIo::http_client_ca_data_has_private_key() "http_client_ca_data_has_private_key()" rather than
+        refused by the read with an error that does not tell what it holds; as a string, the content is read as PEM
+        text (qore#9124)
 
         @throw an error of the read; its description names the option and the cause, but not the location, which is a
         path of the system that runs the client
@@ -1531,12 +1554,369 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
     string sub read_ca_location(string location) {
         load_module("FileLocationHandler");
         try {
-            return call_static_method("FileLocationHandler", "getTextFileFromLocation", location);
+            binary content = call_static_method("FileLocationHandler", "getBinaryFileFromLocation", location);
+            return content.toString("ISO-8859-1");
         } catch (hash<ExceptionInfo> ex) {
             # the cause is given by the error number of a system error, and by the error code otherwise
             throw ex.err, sprintf("the location of the \"ssl_ca_file\" option cannot be read: %s",
                 ex.arg.typeCode() == NT_INT ? strerror(ex.arg) : ex.err);
         }
+    }
+
+    #! Returns @ref True if CA certificate data holds a private key: the rule of every CA certificate option (qore#9124)
+    /** This is the one rule that the CA certificate options are checked with, in every form, before their content
+        is parsed: a file at the path of \c ssl_ca_file when a connection is created
+        (@ref ConnectionProvider::AbstractConnection::checkCaFileOption() "AbstractConnection::checkCaFileOption()"),
+        an \c ssl_ca_file location with a scheme and the \c ssl_ca_cert_data option when a client or a connection
+        reads them (@ref HttpClientIo::http_client_ca_trust_store() "http_client_ca_trust_store()",
+        @ref HttpClientIo::http_client_check_ca_cert_data() "http_client_check_ca_cert_data()"), and the CA files of
+        the clients that build a trust store of their own (IMAP, POP3, SMTP, MLLP, Redis, Memcached), so that the same
+        content gives the same result in every form.
+
+        The content holds a private key if any of these holds:
+        - OpenSSL's PEM reader reads a private key object from it, as it reads the file of CA certificates of a TLS
+          connection (@ref Qore::SSLPrivateKey::hasPemPrivateKey() "SSLPrivateKey::hasPemPrivateKey()")
+        - a line holds \c "begin", then \c "private", then \c "key", in any case: the BEGIN header of a key in any
+          form (\c "-----BEGIN PRIVATE KEY-----", also with other dashes or spaces, in lower case or the header of an
+          SSH2 key), wherever it is in its line and whatever follows it; so also an indented key, a key after other
+          text on its line or in a comment, a BEGIN line without an END line or with an END line of another label or
+          in another form, and a key with a UTF-8 byte order mark before it or with other line ends (a line ends
+          only at a line feed, so that the lines of a file with CR line ends are one line).  This holds for every
+          key that OpenSSL's reader reads, and for every complete key block that it skips
+        - it holds \c "-----BEGIN " (PEM text) and a byte from 0x00 to 0x08 or from 0x0e to 0x1f, which no PEM text
+          holds, but binary data does (ex: a private key in DER format after the certificates: the tag of the
+          version of every private key structure is the byte 0x02); end-of-file bytes (0x1a) and NUL bytes at the
+          end of the content are not taken as binary data
+        - its PEM blocks are not only those of a file of CA certificates, each of one DER structure: every
+          \c "-----BEGIN " must start a complete block (with the END line of its label before any other BEGIN) of the
+          labels \c CERTIFICATE, \c X509 \c CERTIFICATE, \c TRUSTED \c CERTIFICATE, \c X509 \c CRL,
+          \c PUBLIC \c KEY or one that ends with \c " PARAMETERS", whose data is the base64 of exactly one DER
+          element that holds no private key, also not an encrypted one, anywhere in its bytes (ex: in a SEQUENCE, a
+          SET or an OCTET STRING, or after another byte; see ca_der_hides_private_key()); a certificate block must hold its certificate and nothing after it (ex: a key
+          in DER format), and a \c TRUSTED \c CERTIFICATE block at most one structure of trust settings of at most
+          1 KiB after it, whose fields are too small to hold a key
+        - it holds no \c "-----BEGIN ", and it is one certificate in DER format that more bytes follow (ex: a private
+          key in DER format after the certificate), which a parse of the certificate would ignore, or a private key
+          in DER format
+
+        The rule finds a private key that is in the content by mistake in PEM (with any label) or DER format,
+        encrypted or not, also wrapped in another DER structure.  Text outside the PEM blocks is examined only for
+        the BEGIN header of a key, so that a key in another format (ex: a PuTTY key, or only the base64 of a key) after
+        the certificates or in a comment is not found; nor is data that is hidden in the content on purpose, as a
+        writer of the file can hide any data in pieces in the fields of a structure (the extensions of a certificate,
+        the entries of a CRL, the object identifiers of trust settings).  The content is checked as bytes, whether it is a string or binary data, so that no encoding hides a
+        label (a regular expression does not match a string that is not valid UTF-8).  The data is read once by
+        OpenSSL's reader and scanned once from each \c "begin" to the end of its line, so that the time is linear
+        in the size of the data, also for data of many BEGIN lines in one line, and the certificates are parsed
+        once more.  No key is decoded but a key in DER format in a PEM block, and no password is asked for.
+
+        @param content the content of a CA certificate option: PEM text, as a string or as binary data, or one
+        certificate in DER format
+
+        @return @ref True if the content holds a private key by the rule above
+
+        @par Example:
+        @code{.py}
+if (http_client_ca_data_has_private_key(ReadOnlyFile::readBinaryFile(path))) {
+    throw "CA-FILE-ERROR", "the CA file holds a private key";
+}
+        @endcode
+
+        @since HttpClientIo 1.6
+    */
+    public bool sub http_client_ca_data_has_private_key(data content) {
+        if (SSLPrivateKey::hasPemPrivateKey(content)) {
+            return True;
+        }
+        # the bytes of the content, one character for each byte
+        binary bytes = content.typeCode() == NT_BINARY ? content : binary(content);
+        string text = bytes.toString("ISO-8859-1");
+        # a BEGIN header of a private key in any form, in any case, anywhere in a line: the rest of the line after
+        # the first "begin" of each line is searched once
+        string lower = text.lwr();
+        int pos = lower.find("private") >= 0 ? 0 : -1;
+        while (pos >= 0 && (pos = lower.find("begin", pos)) >= 0) {
+            int eol = lower.find("\n", pos);
+            if (eol < 0) {
+                eol = lower.size();
+            }
+            string rest = lower.substr(pos + 5, eol - pos - 5);
+            int priv = rest.find("private");
+            if (priv >= 0 && rest.find("key", priv + 7) >= 0) {
+                return True;
+            }
+            pos = eol;
+        }
+        if (text.find("-----BEGIN ") >= 0) {
+            # PEM text that holds binary data (a trailing end-of-file byte or NUL of a legacy file aside)
+            if (regex_subst(text, "[\x00\x1a]+$", "") =~ /[\x00-\x08\x0e-\x1f]/) {
+                return True;
+            }
+            return ca_pem_blocks_have_private_key(text);
+        }
+        # binary data: one certificate in DER format and more bytes after it, or a private key in DER format
+        return ca_der_has_private_key(bytes);
+    }
+
+    #! Returns @ref True if the PEM blocks of the text may hold a private key in DER format (qore#9124)
+    /** Every \c "-----BEGIN " must start a complete block (its END line of the same label follows before any other
+        BEGIN) of a label that a file of CA certificates holds: \c CERTIFICATE, \c X509 \c CERTIFICATE,
+        \c TRUSTED \c CERTIFICATE, \c X509 \c CRL, \c PUBLIC \c KEY or a label that ends with \c " PARAMETERS"; the
+        data of a block must be valid base64 of exactly one DER element that does not hide a private key (see
+        ca_der_hides_private_key()); the data of a certificate block must be one certificate and nothing after it, and that of a \c TRUSTED \c CERTIFICATE block
+        one certificate and at most one structure of trust settings (see ca_der_is_trust_settings()).  A certificate
+        block without its END line, and the data of one that is not valid base64 or not a certificate, are left to the
+        parse of the content, which refuses them.  The text is scanned once: each block is searched for once from its BEGIN.
+    */
+    bool sub ca_pem_blocks_have_private_key(string text) {
+        int pos = 0;
+        while ((pos = text.find("-----BEGIN ", pos)) >= 0) {
+            int label_end = text.find("-----", pos + 11);
+            if (label_end < 0) {
+                return True;
+            }
+            string label = text.substr(pos + 11, label_end - pos - 11);
+            if (label !~ /^(?:(?:X509 |TRUSTED )?CERTIFICATE|X509 CRL|PUBLIC KEY|[A-Z0-9 .]+ PARAMETERS)$/) {
+                return True;
+            }
+            string end_line = "-----END " + label + "-----";
+            int data_start = label_end + 5;
+            bool cert = label =~ /CERTIFICATE$/;
+            int end = text.find(end_line, data_start);
+            int next = text.find("-----BEGIN ", data_start);
+            if (end < 0 || (next >= 0 && next < end)) {
+                # a certificate block without its END line is left to the parse of the content, which refuses it
+                if (cert) {
+                    pos = data_start;
+                    continue;
+                }
+                return True;
+            }
+            pos = end + end_line.size();
+            binary der;
+            try {
+                der = parse_base64_string(text.substr(data_start, end - data_start));
+            } catch (hash<ExceptionInfo> ex) {
+                if (cert) {
+                    continue;
+                }
+                return True;
+            }
+            if (!cert) {
+                if (der_element_size(der, 0) != der.size() || ca_der_hides_private_key(der)) {
+                    return True;
+                }
+                continue;
+            }
+            int size;
+            try {
+                size = (new SSLCertificate(der)).getDER().size();
+            } catch (hash<ExceptionInfo> ex) {
+                continue;
+            }
+            if (size != der.size() && (label != "TRUSTED CERTIFICATE" || !ca_der_is_trust_settings(der, size))) {
+                return True;
+            }
+        }
+        return False;
+    }
+
+    #! Returns @ref True if DER data holds a private key anywhere in its bytes (qore#9124)
+    /** The data holds a private key if it holds the object identifier of an encryption of PKCS#5 or PKCS#12, as every
+        encrypted private key that OpenSSL writes does (PKCS#8 \c EncryptedPrivateKeyInfo), and no CRL, public key or
+        parameters do, or if a private key in DER format that is not encrypted starts at any byte of it: every private
+        key structure (PKCS#1, PKCS#8, SEC1, DSA) is a constructed element whose first element is its version, the
+        INTEGER 0 or 1 (\c "02 01 00" or \c "02 01 01"), so that only an element before such bytes is parsed as a key
+        (with the tag of a SEQUENCE, so that also a key under another tag is found), at any level and at any
+        alignment (ex: a key in a SEQUENCE, a SET or an OCTET STRING, or after another byte).  The bytes are
+        searched natively, so that the time is linear and small also for a large CRL; an element larger than 64 KiB,
+        which no private key comes near, is not parsed, and data with more than 64 such elements, which no real CRL,
+        public key or parameters have (random bytes hold one in about 8 MiB), is taken to hold a key, so that the
+        cost of the parses is bounded.
+    */
+    bool sub ca_der_hides_private_key(binary der) {
+        string bytes = der.toString("ISO-8859-1");
+        foreach binary oid in (<2a864886f70d0105>, <2a864886f70d010c>) {
+            if (bytes.find(oid.toString("ISO-8859-1")) >= 0) {
+                return True;
+            }
+        }
+        int tries = 0;
+        foreach binary version in (<020100>, <020101>) {
+            string needle = version.toString("ISO-8859-1");
+            int pos = 0;
+            while ((pos = bytes.find(needle, pos)) >= 0) {
+                # a constructed element whose header (of 2 to 6 bytes) ends right before the version
+                for (int header = 2; header <= 6 && header <= pos; ++header) {
+                    int start = pos - header;
+                    if (!(der[start] & 0x20) || der_header_size(der, start) != header) {
+                        continue;
+                    }
+                    # no private key in DER format comes near 64 KiB (an RSA key of 16384 bits takes about 9 KiB)
+                    int size = der_element_size(der, start);
+                    if (size < 0 || size > 65536 || start + size > der.size()) {
+                        continue;
+                    }
+                    if (++tries > 64) {
+                        return True;
+                    }
+                    if (ca_der_is_private_key(<30> + der.substr(start + 1, size - 1))) {
+                        return True;
+                    }
+                }
+                pos += 3;
+            }
+        }
+        return False;
+    }
+
+    #! Returns @ref True if the content of the string element at the offset holds a private key (see ca_der_hides_private_key())
+    bool sub ca_der_string_hides_private_key(binary der, int offset) {
+        int header = der_header_size(der, offset);
+        return ca_der_hides_private_key(der.substr(offset + header, der_element_size(der, offset) - header));
+    }
+
+    #! Returns @ref True if the DER element at the offset is a valid object identifier of at most 64 bytes
+    bool sub der_is_oid(binary der, int offset) {
+        int header = der_header_size(der, offset);
+        int size = der_element_size(der, offset);
+        if (der[offset] != 0x06 || header < 0 || size - header < 1 || size - header > 64) {
+            return False;
+        }
+        # each arc ends with a byte without its high bit and starts with no 0x80 byte
+        bool arc_start = True;
+        for (int i = offset + header; i < offset + size; ++i) {
+            int b = der[i];
+            if (arc_start && b == 0x80) {
+                return False;
+            }
+            arc_start = !(b & 0x80);
+        }
+        return arc_start;
+    }
+
+    #! Returns @ref True if the data is one certificate in DER format with more bytes after it, or a private key in DER format (qore#9124)
+    bool sub ca_der_has_private_key(binary der) {
+        try {
+            return (new SSLCertificate(der)).getDER().size() != der.size();
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        return ca_der_is_private_key(der);
+    }
+
+    #! Returns @ref True if the data is a private key in DER format that is not encrypted
+    bool sub ca_der_is_private_key(binary der) {
+        try {
+            new SSLPrivateKey(der);
+            return True;
+        } catch (hash<ExceptionInfo> ex) {
+        }
+        return False;
+    }
+
+    #! Returns @ref True if the data from the offset to its end is the trust settings of a TRUSTED CERTIFICATE
+    /** The trust settings (OpenSSL's \c X509_CERT_AUX) are one SEQUENCE of at most 1 KiB of these elements: the
+        trusted and the rejected uses (a SEQUENCE and a [0] of at most 32 valid object identifiers in all, of at most
+        64 bytes each), at most one alias (UTF8String of at most 256 bytes) and at most one key identifier (OCTET
+        STRING of at most 64 bytes), neither of which holds a private key (a small EC key fits in an alias); a private
+        key structure, which starts with an INTEGER, is not; other data ([1]), which OpenSSL does not write, is not
+        taken.
+    */
+    bool sub ca_der_is_trust_settings(binary der, int offset) {
+        if (der[offset] != 0x30 || der_element_size(der, offset) != der.size() - offset
+            || der.size() - offset > 1024) {
+            return False;
+        }
+        int oid_count = 0;
+        int aliases = 0;
+        int key_ids = 0;
+        *list<hash<auto>> fields = der_children(der, offset);
+        if (!exists fields) {
+            return False;
+        }
+        foreach hash<auto> f in (fields) {
+            switch (f.tag) {
+                case 0x30:
+                case 0xa0: {
+                    # object identifiers only
+                    *list<hash<auto>> oids = der_children(der, f.offset);
+                    if (!exists oids || (oid_count += oids.size()) > 32 || (select oids, !der_is_oid(der, $1.offset))) {
+                        return False;
+                    }
+                    break;
+                }
+                case 0x0c:
+                    if (++aliases > 1 || der_element_size(der, f.offset) > 259
+                        || ca_der_string_hides_private_key(der, f.offset)) {
+                        return False;
+                    }
+                    break;
+                case 0x04:
+                    if (++key_ids > 1 || der_element_size(der, f.offset) > 66
+                        || ca_der_string_hides_private_key(der, f.offset)) {
+                        return False;
+                    }
+                    break;
+                default:
+                    return False;
+            }
+        }
+        return True;
+    }
+
+    #! Returns the elements in the content of the DER element at the offset (tag and offset), or @ref nothing if they do not fill it exactly
+    *list<hash<auto>> sub der_children(binary der, int offset) {
+        int size = der_element_size(der, offset);
+        int header = der_header_size(der, offset);
+        if (size < 0 || header < 0) {
+            return;
+        }
+        list<hash<auto>> rv = ();
+        int pos = offset + header;
+        int end = offset + size;
+        while (pos < end) {
+            int n = der_element_size(der, pos);
+            if (n < 0 || pos + n > end) {
+                return;
+            }
+            rv += {"tag": der[pos], "offset": pos};
+            pos += n;
+        }
+        return rv;
+    }
+
+    #! Returns the size of the tag and length of the DER element at the given offset, or -1 if it is not one
+    int sub der_header_size(binary der, int offset) {
+        if (offset + 2 > der.size()) {
+            return -1;
+        }
+        int len = der[offset + 1];
+        if (!(len & 0x80)) {
+            return 2;
+        }
+        int n = len & 0x7f;
+        return (!n || n > 4 || offset + 2 + n > der.size()) ? -1 : 2 + n;
+    }
+
+    #! Returns the size of the DER element at the given offset (its tag, length and content), or -1 if it is not one
+    int sub der_element_size(binary der, int offset) {
+        if (offset + 2 > der.size()) {
+            return -1;
+        }
+        int len = der[offset + 1];
+        int header = 2;
+        if (len & 0x80) {
+            int n = len & 0x7f;
+            if (!n || n > 4 || offset + 2 + n > der.size()) {
+                return -1;
+            }
+            len = 0;
+            for (int i = 0; i < n; ++i) {
+                len = (len << 8) | der[offset + 2 + i];
+            }
+            header += n;
+        }
+        return header + len;
     }
 
     #! Returns the certificates of the content of a CA certificate option
@@ -1552,24 +1932,20 @@ HttpClientConnectionManager mgr(<HttpClientConnectionManagerOptions>{"max_connec
             throw err, sprintf("option %y holds more than 8 MiB; it must hold only the CA certificates that the "
                 "server is verified against", opt);
         }
-        string pem;
-        if (content.typeCode() == NT_BINARY) {
-            # PEM text given as binary data, or one certificate in DER format
-            string text = content.toString("ISO-8859-1");
-            if (text !~ /-----BEGIN /) {
-                try {
-                    return (new SSLCertificate(content),);
-                } catch (hash<ExceptionInfo> ex) {
-                    throw err, sprintf("option %y holds no certificate in PEM or DER format", opt);
-                }
-            }
-            pem = text;
-        } else {
-            pem = content;
+        # the one rule of every CA certificate option (qore#9124), before the content is parsed
+        if (http_client_ca_data_has_private_key(content)) {
+            throw err, sprintf("option %y holds a private key, or a PEM block that a file of CA certificates does "
+                "not hold; it must hold only the CA certificates that the server is verified against", opt);
         }
-        if (pem =~ /-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----/) {
-            throw err, sprintf("option %y holds a private key; it must hold only the CA certificates that the "
-                "server is verified against", opt);
+        # the bytes of the content as text, so that content that is not valid UTF-8 is not refused by a match
+        string pem = (content.typeCode() == NT_BINARY ? content : binary(content)).toString("ISO-8859-1");
+        if (content.typeCode() == NT_BINARY && pem.find("-----BEGIN ") < 0) {
+            # one certificate in DER format (with no bytes after it: see the rule above)
+            try {
+                return (new SSLCertificate(content),);
+            } catch (hash<ExceptionInfo> ex) {
+                throw err, sprintf("option %y holds no certificate in PEM or DER format", opt);
+            }
         }
         # the PEM certificate blocks that OpenSSL loads as trust (for a TRUSTED CERTIFICATE, the certificate at the
         # start of its content, which its trust settings follow): every one must be complete and valid

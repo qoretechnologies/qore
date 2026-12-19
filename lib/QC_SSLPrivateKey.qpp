@@ -35,6 +35,148 @@
 
 #include <openssl/ssl.h>
 #include <openssl/pem.h>
+#include <openssl/err.h>
+#include <openssl/crypto.h>
+
+#include <cerrno>
+#include <climits>
+#include <cstdio>
+#include <cstring>
+
+namespace {
+// the BIO of a PEM reader, freed with the stream it reads
+class PemReadBio {
+public:
+    ~PemReadBio() {
+        if (bio) {
+            BIO_free(bio);
+        }
+        if (fp) {
+            fclose(fp);
+        }
+    }
+
+    BIO* bio = nullptr;
+    FILE* fp = nullptr;
+};
+
+// an object read by PEM_read_bio_ex() with PEM_FLAG_SECURE: its buffers are freed (the data cleared) on every path
+class PemObject {
+public:
+    ~PemObject() {
+        OPENSSL_secure_free(name);
+        OPENSSL_secure_free(header);
+        if (data) {
+            OPENSSL_secure_clear_free(data, (size_t)len);
+        }
+    }
+
+    char* name = nullptr;
+    char* header = nullptr;
+    unsigned char* data = nullptr;
+    long len = 0;
+};
+
+// keeps the OpenSSL error queue of the thread as it was: the errors of the objects that are not read are dropped
+class OpenSslErrorMark {
+public:
+    OpenSslErrorMark() {
+        ERR_set_mark();
+    }
+
+    ~OpenSslErrorMark() {
+        ERR_pop_to_mark();
+    }
+};
+}
+
+// true if the label of a PEM object is that of a private key: a label that holds "PRIVATE KEY" (case-sensitive), as
+// PEM_X509_INFO_read_bio() (the reader of a CA file) takes it with strstr() ("PRIVATE KEY", "ENCRYPTED PRIVATE KEY",
+// "RSA PRIVATE KEY", "rsa PRIVATE KEY", "XPRIVATE KEY", "PRIVATE KEYS", "RSA PRIVATE KEY2", ...)
+static bool pem_label_is_private_key(const char* label) {
+    return strstr(label, "PRIVATE KEY") != nullptr;
+}
+
+// returns 1 if OpenSSL's PEM reader reads an object with a private key label from the data, 0 if not, -1 if an
+// exception was raised
+/* The data is read as OpenSSL reads a PEM file (BIO_s_file(), as by SSL_CTX_load_verify_locations() and the openssl
+   command): through a stream over the memory, so that a line is read in chunks of at most 254 bytes and ends at a NUL
+   byte; every object is read in turn, also after an object that is not complete or not valid, whose lines are
+   skipped.  Each line is read once, so the time is linear in the size of the data; no key is decoded and no password
+   is asked for.
+*/
+static int pem_has_private_key(const char* ptr, size_t len, ExceptionSink* xsink) {
+    if (!len) {
+        return 0;
+    }
+    PemReadBio rb;
+#ifndef _Q_WINDOWS
+    // the position in the stream is a long (ftell()): larger data, possible where a long has 32 bits, is refused
+    if (len > (size_t)LONG_MAX) {
+        xsink->raiseException("SSLPRIVATEKEY-ERROR", "the PEM data is larger than %ld bytes", LONG_MAX);
+        return -1;
+    }
+    rb.fp = fmemopen(const_cast<char*>(ptr), len, "r");
+    if (!rb.fp) {
+        xsink->raiseErrnoException("SSLPRIVATEKEY-ERROR", errno, "cannot read the PEM data");
+        return -1;
+    }
+    rb.bio = BIO_new_fp(rb.fp, BIO_NOCLOSE);
+#else
+    // no stream over memory: a memory BIO, whose lines do not end at a NUL byte
+    if (len > (size_t)INT_MAX) {
+        xsink->raiseException("SSLPRIVATEKEY-ERROR", "the PEM data is larger than %d bytes", INT_MAX);
+        return -1;
+    }
+    rb.bio = BIO_new_mem_buf(ptr, (int)len);
+#endif
+    if (!rb.bio) {
+        xsink->raiseException("SSLPRIVATEKEY-ERROR", "cannot create a BIO for the PEM data");
+        return -1;
+    }
+    while (true) {
+        // the bytes not read yet
+#ifndef _Q_WINDOWS
+        long pos = ftell(rb.fp);
+        if (pos < 0 || (size_t)pos >= len) {
+            break;
+        }
+#else
+        size_t pos = BIO_ctrl_pending(rb.bio);
+        if (!pos) {
+            break;
+        }
+#endif
+        // the errors of an object that is not read are dropped with it
+        OpenSslErrorMark mark;
+        PemObject obj;
+        if (PEM_read_bio_ex(rb.bio, &obj.name, &obj.header, &obj.data, &obj.len,
+                PEM_FLAG_SECURE | PEM_FLAG_EAY_COMPATIBLE)) {
+            if (pem_label_is_private_key(obj.name)) {
+                return 1;
+            }
+            continue;
+        }
+        // no further object, or an object that is not complete or not valid, whose lines were read: the next object
+        // is read after them
+        // (only an error of this read counts: one before the mark is the caller's)
+        if (ERR_count_to_mark() > 0 && ERR_GET_REASON(ERR_peek_last_error()) == PEM_R_NO_START_LINE) {
+            break;
+        }
+        // the reader reads at least one line; a read that reads nothing ends the loop
+#ifndef _Q_WINDOWS
+        long now = ftell(rb.fp);
+        if (now <= pos) {
+            break;
+        }
+#else
+        if (BIO_ctrl_pending(rb.bio) >= pos) {
+            break;
+        }
+#endif
+    }
+    return 0;
+}
 
 static QoreHashNode* SSLPrivateKey_serializer(const QoreObject& self, const QoreSSLPrivateKey& pk, QoreSerializationContext& context, RuntimeConfig& rc, ExceptionSink* xsink) {
     (void)rc;
@@ -216,4 +358,45 @@ binary der = key.getDER();
 */
 binary SSLPrivateKey::getDER() [flags=RET_VALUE_ONLY] {
     return pk->getDER(xsink);
+}
+
+//! Returns @ref True if OpenSSL's PEM reader reads a private key object from the given PEM data
+/** The data is read as OpenSSL reads a PEM file, such as a file of CA certificates that a TLS connection loads with
+    the \c ssl_ca_file option: every PEM object that the reader finds (a \c "-----BEGIN <label>-----" line and the
+    \c "-----END <label>-----" line of the same label, with valid base64 data between them) is read in turn, with
+    OpenSSL's rules for the lines (a UTF-8 byte order mark on the first line that a read reads: at the start of
+    the data or right after the END line of an object; after the closing dashes, the bytes up to the line end from
+    0x01 to 0x20, and from 0x80 to 0xff where \c char is signed, as on x86-64, but not where it is unsigned, as on
+    AArch64 Linux; a line that ends at a NUL byte; a long line read in chunks of 254 bytes), and the method returns
+    @ref True for the first object whose label holds \c "PRIVATE KEY" anywhere, in this case, as OpenSSL takes the
+    private key of a file of CA certificates (\c "PRIVATE KEY", \c "ENCRYPTED PRIVATE KEY", \c "RSA PRIVATE KEY",
+    \c "rsa PRIVATE KEY", \c "PRIVATE KEYS", \c "RSA PRIVATE KEY2", \c "OPENSSH PRIVATE KEY", ...; not
+    \c "private key" or \c "Private Key").  An object that is not complete or whose data is not valid is skipped,
+    and the reading goes on after its lines.
+
+    No key is decoded and no password is asked for; the decoded data of each object is held in OpenSSL's secure
+    memory and cleared when it is freed.  The time is linear in the size of the data.
+
+    @param pem the PEM data, for example the content of a file
+
+    @return @ref True if a private key object is found, @ref False if not
+
+    @par Example:
+    @code{.py}
+if (SSLPrivateKey::hasPemPrivateKey(ReadOnlyFile::readBinaryFile(path))) {
+    throw "CA-FILE-ERROR", "the CA file holds a private key";
+}
+    @endcode
+
+    @throw SSLPRIVATEKEY-ERROR the data cannot be read (no memory), or it is larger than the largest position of a
+    stream (\c LONG_MAX bytes: 2 GiB - 1 where a \c long has 32 bits; \c INT_MAX bytes on Windows)
+
+    @since %Qore 3.0
+*/
+static bool SSLPrivateKey::hasPemPrivateKey(data pem) [flags=RET_VALUE_ONLY] {
+    const char* ptr;
+    size_t len;
+    std::string storage;
+    q_get_data(pem, ptr, len, storage);
+    return pem_has_private_key(ptr, len, xsink) > 0;
 }

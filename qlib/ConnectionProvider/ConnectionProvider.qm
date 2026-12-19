@@ -23,7 +23,8 @@
 */
 
 # minimum required Qore module
-%requires qore >= 2.0
+# SSLPrivateKey::hasPemPrivateKey() (qore#9124)
+%requires qore >= 3.0
 
 %modern
 
@@ -32,7 +33,7 @@
 %requires(reexport) DataProvider >= 3.23
 %requires AsyncSocketIo
 %requires FtpClientIo
-%requires HttpClientIo >= 1.1
+%requires HttpClientIo >= 1.6
 %requires HttpUtil
 %requires reflection
 %requires ProviderIndexUtil
@@ -47,7 +48,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.9";
+    version = "3.11";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -292,6 +293,22 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_11 ConnectionProvider 3.11
+    - a connection that takes the \c ssl_ca_file option refuses, with \c CONNECTION-OPTION-ERROR naming the option
+      but neither the path nor the content, a CA file at a path that holds a private key or no PEM certificate when it
+      is created: @ref ConnectionProvider::HttpConnection "HttpConnection", the connections based on
+      @ref ConnectionProvider::HttpBasedConnection "HttpBasedConnection" (the REST, JSON-RPC, YAML-RPC, MCP and other
+      connections), and the WebSocket, ServerSentEvent, DataStream, IMAP, POP3, SMTP, MLLP, Redis and Memcached
+      connections, with the new @ref ConnectionProvider::AbstractConnection::checkCaFileOption()
+      "AbstractConnection::checkCaFileOption()"; a private key is found by one rule in every form of the CA
+      certificates (a path, a location with a scheme and \c ssl_ca_cert_data, which HttpClientIo checks), the new
+      @ref HttpClientIo::http_client_ca_data_has_private_key() "http_client_ca_data_has_private_key()", before the
+      content is parsed: a key that OpenSSL's PEM reader reads, the BEGIN header of a key in any form and case
+      anywhere in a line, binary data in PEM text, PEM blocks that are not complete blocks of the labels of a file of
+      CA certificates each of one DER structure that holds no key at any level, and a certificate in DER format
+      followed by more bytes
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
 
     @section connectionprovider_3_9 ConnectionProvider 3.9
     - added the protected method \c AbstractConnection::getRedactedHeaderNames(), which gives the headers of the

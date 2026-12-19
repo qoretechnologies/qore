@@ -5106,6 +5106,38 @@ const QoreEncoding* QoreHttpClientObject::getEncoding() const {
     return http_priv->getEncoding();
 }
 
+// reads the file of the ssl_cert_path or ssl_key_path option; an error keeps the code (and the error number) of the
+// open or the read, but its description names the option and the cause, never the path, which is a path of the
+// system that runs the client (qore#9124)
+static int qore_http_client_read_tls_file(const char* opt, const char* path, QoreString& pem,
+        ExceptionSink* xsink) {
+    ExceptionSink file_xsink;
+    {
+        QoreFile f;
+        if (!f.open2(&file_xsink, path)) {
+            f.read(pem, -1, &file_xsink);
+        }
+    }
+    if (!file_xsink) {
+        return 0;
+    }
+    std::string err;
+    {
+        QoreStringValueHelper err_str(file_xsink.getExceptionErr());
+        err = err_str->c_str();
+    }
+    QoreValue arg = file_xsink.getExceptionArg();
+    bool have_errno = arg.getType() == NT_INT;
+    int en = have_errno ? (int)arg.getAsBigInt() : 0;
+    file_xsink.clear();
+    if (have_errno) {
+        xsink->raiseErrnoException(err.c_str(), en, "the file of the \"%s\" option cannot be read", opt);
+    } else {
+        xsink->raiseException(err.c_str(), "the file of the \"%s\" option cannot be read: %s", opt, err.c_str());
+    }
+    return -1;
+}
+
 // gets the value of a boolean HTTPClient option, which must be a boolean value (qore#8875), as a bool location option
 // of the FileLocationHandler module (qore#8897): a bool, an int (0 is false, any other value true) or a string that
 // is a boolean value (see qore_string_parse_bool_strict()); any other string, including an empty one, and a value of
@@ -5460,13 +5492,8 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
             }
 
             // read in certificate file and set the certificate
-            QoreFile f;
-            if (f.open2(xsink, path->c_str())) {
-                return -1;
-            }
-
             QoreString pem;
-            if (f.read(pem, -1, xsink)) {
+            if (qore_http_client_read_tls_file("ssl_cert_path", path->c_str(), pem, xsink)) {
                 return -1;
             }
 
@@ -5538,13 +5565,8 @@ int QoreHttpClientObject::setOptions(const QoreHashNode* opts, ExceptionSink* xs
             }
 
             // read in private key file and set the private key
-            QoreFile f;
-            if (f.open2(xsink, path->c_str())) {
-                return -1;
-            }
-
             QoreString pem;
-            if (f.read(pem, -1, xsink)) {
+            if (qore_http_client_read_tls_file("ssl_key_path", path->c_str(), pem, xsink)) {
                 return -1;
             }
 

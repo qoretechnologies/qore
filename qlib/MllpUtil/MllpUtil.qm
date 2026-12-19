@@ -25,12 +25,12 @@
 %requires qore >= 3.0
 
 %requires Hl7v2Util
-%requires(reexport) ConnectionProvider >= 3.5
+%requires(reexport) ConnectionProvider >= 3.11
 
 %modern
 
 module MllpUtil {
-    version = "1.0";
+    version = "1.1";
     desc = "user module for sending and receiving MLLP-framed HL7 v2 messages";
     author = "Qore Technologies, s.r.o.";
     url = "https://qore.org";
@@ -131,6 +131,12 @@ listener.start(*string sub (string msg) {
 
     @par Release Notes
 
+    @par MllpUtil 1.1
+    - a connection refuses an \c ssl_ca_file at a path that holds a private key or no PEM certificate when it is
+      created, as @ref ConnectionProvider::HttpConnection "HttpConnection" does
+      (<a href="https://github.com/qoretechnologies/qore/issues/9124">issue 9124</a>)
+
+    @par MllpUtil 1.0
     - added the initial \c MllpUtil module with MLLP framing, ACK helpers,
       client/listener APIs, TLS support, and \c mllp:// / \c mllps:// connection
       schemes

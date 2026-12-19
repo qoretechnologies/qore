@@ -174,6 +174,9 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
     */
     constructor(string name, string description, string url, hash<auto> attributes = {}, hash<auto> options = {})
             : AbstractConnectionWithInfo(name, description, url, attributes, options) {
+        # a CA file that holds a private key or no PEM certificate is refused here, as by HttpConnection, whose options
+        # this connection takes (qore#9124)
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! creates the ServerSentEventConnection connection object
@@ -195,6 +198,9 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option or attribute
     */
     constructor(hash<auto> config, *hash<auto> attr) : AbstractConnectionWithInfo(config, attr) {
+        # a CA file that holds a private key or no PEM certificate is refused here, as by HttpConnection, whose options
+        # this connection takes (qore#9124)
+        AbstractConnection::checkCaFileOption(opts.ssl_ca_file);
     }
 
     #! returns \c "sse"
@@ -266,6 +272,10 @@ public class ServerSentEventConnection inherits ConnectionProvider::AbstractConn
         if (!opts.logger && logger) {
             opts.logger = logger;
         }
+        # the CA certificate data and a CA file location with a scheme, which the HTTP client of the SSE client reads
+        # only as a path, are given as a trust store and checked with the one rule of the CA certificate options
+        # (qore#8969, qore#9124)
+        opts = HttpClientIo::http_client_ca_trust_options(opts, "CONNECTION-OPTION-ERROR");
 
         ServerSentEventClient sse(opts);
         if (connect) {

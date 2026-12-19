@@ -1,0 +1,130 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# test-platform: macos - OpenSSL's PEM reader over a stdio stream of memory (fmemopen()) and its line rules
+
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+/*  SSLPrivateKey::hasPemPrivateKey() reads PEM data with OpenSSL's PEM reader, as OpenSSL reads a PEM file, and
+    tells whether it holds an object with a private key label (qore#9124); the reader decodes only the base64 data of
+    an object, so the objects here have a few bytes of data and no key material
+*/
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../../qlib"
+%requires QUnit
+%exec-class HasPemPrivateKeyTest
+
+class HasPemPrivateKeyTest inherits QUnit::Test {
+    constructor() : QUnit::Test("SSLPrivateKey::hasPemPrivateKey()", "1.0") {
+        addTestCase("labels", \labels());
+        addTestCase("line rules of OpenSSL's reader", \lineRules());
+        addTestCase("objects that the reader skips", \skippedObjects());
+        addTestCase("input forms", \inputs());
+        set_return_value(main());
+    }
+
+    #! a PEM object of the label with the given data lines and line end
+    private static string obj(string label, string eol = "\n", list<string> data = ("AAECAwQFBgcICQoLDA0ODw==",)) {
+        return "-----BEGIN " + label + "-----" + eol + data.join(eol) + eol + "-----END " + label + "-----" + eol;
+    }
+
+    labels() {
+        string cert = obj("CERTIFICATE");
+        # every label that holds "PRIVATE KEY", as PEM_X509_INFO_read_bio() takes the key of a CA file (strstr())
+        foreach string label in ("PRIVATE KEY", "ENCRYPTED PRIVATE KEY", "RSA PRIVATE KEY", "EC PRIVATE KEY",
+                "DSA PRIVATE KEY", "OPENSSH PRIVATE KEY", "ANY PRIVATE KEY", "rsa PRIVATE KEY", "Rsa PRIVATE KEY",
+                "FOO-RSA PRIVATE KEY", "RSA_X PRIVATE KEY", "XPRIVATE KEY", "a.b c PRIVATE KEY", "PRIVATE KEYS",
+                "PRIVATE KEY INFO", "PRIVATE KEY BLOB", "PRIVATE KEYPAIR", "RSA PRIVATE KEY2", "RSA PRIVATE KEY X",
+                "XPRIVATE KEYX", "CERTIFICATE PRIVATE KEY") {
+            assertTrue(SSLPrivateKey::hasPemPrivateKey(obj(label)), label);
+            assertTrue(SSLPrivateKey::hasPemPrivateKey(cert + obj(label)), label + " after a certificate");
+            assertTrue(SSLPrivateKey::hasPemPrivateKey(obj(label) + cert), label + " before a certificate");
+        }
+        foreach string label in ("CERTIFICATE", "TRUSTED CERTIFICATE", "PUBLIC KEY", "RSA PUBLIC KEY",
+                "EC PARAMETERS", "X509 CRL", "rsa private key", "RSA Private Key", "PRIVATE key", "PRIVATEKEY",
+                "PRIVATE  KEY", "PRIVATE_KEY") {
+            assertFalse(SSLPrivateKey::hasPemPrivateKey(cert + obj(label)), label);
+        }
+        # the headers of a legacy encrypted key
+        assertTrue(SSLPrivateKey::hasPemPrivateKey(cert + "-----BEGIN RSA PRIVATE KEY-----\nProc-Type: 4,ENCRYPTED\n"
+            "DEK-Info: AES-256-CBC,00112233445566778899AABBCCDDEEFF\n\nAAECAwQFBgcICQoLDA0ODw==\n"
+            "-----END RSA PRIVATE KEY-----\n"));
+    }
+
+    lineRules() {
+        string cert = obj("CERTIFICATE");
+        string body = "\nAAECAwQFBgcICQoLDA0ODw==\n";
+        # line ends
+        assertTrue(SSLPrivateKey::hasPemPrivateKey(obj("PRIVATE KEY", "\r\n")), "CRLF");
+        assertTrue(SSLPrivateKey::hasPemPrivateKey(obj("PRIVATE KEY", "\r\r\n")), "CRLF converted twice");
+        # a UTF-8 BOM before any BEGIN line
+        assertTrue(SSLPrivateKey::hasPemPrivateKey(<efbbbf> + binary(obj("PRIVATE KEY"))), "BOM first");
+        assertTrue(SSLPrivateKey::hasPemPrivateKey(binary(cert) + <efbbbf> + binary(obj("PRIVATE KEY"))),
+            "BOM before a later BEGIN line");
+        # only on the first line that a read reads: not after a blank line or another line
+        assertFalse(SSLPrivateKey::hasPemPrivateKey(binary(cert + "\n") + <efbbbf> + binary(obj("PRIVATE KEY"))),
+            "BOM after a blank line");
+        assertFalse(SSLPrivateKey::hasPemPrivateKey(binary(cert + "x\n") + <efbbbf> + binary(obj("PRIVATE KEY"))),
+            "BOM after a line of text");
+        # the bytes up to a space after the closing dashes
+        foreach binary tail in (<20>, <09>, <0d20>, <0c0b>, <01>, <08>, <0e>, <1b>, <1f>, <1f200d>) {
+            assertTrue(SSLPrivateKey::hasPemPrivateKey(binary(cert + "-----BEGIN PRIVATE KEY-----") + tail
+                + binary(body + "-----END PRIVATE KEY-----") + tail + <0a>), tail.toHex());
+        }
+        # a line ends at a NUL byte
+        assertTrue(SSLPrivateKey::hasPemPrivateKey(binary(cert + "-----BEGIN PRIVATE KEY-----") + <006a756e6b>
+            + binary(body + "-----END PRIVATE KEY-----") + <006a756e6b0a>), "text after a NUL");
+        # DEL (0x7f) is not stripped
+        assertFalse(SSLPrivateKey::hasPemPrivateKey(binary(cert + "-----BEGIN PRIVATE KEY-----") + <7f>
+            + binary(body + "-----END PRIVATE KEY-----") + <7f0a>), "DEL after the dashes");
+        # other text after the closing dashes
+        assertFalse(SSLPrivateKey::hasPemPrivateKey(cert + "-----BEGIN PRIVATE KEY----- x" + body
+            + "-----END PRIVATE KEY----- x\n"), "text after the dashes");
+        # a long line is read in chunks of 254 bytes
+        foreach int n in (254, 508, 762) {
+            assertTrue(SSLPrivateKey::hasPemPrivateKey(cert + strmul("x", n) + obj("PRIVATE KEY")), sprintf("%d", n));
+        }
+        foreach int n in (1, 253, 255, 300) {
+            assertFalse(SSLPrivateKey::hasPemPrivateKey(cert + strmul("x", n) + obj("PRIVATE KEY")), sprintf("%d", n));
+        }
+        # labels in a comment, in the middle of a line or after a space at the start of the line
+        assertFalse(SSLPrivateKey::hasPemPrivateKey("# -----BEGIN PRIVATE KEY-----" + body
+            + "# -----END PRIVATE KEY-----\n" + cert));
+        assertFalse(SSLPrivateKey::hasPemPrivateKey(" " + obj("PRIVATE KEY") + cert));
+    }
+
+    skippedObjects() {
+        string cert = obj("CERTIFICATE");
+        # data that is not base64, a BEGIN line without its END line, an END line of another label: not read
+        assertFalse(SSLPrivateKey::hasPemPrivateKey(cert + obj("PRIVATE KEY", "\n", ("not base64 !!",))));
+        assertFalse(SSLPrivateKey::hasPemPrivateKey(cert + "-----BEGIN PRIVATE KEY-----\nAAECAwQFBgcICQoLDA0ODw==\n"));
+        assertFalse(SSLPrivateKey::hasPemPrivateKey(cert + "-----BEGIN PRIVATE KEY-----\nAAECAwQFBgcICQoLDA0ODw==\n"
+            "-----END RSA PRIVATE KEY-----\n"));
+        # the reading goes on after an object that is not read
+        assertTrue(SSLPrivateKey::hasPemPrivateKey(obj("PRIVATE KEY", "\n", ("not base64 !!",)) + cert
+            + obj("EC PRIVATE KEY")), "after invalid data");
+        assertTrue(SSLPrivateKey::hasPemPrivateKey(cert + "-----BEGIN CERTIFICATE-----\nAAECAwQFBgcICQoLDA0ODw==\n"
+            "-----END PRIVATE KEY-----\n" + obj("RSA PRIVATE KEY")), "after a mismatched END line");
+        # the lines after a BEGIN line without its END line are read as its data, up to the next END line, so the key
+        # block among them is not an object of its own for the reader
+        assertFalse(SSLPrivateKey::hasPemPrivateKey(cert + "-----BEGIN CERTIFICATE-----\n" + obj("PRIVATE KEY")));
+        # many BEGIN lines without an END line: each line is read once
+        assertFalse(SSLPrivateKey::hasPemPrivateKey(cert + strmul("-----BEGIN PRIVATE KEY-----\n", 100000)));
+    }
+
+    inputs() {
+        assertFalse(SSLPrivateKey::hasPemPrivateKey(""));
+        assertFalse(SSLPrivateKey::hasPemPrivateKey(binary()));
+        assertFalse(SSLPrivateKey::hasPemPrivateKey("x"));
+        assertTrue(SSLPrivateKey::hasPemPrivateKey(binary(obj("PRIVATE KEY"))));
+        # a short string held in the value itself is read too
+        assertFalse(SSLPrivateKey::hasPemPrivateKey("-----"));
+        # no line end at the end of the data
+        string key = obj("PRIVATE KEY");
+        assertTrue(SSLPrivateKey::hasPemPrivateKey(key.substr(0, -1)));
+        # a string in another encoding is read as its bytes
+        assertTrue(SSLPrivateKey::hasPemPrivateKey(convert_encoding(obj("CERTIFICATE") + "# é\n" + key,
+            "ISO-8859-1")));
+    }
+}

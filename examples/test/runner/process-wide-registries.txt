@@ -211,6 +211,7 @@ gate - qlib/Connect/ConnectHandler.qc ConnectHandler::registerUnary
 gate - qlib/Connect/ConnectServerDatagramStream.qc ConnectServerDatagramStream::checkRestrictedSend
 gate - qlib/Connect/ConnectServerStream.qc ConnectServerStream::checkRestrictedSend
 gate - qlib/Connect/GrpcProtocolAdapter.qc GrpcProtocolAdapter::claimServerValues  # claims HttpServerValueAccess once at module init, fails closed (qore#9161)
+gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCaFileOption
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerClientDomains  # the connection's own domains, which its callers pass
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkCallerMayReceiveConnection
 gate - qlib/ConnectionProvider/AbstractConnection.qc AbstractConnection::checkPingStateOwner  # the ping state of one connection, which only its owner changes (qore#9213)
@@ -698,7 +699,6 @@ entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::reg
 entry handed-out-live:e+code qlib/QoreSpeechUtils.qm SpeechProviderRegistry::registerTranscriberFactory
 gate - qlib/RestClient.qm AbstractRestClient::copyOwnerAllowed
 gate - qlib/RestClient.qm AbstractRestConnection::bindTlsFile
-gate - qlib/RestClient.qm AbstractRestConnection::checkCaFile
 gate - qlib/RestClientDataProvider/RestClientDataProvider.qm module::init
 gate - qlib/RestHandler.qm RestHandler::setRestContextKeys
 entry handed-out-live:d+code qlib/RestSchemaActions/RestSchemaActionCodecs.qc RestSchemaActionCodecs::deregisterCodec
