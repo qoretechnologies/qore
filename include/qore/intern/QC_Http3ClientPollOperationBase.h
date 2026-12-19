@@ -491,6 +491,13 @@ public:
         }
     }
 
+#ifdef DEBUG
+    //! Returns the private data of the operation's socket, the target of the QUIC client hold points (qore#9552)
+    DLLLOCAL const void* dbgSocketKey() const {
+        return sock_obj;
+    }
+#endif
+
 protected:
     DLLLOCAL const char* getStateImpl() const override;
 

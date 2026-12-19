@@ -56614,6 +56614,8 @@ std::atomic<bool> qore_dbg_callback_before_call_hold_armed{false};
 std::atomic<bool> qore_dbg_sync_exec_hold_armed{false};
 std::atomic<bool> qore_dbg_h3_fast_read_hold_armed{false};
 std::atomic<bool> qore_dbg_h3_pre_flush_hold_armed{false};
+std::atomic<bool> qore_dbg_quic_client_sent_hold_armed{false};
+std::atomic<bool> qore_dbg_quic_client_output_hold_armed{false};
 std::atomic<int64_t> qore_dbg_h3_client_closed_sends{0};
 std::atomic<int64_t> qore_dbg_h1_recv_hold_min_bytes{0};
 
@@ -56639,6 +56641,10 @@ bool qore_dbg_http_hold(QoreDbgHttpHoldPoint point, const void* target) {
             qore_dbg_h3_fast_read_hold_armed.store(false, std::memory_order_relaxed);
         } else if (point == QoreDbgHttpHoldPoint::Http3PreFlush) {
             qore_dbg_h3_pre_flush_hold_armed.store(false, std::memory_order_relaxed);
+        } else if (point == QoreDbgHttpHoldPoint::QuicClientSent) {
+            qore_dbg_quic_client_sent_hold_armed.store(false, std::memory_order_relaxed);
+        } else if (point == QoreDbgHttpHoldPoint::QuicClientOutput) {
+            qore_dbg_quic_client_output_hold_armed.store(false, std::memory_order_relaxed);
         } else if (point == QoreDbgHttpHoldPoint::OnCompleteBeforeCall
                 || point == QoreDbgHttpHoldPoint::AbortBeforeCall) {
             bool any = dbg_http_holds[static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)].reached
@@ -56782,6 +56788,15 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     holds the I/O thread with no lock held, as described below; qore#8819);
     \c "h3-session-ended": a read pass of an HTTP/3 client poll operation found that the QUIC session ended, before it
     records the error and marks the connection closed (the I/O thread, with no lock held; qore#9137);
+    \c "quic-client-sent": the QUIC client poll operation of an HTTP/3 client poll operation sent datagrams of its
+    batch and has not removed them from the batch yet (the thread that drives the operation, with the operation's poll
+    lock and the socket's lock held; qore#9552);
+    \c "quic-client-abort-lock": the abort() of the QUIC client poll operation of an HTTP/3 client poll operation is
+    about to take the lock that serializes it with the thread that drives the operation (the aborting thread, with no
+    lock held; qore#9552);
+    \c "quic-client-output": the QUIC client poll operation of an HTTP/3 client poll operation took its session to
+    report a completed response and has not read it yet (the thread that takes the output, after continuePoll(), with
+    no lock held; qore#9552);
     \c "h2-read-closed": an HTTP/2 client poll operation recorded the close of the connection and notified its
     pending streams (with a release Counter of 0, it only reports it; with another, it holds the I/O thread with no
     lock held, as described below; qore#9387);
@@ -56876,7 +56891,9 @@ static QoreValue f_dbg_hold_child_program_create_clear(const QoreListNode* param
     @param target if given, only a thread that reaches the point for this object is held: the poll operation of the
     \c "error-record", \c "error-read", \c "value-record", \c "value-read", \c "teardown-read",
     \c "stream-end-dispatched", \c "stream-end-close", \c "continue-poll", \c "h2-read-closed", \c "h2-client-send",
-    \c "h3-end-unclaimed" and \c "h3-session-ended" points, the
+    \c "h3-end-unclaimed" and \c "h3-session-ended" points, the HTTP/3 client poll operation of the
+    \c "quic-client-sent", \c "quic-client-abort-lock" and \c "quic-client-output" points (a target given for them
+    must be one; without one, the point holds the first thread that reaches it for any operation), the
     server poll operation of the \c "server-abort-inner", \c "server-abort-wait" and \c "server-shutdown-notice"
     points, the client poll operation of the \c "h1-io-dispatch" and \c "h2-io-dispatch" points, and the Channel of
     the \c "channel-error-delivered" point (the object is compared, not referenced)
@@ -57020,6 +57037,12 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http1AfterSendWrite);
     } else if (!strcmp(name->c_str(), "h1-after-duplex-recv-armed")) {
         point = static_cast<int>(QoreDbgHttpHoldPoint::Http1AfterDuplexRecvArmed);
+    } else if (!strcmp(name->c_str(), "quic-client-sent")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClientSent);
+    } else if (!strcmp(name->c_str(), "quic-client-abort-lock")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClientAbortLock);
+    } else if (!strcmp(name->c_str(), "quic-client-output")) {
+        point = static_cast<int>(QoreDbgHttpHoldPoint::QuicClientOutput);
     } else {
         xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): unknown point '%s'", name->c_str());
         return QoreValue();
@@ -57088,6 +57111,30 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
             return QoreValue();
         }
         h.target = *sock;
+    } else if (h.target && (point == static_cast<int>(QoreDbgHttpHoldPoint::QuicClientSent)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::QuicClientAbortLock)
+            || point == static_cast<int>(QoreDbgHttpHoldPoint::QuicClientOutput))) {
+        // the QUIC client poll operation knows its socket's private data; compared only
+        const void* sock_key = nullptr;
+        QoreObject* target_obj = const_cast<QoreObject*>(target.get<const QoreObject>());
+        if (target_obj->getClass()->getClass(CID_HTTP3CLIENTPOLLOPERATIONBASE)) {
+            PrivateDataRefHolder<Http3ClientPollOperationPriv> op(target_obj, CID_HTTP3CLIENTPOLLOPERATIONBASE,
+                xsink);
+            if (*op) {
+                sock_key = op->dbgSocketKey();
+            }
+        }
+        if (!sock_key) {
+            h.reached->deref(xsink);
+            h.release->deref(xsink);
+            h = DbgHttpHold();
+            if (!*xsink) {
+                xsink->raiseException("DBG-ARGUMENT-ERROR", "dbg_http_hold_at(): the target of point '%s' must be an "
+                    "Http3ClientPollOperationBase with a socket", name->c_str());
+            }
+            return QoreValue();
+        }
+        h.target = sock_key;
     }
     if (point == static_cast<int>(QoreDbgHttpHoldPoint::ContinuePoll)) {
         qore_dbg_continue_poll_hold_armed.store(true, std::memory_order_relaxed);
@@ -57099,6 +57146,10 @@ static QoreValue f_dbg_http_hold_at(const QoreListNode* params, RuntimeConfig& r
         qore_dbg_h3_fast_read_hold_armed.store(true, std::memory_order_relaxed);
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::Http3PreFlush)) {
         qore_dbg_h3_pre_flush_hold_armed.store(true, std::memory_order_relaxed);
+    } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::QuicClientSent)) {
+        qore_dbg_quic_client_sent_hold_armed.store(true, std::memory_order_relaxed);
+    } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::QuicClientOutput)) {
+        qore_dbg_quic_client_output_hold_armed.store(true, std::memory_order_relaxed);
     } else if (point == static_cast<int>(QoreDbgHttpHoldPoint::OnCompleteBeforeCall)
             || point == static_cast<int>(QoreDbgHttpHoldPoint::AbortBeforeCall)) {
         qore_dbg_callback_before_call_hold_armed.store(true, std::memory_order_relaxed);
@@ -57326,6 +57377,8 @@ static QoreValue f_dbg_http_hold_clear(const QoreListNode* params, RuntimeConfig
     qore_dbg_sync_exec_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_h3_fast_read_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_h3_pre_flush_hold_armed.store(false, std::memory_order_relaxed);
+    qore_dbg_quic_client_sent_hold_armed.store(false, std::memory_order_relaxed);
+    qore_dbg_quic_client_output_hold_armed.store(false, std::memory_order_relaxed);
     qore_dbg_h1_recv_hold_min_bytes.store(0, std::memory_order_release);
     return QoreValue();
 }
