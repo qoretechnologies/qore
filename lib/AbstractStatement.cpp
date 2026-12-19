@@ -79,10 +79,11 @@ QoreElementScopeParseHelper::~QoreElementScopeParseHelper() {
 
 constinit thread_local const QoreObject* qore_last_weak_object_borrow_tls = nullptr;
 
-void QoreScopedEvalHolder::pinBorrowed(const QoreValue* pin_lvalue, bool no_temps) {
+void QoreScopedEvalHolder::pinBorrowed() {
     // a borrowed value is pinned before ~QoreStatementTempScope() runs the destructors of the temporaries, which can
-    // free it, and if the path keys of the lvalue, evaluated later, can (qore#8997)
-    if ((no_temps && pin_lvalue->getType() == NT_VARREF) || (xsink && *xsink)) {
+    // free it, and if the path keys of the lvalue, evaluated later, can (qore#8997); evalOwnScope() decides whether
+    // to pin
+    if (xsink && *xsink) {
         return;
     }
     if ((weak_tref_obj = qore_take_weak_object_borrow(v))) [[unlikely]] {
