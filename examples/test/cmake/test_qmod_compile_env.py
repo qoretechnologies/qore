@@ -115,8 +115,50 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
                                 capture_output=True, text=True, timeout=60, env=clean_environment())
         self.assertEqual(0, result.returncode, result.stdout + result.stderr)
 
+    def shift(self, delta_ns):
+        """Moves the timestamps of every file and directory in the test tree by @p delta_ns nanoseconds, preserving
+        their relative order"""
+        follow = {"follow_symlinks": False} if os.utime in os.supports_follow_symlinks else {}
+        entries = sorted([self.root, *self.root.rglob("*")], key=lambda p: len(p.parts), reverse=True)
+        for path in entries:
+            st = path.lstat()
+            os.utime(path, ns=(st.st_atime_ns + delta_ns, st.st_mtime_ns + delta_ns), **follow)
+
+    def touch(self, *paths):
+        """Makes @p paths strictly newer than every other file in the test tree so that coarse kernel timestamp ticks
+        cannot leave an edited input with the same mtime as Makefile, build.ninja or a prior output"""
+        newest = max(p.lstat().st_mtime_ns for p in [self.root, *self.root.rglob("*")])
+        # Makefiles may compare whole seconds (e.g. GNU Make 3.81) and settle() shifts them back by whole seconds;
+        # Ninja records output mtimes in .ninja_log at nanosecond precision, so keep its bump tiny (1 us) to stay
+        # ahead of .ninja_log without pushing inputs past the outputs written by the build.
+        step = 1_000 if self.generator == "Ninja" else 1_000_000_000
+        target = newest + step
+        for path in paths:
+            os.utime(path, ns=(target, target))
+
+    def settle(self):
+        """Shifts the test tree back before a build so that no file is newer than a file written now, preventing
+        future-timestamp warnings and spurious rebuilds while keeping relative order"""
+        probe = self.root / "settle-probe"
+        probe.write_bytes(b"")
+        try:
+            now = probe.lstat().st_mtime_ns
+            newest = max(p.lstat().st_mtime_ns for p in [self.root, *self.root.rglob("*")] if p != probe)
+        finally:
+            probe.unlink()
+        if self.generator == "Ninja":
+            if newest > now:
+                self.shift(now - newest)
+            return
+        excess = newest - (now - 1_000_000_000)
+        if excess > 0:
+            self.shift(-(-(-excess // 1_000_000_000) * 1_000_000_000))
+
     def settings(self, text):
-        (self.source / "settings.cmake").write_text(text)
+        path = self.source / "settings.cmake"
+        path.write_text(text)
+        if self.build.exists():
+            self.touch(path)
 
     def compiles(self):
         log = self.source / "compiles.log"
@@ -133,6 +175,7 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
     def build_all(self, *targets):
         """Builds both modules (and @p targets) and returns the compiles of that build: module file name -> its
         environment"""
+        self.settle()
         before = len(self.compiles())
         before_checks = len(self.checks())
         result = subprocess.run([CMAKE, "--build", str(self.build), "--target", "Probe-qmod", "Other-qmod", *targets],
@@ -191,14 +234,14 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         self.settings(f'set(QORE_QMOD_COMPILE_DEPENDS_Probe "{self.input.as_posix()}")\n')
         self.assertEqual({"Probe.qmod", "Other.qmod"}, set(self.build_all()))
         self.assertEqual({}, self.build_all())
-        os.utime(self.input, None)
+        self.touch(self.input)
         self.assertEqual({"Probe.qmod"}, set(self.build_all()))
         self.assertEqual({}, self.build_all())
 
     def test_general_dependency_rebuilds_every_module(self):
         self.settings(f'set(QORE_QMOD_COMPILE_DEPENDS "{self.input.as_posix()}")\n')
         self.build_all()
-        os.utime(self.input, None)
+        self.touch(self.input)
         self.assertEqual({"Probe.qmod", "Other.qmod"}, set(self.build_all()))
         self.assertEqual({}, self.build_all())
 
@@ -285,7 +328,7 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         expected = {"QMOD_ENV_TEST_ONE": "other", "QORE_MODULE_DIR": "metadata-env"}
         self.assertEqual({"Probe.qmod": expected, "Probe.without-xml.qmod": expected},
                          self.build_all("Probe-qmod-variants"))
-        os.utime(self.input, None)
+        self.touch(self.input)
         self.assertEqual({"Probe.qmod", "Probe.without-xml.qmod"}, set(self.build_all("Probe-qmod-variants")))
         self.assertEqual({}, self.build_all("Probe-qmod-variants"))
 
@@ -301,6 +344,7 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
         self.assertEqual({}, self.build_all())
         # the module's source changes: its target rebuilds the module and its variant, and nothing else
         source.write_text("%modern\n%try-module xml\n# changed\n")
+        self.touch(source)
         self.assertEqual({"Probe.qmod", "Probe.without-xml.qmod"}, set(self.build_all()))
         self.assertEqual({}, self.build_all())
         # the variants' target still builds them by name
@@ -309,6 +353,7 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
     def build_targets(self, *targets):
         """Builds @p targets alone and returns the module files that the build compiled, in the order of the
         compiles"""
+        self.settle()
         before = len(self.compiles())
         result = subprocess.run([CMAKE, "--build", str(self.build), "--target", *targets],
                                 capture_output=True, text=True, timeout=120, env=clean_environment())
@@ -330,9 +375,12 @@ QORE_FINALIZE_USER_MODULE_DEPENDENCIES()
                          self.build_targets("Other-qmod-variants"))
         self.assertEqual([], self.build_targets("Other-qmod"))
         # the module's target builds the module, its variants and those of the module that it requires
+        edited = []
         for name in ("Probe", "Other"):
-            (self.source / "qlib" / f"{name}.qm").write_text(
-                (self.source / "qlib" / f"{name}.qm").read_text() + "# changed\n")
+            path = self.source / "qlib" / f"{name}.qm"
+            path.write_text(path.read_text() + "# changed\n")
+            edited.append(path)
+        self.touch(*edited)
         compiles = self.build_targets("Other-qmod")
         self.assertEqual({"Probe.qmod", "Probe.without-xml.qmod", "Other.qmod", "Other.without-xml.qmod"},
                          set(compiles))
@@ -355,9 +403,22 @@ set(QORE_QMOD_COMPILE_DEPENDS_Probe provider-jar "{generated.as_posix()}")
         self.assertEqual("jar\n", generated.read_text())
         self.assertEqual({}, self.build_all())
         self.input.write_text("jar 2\n")
+        self.touch(self.input)
         self.assertEqual({"Probe.qmod"}, set(self.build_all()))
         self.assertEqual("jar 2\n", generated.read_text())
         self.assertEqual({}, self.build_all())
+
+    def test_same_tick_settings_edit_reconfigures(self):
+        """Editing settings.cmake when the filesystem clock has not advanced past the configure timestamp still
+        triggers reconfiguration and does not cause a spurious second build"""
+        # Move the configured build tree forward so a plain write_text() lands at or before Makefile / build.ninja.
+        self.shift(2_000_000_000)
+        self.settings('set(QORE_QMOD_COMPILE_ENV_Probe "QMOD_ENV_TEST_ONE=same-tick")\n')
+        self.assertEqual({
+            "Probe.qmod": {"QMOD_ENV_TEST_ONE": "same-tick", "QORE_MODULE_DIR": "metadata-env"},
+            "Other.qmod": {"QORE_MODULE_DIR": "metadata-env"},
+        }, self.build_all())
+        self.assertEqual({}, self.build_all(), "nothing changed: nothing is compiled")
 
 
 class QmodCompileEnvNinjaTest(QmodCompileEnvTest):
