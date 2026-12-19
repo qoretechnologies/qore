@@ -748,8 +748,7 @@ public class GitLabDataProviderTest inherits QUnit::Test {
         assertTrue(conn.hasDataProvider());
         # a connection created from a URL alone still ends up with a hostname option that agrees with it
         assertEq("https://gitlab.example.com", conn.getInfo().opts.hostname);
-        # ... and the stored URL is withheld, so it can never decide the instance
-        assertNothing(conn.getConnectionOptions().url);
+        assertEq(parse_url(conn.getUrl()).host, parse_url(conn.getConnectionOptions().url).host);
 
         assertEq("https://gitlab.com", GitLabRestClientBase::getUrlForHostname("gitlab.com"),
             "a bare host is given https, because tokens must not travel in clear text");

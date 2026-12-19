@@ -356,10 +356,10 @@ public class AwsS3DataProviderTest inherits QUnit::Test {
         assertEq("https://s3.eu-central-1.amazonaws.com", conn.real_url,
             "the client still targets the real https endpoint");
 
-        # the other constructor form ignores the URL it is given for the same reason
+        # The positional constructor keeps an explicit gateway.
         AwsS3RestConnection conn2("s3-test-2", "test connection", "https://wrong.example.com", {},
             TestConnOptions);
-        assertEq("s3://s3.eu-central-1.amazonaws.com", conn2.getSafeUrl());
+        assertEq("https://wrong.example.com", conn2.getSafeUrl());
 
         # the regional endpoint is used rather than the global one, which answers a request for a bucket in
         # another region with a redirect that has to be re-signed

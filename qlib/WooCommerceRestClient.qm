@@ -35,7 +35,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.8
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
@@ -196,7 +196,7 @@ WooCommerceRestClient wc({
         if (store_url =~ /\/$/) {
             store_url = store_url.substr(0, store_url.length() - 1);
         }
-        rv.url = store_url + DefaultApiPath;
+        rv.url = RestConnection::selectEndpointUrl(opts.url, store_url + DefaultApiPath);
 
         # Set HTTP Basic Auth: username=consumer_key, password=consumer_secret
         rv.username = opts.consumer_key;
@@ -336,10 +336,15 @@ public class WooCommerceRestConnection inherits RestClient::RestConnection {
         See @ref ConnectionProvider::AbstractConnection::constructor() for \c attributes and \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description, string url = DefaultConnectionUrl,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description,
+                WooCommerceRestConnection::getConfig({"url": url, "opts": options, "name": name}).url,
+                attributes, options) {
     }
 
     #! creates the WooCommerceRestConnection object
@@ -391,7 +396,7 @@ public class WooCommerceRestConnection inherits RestClient::RestConnection {
             # Include the API path in the connection URL so conn.real_url has the
             # full API base; this matches the pattern used by BigCommerce, Chargebee, etc.
             conn_url += WooCommerceRestClient::DefaultApiPath;
-            config.url = conn_url;
+            config = RestConnection::endpointConfig(config, conn_url, (DefaultConnectionUrl,));
         }
         return config;
     }

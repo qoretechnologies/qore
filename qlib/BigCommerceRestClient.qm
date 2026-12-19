@@ -35,7 +35,7 @@
 # do not ignore argument errors
 
 %requires(reexport) Mime >= 1.3
-%requires(reexport) RestClient >= 1.3.1
+%requires(reexport) RestClient >= 2.8
 %requires(reexport) RestClientIo
 %requires(reexport) ConnectionProvider >= 1.4
 
@@ -487,10 +487,15 @@ public class BigCommerceRestConnection inherits RestClient::RestConnection {
         and \c options reference.
 
         @throw CONNECTION-OPTION-ERROR missing or invalid connection option
+
+        The \c url option keeps an explicit host and port.  An omitted URL, host \c x or the default
+        endpoint at its default port selects the service endpoint.
     */
     constructor(string name, string description, string url = BigCommerceRestClientBase::DefaultApiHost,
             hash<auto> attributes = {}, hash<auto> options = {})
-            : RestConnection(name, description, url, attributes, options) {
+            : RestConnection(name, description,
+                BigCommerceRestConnection::getConfig({"url": url, "opts": options, "name": name}).url,
+                attributes, options) {
     }
 
     #! creates the BigCommerceRestConnection object
@@ -585,8 +590,9 @@ public class BigCommerceRestConnection inherits RestClient::RestConnection {
             if (store_hash && store_hash != real_opts.store_hash) {
                 new_opts.store_hash = store_hash;
                 # Update the connection URL with the discovered store_hash
-                new_opts.url = sprintf("bigcommerceres://api.bigcommerce.com/stores/%s",
-                    store_hash);
+                new_opts.url = RestConnection::selectEndpointUrl(url,
+                    sprintf("bigcommerceres://api.bigcommerce.com/stores/%s",
+                    store_hash), (DefaultConnectionUrl,), getName());
             }
         }
         return new_opts;
@@ -601,8 +607,10 @@ public class BigCommerceRestConnection inherits RestClient::RestConnection {
             if (opts.store_hash) {
                 string expected_url = sprintf("bigcommerceres://api.bigcommerce.com/stores/%s",
                     opts.store_hash);
-                if (url != expected_url) {
-                    update.url = expected_url;
+                string selected_url = RestConnection::selectEndpointUrl(url, expected_url, (DefaultConnectionUrl,),
+                    getName());
+                if (url != selected_url) {
+                    update.url = selected_url;
                 }
             }
             # Auto-correct ping path - remove leading slash
@@ -650,8 +658,10 @@ public class BigCommerceRestConnection inherits RestClient::RestConnection {
     #! Builds the connection configuration from options
     private static hash<auto> getConfig(hash<auto> config) {
         if (config.opts.store_hash) {
-            config.url = sprintf("bigcommerceres://api.bigcommerce.com/stores/%s",
-                config.opts.store_hash);
+            config = RestConnection::endpointConfig(config, sprintf("bigcommerceres://api.bigcommerce.com/stores/%s",
+                config.opts.store_hash), (DefaultConnectionUrl,));
+        } else {
+            config = RestConnection::endpointConfig(config, DefaultConnectionUrl);
         }
         return config;
     }
