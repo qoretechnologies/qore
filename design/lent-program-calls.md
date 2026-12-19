@@ -56,6 +56,10 @@ of the walk.
   calls in the target (`hp.callFunction("get_call_reference", ...)`, which makes the target current for it) is
   decided as the target's code.  `Program::callStaticMethod()` of a builtin class does not make the target current:
   the method runs as the caller's own call (a timer that `AsyncIoController::addTimer()` adds then is the caller's).
+  The module code that a sandboxed borrower reaches this way (a static method of a module class that the target
+  imported), or from a Program that the borrower made, has the borrower as its immediate caller, so it takes the
+  borrower's restrictions, and its external-information builtins are refused (qore#9153), while the module code that
+  the target's own code calls answers for the target (`lent-program-imports.qtest`).
 
 - Imports (qore#8782, decision C): a function, a class, a global variable or a hashdecl that a Program imported
   from a Program that is not a module's (`Program::importFunction()`, `importClass()`, `importGlobalVariable()`,

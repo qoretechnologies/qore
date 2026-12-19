@@ -41,6 +41,11 @@
     With a library that has debugging, \c lent-program-imports/fail-closed.q makes the record that a call reference
     carries fail and must print \c lent-program-imports/fail-closed-expected.txt: without the record, no import and no
     such child is made, also not by module code.
+
+    For a sandboxed caller, the module code whose immediate caller is the borrower (a static method of an imported
+    module class that \c Program::callStaticMethod() calls, which does not make the host Program current) or a
+    Program that the borrower made, takes the borrower's restrictions, so its call of \c gethostname() is refused
+    (qore#9153; see expectedFor())
 */
 class LentProgramImportsTest inherits QUnit::Test {
     private {
@@ -49,6 +54,15 @@ class LentProgramImportsTest inherits QUnit::Test {
         string worker = dir + "/cases.q";
 
         const Kinds = ("sandboxed", "restricted");
+
+        #! the lines of the expected output whose module code a sandboxed caller calls directly: its call of an
+        #! external-information builtin is refused (qore#9153)
+        const SandboxedRefusedLines = (
+            "borrower, a static method of a class imported from a module, called directly: ",
+            "borrower, importFunction() by module code from its own Program in the call: ",
+            "module code's import from its own Program, with the record: ",
+            "module code's import from its own Program, with the record again: ",
+        );
     }
 
     constructor() : QUnit::Test("LentProgramImportsTest", "1.0", \ARGV) {
@@ -71,8 +85,29 @@ class LentProgramImportsTest inherits QUnit::Test {
         return "'" + replace(value, "'", "'\"'\"'") + "'";
     }
 
-    private string expected() {
-        return ReadOnlyFile::readTextFile(dir + "/expected.txt");
+    private string expected(string kind) {
+        return expectedFor(kind, ReadOnlyFile::readTextFile(dir + "/expected.txt"));
+    }
+
+    #! the output that the worker must print for a caller of the given kind
+    private string expectedFor(string kind, string text) {
+        if (kind != "sandboxed") {
+            return text;
+        }
+        int found = 0;
+        list<string> lines = text.split("\n", True);
+        for (int i = 0; i < lines.size(); ++i) {
+            foreach string prefix in (SandboxedRefusedLines) {
+                if (lines[i].equalPartial(prefix)) {
+                    assertEq(prefix + "module False string\n", lines[i], "expected line");
+                    lines[i] = prefix + "module False INVALID-FUNCTION-ACCESS\n";
+                    ++found;
+                }
+            }
+        }
+        # each output has two of the lines
+        assertEq(2, found, "lines of a sandboxed caller");
+        return lines.join("");
     }
 
     testModes() {
@@ -83,7 +118,7 @@ class LentProgramImportsTest inherits QUnit::Test {
                     quote(worker), kind, mode));
                 string desc = sprintf("%s, %s", kind, mode);
                 assertEq(0, r.rc, sprintf("%s: exit status (stderr: %s)", desc, r.stderr));
-                assertEq(expected(), r.stdout, sprintf("%s (stderr: %s)", desc, r.stderr));
+                assertEq(expected(kind), r.stdout, sprintf("%s (stderr: %s)", desc, r.stderr));
                 assertEq("", r.stderr, desc + ": stderr");
             }
         }
@@ -94,8 +129,9 @@ class LentProgramImportsTest inherits QUnit::Test {
         if (!Option::HAVE_LIBRARY_DEBUGGING) {
             testSkip("the library has no debugging functions");
         }
-        string expected = ReadOnlyFile::readTextFile(dir + "/fail-closed-expected.txt");
+        string text = ReadOnlyFile::readTextFile(dir + "/fail-closed-expected.txt");
         foreach string kind in (Kinds) {
+            string expected = expectedFor(kind, text);
             foreach string mode in (("default",) + ExecModeHarness::ExecModes) {
                 hash<ExecModeHarness::ModeRunResult> r = ExecModeHarness::run_command(sprintf("%s%s -b --enable-debug "
                     "%s %s %s %s", env(), quote(qore_bin), mode == "default" ? "" : "--exec-mode=" + mode,
@@ -110,7 +146,7 @@ class LentProgramImportsTest inherits QUnit::Test {
 
     testIrTier() {
         foreach string kind in (Kinds) {
-            assertEq(expected(), ExecModeHarness::run_ir_tier(sprintf("%s%s -b --enable-debug --exec-mode=tiered %s "
+            assertEq(expected(kind), ExecModeHarness::run_ir_tier(sprintf("%s%s -b --enable-debug --exec-mode=tiered %s "
                 "%s tiered", env(), quote(qore_bin), quote(worker), kind)), kind);
         }
     }
@@ -134,7 +170,7 @@ class LentProgramImportsTest inherits QUnit::Test {
                     quote(exe), kind));
                 string desc = sprintf("-O%s, %s", opt, kind);
                 assertEq(0, r.rc, sprintf("%s: exit status (stderr: %s)", desc, r.stderr));
-                assertEq(expected(), r.stdout, desc);
+                assertEq(expected(kind), r.stdout, desc);
                 assertEq("", r.stderr, desc + ": stderr");
             }
         }

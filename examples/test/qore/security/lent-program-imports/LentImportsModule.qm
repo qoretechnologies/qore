@@ -3,7 +3,9 @@
 
 # module code that a host Program imports, for ../lent-program-imports.qtest (qore#8782): module code acts for the
 # Program that calls it, so in a lent Program call it answers as the borrower, unlike code imported from a Program
-# that is not a module's
+# that is not a module's; for a sandboxed borrower that calls it directly (a static method of a class that the host
+# imported, or a function imported into a Program of the borrower) it also takes the borrower's restrictions, so its
+# gethostname() call is refused (qore#9153)
 
 %modern
 # its code uses the debugger: a borrower that does not allow it may not have it made in a lent call (qore#8782)
