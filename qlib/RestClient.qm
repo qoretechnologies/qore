@@ -39,7 +39,7 @@
 %requires DataProvider >= 3.14
 %requires HttpServerUtil >= 1.12
 %requires HttpUtil
-%requires(reexport) ConnectionProvider >= 3.8
+%requires(reexport) ConnectionProvider >= 3.9
 %requires(reexport) RestSchemaValidator >= 1.0
 %requires Swagger >= 2.0
 %requires OpenApi3 >= 1.0
@@ -359,9 +359,9 @@ OpenAiRestClientIo rest({"url": "https://llm.internal.example:8443", "token": ap
     - @ref RestClient::RestDiagnostics::redact() "RestDiagnostics::redact()" masks the user information of URLs in all
       strings outside of message bodies, such as the values of custom headers
       (<a href="https://github.com/qoretechnologies/qore/issues/9392">issue 9392</a>)
+    - added @ref RestClient::RestConnection::endpointLabel() to check a host label before use in a URL (issue 9264)
 
     @section restclientv2_11 RestClient v2.11
-    - added @ref RestClient::RestConnection::endpointLabel() to check a host label before use in a URL (issue 9264)
     - the \c oauth2_token_args connection option is declared sensitive, as the arguments of a token request can carry
       a credential (<a href="https://github.com/qoretechnologies/qore/issues/9297">issue 9297</a>)
 
@@ -10402,7 +10402,7 @@ public class RestConnection inherits AbstractRestConnection {
     /** @param label a region, account or other option that supplies a single host label
         @return the label unchanged
         @throw CONNECTION-URL-ERROR the value is not a DNS host label
-        @since %RestClient 2.11
+        @since %RestClient 2.12
     */
     static string endpointLabel(string label) {
         if (label !~ /\A[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,61}[a-zA-Z0-9])?\z/) {
