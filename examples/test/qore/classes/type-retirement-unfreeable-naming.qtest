@@ -1,0 +1,77 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+# Copyright (C) 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+
+%exec-class TypeRetirementUnfreeableNamingTest
+
+#! The retirement of declarations whose tombstones cannot be made ends (issue #8442)
+/** A derived type kept until library cleanup names two classes of a Program whose inheritance is too deep for their
+    tombstones to be made: the type cannot be orphaned from them, and they are kept until library cleanup.  The
+    deletion of the Program, which retires both, ends, and the type still checks values against them (see
+    design/derived-type-retirement.md).  A regression makes the deletion run for ever, which the test runner's time
+    limit reports.
+*/
+class TypeRetirementUnfreeableNamingTest inherits QUnit::Test {
+    public {
+        const Opts = PO_NEW_STYLE | PO_REQUIRE_TYPES | PO_STRICT_ARGS;
+
+        #! makes the union of two types (of another Program), which it no longer references once it is deleted
+        const SrcU = "list<auto> sub mk<A, B>(list<A> a, list<B> b) { list<union<A, B>> u = (); return u; }";
+
+        #! deeper than the nesting that a tombstone is made for
+        const Depth = 70;
+    }
+
+    constructor() : QUnit::Test("TypeRetirementUnfreeableNamingTest", "1.0", \ARGV) {
+        addTestCase("the retirement of declarations that cannot be tombstoned ends", \unfreeableTest());
+        set_return_value(main());
+    }
+
+    unfreeableTest() {
+        if (!Option::HAVE_LIBRARY_DEBUGGING || !exists_function("dbg_make_type_immortal")) {
+            testSkip("requires a debug build of the library");
+        }
+
+        string src = "class C0 { public { int c = 1; } }\n";
+        for (int i = 1; i <= Depth; ++i) {
+            src += sprintf("class C%d inherits C%d {}\n", i, i - 1);
+        }
+        src += sprintf("class L1 inherits C%d {}\nclass L2 inherits C%d {}\n", Depth, Depth);
+        src += "list<L1> sub m1() { list<L1> l = (); return l; }
+list<L2> sub m2() { list<L2> l = (); return l; }";
+
+        list<auto> kept;
+        int pending;
+        {
+            Program px(Opts);
+            px.parse(src, "x");
+            {
+                Program pu(Opts);
+                pu.parse(SrcU, "u");
+                kept = pu.callFunction("mk", px.callFunction("m1"), px.callFunction("m2"));
+            }
+            assertEq("list<*union<object<L1>, object<L2>>>", kept.fullType());
+            # kept until library cleanup, so that the retirement of the classes orphans it
+            assertTrue(call_function("dbg_make_type_immortal", kept));
+            pending = call_function("dbg_type_retirement_info")."pending declarations";
+        }
+        # the deletion of the Program ended, and nothing frees the classes that the type names
+        call_function("dbg_type_retirement_free");
+        assertGe(pending + 2, call_function("dbg_type_retirement_info")."pending declarations",
+            "the classes are kept");
+        # the classes that the type names are not tombstones
+        assertEq((False, False), call_function("dbg_type_decl_spec_tombstones", kept));
+
+        # the type still checks values against them
+        Program po(Opts);
+        po.parse("class O {} O sub o() { return new O(); }", "o");
+        object o = po.callFunction("o");
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { list<auto> u = kept; u += o; });
+        assertThrows("RUNTIME-TYPE-ERROR", sub () { list<auto> u = kept; u += "string"; });
+    }
+}
