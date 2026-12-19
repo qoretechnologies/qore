@@ -42,7 +42,7 @@ hashdecl SourceFileInfo {
     list<int> line_starts;
     #! the DEBUG-only regions: [start, end]
     list<list<int>> regions;
-    #! the starts of the C++ functions: [offset, name]
+    #! the C++ function bodies: [start, file-qualified name, end]
     list<list> fns;
 }
 
@@ -85,10 +85,13 @@ class DebugBuiltinSources {
         #! a registration of a builtin function or method by name
         const Registration = "\\badd\\w*(?:Variant|Method)\\w*\\s*\\(\\s*\"(\\w+)\"";
 
-        #! the start of a C++ function definition at the start of a line that does not end with ";"; group 1 is its
-        #! name
-        const FunctionStart = "(?m)^(?!(?:return|else|if|while|for|switch|case|do|namespace|class|struct|typedef|"
-            "template|static_assert)\\b)[A-Za-z_][\\w:\\t \\*&<>,]*?\\b(\\w+)[ \\t]*\\((?![^\\n]*;[ \\t]*$)";
+        #! Ignore braces and function references in comments and quoted literals.
+        const SkipLiterals = "(?://[^\\n]*|/\\*(?s:.*?)\\*/|\"(?:[^\"\\\\]++|\\\\.)*\"|'(?:[^'\\\\\\n]++|\\\\.)*')(*SKIP)(*F)|";
+
+        #! A definition includes its opening brace. Declarations and control statements do not open a function.
+        const FunctionStart = "(?m)^[ \t]*(?!(?:return|else|if|while|for|switch|case|do|namespace|class|struct|typedef|"
+            "template|static_assert)\\b)[A-Za-z_][\\w:\\t \\*&<>,]*?[\\s*&:]([A-Za-z_]\\w*)[ \t]*\\("
+            "[^;{}]*?\\)\\s*(?:(?:const|override|final|noexcept)\\s*)*\\{";
 
         #! the parameter of the harness of the library's C++ unit tests: a function with one is a unit test
         const UnitTestParameter = "\\bUnitTestCounters\\s*&";
@@ -267,13 +270,29 @@ class DebugBuiltinSources {
                 regions += ((start, m.offset),);
             }
         }
-        # the starts of the C++ functions: [offset, name]
+        # the C++ function bodies: [start, file-qualified name, end]
         list<list> fns = ();
-        foreach hash<RegexMatchInfo> m in (regex_extract_detailed(text, FunctionStart, RE_Global) ?? ()) {
-            fns += ((m.offset, m.groups[0]),);
-            # a unit test: the harness's parameter is in its parameters, before its body (or the end of a declaration)
-            if (regex(text.substr(m.offset + m.length, 4096), "^[^{;]*" + UnitTestParameter)) {
-                unit_tests{m.groups[0]} = True;
+        if (regex(text, Registration) || regex(text, UnitTestParameter)) {
+            list<int> body_stack = ();
+            foreach hash<RegexMatchInfo> m in (regex_extract_detailed(text,
+                    SkipLiterals + FunctionStart + "|[{}]", RE_Global) ?? ()) {
+                if (m.match == "}") {
+                    if (body_stack) {
+                        int idx = pop body_stack;
+                        if (idx >= 0) {
+                            fns[idx][2] = m.offset;
+                        }
+                    }
+                } else if (m.groups[0]) {
+                    string fn = file + ":" + m.groups[0];
+                    push body_stack, fns.size();
+                    fns += ((m.offset + m.length, fn, text.size()),);
+                    if (regex(m.match, UnitTestParameter)) {
+                        unit_tests{fn} = True;
+                    }
+                } else {
+                    push body_stack, -1;
+                }
             }
         }
         files{file} = <SourceFileInfo>{"text": text, "line_starts": starts, "regions": regions, "fns": fns};
@@ -337,14 +356,16 @@ class DebugBuiltinSources {
         return False;
     }
 
-    #! the C++ function that the offset is in: the last one that starts before it
+    #! the C++ function that the offset is in: the innermost body containing it
     static *string functionAt(list<list> fns, int pos) {
         *string rv;
         foreach list f in (fns) {
             if (f[0] > pos) {
                 break;
             }
-            rv = f[1];
+            if (pos < f[2]) {
+                rv = f[1];
+            }
         }
         return rv;
     }
@@ -355,7 +376,12 @@ class DebugBuiltinSources {
         if (!names) {
             return rv;
         }
-        string call = "\\b(" + names.join("|") + ")\\s*\\(";
+        hash<string, list<string>> targets = {};
+        foreach string key in (names) {
+            targets{key.substr(key.rfind(":") + 1)} += (key,);
+        }
+        # A reference without a call (including implicit function pointer decay) can escape the caller.
+        string call = SkipLiterals + "\\b(" + (keys targets).join("|") + ")\\b\\s*(\\()?";
         foreach hash<auto> i in (files.pairIterator()) {
             hash<SourceFileInfo> f = i.value;
             foreach hash<RegexMatchInfo> m in (regex_extract_detailed(f.text, call, RE_Global) ?? ()) {
@@ -366,8 +392,16 @@ class DebugBuiltinSources {
                         || pre =~ /^\s*(?!return\b|else\b)[A-Za-z_][\w:<>\*&\s]*[\s\*&]$/) {
                     continue;
                 }
-                rv{m.groups[0]} += ((DebugBuiltinSources::inRegions(f.regions, m.offset),
-                    DebugBuiltinSources::functionAt(f.fns, m.offset)),);
+                string local = i.key + ":" + m.groups[0];
+                list<string> candidates = inlist(local, names) ? (local,) : targets{m.groups[0]};
+                foreach string key in (candidates) {
+                    if (!m.groups[1] || candidates.size() > 1) {
+                        rv{key} += ((False, NOTHING),);
+                    } else {
+                        rv{key} += ((DebugBuiltinSources::inRegions(f.regions, m.offset),
+                            DebugBuiltinSources::functionAt(f.fns, m.offset)),);
+                    }
+                }
             }
         }
         return rv;
@@ -1901,8 +1935,49 @@ class DebugBuiltinGuardsTest inherits QUnit::Test {
             "    return true;\n"
             "}\n");
         f.close();
+        f.open2(r + "/lib/setup.cpp", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("static void ut_setup(UnitTestCounters& c) {\n"
+            "    if (ok) { fixture2(); }\n"
+            "    by_address();\n"
+            "}\n"
+            "struct Setup {\n"
+            "    void install() {\n"
+            "#ifdef DEBUG\n"
+            "        ns.addBuiltinVariant(\"sample_inline\", f, QCF_NO_FLAGS);\n"
+            "#endif\n"
+            "    }\n"
+            "};\n"
+            "static void fixture2() {\n"
+            "    // }\n"
+            "    const char* text = \"}\";\n"
+            "#ifdef DEBUG\n"
+            "    ns.addBuiltinVariant(\"sample_test_only\", f, QCF_NO_FLAGS);\n"
+            "#endif\n"
+            "}\n"
+            "static void by_address() {\n"
+            "#ifdef DEBUG\n"
+            "    ns.addBuiltinVariant(\"sample_pointer\", f, QCF_NO_FLAGS);\n"
+            "#endif\n"
+            "}\n"
+            "static void always() {\n"
+            "    ns.addBuiltinVariant(\"sample_normal\", f, QCF_NO_FLAGS);\n"
+            "}\n"
+            "auto setup = &by_address;\n"
+            "auto setup2 = always;\n"
+            "#ifdef DEBUG\n"
+            "void debug_init() { always(); }\n"
+            "#endif\n");
+        f.close();
+        f.open2(r + "/lib/other.cpp", O_CREAT | O_WRONLY | O_TRUNC);
+        f.write("static void ut_other() {\n"
+            "#ifdef DEBUG\n"
+            "    ns.addBuiltinVariant(\"sample_collision\", f, QCF_NO_FLAGS);\n"
+            "#endif\n"
+            "}\n");
+        f.close();
         hash<string, hash<DebugBuiltinInfo>> names = new DebugBuiltinSources(r).get();
-        assertEq(("sample_hidden", "sample_if_defined", "sample_ifdef", "sample_qpp", "sample_shared"),
+        assertEq(("sample_collision", "sample_hidden", "sample_if_defined", "sample_ifdef", "sample_inline",
+            "sample_pointer", "sample_qpp", "sample_shared"),
             sort(keys names));
         assertEq("lib/debug.cpp:2", names.sample_hidden.location, "registered in a function called only under DEBUG");
         assertEq("lib/debug.cpp:7", names.sample_ifdef.location, "a unit test's fixture registers no builtin");
