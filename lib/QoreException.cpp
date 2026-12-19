@@ -650,8 +650,12 @@ QoreException* QoreException::makeFromInfo(const QoreHashNode& info, const char*
 
     // the allocation is made before the arguments are evaluated (C++17), and the constructor cannot fail: the values
     // are referenced only once the exception exists to own them
-    return new QoreException(FromInfo, type, err.refSelf(), info.getKeyValue("desc").refSelf(),
+    QoreException* e = new QoreException(FromInfo, type, err.refSelf(), info.getKeyValue("desc").refSelf(),
         info.getKeyValue("arg").refSelf(), call_stack.release(), std::move(frame_pids), giver_pids, loc);
+    // the text of the hash is the giving code's, as with an exception that it raises: trusted code's names the paths of
+    // the host by their file names to restricted code (qore#9181)
+    e->host_origin = qore_running_code_is_trusted();
+    return e;
 }
 
 namespace {

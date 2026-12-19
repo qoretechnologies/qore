@@ -161,6 +161,16 @@ hash<ExceptionInfo> sub catch_own_throw(string path) {
     throw \"NO-ERROR\";
 }
 
+#! the exception of an error of the library whose chain the library set with set_exception_chain()
+hash<ExceptionInfo> sub catch_set_chain(string path1, string path2) {
+    try {
+        HostPathRaiser::raise_set_chain(path1, path2);
+    } catch (hash<ExceptionInfo> ex) {
+        return ex;
+    }
+    throw \"NO-ERROR\";
+}
+
 #! the exception of an error of the library rethrown by the borrower and caught again
 hash<ExceptionInfo> sub catch_rethrown(string path) {
     try {
@@ -631,6 +641,12 @@ sub escape(string path) {
             ex = p.callFunction("catch_rethrown", host_file);
             assertEq("cannot open secret.dat", ex.desc, m.key);
             assertEq("secret.dat", ex.arg, m.key);
+            # a chain that the library sets with set_exception_chain() is the library's text (qore#8755)
+            ex = p.callFunction("catch_set_chain", host_file, host_dir + "/second.dat");
+            assertEq("top: secret.dat", ex.desc, m.key);
+            assertEq("HOST-SET-CHAIN-ERROR", ex.next.err, m.key);
+            assertEq("chained: second.dat", ex.next.desc, m.key);
+            assertEq("second.dat", ex.next.arg, m.key);
         }
     }
 
