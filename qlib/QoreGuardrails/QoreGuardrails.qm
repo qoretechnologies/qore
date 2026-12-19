@@ -32,7 +32,7 @@
 %requires json
 
 module QoreGuardrails {
-    version = "1.1.0";
+    version = "1.2.0";
     desc = "user module providing input and output guardrails for AI-powered "
         "chat endpoints including PII detection, prompt injection detection, "
         "topic restriction, and output format enforcement";
@@ -107,6 +107,13 @@ if (!result.passed) {
     @endcode
 
     @section qoreguardrailsrelnotes QoreGuardrails Module Release Notes
+
+    @subsection qoreguardrails_1_2 QoreGuardrails Module Version 1.2
+    - security: @ref QoreGuardrails::GuardrailEngine "GuardrailEngine" and the rules raise
+      \c GUARDRAIL-CONFIG-ERROR for a configuration that they cannot enforce as written (an unknown global option,
+      rule severity, direction, parameter, value or PII type, the unimplemented ONNX toxicity mode, an out-of-range,
+      NaN or infinite number, or an invalid custom PII pattern), so a mistyped rule no longer runs as a weaker check
+      (<a href="https://github.com/qoretechnologies/qore/issues/9529">issue 9529</a>)
 
     @subsection qoreguardrails_1_1 QoreGuardrails Module Version 1.1
     - security: a violation of @ref QoreGuardrails::PiiDetector "PiiDetector" names the type of the PII that it found,
