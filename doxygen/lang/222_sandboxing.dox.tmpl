@@ -2251,7 +2251,8 @@ authenticate();
     %Program.  The domain cannot change afterwards, and only trusted code can set it.  A sandbox that sandboxed code
     creates, also with a preset (@ref Qore::SandboxManager::createLockdown() "createLockdown()" or
     @ref Qore::SandboxManager::createWebSafe() "createWebSafe()"), or copies belongs to the domain of the sandbox that
-    governs that code.
+    governs that code, also a copy of a sandbox of another domain (a copy made by code whose sandbox has no domain has
+    none); a copy that trusted code makes keeps the domain of the sandbox that it copies.
 
     The code of one domain never runs for another: a trusted build
     (@ref Qore::SandboxManager::createTrustedBuildCall() "createTrustedBuildCall()") that sandboxed code of one domain
