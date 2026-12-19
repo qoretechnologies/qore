@@ -1818,7 +1818,10 @@ hash<UrlInfo> h = parse_url(url_string, True);
     or \c "%3F"; a password that starts with digits before a raw \c "/" or \c "?" is read as a port, as %Qore 2 read
     it, unless the URL is refused as above (ex: <tt>https://user:1234?pw\@host</tt> has the host \c "user", the port
     \c 1234 and the path <tt>?pw\@host</tt>), so that a client connects to the user name as the host and sends the rest
-    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL
+    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL that is
+    parsed and has a host has the host, the port and the user information that RFC 3986 section 3.2 gives for its
+    authority, which ends at the first \c "/", \c "?" or \c "#" (a URL for which another reading would give another
+    host is refused as above), and its path is the text from there; a URL
     with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
     after a \c ":": it has no host, and all after the \c "//" is its path; previously the user information ended at
     the last \c "\@" before the path, also after a
@@ -1911,7 +1914,10 @@ hash<UrlInfo> h = parse_url(url_string, QURL_DECODE);
     or \c "%3F"; a password that starts with digits before a raw \c "/" or \c "?" is read as a port, as %Qore 2 read
     it, unless the URL is refused as above (ex: <tt>https://user:1234?pw\@host</tt> has the host \c "user", the port
     \c 1234 and the path <tt>?pw\@host</tt>), so that a client connects to the user name as the host and sends the rest
-    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL
+    of the password in the request target, and @ref Qore::get_masked_url() "get_masked_url()" does not mask it; a URL that is
+    parsed and has a host has the host, the port and the user information that RFC 3986 section 3.2 gives for its
+    authority, which ends at the first \c "/", \c "?" or \c "#" (a URL for which another reading would give another
+    host is refused as above), and its path is the text from there; a URL
     with an empty authority (ex: <tt>http:///a:b\@c/x</tt>) is not refused for an \c "\@"
     after a \c ":": it has no host, and all after the \c "//" is its path; previously the user information ended at
     the last \c "\@" before the path, also after a
