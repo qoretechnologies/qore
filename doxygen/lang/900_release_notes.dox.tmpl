@@ -3847,7 +3847,9 @@
       - multipart boundaries, also those of the @ref mailmessageintro "MailMessage" module, are random and are
         replaced when a part contains them; they were made from the current time and were not checked against the
         parts (<a href="https://github.com/qoretechnologies/qore/issues/6307">issue 6307</a>)
-      - see @ref mime_1_9 for all changes
+      - a \c multipart/form-data part name, filename or content type with a NUL, CR or LF character raises
+        \c PART-ERROR (<a href="https://github.com/qoretechnologies/qore/issues/9094">issue 9094</a>)
+      - see @ref mime_1_10 and @ref mime_1_9 for all changes
 
     - @ref mssqlsqlutilbaseintro "MssqlSqlUtilBase" module
       - the static SQL helpers check the SQL text of their caller, and \c getSqlName() of the table class is final
@@ -3865,7 +3867,9 @@
         (<a href="https://github.com/qoretechnologies/qore/issues/6307">issue 6307</a>)
       - the conversation context store of a provider is changed only by its owner, under tenant isolation
         (<a href="https://github.com/qoretechnologies/qore/issues/7035">issue 7035</a>)
-      - see @ref openaidataprovider_v1_7 for all changes
+      - a file upload refuses a filename or content type that would add a \c multipart/form-data part header
+        (<a href="https://github.com/qoretechnologies/qore/issues/9094">issue 9094</a>)
+      - see @ref openaidataprovider_v1_8 for all changes
 
     - @ref openairestclientintro "OpenAiRestClient" module
       - native OpenAI reasoning requests use the Responses API

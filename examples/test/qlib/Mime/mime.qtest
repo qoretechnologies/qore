@@ -106,6 +106,7 @@ aωb\r
         addTestCase("encoded word decoding work (issue #6139)", \decodeHeaderWorkTest());
         addTestCase("quoted-printable decoding work (issue #6139)", \decodeQpWorkTest());
         addTestCase("boundary not in the parts (issue #6307)", \boundaryNotInPartsTest());
+        addTestCase("form-data part header values (issue #9094)", \formDataPartHeaderValueTest());
         addTestCase("raw 8-bit part header lines (issue #6326)", \partHeader8bitTest());
 
         # Return for compatibility with test harness that checks return value.
@@ -1259,6 +1260,57 @@ aωb\r
         int bytes = MimeScanCounter::stop();
         check(result, n);
         return bytes;
+    }
+
+    # issue #9094: a form-data part name, filename or content type with a NUL, CR or LF character is refused with
+    # PART-ERROR by every method that adds a part, and a name or filename with a double quote or backslash is escaped
+    formDataPartHeaderValueTest() {
+        MultiPartFormDataMessage fd();
+        foreach string bad in ("\r\nX-Injected: 1", "\nX-Injected: 1", "\rX-Injected: 1", "a\x00b") {
+            # the name
+            assertThrows("PART-ERROR", "form-data part name .* contains", \fd.addRepeatedPart(),
+                (<FormDataMessageInfo>{"name": "f" + bad, "body": "data"},));
+            assertThrows("PART-ERROR", "form-data part name .* contains", \fd.addRepeatedPart(),
+                (<FormDataMessageInfo>{"name": "f" + bad, "filename": "x.txt", "hdr": {"Content-Type": "text/plain"},
+                "body": "data"},));
+            # the filename, with every method that takes one
+            assertThrows("PART-ERROR", "form-data part filename .* contains", \fd.addPart(),
+                (binary("data"), "f", "x" + bad, "text/plain"));
+            assertThrows("PART-ERROR", "form-data part filename .* contains", \fd.splicePart(),
+                (binary("data"), "f", "x" + bad, "text/plain"));
+            hash<FormDataMessageInfo> info = <FormDataMessageInfo>{"name": "f", "filename": "x" + bad,
+                "hdr": {"Content-Type": "text/plain"}, "body": "data"};
+            assertThrows("PART-ERROR", "form-data part filename .* contains", \fd.addPart(), (info,));
+            assertThrows("PART-ERROR", "form-data part filename .* contains", \fd.splicePart(), (info,));
+            assertThrows("PART-ERROR", "form-data part filename .* contains", \fd.addRepeatedPart(), (info,));
+            # the content type
+            assertThrows("PART-ERROR", "[Cc]ontent.[Tt]ype", \fd.addPart(), (binary("data"), "f", "x.txt",
+                "text/plain" + bad));
+            info.filename = "x.txt";
+            info.hdr."Content-Type" = "text/plain" + bad;
+            assertThrows("PART-ERROR", "[Cc]ontent.[Tt]ype", \fd.addRepeatedPart(), (info,));
+        }
+        assertEq(0, fd.size());
+        # a refused part does not take its name
+        fd.addPart(binary("data"), "f", "x.txt", "text/plain");
+        assertEq(1, fd.size());
+        assertThrows("MULTIPART-FORMDATA-ERROR", "given twice", \fd.addPart(), (binary("data"), "f"));
+
+        # a name or filename with a double quote or backslash is sent as one escaped quoted-string parameter
+        fd = new MultiPartFormDataMessage();
+        string name = "a\"; name=\"b\\";
+        string filename = "x\"; filename=\"y\\z.txt";
+        fd.addPart(binary("data"), name, filename, "text/plain");
+        fd.addRepeatedPart(<FormDataMessageInfo>{"name": name, "filename": filename,
+            "hdr": {"Content-Type": "text/plain"}, "body": binary("more")});
+        hash<MessageInfo> mh = fd.getMsgAndHeaders();
+        list<hash<FormDataMessageInfo>> parts = MultiPartFormDataMessage::parseMessageParts(mh.hdr."Content-Type",
+            mh.body);
+        assertEq((name, name), (map $1.name, parts));
+        assertEq((filename, filename), (map $1.filename, parts));
+        foreach hash<FormDataMessageInfo> part in (parts) {
+            assertEq(("name", "filename"), keys mime_parse_header_value(part.hdr."content-disposition").params);
+        }
     }
 
     # issue #6307: the boundary is random, and it must not occur in the parts (RFC 2046 section 5.1.1), so a

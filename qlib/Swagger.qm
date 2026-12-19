@@ -2348,6 +2348,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         the request
 
         @throws SERIALIZATION-ERROR unsupported path, message body MIME type requested, or missing serialization module
+        @throw PART-ERROR a multipart/form-data part name or filename contains a NUL, CR or LF character
     */
     private:internal hash<RestSchemaValidator::RestRequestClientInfo> processRequestIntern(string method, string path,
             auto body, *hash<auto> headers, *softlist<string> content_types, bool compact_serialization) {
@@ -2457,6 +2458,7 @@ public class SwaggerSchema inherits ParameterGroup, AbstractRestSchemaValidator 
         @throw ACCEPT-ERROR the response body could not be serialized because the client does not accept a supported
         type
         @throw SERIALIZATION-ERROR the response body could not be serialized due to an error
+        @throw PART-ERROR a multipart/form-data part name or filename contains a NUL, CR or LF character
 
         @note <a href="http://www.w3.org/Protocols/rfc2616/rfc2616-sec14.html">RFC 2616 section 14</a>: If an Accept
         header field is present, and if the server cannot send a response which is acceptable according to the
@@ -3425,6 +3427,8 @@ public class OperationObject inherits ParameterGroup, RestSchemaValidator::Abstr
     }
 
     #! Processes a generated request
+    /** @throw PART-ERROR a multipart/form-data part name or filename contains a NUL, CR or LF character
+    */
     *data getRequestBody(RestSchemaValidator::AbstractPathItemObject abstract_pio, auto body,
             reference<hash<auto>> headers, *bool freeform) {
         PathItemObject pio = cast<PathItemObject>(abstract_pio);

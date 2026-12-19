@@ -1,0 +1,162 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+#
+# Copyright 2026 Qore Technologies, s.r.o.
+#
+# Tests that the parse provider of the FirecrawlDataProvider module writes its multipart part headers from checked
+# and escaped values, and that its file extension check takes the extension of the whole filename: a filename or
+# content type cannot add a part header or a parameter (qore#9094)
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+%requires QUnit
+%requires Logger
+%requires Mime
+%requires json
+%requires HttpServerUtil
+%requires HttpServer
+%requires DataProvider
+%requires RestClientIo
+%requires FirecrawlRestClient
+%requires FirecrawlDataProvider
+
+%exec-class FirecrawlParseMultipartHeadersTest
+
+#! A local Firecrawl API server that records the requests it receives
+class MultipartRecordingHandler inherits AbstractHttpRequestHandler {
+    public {
+        #! the requests received
+        list<hash<auto>> requests = ();
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        requests += {
+            "path": hdr.path,
+            "content-type": hdr."content-type",
+            "body": binary(body ?? binary()),
+        };
+        return <HttpResponseInfo>{
+            "code": 200,
+            "body": make_json({"success": True, "data": {"markdown": "# x"}}),
+            "hdr": {"Content-Type": MimeTypeJson},
+        };
+    }
+}
+
+public class FirecrawlParseMultipartHeadersTest inherits QUnit::Test {
+    private {
+        HttpServer server;
+        MultipartRecordingHandler handler();
+        FirecrawlParseDataProvider prov;
+    }
+
+    constructor() : Test("FirecrawlParseMultipartHeadersTest", "1.0") {
+        addTestCase("escaped filename", \escapedFilenameTest());
+        addTestCase("refused line breaks", \refusedLineBreakTest());
+        addTestCase("extension check", \extensionTest());
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        server = new HttpServer(<HttpServerOptionInfo>{
+            "logger": new Logger("server", LoggerLevel::getLevelError()),
+        });
+        int port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        server.setHandler("firecrawl", "", NOTHING, handler);
+        server.setDefaultHandler("firecrawl", handler);
+        prov = new FirecrawlParseDataProvider(new FirecrawlRestClientIo({
+            "url": "http://127.0.0.1:" + port + "/v2",
+            "apikey": "x",
+        }));
+    }
+
+    globalTearDown() {
+        server.stop();
+    }
+
+    #! Returns the request for a parse of a file with the given name and content type
+    private static hash<auto> getRequest(string name, *string mime_type) {
+        return {
+            "file": {
+                "name": name,
+                "content": make_base64_string("%PDF-1.4"),
+                "mime_type": mime_type,
+            },
+            "timeout": 1000,
+        };
+    }
+
+    #! Returns the parts of the last request received
+    private list<hash<FormDataMessageInfo>> getLastParts() {
+        return MultiPartFormDataMessage::parseMessageParts(handler.requests.last()."content-type",
+            handler.requests.last().body);
+    }
+
+    #! A filename with a double quote is sent as one escaped quoted-string parameter
+    escapedFilenameTest() {
+        handler.requests = ();
+        string name = "x\"; filename=\"evil.exe\"; name=\"options.pdf";
+        prov.doRequest(getRequest(name, "application/pdf"));
+        assertEq(1, handler.requests.size());
+        list<hash<FormDataMessageInfo>> parts = getLastParts();
+        assertEq(("file", "options"), (map $1.name, parts));
+        assertEq(name, parts[0].filename);
+        hash<MimeHeaderValueInfo> cd = mime_parse_header_value(parts[0].hdr."content-disposition");
+        assertEq(("name", "filename"), keys cd.params);
+        assertEq("application/pdf", parts[0].hdr."content-type");
+        assertEq("%PDF-1.4", parts[0].body.toString());
+        assertEq({"timeout": 1000}, parse_json(parts[1].body.toString()));
+        assertEq(MimeTypeJson, parts[1].hdr."content-type" =~ x/^([^;]*)/[0]);
+
+        # the content type is taken from the extension when it is not given
+        handler.requests = ();
+        prov.doRequest(getRequest("doc.PDF"));
+        parts = getLastParts();
+        assertEq("doc.PDF", parts[0].filename);
+        assertEq("application/pdf", parts[0].hdr."content-type");
+    }
+
+    #! A filename or content type with a CR, LF or NUL character is refused, and nothing is sent
+    refusedLineBreakTest() {
+        handler.requests = ();
+        foreach string bad in ("\r\nX-Injected: 1", "\nX-Injected: 1", "\rX-Injected: 1", "x" + chr(0) + "y") {
+            # the line break is before a supported extension
+            assertThrows("PART-ERROR", \prov.doRequest(), (getRequest("x" + bad + ".pdf", "application/pdf"),));
+            assertThrows("PART-ERROR", \prov.doRequest(), (getRequest("x.pdf", "application/pdf" + bad),));
+        }
+        # the end of the part header block in the filename: text before the file content
+        assertThrows("PART-ERROR", \prov.doRequest(), (getRequest("x.exe\"\r\n\r\ninjected\r\n.pdf",
+            "application/pdf"),));
+        # a filename that ends with a line break after the extension: the line break is part of the extension
+        assertThrows("FIRECRAWL-UNSUPPORTED-FILE", \prov.doRequest(), (getRequest("x.pdf\n", "application/pdf"),));
+        assertEq(0, handler.requests.size());
+    }
+
+    #! Only a filename whose last component ends with a supported extension is accepted
+    extensionTest() {
+        handler.requests = ();
+        foreach string name in ("x.exe", "x", "x.pdf.", "x.pdf ", "x.pdf?y", "x.pdf/y", "x.pdf\\y", ".pdf/x",
+                "x.pdf;.exe") {
+            assertThrows("FIRECRAWL-UNSUPPORTED-FILE", \prov.doRequest(), (getRequest(name, "application/pdf"),),
+                name);
+        }
+        assertEq(0, handler.requests.size());
+        foreach string name in ("x.pdf", "X.PDF", "dir/x.docx", "dir\\x.xlsx", "a.b.html") {
+            prov.doRequest(getRequest(name, "application/octet-stream"));
+            assertEq(name, getLastParts()[0].filename);
+        }
+        assertEq(5, handler.requests.size());
+
+        # the extension is the one at the end of the whole filename, in its last component
+        assertEq("pdf", FirecrawlParseDataProvider::getExtension("a/b.PDF"));
+        assertEq("xlsx", FirecrawlParseDataProvider::getExtension("a\\b.xlsx"));
+        # nothing is trimmed: a line break after the extension is part of it, so it is not supported
+        assertEq("pdf\n", FirecrawlParseDataProvider::getExtension("x.pdf\n"));
+        assertEq("pdf ", FirecrawlParseDataProvider::getExtension("x.PDF "));
+        assertNothing(FirecrawlParseDataProvider::getExtension("x.pdf."));
+        assertNothing(FirecrawlParseDataProvider::getExtension(".pdf/x"));
+        assertNothing(FirecrawlParseDataProvider::getExtension(".pdf\\x"));
+        assertNothing(FirecrawlParseDataProvider::getExtension("x"));
+    }
+}

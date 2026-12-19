@@ -260,6 +260,8 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
         @param filename the filename to use for binary file parts (default: \c "audio.mp3")
 
         @return a hash with \c body and other response info
+
+        @throw PART-ERROR a field name or the filename contains a NUL, CR or LF character
     */
     private hash<auto> doMultipartPost(string path, hash<auto> fields, string filename = "audio.mp3") {
         # secret URL path segments of the client are masked in every exception that leaves this method, which sends
@@ -273,48 +275,41 @@ public class ElevenLabsDataProviderBase inherits DataProvider::AbstractDataProvi
                 rethrow mex.err, mex.desc, mex.arg;
             }
         }
-        string mpboundary = MultiPartMessage::getBoundary();
-
-        # Build multipart body
-        binary msg = binary();
+        # the part headers are written by the Mime module, which refuses a field name or filename with a NUL, CR or
+        # LF character (PART-ERROR) and escapes them, so they cannot add a part header or a parameter (qore#9094)
+        Mime::MultiPartFormDataMessage mpmsg();
         foreach hash<auto> field in (fields.pairIterator()) {
             if (!exists field.value) {
                 continue;
             }
             if (field.value.typeCode() == NT_HASH) {
                 # Serialize hash fields as JSON
-                msg += binary(sprintf("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n"
-                    "Content-Type: application/json\r\n\r\n", mpboundary, field.key));
-                msg += binary(make_json(field.value));
-                msg += binary("\r\n");
+                mpmsg.addPart(binary(make_json(field.value)), field.key, {"Content-Type": MimeTypeJson});
             } else if (field.value.typeCode() == NT_BINARY) {
-                msg += binary(sprintf("--%s\r\nContent-Disposition: form-data; name=\"%s\"; "
-                    "filename=\"%s\"\r\nContent-Type: application/octet-stream\r\n\r\n",
-                    mpboundary, field.key, filename));
-                msg += field.value;
-                msg += binary("\r\n");
+                mpmsg.addPart(field.value, field.key, filename, MimeTypeOctetStream);
             } else if (field.value.typeCode() == NT_LIST) {
-                # Send list of binary files
+                # Send list of binary files; the field name is repeated for each file
                 foreach auto item in (field.value) {
                     if (item.typeCode() == NT_BINARY) {
-                        msg += binary(sprintf("--%s\r\nContent-Disposition: form-data; name=\"%s\"; "
-                            "filename=\"file%d\"\r\nContent-Type: application/octet-stream\r\n\r\n",
-                            mpboundary, field.key, $#));
-                        msg += item;
-                        msg += binary("\r\n");
+                        mpmsg.addRepeatedPart(<FormDataMessageInfo>{
+                            "name": field.key,
+                            "filename": sprintf("file%d", $#),
+                            "hdr": {"Content-Type": MimeTypeOctetStream},
+                            "body": item,
+                        });
                     }
                 }
             } else {
-                msg += binary(sprintf("--%s\r\nContent-Disposition: form-data; name=\"%s\"\r\n\r\n%s\r\n",
-                    mpboundary, field.key, string(field.value)));
+                mpmsg.addPart(string(field.value), field.key);
             }
         }
-        msg += binary(sprintf("--%s--\r\n", mpboundary));
+        hash<MessageInfo> mh = mpmsg.getMsgAndHeaders();
+        binary msg = mh.body;
 
         # Build headers from rest client defaults + multipart content type; normalize to lowercase
         # for HTTP/2 compatibility (getDefaultHeaders() returns mixed-case keys)
         hash<auto> hdr = map {$1.key.lwr(): $1.value}, rest.getDefaultHeaders().pairIterator();
-        hdr."content-type" = sprintf("%s; boundary=\"%s\"", MimeTypeMultipartFormData, mpboundary);
+        hdr."content-type" = mh.hdr."Content-Type";
 
         # Normalize path
         if (path[0] != "/") {

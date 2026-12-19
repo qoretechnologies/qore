@@ -389,9 +389,13 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
         @param mime the content MIME type
 
         @return the response
+
+        @throw PART-ERROR the content MIME type is not a media type (see @ref checkMimeType())
     */
     private hash<auto> uploadMultipart(string method, string path, hash<auto> metadata, binary content,
             string mime) {
+        # the content type is written to the header of the content part (qore#9094)
+        GoogleDriveDataProviderBase::checkMimeType(mime);
         string boundary = "qore-drive-" + make_hex_string(get_random_bytes(16));
         # a boundary occurring in the content would corrupt the message; with 16 random bytes the probability is
         # negligible, but the check costs nothing next to the transfer and turns silent corruption into an error
@@ -449,9 +453,12 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
         @return the response carrying the file resource
 
         @throw GOOGLE-DRIVE-ERROR the server did not return a resumable session URI
+        @throw PART-ERROR the content MIME type is not a media type (see @ref checkMimeType())
     */
     private hash<auto> uploadResumable(string method, string path, hash<auto> metadata, Qore::InputStream is,
             string mime) {
+        # the content type is checked before anything is read or sent (qore#9094)
+        GoogleDriveDataProviderBase::checkMimeType(mime);
         binary first = GoogleDriveDataProviderBase::readExactly(is, ResumableChunkSize);
         if (first.size() < ResumableChunkSize) {
             # the whole file arrived within the first chunk, so a session would cost extra round trips for
@@ -624,6 +631,26 @@ public class GoogleDriveDataProviderBase inherits DataProvider::AbstractDataProv
             return file.content;
         }
         return parse_base64_string(file.content.toString());
+    }
+
+    #! Checks that the MIME type of uploaded content is a media type
+    /** The value is written to the header of the content part of a multipart upload, or to the
+        \c X-Upload-Content-Type header of a resumable upload, so a value with a line break could add a header
+        or put text before the content
+
+        @param mime the MIME type: a <tt>type/subtype</tt> media type made of token characters, optionally followed
+        by parameters after a \c ";"
+
+        @throw PART-ERROR the value contains a NUL, CR or LF character, or is not a media type
+
+        @since GoogleDriveDataProvider 1.0
+    */
+    static checkMimeType(string mime) {
+        check_line_text(mime, "Google Drive upload content type", "PART-ERROR");
+        if (mime !~ /^[-!#$%&'*+.^_`|~0-9A-Za-z]+\/[-!#$%&'*+.^_`|~0-9A-Za-z]+[ \t]*(;.*)?\z/) {
+            throw "PART-ERROR", sprintf("Google Drive upload content type %y is not a media type "
+                "(type/subtype[; parameters])", mime);
+        }
     }
 
     #! Returns the MIME type to store with a file

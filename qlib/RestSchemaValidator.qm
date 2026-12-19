@@ -4660,6 +4660,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @return a @ref RestRequestClientInfo hash with information about the request
 
             @throws SERIALIZATION-ERROR unsupported message body MIME type requested or missing serialization module
+            @throw PART-ERROR a multipart/form-data part name or filename contains a NUL, CR or LF character
         */
         hash<RestRequestClientInfo> processRequest(string method, string path, auto body, *hash<auto> headers,
                 *softlist<string> content_types) {
@@ -4703,6 +4704,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @throw ACCEPT-ERROR the response body could not be serialized because the client does not accept a
             supported type
             @throw SERIALIZATION-ERROR the response body could not be serialized due to an error
+            @throw PART-ERROR a multipart/form-data part name or filename contains a NUL, CR or LF character
 
             @note <a href="http://www.w3.org/Protocols/rfc2616/rfc2616-sec14.html">RFC 2616 section 14</a>: If an
             \c Accept header field is present, and if the server cannot send a response which is acceptable according
@@ -4914,6 +4916,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
             @return a @ref RestRequestClientInfo hash with information about the request
 
             @throws SERIALIZATION-ERROR unsupported message body MIME type requested or missing serialization module
+            @throw PART-ERROR a multipart/form-data part name or filename contains a NUL, CR or LF character
         */
         private abstract hash<RestRequestClientInfo> processRequestImpl(string method, string path, auto body,
                 *hash<auto> headers, *softlist<string> content_types);
@@ -4945,6 +4948,7 @@ setCatalogType(AbstractRestSchemaObject so, AbstractDataProviderType t) {
 
             @throw ACCEPT-ERROR the response body could not be serialized because the client does not accept a supported type
             @throw SERIALIZATION-ERROR the response body could not be serialized due to an error
+            @throw PART-ERROR a multipart/form-data part name or filename contains a NUL, CR or LF character
 
             @note <a href="http://www.w3.org/Protocols/rfc2616/rfc2616-sec14.html">RFC 2616 section 14</a>: If an Accept header field is present, and if the server cannot send a response which is acceptable according to the combined Accept field value, then the server SHOULD send a 406 (not acceptable) response.  To ensure this happens, if
             an Accept error of this nature occurs in this call, an \c "ACCEPT-ERROR" must be thrown
