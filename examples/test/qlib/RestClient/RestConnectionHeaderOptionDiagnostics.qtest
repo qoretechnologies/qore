@@ -1,0 +1,782 @@
+#!/usr/bin/env qore
+# -*- mode: qore; indent-tabs-mode: nil -*-
+
+# Copyright 2026 Qore Technologies, s.r.o.
+
+%modern
+
+%prepend-module-path "${SCRIPT_DIR}/../../../../qlib"
+
+%requires QUnit
+%requires HttpServer
+%requires ConnectionProvider
+%requires RestClient
+%requires RestClientIo
+%requires DataStreamClientIo
+%requires HttpClientStreamingIo
+%requires DataProvider
+%requires Logger
+
+%exec-class RestConnectionHeaderOptionDiagnosticsTest
+
+#! records the closing event of an SSE observable
+class ClosedObserver inherits DataProvider::Observer {
+    private {
+        Mutex m();
+        Condition cond();
+        *hash<auto> closed;
+    }
+
+    update(string event_id, hash<auto> data) {
+        if (event_id == HttpClientStreamingIo::EVENT_SSE_CLOSED) {
+            AutoLock al(m);
+            closed = data;
+            cond.broadcast();
+        }
+    }
+
+    #! waits for the closing event; a bound wait, as the observable closes when its startup fails
+    *hash<auto> waitClosed(timeout t) {
+        AutoLock al(m);
+        int end = clock_get_monotonic_us() + t * 1000;
+        while (!closed) {
+            date remaining = microseconds(end - clock_get_monotonic_us());
+            if (remaining <= 0us) {
+                return NOTHING;
+            }
+            cond.wait(m, remaining);
+        }
+        return closed;
+    }
+}
+
+#! a client that opens an observable of the AWS binary event stream, as AwsRestClient does, without AWS signing
+class AwsFormatClientIo inherits RestClientIo::RestClientIo {
+    constructor(hash<auto> opts) : RestClientIo::RestClientIo(opts) {
+    }
+
+    HttpClientStreamingIo::SseObservable observeAws(string path) {
+        return restObserveStreamIntern("GET", path, NOTHING, NOTHING, {"serialization": "none"}, NOTHING,
+            RestClientIo::RestClientIoStreamFormat::AwsEventStream, False);
+    }
+}
+
+#! captures the messages of a logger
+class CaptureLogAppender inherits LoggerAppenderWithLayout {
+    public {
+        Mutex m();
+        list<string> messages = ();
+    }
+
+    constructor() : LoggerAppenderWithLayout("capture", new LoggerLayoutPattern("%m")) {
+    }
+
+    processEventImpl(int type, auto params) {
+        if (type == EVENT_LOG) {
+            AutoLock al(m);
+            push messages, params;
+        }
+    }
+
+    string getText() {
+        AutoLock al(m);
+        return messages.join("\n");
+    }
+}
+
+#! captures the headers of the requests; /fail answers 500, /redir-other redirects to the URL in redirect_url
+class CaptureHeadersHandler inherits AbstractHttpRequestHandler {
+    public {
+        Mutex m();
+        list<hash<auto>> requests = ();
+        *string redirect_url;
+    }
+
+    hash<HttpResponseInfo> handleRequest(hash<auto> cx, hash<auto> hdr, *data body) {
+        {
+            AutoLock al(m);
+            push requests, hdr;
+        }
+        if (hdr.path =~ /^\/?fail-echo/) {
+            # a response that has the value of the Accept-Profile header option, which has no credential
+            return makeResponse(500, "unsupported profile application/vnd.test+json",
+                {"Content-Type": "application/vnd.test+json"});
+        }
+        if (hdr.path =~ /^\/?fail/) {
+            return makeResponse(500, '{"error": "failed"}', {"Content-Type": "application/json"});
+        }
+        if (hdr.path =~ /^\/?redir-other/) {
+            return makeResponse(302, "", {"Location": redirect_url});
+        }
+        return makeResponse(200, '{"ok": true}', {"Content-Type": "application/json"});
+    }
+
+    list<hash<auto>> getRequests() {
+        AutoLock al(m);
+        return requests;
+    }
+
+    clear() {
+        AutoLock al(m);
+        requests = ();
+    }
+}
+
+#! a connection whose check of its options fails: its header options are redacted as a whole
+class FailingSafeOptionsRestConnection inherits RestConnection {
+    constructor(string name, string desc, string url, hash<auto> attributes = {}, hash<auto> options = {})
+            : RestConnection(name, desc, url, attributes, options) {
+    }
+
+    private *hash<auto> getSafeOptions(*hash<auto> opts) {
+        throw "TEST-ERROR", "the check of the options fails";
+    }
+}
+
+#! The clients of a REST connection redact the header option values that the connection information redacts
+/** A header of the \c headers or \c ping_headers option of a connection whose value holds a form of a sensitive option
+    is redacted in the information of the connection (qore#8619); the connection's clients redact the same headers,
+    so that their request debug log, their exceptions, their request information and the ping log do not show the
+    values either, and
+    the headers are sent as before (qore#8748).
+*/
+public class RestConnectionHeaderOptionDiagnosticsTest inherits QUnit::Test {
+    public {
+        #! the headers whose values the connection information redacts, sorted: those with a form of the secret
+        #! and one with a character that the check of the values does not look through
+        const RedactedHeaders = ("accept-profile", "x-b64", "x-custom", "x-embedded", "x-hex", "x-hex-upper",
+            "x-pct", "x-scheme");
+    }
+
+    private {
+        HttpServer server;
+        CaptureHeadersHandler handler;
+        int port;
+        int other_port;
+
+        #! the secret: its percent-encoding differs from it
+        string secret;
+    }
+
+    constructor() : Test("RestConnectionHeaderOptionDiagnosticsTest", "1.0") {
+        addTestCase("the request debug log of a RestClient redacts credential header options", \syncDebugLogTest());
+        addTestCase("the exception of a failed RestClient request redacts credential header options",
+            \syncExceptionTest());
+        addTestCase("the exception of a failed RestClientIo request redacts credential header options",
+            \asyncExceptionTest());
+        addTestCase("the ping debug log redacts credential ping header options", \pingDebugLogTest());
+        addTestCase("a redirect to another origin sends the redacted headers without a credential",
+            \crossOriginRedirectTest());
+        addTestCase("a failed ping of the connection redacts credential ping header options",
+            \connectionPingTest());
+        addTestCase("a failed check of the options redacts every header option", \failClosedTest());
+        addTestCase("header options without a credential are not redacted", \noCredentialTest());
+        addTestCase("the redacted headers are kept by copies of the clients", \copyTest());
+        addTestCase("DataStreamClientIo exceptions redact the declared headers", \dataStreamClientIoTest());
+        addTestCase("the clients of a DataStreamConnectionIo redact credential header options",
+            \dataStreamConnectionIoTest());
+        addTestCase("the redacted headers are redacted in the request headers only", \requestOnlyTest());
+        addTestCase("a RestClient redacts the declared sensitive and redacted headers", \mixedDeclarationsTest());
+        addTestCase("an invalid name in redacted_headers is refused", \invalidNameTest());
+        addTestCase("the signed request debug log of a RestClient redacts credential header options",
+            \signedDebugLogTest());
+        addTestCase("a RestClientIo stream whose response is not an event stream redacts credential header options",
+            \notEventStreamTest());
+
+        set_return_value(main());
+    }
+
+    globalSetUp() {
+        secret = "hdr/Opt+Secret=" + get_random_string(12);
+        handler = new CaptureHeadersHandler();
+        Logger srv_logger("srv", LoggerLevel::getLevelError());
+        server = new HttpServer(<HttpServerOptionInfo>{"logger": srv_logger});
+        server.setDefaultHandler("capture", handler);
+        port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        # another origin: the same host with another port, served by the same handler
+        other_port = server.addListener(<HttpListenerOptionInfo>{"node": "127.0.0.1", "service": 0}).port;
+        assertTrue(other_port != port);
+        handler.redirect_url = sprintf("http://127.0.0.1:%d/ok", other_port);
+    }
+
+    globalTearDown() {
+        if (server) {
+            server.stop();
+        }
+    }
+
+    #! returns the spellings of the secret that the header options carry and that no diagnostic may show
+    list<string> forms() {
+        return (
+            secret,
+            make_base64_string(secret),
+            make_hex_string(secret),
+            encode_url(secret, True),
+        );
+    }
+
+    #! returns the hex form of the secret in upper case, whose characters the check of the values looks through
+    string hexUpper() {
+        return make_hex_string(secret).upr();
+    }
+
+    #! returns the header options, with the secret in several spellings and one header without it
+    hash<auto> headerOptions() {
+        return {
+            "X-Custom": secret,
+            "X-B64": make_base64_string(secret),
+            "X-Hex": make_hex_string(secret),
+            "X-Hex-Upper": hexUpper(),
+            # no credential, but a character that the check of the values does not look through
+            "Accept-Profile": "application/vnd.test+json",
+            "X-Pct": encode_url(secret, True),
+            "X-Scheme": "Key " + secret,
+            "X-Embedded": "prefix-" + secret + "-suffix",
+            "X-Plain": "plain-visible-value",
+        };
+    }
+
+    #! returns a connection with the secret as its token and in its header options
+    RestConnection getConnection(string name, *hash<auto> extra_opts) {
+        return new RestConnection(name, "test", sprintf("rest://127.0.0.1:%d", port), {}, {
+            "token": secret,
+            "headers": headerOptions(),
+        } + extra_opts);
+    }
+
+    #! returns the value of a header in a hash of headers, whatever the case of its name
+    auto headerValue(*hash<auto> hdrs, string name) {
+        foreach hash<auto> i in (hdrs.pairIterator()) {
+            if (i.key.lwr() == name) {
+                return i.value;
+            }
+        }
+    }
+
+    #! checks that the text has no form of the secret, in any case
+    checkNoSecret(string text, string what) {
+        string lwr_text = text.lwr();
+        foreach string form in (forms()) {
+            assertEq(-1, lwr_text.find(form.lwr()), sprintf("%s: form %d of the secret", what, $#));
+        }
+    }
+
+    #! checks the premise: the connection information redacts the credential headers and shows the plain one
+    checkInfoPremise(AbstractConnection conn) {
+        hash<auto> shown = conn.getInfo().opts.headers;
+        foreach string name in (keys shown) {
+            if (name == "X-Plain") {
+                assertEq("plain-visible-value", shown{name}, "premise: the plain header is shown in the info");
+            } else {
+                assertEq("<redacted>", shown{name}, sprintf("premise: %s is redacted in the info", name));
+            }
+        }
+        checkNoSecret(sprintf("%y", conn.getInfo()), "connection info");
+    }
+
+    syncDebugLogTest() {
+        RestConnection conn = getConnection("sync-debug");
+        checkInfoPremise(conn);
+
+        CaptureLogAppender appender();
+        appender.open();
+        on_exit appender.close();
+        Logger logger("sync-debug", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        conn.setLogger(logger);
+
+        handler.clear();
+        RestClient rc = conn.get();
+        # the client redacts the headers that the connection information redacts, and only them; no header is
+        # declared a credential, which would change where it is sent
+        assertEq(RedactedHeaders, sort(rc.getRedactedHeaders()));
+        assertEq((), rc.getSensitiveHeaders());
+        hash<auto> resp = rc.get("ok");
+        assertEq(200, resp.status_code);
+
+        string logs = appender.getText();
+        assertRegex("sending \"GET\": path:", logs, "premise: the request debug line is logged");
+        assertNeq(-1, logs.find("plain-visible-value"), "the plain header is shown in the debug log");
+        assertNeq(-1, logs.find("<redacted>"), "the credential headers are shown redacted in the debug log");
+        checkNoSecret(logs, "request debug log");
+        assertEq(-1, logs.find("vnd.test+json"), "the header without a credential is redacted in the debug log");
+
+        # the headers are sent to the server as they are
+        hash<auto> sent = handler.getRequests().last();
+        hash<auto> expected = headerOptions();
+        foreach string name in (keys expected) {
+            assertEq(expected{name}, sent{name.lwr()}, sprintf("%s is sent as it is", name));
+        }
+    }
+
+    syncExceptionTest() {
+        RestConnection conn = getConnection("sync-exception");
+        CaptureLogAppender appender();
+        appender.open();
+        on_exit appender.close();
+        Logger logger("sync-exception", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        conn.setLogger(logger);
+
+        RestClient rc = conn.get();
+        hash<auto> info;
+        string ex_text;
+        try {
+            rc.get("fail", NOTHING, \info);
+            fail("the request did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            ex_text = sprintf("%y", ex);
+        }
+        checkNoSecret(ex_text, "exception");
+        # the request information gives the request headers
+        string info_text = sprintf("%y", info);
+        assertNeq(-1, info_text.find("plain-visible-value"), "premise: the request information gives the headers");
+        checkNoSecret(info_text, "request information");
+        assertEq("<redacted>", info.headers."Accept-Profile", "the request header is redacted in the information");
+        assertEq(-1, info_text.find("vnd.test+json"), "the redacted header value is not in the information");
+        assertEq(-1, ex_text.find("vnd.test+json"), "the redacted header value is not in the exception");
+        checkNoSecret(appender.getText(), "error log");
+    }
+
+    asyncExceptionTest() {
+        RestConnection conn = getConnection("async-exception");
+        CaptureLogAppender appender();
+        appender.open();
+        on_exit appender.close();
+        Logger logger("async-exception", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        conn.setLogger(logger);
+
+        RestClientIo::RestClientIo rcio = conn.getAsync();
+        assertEq(RedactedHeaders, sort(rcio.getRedactedHeaders()));
+        assertEq((), rcio.getSensitiveHeaders());
+        hash<RestClient::RestResponseInfo> resp = rcio.restGet("ok");
+        assertEq(200, resp.status_code);
+
+        string ex_text;
+        try {
+            rcio.restGet("fail");
+            fail("the request did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            ex_text = sprintf("%y", ex);
+        }
+        assertNeq(-1, ex_text.find("plain-visible-value"), "premise: the exception gives the request headers");
+        checkNoSecret(ex_text, "RestClientIo exception");
+        assertEq(-1, ex_text.find("vnd.test+json"), "the redacted header value is not in the exception");
+        assertTrue(appender.getText().val(), "premise: RestClientIo logged");
+        checkNoSecret(appender.getText(), "RestClientIo log");
+
+        # the redacted headers are sent to another origin as before (the redaction applies to diagnostics only); only
+        # the credential headers are bound to the origin of the request
+        handler.clear();
+        resp = rcio.restGet("redir-other");
+        assertEq(200, resp.status_code);
+        list<hash<auto>> reqs = handler.getRequests();
+        assertEq(2, reqs.size(), "the RestClientIo request was redirected");
+        assertEq("plain-visible-value", reqs[1]."x-plain", "RestClientIo sends the plain header to the other origin");
+        assertEq("application/vnd.test+json", reqs[1]."accept-profile",
+            "RestClientIo sends the redacted header without a credential to the other origin");
+        assertFalse(reqs[1].hasKey("authorization"), "RestClientIo does not send the token to the other origin");
+    }
+
+    pingDebugLogTest() {
+        RestConnection conn("ping-debug", "test", sprintf("rest://127.0.0.1:%d", port), {}, {
+            "token": secret,
+            "ping_method": "GET",
+            "ping_path": "ok",
+            "ping_headers": headerOptions(),
+        });
+        hash<auto> shown = conn.getInfo().opts.ping_headers;
+        assertEq("<redacted>", shown."X-Custom", "premise: the ping header is redacted in the info");
+        assertEq("plain-visible-value", shown."X-Plain", "premise: the plain ping header is shown in the info");
+
+        CaptureLogAppender appender();
+        appender.open();
+        on_exit appender.close();
+        Logger logger("ping-debug", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        conn.setLogger(logger);
+
+        RestClient prc = conn.get(False);
+        assertEq(RedactedHeaders, sort(prc.getRedactedHeaders()));
+        # the options of the ping, as the connection gives them (its options with the ping headers)
+        RestPingPollOperation ping_op(conn, prc, {"ping_method": "GET", "ping_path": "ok",
+            "ping_headers": headerOptions()});
+        while (*hash<SocketPollInfo> pi = ping_op.continuePoll()) {
+            Socket::poll((pi,), 5s);
+        }
+        ping_op.getOutput();
+
+        string logs = appender.getText();
+        assertNeq(-1, logs.find("start ping:"), "premise: the ping debug line is logged");
+        assertNeq(-1, logs.find("plain-visible-value"), "the plain ping header is shown in the ping debug log");
+        checkNoSecret(logs, "ping debug log");
+        assertEq(-1, logs.find("vnd.test+json"), "the redacted ping header is redacted in the ping debug log");
+    }
+
+    crossOriginRedirectTest() {
+        RestConnection conn = getConnection("redirect");
+        RestClient rc = conn.get();
+        handler.clear();
+        hash<auto> resp = rc.get("redir-other");
+        assertEq(200, resp.status_code);
+        list<hash<auto>> reqs = handler.getRequests();
+        # both origins are served by the same handler: the second request is the redirected one
+        assertEq(2, reqs.size(), "the request was redirected");
+        assertEq(secret, reqs[0]."x-custom", "premise: the header is sent to the origin of the request");
+        hash<auto> redirected = reqs[1];
+        # the redaction applies to diagnostics only: a redacted header without a credential is sent to the other
+        # origin as before; a header option whose value holds a credential under a name that is not a credential
+        # header's is sent there as before too, which this test does not assert as desired behaviour
+        assertEq("plain-visible-value", redirected."x-plain", "the plain header is sent to the other origin");
+        assertEq("application/vnd.test+json", redirected."accept-profile",
+            "the redacted header without a credential is sent to the other origin");
+        # where a header option that holds a credential is sent on a redirect to another origin is not decided here
+        # (qore#8748 changes the diagnostics only)
+        # the token is a credential: it is not sent to the other origin
+        assertFalse(redirected.hasKey("authorization"), "the token is not sent to the other origin");
+    }
+
+    #! a ping made by the connection itself (as a status check makes it), which fails: its result and log
+    connectionPingTest() {
+        RestConnection conn("conn-ping", "test", sprintf("rest://127.0.0.1:%d", port), {}, {
+            "token": secret,
+            "ping_method": "GET",
+            "ping_path": "fail",
+            "ping_headers": headerOptions(),
+        });
+        CaptureLogAppender appender();
+        appender.open();
+        on_exit appender.close();
+        Logger logger("conn-ping", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        conn.setLogger(logger);
+
+        handler.clear();
+        hash<auto> ping = conn.ping();
+        assertFalse(ping.ok, "premise: the ping fails");
+        assertEq(secret, handler.getRequests().last()."x-custom", "premise: the ping sent its headers");
+        checkNoSecret(sprintf("%y", ping), "ping result");
+        checkNoSecret(sprintf("%y", conn.getInfo()), "connection info after the ping");
+        string logs = appender.getText();
+        assertTrue(logs.val(), "premise: the ping logged");
+        checkNoSecret(logs, "ping log");
+    }
+
+    failClosedTest() {
+        FailingSafeOptionsRestConnection conn("fail-closed", "test", sprintf("rest://127.0.0.1:%d", port), {}, {
+            "headers": {"X-One": "value-one", "X-Two": "value-two"},
+        });
+        RestClient rc = conn.get(False);
+        assertEq(("x-one", "x-two"), sort(rc.getRedactedHeaders()));
+    }
+
+    noCredentialTest() {
+        RestConnection conn("no-credential", "test", sprintf("rest://127.0.0.1:%d", port), {}, {
+            "token": secret,
+            "headers": {"X-Plain": "plain-visible-value", "X-Other": "other-visible-value"},
+        });
+        RestClient rc = conn.get(False);
+        assertEq((), rc.getRedactedHeaders());
+
+        # a connection without header options
+        RestConnection bare("bare", "test", sprintf("rest://127.0.0.1:%d", port), {}, {"token": secret});
+        assertEq((), bare.get(False).getRedactedHeaders());
+    }
+
+    copyTest() {
+        RestConnection conn = getConnection("copy");
+        RestClient rc = conn.get(False);
+        assertEq(RedactedHeaders, sort(rc.getRedactedHeaders()), "premise: the client redacts the headers");
+        string other_url = sprintf("http://127.0.0.1:%d", other_port);
+        RestClient rc_copy = cast<RestClient>(rc.copyWithUrl(other_url));
+        assertEq(RedactedHeaders, sort(rc_copy.getRedactedHeaders()), "RestClient::copyWithUrl()");
+        hash<auto> copts = rc.getConstructorOptions();
+        assertEq(RedactedHeaders, sort(copts.redacted_headers), "RestClient::getConstructorOptions()");
+        assertEq(RedactedHeaders, sort((new RestClient(copts, True)).getRedactedHeaders()),
+            "a RestClient made from the constructor options");
+
+        RestClientIo::RestClientIo rcio = conn.getAsync();
+        RestClientIo::RestClientIo rcio_copy = cast<RestClientIo::RestClientIo>(rcio.copyWithUrl(other_url));
+        assertEq(RedactedHeaders, sort(rcio_copy.getRedactedHeaders()), "RestClientIo::copyWithUrl()");
+        assertEq(RedactedHeaders, sort(rcio.getConstructorOptions().redacted_headers),
+            "RestClientIo::getConstructorOptions()");
+    }
+
+    dataStreamClientIoTest() {
+        DataStreamClient::DataStreamClientIo dsc({
+            "url": sprintf("http://127.0.0.1:%d", port),
+            "headers": {"X-Redacted": secret, "X-Declared": secret, "X-Plain": "plain-visible-value"},
+            "redacted_headers": "x-redacted",
+            "sensitive_headers": "x-declared",
+        });
+        try {
+            dsc.restDoRequest("GET", "fail", NOTHING);
+            fail("the request did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DATASTREAM-CLIENT-RECEIVE-ERROR", ex.err);
+            assertEq("<redacted>", ex.arg.request_headers."x-redacted");
+            assertEq("<redacted>", ex.arg.request_headers."x-declared");
+            assertEq("plain-visible-value", ex.arg.request_headers."x-plain");
+            checkNoSecret(sprintf("%y", ex), "DataStreamClientIo exception");
+        }
+    }
+
+    #! a DataStreamConnectionIo gives its clients the headers that its information redacts
+    dataStreamConnectionIoTest() {
+        DataStreamConnectionIo conn("dsio-conn", "test", sprintf("dsio://127.0.0.1:%d", port), {}, {
+            "token": secret,
+            "headers": {"X-Api": secret, "X-Plain": "plain-visible-value"},
+        });
+        assertEq("<redacted>", conn.getInfo().opts.headers."X-Api", "premise: the information redacts the header");
+        DataStreamClient::DataStreamClientIo dsc = conn.get(False);
+        assertEq(("x-api",), dsc.getRedactedHeaders());
+        try {
+            dsc.restDoRequest("GET", "fail", NOTHING);
+            fail("the request did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("DATASTREAM-CLIENT-RECEIVE-ERROR", ex.err);
+            assertEq("<redacted>", ex.arg.request_headers."x-api");
+            assertEq("plain-visible-value", ex.arg.request_headers."x-plain");
+            checkNoSecret(sprintf("%y", ex), "DataStreamConnectionIo client exception");
+        }
+    }
+
+    #! the headers are redacted in the request headers only: a value of a redacted header without a credential is
+    #! kept where it appears elsewhere, as in the response, also under the same name (Content-Type)
+    requestOnlyTest() {
+        RestConnection conn = getConnection("request-only",
+            {"headers": headerOptions() + {"Content-Type": "application/vnd.test+json"}});
+        RestClient rc = conn.get();
+        assertEq(sort(RedactedHeaders + ("content-type",)), sort(rc.getRedactedHeaders()));
+        hash<auto> info;
+        try {
+            rc.get("fail-echo", NOTHING, \info);
+            fail("the request did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("<redacted>", info.headers."Accept-Profile", "the request header is redacted");
+            assertEq("<redacted>", info.headers."Content-Type", "the request content type is redacted");
+            assertEq("application/vnd.test+json", ex.arg."content-type",
+                "the response content type is kept in the exception");
+            assertEq("application/vnd.test+json;charset=utf-8", info."response-headers"."content-type",
+                "the response content type is kept in the request information");
+            assertEq("unsupported profile application/vnd.test+json", info."response-body",
+                "the response body is kept in the request information");
+            checkNoSecret(sprintf("%y", ex) + sprintf("%y", info), "RestClient exception and information");
+        }
+
+        # the public helpers: the request headers are redacted, a value of the same name in other data is kept
+        assertEq("<redacted>", rc.getSafeHeaders({"Content-Type": "application/vnd.test+json"})."Content-Type",
+            "RestClient::getSafeHeaders()");
+        assertEq("application/vnd.test+json",
+            rc.getSafeDiagnostic({"content-type": "application/vnd.test+json"})."content-type",
+            "RestClient::getSafeDiagnostic()");
+
+        RestClientIo::RestClientIo rcio = conn.getAsync();
+        assertEq("<redacted>", rcio.getSafeHeaders({"Content-Type": "application/vnd.test+json"})."Content-Type",
+            "RestClientIo::getSafeHeaders()");
+        assertEq("application/vnd.test+json",
+            rcio.getSafeDiagnostic({"content-type": "application/vnd.test+json"})."content-type",
+            "RestClientIo::getSafeDiagnostic()");
+        # the request headers of the information of a successful response are redacted too
+        hash<RestClient::RestResponseInfo> ok = rcio.restGet("ok");
+        assertEq(200, ok.status_code, "premise: the request succeeds");
+        assertEq("<redacted>", headerValue(ok.request_headers, "accept-profile"),
+            "the request header is redacted in the response information");
+        assertEq("<redacted>", headerValue(ok.request_headers, "content-type"),
+            "the request content type is redacted in the response information");
+        checkNoSecret(sprintf("%y", ok.request_headers), "RestClientIo response information");
+        try {
+            rcio.restGet("fail-echo");
+            fail("the request did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            string text = sprintf("%y", ex);
+            assertNeq(-1, text.find("unsupported profile application/vnd.test+json"),
+                "the response body is kept in the RestClientIo exception");
+            assertRegex("^application/vnd\\.test\\+json", headerValue(ex.arg.headers, "content-type"),
+                "the response content type is kept in the RestClientIo exception");
+            assertEq("<redacted>", headerValue(ex.arg.request_headers, "content-type"),
+                "the request content type is redacted in the RestClientIo exception");
+            checkNoSecret(text, "RestClientIo exception");
+        }
+
+        # a connection without sensitive values: a header option with a character that the check does not look
+        # through is redacted
+        RestConnection plain("request-only-plain", "test", sprintf("rest://127.0.0.1:%d", port), {}, {
+            "headers": {"X-Rate": "50%", "X-Plain": "plain-visible-value"},
+        });
+        assertEq("<redacted>", plain.getInfo().opts.headers."X-Rate", "premise: the information redacts the header");
+        assertEq(("x-rate",), plain.get(False).getRedactedHeaders());
+    }
+
+    #! the debug line of a signed request (doSignedRequest()) redacts the header options as the other one does
+    signedDebugLogTest() {
+        RestConnection conn = getConnection("signed-debug");
+        CaptureLogAppender appender();
+        appender.open();
+        on_exit appender.close();
+        Logger logger("signed-debug", LoggerLevel::getLevelDebug());
+        logger.addAppender(appender);
+        conn.setLogger(logger);
+
+        handler.clear();
+        RestClient rc = conn.get();
+        string signature = "signature-" + get_random_string(16);
+        hash<auto> resp = rc.doSignedRequest("X-Signature", string sub (hash<auto> req) { return signature; },
+            "GET", "ok", NOTHING);
+        assertEq(200, resp.status_code);
+
+        string logs = appender.getText();
+        assertRegex("sending \\(signed\\) \"GET\": path:", logs, "premise: the signed request debug line is logged");
+        assertNeq(-1, logs.find("plain-visible-value"), "the plain header is shown in the signed request debug log");
+        checkNoSecret(logs, "signed request debug log");
+        assertEq(-1, logs.find("vnd.test+json"), "the redacted header is redacted in the signed request debug log");
+        assertEq(-1, logs.find(signature), "the signature is redacted in the signed request debug log");
+        # the request is signed and sent with its headers as they are
+        hash<auto> sent = handler.getRequests().last();
+        assertEq(signature, sent."x-signature", "premise: the request is signed");
+        assertEq(secret, sent."x-custom", "the header option is sent as it is");
+
+        # a failed signed request: the signature is redacted in its exception and in its information too
+        string failed_signature = "signature-" + get_random_string(16);
+        hash<auto> info;
+        string ex_text;
+        try {
+            rc.doSignedRequest("X-Signature", string sub (hash<auto> req) { return failed_signature; }, "GET",
+                "fail", NOTHING, \info);
+            fail("the request did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            ex_text = sprintf("%y", ex);
+        }
+        assertEq(failed_signature, handler.getRequests().last()."x-signature", "premise: the failed request is signed");
+        assertEq(-1, ex_text.find(failed_signature), "the signature is redacted in the exception");
+        string info_text = sprintf("%y", info);
+        assertNeq(-1, info_text.find("plain-visible-value"), "premise: the request information gives the headers");
+        assertEq(-1, info_text.find(failed_signature), "the signature is redacted in the request information");
+        assertEq(-1, appender.getText().find(failed_signature), "the signature is redacted in the debug log");
+        checkNoSecret(ex_text + info_text, "failed signed request");
+
+        # RestClientIo: the signature of a failed signed request is redacted in the request headers of its exception,
+        # synchronous and asynchronous, and in those of the information of a successful one
+        RestClientIo::RestClientIo rcio = conn.getAsync();
+        string io_signature = "signature-" + get_random_string(16);
+        hash<RestClient::RestResponseInfo> io_ok = rcio.doSignedRequest("X-Signature",
+            string sub (hash<auto> req) { return io_signature; }, "GET", "ok", NOTHING);
+        assertEq(200, io_ok.status_code, "premise: the RestClientIo signed request succeeds");
+        assertEq(io_signature, handler.getRequests().last()."x-signature",
+            "premise: the RestClientIo request is signed");
+        assertEq("<redacted>", headerValue(io_ok.request_headers, "x-signature"),
+            "the signature is redacted in the RestClientIo response information");
+        foreach bool async in ((False, True)) {
+            string sig = "signature-" + get_random_string(16);
+            code signer = string sub (hash<auto> req) { return sig; };
+            string what = async ? "async RestClientIo" : "RestClientIo";
+            try {
+                if (async) {
+                    rcio.doSignedRequestAsync("X-Signature", signer, "GET", "fail", NOTHING).get();
+                } else {
+                    rcio.doSignedRequest("X-Signature", signer, "GET", "fail", NOTHING);
+                }
+                fail(what + " request did not fail");
+            } catch (hash<ExceptionInfo> ex) {
+                assertEq(sig, handler.getRequests().last()."x-signature",
+                    "premise: the " + what + " request is signed");
+                assertEq("<redacted>", headerValue(ex.arg.request_headers, "x-signature"),
+                    "the signature is redacted in the request headers of the " + what + " exception");
+                assertEq(-1, sprintf("%y", ex).find(sig), "the signature is not in the " + what + " exception");
+            }
+        }
+    }
+
+    #! the error of a stream request whose response is not an event stream gives the request headers redacted
+    notEventStreamTest() {
+        RestConnection conn = getConnection("not-event-stream");
+        RestClientIo::RestClientIo rcio = conn.getAsync();
+        on_exit rcio.close();
+        # the reader of server-sent events
+        try {
+            rcio.restSseReader("GET", "ok");
+            fail("the reader opened a response that is not an event stream");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("REST-RESPONSE-ERROR", ex.err, "premise: the response is not an event stream");
+            checkNotEventStreamError(ex, "SSE reader");
+        }
+        # the observable of server-sent events
+        checkObservableError(rcio.restObserveSse("GET", "ok", NOTHING, NOTHING, {"serialization": "none"}),
+            "SSE observable");
+
+        # the observable of the AWS binary event stream, with the headers that the connection gives its clients
+        AwsFormatClientIo aws({
+            "url": sprintf("http://127.0.0.1:%d", port),
+            "headers": headerOptions(),
+            "redacted_headers": RedactedHeaders,
+        });
+        on_exit aws.close();
+        checkObservableError(aws.observeAws("ok"), "AWS event stream observable");
+    }
+
+    #! checks the error of an observable whose response is not an event stream
+    private checkObservableError(HttpClientStreamingIo::SseObservable obs, string what) {
+        ClosedObserver observer();
+        obs.registerObserver(observer);
+        # the observable is stopped also when a check below fails
+        on_exit obs.stopEvents();
+        try {
+            obs.observersReady();
+        } catch (hash<ExceptionInfo> ex) {
+            # a startup that fails while it starts raises its error here too
+            checkNotEventStreamError(ex, what + " (observersReady())");
+        }
+        *hash<auto> closed = observer.waitClosed(10s);
+        assertEq(Type::Hash, closed.type(), what + ": premise: the observable closed");
+        assertEq("startup-error", closed.reason, what + ": premise: the startup failed");
+        checkNotEventStreamError(closed.error, what);
+    }
+
+    #! checks the request headers of the error of a response that is not an event stream
+    private checkNotEventStreamError(hash<auto> ex, string what) {
+        assertEq("REST-RESPONSE-ERROR", ex.err, what + ": premise: the response is not an event stream");
+        assertEq("plain-visible-value", headerValue(ex.arg.request_headers, "x-plain"),
+            what + ": premise: the error gives the request headers");
+        assertEq("<redacted>", headerValue(ex.arg.request_headers, "accept-profile"),
+            what + ": the redacted header is redacted in the request headers");
+        assertEq("<redacted>", headerValue(ex.arg.request_headers, "x-custom"),
+            what + ": the credential header is redacted in the request headers");
+        checkNoSecret(sprintf("%y", ex), what);
+    }
+
+    #! a RestClient given both options redacts the headers of both, and only them
+    mixedDeclarationsTest() {
+        RestClient rc({
+            "url": sprintf("http://127.0.0.1:%d", port),
+            "headers": {"X-Redacted": secret, "X-Declared": secret, "X-Plain": "plain-visible-value"},
+            "redacted_headers": "x-redacted",
+            "sensitive_headers": "x-declared",
+        }, True);
+        assertEq(("x-redacted",), rc.getRedactedHeaders());
+        hash<auto> info;
+        try {
+            rc.get("fail", NOTHING, \info);
+            fail("the request did not fail");
+        } catch (hash<ExceptionInfo> ex) {
+            assertEq("<redacted>", info.headers."X-Redacted");
+            assertEq("<redacted>", info.headers."X-Declared");
+            assertEq("plain-visible-value", info.headers."X-Plain");
+            checkNoSecret(sprintf("%y", ex) + sprintf("%y", info), "RestClient exception and information");
+        }
+    }
+
+    invalidNameTest() {
+        string url = sprintf("http://127.0.0.1:%d", port);
+        foreach auto name in ("", "x-a\r\nx-b", 1) {
+            assertThrows("SENSITIVE-HEADER-ERROR",
+                sub () { RestClient rc({"url": url, "redacted_headers": name}, True); },
+                NOTHING, sprintf("RestClient: %y", name));
+            assertThrows("SENSITIVE-HEADER-ERROR",
+                sub () { RestClientIo::RestClientIo rcio({"url": url, "redacted_headers": name}); },
+                NOTHING, sprintf("RestClientIo: %y", name));
+        }
+    }
+
+
+}

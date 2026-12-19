@@ -47,7 +47,7 @@ module ConnectionProvider {
     # (EMBEDDED_LOGIC); the classes and option types of the connection schemes (REFLECTION)
     domains = "NETWORK,FILESYSTEM,EXTERNAL_INFO,THREAD_INFO,EMBEDDED_LOGIC,REFLECTION,PROCESS_CONTROL,THREAD_CONTROL,"
         "THREAD_CLASS";
-    version = "3.7";
+    version = "3.8";
     desc    = "API for pluggable connection providers to Qore";
     author  = "David Nichols <david.nichols@qoretechnologies.com>";
     url     = "http://qore.org";
@@ -292,6 +292,12 @@ list<hash<DataProvider::SensitiveOptionFinding>> findings = ConnectionSchemeOpti
     See @subpage connectionproviderrelnotes "Release Notes" for the changes in each version.
 */
 /** @page connectionproviderrelnotes Release Notes
+
+    @section connectionprovider_3_8 ConnectionProvider 3.8
+    - added the protected method \c AbstractConnection::getRedactedHeaderNames(), which gives the headers of the
+      header options whose values the connection information redacts, for the clients of a connection to redact in
+      their diagnostics
+      (<a href="https://github.com/qoretechnologies/qore/issues/8748">issue 8748</a>)
 
     @section connectionprovider_3_7 ConnectionProvider 3.7
     - added @ref ConnectionProvider::ConnectionSchemeOptionAudit "ConnectionSchemeOptionAudit", which finds the options
