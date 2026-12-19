@@ -964,6 +964,15 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
         }
     }
 
+%ifdef QoreDebug
+    #! Counts occupied suffixes encountered while normalizing the keys of this hash (debug builds only)
+    static int dbgCountSuffixCollisions(hash<auto> value) {
+        Counter collisions(0);
+        normalizeHashKeys(value, False, collisions);
+        return collisions.getCount();
+    }
+%endif
+
     #! Normalizes hash keys to valid UTF-8 and transforms values without renaming keys that are already valid UTF-8
     /** Keys that are already valid UTF-8 keep their exact names; keys that require UTF-8 conversion or sanitization
         are added afterwards, and any collision with an existing key is disambiguated with a \c "#N" suffix using a
@@ -975,7 +984,12 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
 
         @return a new hash with valid UTF-8 keys and transformed values
     */
+%ifdef QoreDebug
+    private:internal static hash<auto> normalizeHashKeys(hash<auto> value, bool plain_data,
+            *Counter collisions = NOTHING) {
+%else
     private:internal static hash<auto> normalizeHashKeys(hash<auto> value, bool plain_data) {
+%endif
         hash<auto> rv = {};
         list<hash<auto>> deferred = ();
         # First pass: keep keys that are already valid UTF-8 unchanged so they are never renamed by an invalid key
@@ -998,6 +1012,11 @@ set_signal_handler(SIGTERM, sub () { ProviderIndex::cancelWorkers(); });
             if (rv.hasKey(key)) {
                 int suffix = next_suffix{base} ?? 1;
                 while (rv.hasKey(sprintf("%s#%d", base, suffix))) {
+%ifdef QoreDebug
+                    if (collisions) {
+                        collisions.inc();
+                    }
+%endif
                     ++suffix;
                 }
                 key = sprintf("%s#%d", base, suffix);
