@@ -509,7 +509,7 @@ gate - qlib/HttpClientIo/HttpClientConnection.qc HttpClientConnection::callerOwn
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkAcquireCaller
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkLeaseCaller
 gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkPinCaller
-gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::checkStateCaller
+gate - qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::isStateCaller
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetAsyncRaceStepHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetAttemptFailedHook
 entry never-handed-out+code qlib/HttpClientIo/HttpClientConnectionManager.qc HttpClientConnectionManager::dbgSetBeforeAcquireHook
